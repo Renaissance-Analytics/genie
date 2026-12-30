@@ -1,4 +1,5 @@
 import { createPublicKey, randomBytes, verify } from 'node:crypto';
+import { TYNN_SILENT } from '../core/relay-connect.js';
 import type { ServerConnection, ServerTransport } from '../core/remote-protocol.js';
 import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { acceptMember, E2E_HOST_WORDS, E2E_REST_TEXT_MAX_BYTES, RelayE2eError, type FrameCipher, type HostExchange } from './relay-e2e.js';
@@ -16,7 +17,8 @@ import { fitRemoteFrame } from '../core/remote-frame.js';
  * active), the member must prove the key the grant is bound to (every grant MUST be bound, read-only too), the grant must map to a
  * Genie principal — and only then does RemoteHost get a connection, already authenticated as that principal (its
  * `relay` hello takes it). Frames that arrive before admission wait, a few, in order. Every admitted session is
- * re-checked on a timer: a revoked grant ends it, in words.
+ * re-checked on a timer: a revoked grant ends it, in words. When Tynn does not ANSWER (busy, faulty, not reached), a session
+ * it had confirmed goes on for {@link TYNN_SILENT_MS} after that answer and no longer (Tynn #1587); nobody new is let in.
  *
  * END TO END (audit M-a, host split P9.2; relay-e2e.ts): admission has one more step. After the proof this host answers
  * the member's handshake, signing with its ENROLLED key, and the member must sign the same exchange with the key its
@@ -82,6 +84,14 @@ export interface RelayHostLink extends ServerTransport {
 
 const MAX_PENDING_FRAMES = 64;
 
+/** How long a session goes on after Tynn's last yes when Tynn does not answer (Tynn #1587). */
+export const TYNN_SILENT_MS = 2 * 60_000;
+/** After an answer that did not come, Tynn is asked again this much later, each time longer: never oftener than the timer asked. */
+const ASK_AGAIN_MS = [20_000, 40_000, 60_000] as const;
+const askAgainIn = (tries: number): number => ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!;
+/** The last question comes this long before the session's time is up, so a Tynn that is back is not missed by a long pause. */
+const LAST_ASK_MS = 5_000;
+
 /** What a member whose grant names no key is told (audit M-f). It reaches the person as the reason the connection closed. */
 export const UNBOUND_GRANT = 'this grant is not bound to a key, so nothing proves who holds it (no proof-of-possession binding, cnf). Nothing was sent. Connect again from a current Genie.';
 
@@ -98,7 +108,16 @@ interface Session {
     /** The session's seal (relay-e2e.ts): every rest and site frame goes through it, both ways. */
     readonly cipher: FrameCipher;
     /** Its grant being asked about now. */
-    checking: Promise<string | null> | null;
+    checking: Promise<GrantCheck> | null;
+    /** When the question was asked that Tynn last said yes to. */
+    confirmedAt: number;
+    /** Questions in a row that Tynn did not answer, and the timer of the next one. */
+    unanswered: number;
+    again: ReturnType<typeof setTimeout> | null;
+    /** Ends it {@link TYNN_SILENT_MS} after `confirmedAt`, whatever a question is still waiting for. */
+    until: ReturnType<typeof setTimeout> | null;
+    /** Counts the renewals it was handed: a later one replaces one Tynn has not answered yet. */
+    renewals: number;
 }
 
 export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
@@ -111,6 +130,11 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
     const pendingE2e = new Map<string, { grant: HostGrant; token: string; exchange: HostExchange; timer: ReturnType<typeof setTimeout> }>();
     /** Sessions whose handshake this host is answering right now (its signature is awaited). */
     const answering = new Set<string>();
+    /** When the question was asked that let each grant in. */
+    const askedAt = new WeakMap<HostGrant, number>();
+    /** When this machine was last told that access changed: what Tynn was asked before that does not count. */
+    let toldAt = Number.NEGATIVE_INFINITY;
+    const everyMs = deps.revalidateMs ?? 30_000;
     let ws: RelaySocket | null = null;
     let state: RelayLinkState = 'idle';
     let closing = false;
@@ -157,6 +181,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const session = sessions.get(sid);
         if (!session) return;
         sessions.delete(sid);
+        if (session.again) clearTimeout(session.again);
+        if (session.until) clearTimeout(session.until);
         session.sites.end();
         for (const l of session.closes) l();
     };
@@ -204,13 +230,14 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             reject(sid, who.reason);
             return;
         }
-        const session: Session = { connection: null, grant, token, messages: new Set(), closes: new Set(), sites: sitesOf(sid, () => session), cipher, checking: null };
+        const session: Session = { connection: null, grant, token, messages: new Set(), closes: new Set(), sites: sitesOf(sid, () => session), cipher, checking: null, confirmedAt: 0, unanswered: 0, again: null, until: null, renewals: 0 };
         sessions.set(sid, session);
+        confirmed(sid, session, askedAt.get(grant) ?? Date.now());
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
             // Which person a guest is, for who their agents' mail is from (Tynn #1268): Tynn's account, as a hash.
             preAuth: { ...who.principal, ...(who.principal.isOwner || who.principal.mail ? {} : { guest: guestOf(grant.sub) }) },
-            recheck: () => recheck(sid, session),
+            recheck: () => look(sid, session),
             maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.
             send: (text) => {
@@ -232,6 +259,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const buffered = preAdmit.get(sid) ?? [];
         preAdmit.delete(sid);
         for (const frame of buffered) deliver(frame);
+        // Told while this one was being let in: Tynn's yes to it was asked for before that.
+        if ((askedAt.get(grant) ?? Number.POSITIVE_INFINITY) <= toldAt) void look(sid, session, true);
     };
 
     /**
@@ -241,6 +270,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
      */
     const admit = async (sid: string, token: string, waiting: Frame[]) => {
         let check: GrantCheck;
+        const asked = Date.now();
         try {
             check = await deps.validateGrant(token);
         } catch {
@@ -252,6 +282,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             return;
         }
         const grant = check.grant;
+        askedAt.set(grant, asked);
         if (!grant.confirmationKeyThumbprint) {
             // EVERY GRANT PROVES ITS KEY (audit M-f, Tynn #423): read-only too. Unbound, it is a bearer token the relay could replay.
             reject(sid, UNBOUND_GRANT);
@@ -341,6 +372,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
      * under the new one. It must be valid (Tynn's signature, audience, expiry, still active), for the same person, bound
      * to the SAME key the member proved at admission (so no new challenge is needed), and map to exactly the same
      * principal: a renewal never changes who the guest is or what it may reach. Anything else ends the session, in words.
+     * Tynn not answering is neither (Tynn #1587): the session stays under the grant it has, and is asked again with that one.
      */
     const renew = async (sid: string, token: unknown) => {
         const session = sessions.get(sid);
@@ -349,20 +381,30 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
             reject(sid, 'grant renewal refused: no grant');
             return;
         }
+        const mine = ++session.renewals;
         let check: GrantCheck;
-        try {
-            check = await deps.validateGrant(token);
-        } catch {
-            check = { ok: false, reason: 'grant validation error' };
+        let asked: number;
+        for (let tries = 0; ; tries++) {
+            asked = Date.now();
+            try {
+                check = await deps.validateGrant(token);
+            } catch {
+                check = { ok: false, reason: 'grant validation error' };
+            }
+            if (state !== 'open' || sessions.get(sid) !== session || session.renewals !== mine) return;
+            if (check.ok || !check.unanswered) break;
+            await new Promise<void>((resolve) => { setTimeout(resolve, askAgainIn(tries)).unref?.(); });
+            // Its own grant may have ended it meanwhile: refused, expired, or not confirmed in time.
+            if (state !== 'open' || sessions.get(sid) !== session || session.renewals !== mine) return;
         }
-        if (state !== 'open' || sessions.get(sid) !== session) return;
         const refusal = !check.ok ? check.reason : renewalRefusal(asNow(session.grant), asNow(check.grant), deps.signedInHere(), deps.knowsContact);
         if (refusal !== null || !check.ok) {
-            reject(sid, `grant renewal refused: ${refusal ?? 'invalid'}`);
+            reject(sid, !check.ok && check.refusedByTynn ? check.reason : `grant renewal refused: ${refusal ?? 'invalid'}`);
             return;
         }
         session.grant = check.grant;
         session.token = token;
+        confirmed(sid, session, asked);
     };
 
     /** What only the admitted member may say on control: sealed, opened here, and nothing but a renewal. */
@@ -496,7 +538,8 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
                     reconnectDelay = deps.reconnect?.minMs ?? 1_000;
                     deps.log?.(`open (${deps.relayUrl})`);
                     setState('open');
-                    if ((deps.revalidateMs ?? 30_000) > 0) revalidateTimer = setInterval(() => { void revalidate(); }, deps.revalidateMs ?? 30_000);
+                    // One that Tynn did not answer about has its own next question (Tynn #1587).
+                    if (everyMs > 0) revalidateTimer = setInterval(() => { for (const [sid, session] of [...sessions]) if (!session.again) void look(sid, session); }, everyMs);
                 } else {
                     refused = `the relay refused this host: ${typeof msg.reason === 'string' ? msg.reason : String(msg.type ?? 'no reason')}`;
                     deps.log?.(refused);
@@ -556,23 +599,44 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         silenceTimer.unref?.();
     };
 
-    /** Ask about a session's grant now: one that no longer holds ends the session. Calls meanwhile share the one question. */
-    const recheck = (sid: string, session: Session): Promise<string | null> => {
-        session.checking ??= (async () => {
+    /** Tynn said yes to a question asked at `at`: the session may go on for {@link TYNN_SILENT_MS} from then without another. */
+    const confirmed = (sid: string, session: Session, at: number) => {
+        if (sessions.get(sid) !== session) return;
+        session.confirmedAt = Math.max(session.confirmedAt, at);
+        session.unanswered = 0;
+        if (session.again) clearTimeout(session.again);
+        session.again = null;
+        if (session.until) clearTimeout(session.until);
+        session.until = null;
+        // Nothing asks by itself (a test's link): nothing ends it by itself either.
+        if (everyMs <= 0) return;
+        session.until = setTimeout(() => { if (sessions.get(sid) === session) reject(sid, TYNN_SILENT); }, Math.max(0, session.confirmedAt + TYNN_SILENT_MS - Date.now()));
+        session.until.unref?.();
+    };
+
+    /** Ask Tynn about a session's grant now. Calls meanwhile share the one question; `anew` asks another, whatever is under way. */
+    const ask = (sid: string, session: Session, anew = false): Promise<GrantCheck> => {
+        if (session.checking && !anew) return session.checking;
+        const question: Promise<GrantCheck> = (async () => {
+            const asked = Date.now();
             let check: GrantCheck;
             try {
                 check = await deps.validateGrant(session.token);
             } catch {
                 check = { ok: false, reason: 'revalidation error' };
             }
-            if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
-            const who = check.ok ? principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact) : null;
-            if (who?.ok) return null;
-            const reason = (check.ok ? who?.ok === false && who.reason : check.reason) || 'grant revoked';
-            reject(sid, reason);
-            return reason;
-        })().finally(() => { session.checking = null; });
-        return session.checking;
+            if (check.ok) confirmed(sid, session, asked);
+            else if (check.unanswered && !session.again && everyMs > 0 && sessions.get(sid) === session) {
+                const left = session.confirmedAt + TYNN_SILENT_MS - LAST_ASK_MS - Date.now();
+                if (left > 0) {
+                    session.again = setTimeout(() => { session.again = null; void look(sid, session); }, Math.min(left, askAgainIn(session.unanswered++)));
+                    session.again.unref?.();
+                }
+            }
+            return check;
+        })().finally(() => { if (session.checking === question) session.checking = null; });
+        session.checking = question;
+        return question;
     };
 
     const judge = () => {
@@ -582,12 +646,26 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         }
     };
 
-    const revalidate = async () => {
-        for (const [sid, session] of [...sessions]) {
-            await recheck(sid, session);
-            if (state !== 'open') return;
-        }
+    /**
+     * Look at a session again: one whose grant no longer holds, or whose holder this machine no longer lets in, ends. Null =
+     * it holds. When Tynn did not answer, the reason is said (so nothing is taken as confirmed) and the session goes on until
+     * its time is up; `strict` ends it then too: this machine was just told that access is revoked, so a question asked before
+     * that does not count and Tynn is asked anew, at once: the one under way may take long to be answered.
+     */
+    const look = async (sid: string, session: Session, strict = false): Promise<string | null> => {
+        const check = await ask(sid, session, strict);
+        if (state !== 'open' || sessions.get(sid) !== session) return 'this connection has ended';
+        const silent = !check.ok && check.unanswered === true;
+        const who = check.ok || silent ? principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact) : null;
+        if (check.ok && who?.ok) return null;
+        if (silent && who?.ok && !strict && Date.now() - session.confirmedAt < TYNN_SILENT_MS) return check.reason;
+        const reason = who?.ok === false ? who.reason : check.ok ? 'grant revoked' : silent && !strict ? TYNN_SILENT : check.reason;
+        reject(sid, reason);
+        return reason;
     };
+
+    /** Told that access changed: every session is asked about at once, and one Tynn does not confirm now ends. */
+    const revalidate = async () => { toldAt = Date.now(); await Promise.all([...sessions].map(([sid, session]) => look(sid, session, true))); };
 
     return {
         onConnection: (l) => { listeners.add(l); return () => { listeners.delete(l); }; },
