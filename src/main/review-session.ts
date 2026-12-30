@@ -12,7 +12,7 @@ import { mcpReportsFromMeta } from '../core/mcp-missing.js';
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
 import { USAGE_END_MS } from './claude-usage-read.js';
 import { cloudLaunchOptions } from './cloud-launch.js';
-import { codexReviewLaunch, codexReviewReady } from './codex-review.js';
+import { codexReviewLaunch, codexReviewReady, TOOLS_OFF } from './codex-review.js';
 import { systemSweepIoAsync, type SweepIoAsync } from './leftover-sweep.js';
 import { userHome } from './paths.js';
 import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, gracefulEndFor, onCloud, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
@@ -65,7 +65,7 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
         cwd, ...model, ...codexReviewLaunch(id, extras.account),
         approvalPolicy: 'never', disabledMcpServers: [...new Set(extras.serversOff ?? [])],
         // The project's own words for agents: its AGENTS.md, its skills, and the instructions its config can hold.
-        config: { ...codexTrustOptions({} as never).config, developer_instructions: reviewPrompt('codex', 'Each message is one.'), web_search: 'disabled', 'features.apps': false, notify: [] },
+        config: { ...codexTrustOptions({} as never).config, developer_instructions: reviewPrompt('codex', 'Each message is one.'), ...TOOLS_OFF, notify: [] },
     }, driverEvents(events));
 }
 

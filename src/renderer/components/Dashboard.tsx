@@ -10,7 +10,7 @@ import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/f
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
-import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
@@ -727,12 +727,25 @@ function DismissWords({ words, count, what }: { words: string; count: number; wh
 
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 /** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). Beside genie's chat the row is ~400 px: no icon then, so a signal fits. */
-const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-2 text-[13px] shadow-none @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
+const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-1 rounded-none border-b-2 px-1.5 text-[13px] shadow-none @lg:gap-[7px] @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
-const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
+/** Its ground and its colour are its kind's own, one each: of two in one class list the style sheet's order picks, and it picked the grey one. */
+const TAB_PILL = 'relative rounded-full px-1 @lg:px-1.5', PILL_QUIET = `${TAB_PILL} bg-[var(--bg-2)] text-[var(--fg-2)]`;
+/**
+ * A TAB'S COUNT HAS A PLACE OF ITS OWN, there or not, and as wide for 0 as for 9, 99 and more (Tynn #1611): a count that comes, goes or grows
+ * moves no tab under the mouse. `3ch`: "99+", which is said from a hundred on; the exact number is its title. By the width of the bar only, what
+ * says no more than how many there are (`total`) is left out where the bar is narrow; what is new, and what needs the person, never is.
+ */
+const TAB_PLACE = 'shrink-0 gap-1 font-mono text-[11px] leading-[17px]';
+/** Of the two, the one that needs the person has a hand before it, as its filter has: told apart alone or together, and not by colour only. */
+const ONE_COUNT = 'w-[calc(3ch+0.5rem)] @lg:w-[calc(3ch+0.75rem)]', TWO_COUNTS = 'w-[calc(6ch+2rem)] @lg:w-[calc(6ch+2.5rem)]';
+function TabPlace({ two, total, children }: { two?: boolean; total?: boolean; children: ReactNode }) {
+    return <span data-tab-place="" className={`${total ? 'hidden @lg:inline-flex' : 'inline-flex'} ${two ? TWO_COUNTS : ONE_COUNT} ${TAB_PLACE}`}>{children}</span>;
+}
+const upTo99 = (count: number): string => (count > 99 ? '99+' : String(count));
 
 /** Something in it the person has not seen. */
-const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
+const PILL_FRESH = `${TAB_PILL} bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]`;
 
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
     const looking = useOnlyLook() !== null;
@@ -963,18 +976,20 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' ? next : 'agents')}>
                 <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<TabPlace total><span data-agents-count={all.length} title={`${all.length} agent${all.length === 1 ? '' : 's'}`} className={PILL_QUIET}>{upTo99(all.length)}</span></TabPlace>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
                         <Icon name="activity" size="sm" className="hidden @lg:inline-flex" />Activity
-                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} className={TAB_PILL}>{`${tabCounts.fresh} new`}</span> : null}
-                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{`${tabCounts.needs} need you`}</span> : null}
+                        <TabPlace two>
+                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={PILL_QUIET}>{upTo99(tabCounts.fresh)}<span className="sr-only"> new</span></span> : null}
+                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} inline-flex items-center gap-0.5 bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}><Icon name="hand" size="xs" className="size-2.5 shrink-0" />{upTo99(tabCounts.needs)}<span className="sr-only"> need you</span></span> : null}
+                        </TabPlace>
                     </Tabs.Tab>
                     {pins !== null ? (
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
                             <Icon name="pin" size="sm" className="hidden @lg:inline-flex" />Pinned
-                            {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
-                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={`${TAB_PILL} ${pinsFresh(pins) ? PILL_FRESH : ''}`}>{pins.length}</span> : null}
+                            <TabPlace>{pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
+                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} title={`${pins.length} pinned`} className={pinsFresh(pins) ? PILL_FRESH : PILL_QUIET}>{upTo99(pins.length)}</span> : null}</TabPlace>
                         </Tabs.Tab>
                     ) : null}
                 </Tabs.List>

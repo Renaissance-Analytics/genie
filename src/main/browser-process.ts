@@ -53,6 +53,7 @@ export async function runBrowserProcess(): Promise<void> {
     let workspaceOf: Readonly<Record<string, string>> = {};
     let siteLabels: Readonly<Record<string, string>> = {};
     let machines: readonly BrowserMachine[] = [];
+    let opening: readonly string[] = [];
     let opened = false;
     // Started and given nothing to open: not a process left behind.
     setTimeout(() => { if (!opened) app.quit(); }, NO_WINDOW_LIMIT_MS).unref?.();
@@ -83,6 +84,7 @@ export async function runBrowserProcess(): Promise<void> {
             rerouteGenieBrowserSession({ frontDoorPort: facts.frontDoorPort, caPem: facts.caPem, log });
         }
         windows.machines(machines);
+        windows.openingYours(opening);
         if (locked) windows.setNotice(storeRefusal(process.platform, process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null), true);
     };
 
@@ -132,6 +134,7 @@ export async function runBrowserProcess(): Promise<void> {
         remoteVia: (key, port, ca) => { if (remoteDoors.has(key)) { remoteDoors.set(key, { port, ca }); windows?.doorMoved(key); } },
         remoteRefused: (key, host, reason) => { windows?.siteRefused(key, host, reason); },
         remoteLeft: (key, removed) => { windows?.machineLeft(key, removed); },
+        opening: (hosts) => { opening = hosts; windows?.openingYours(hosts); },
         openSingle: (panelKey, url) => { opened = true; windows?.openSingle(panelKey, url); },
         closeSingle: (panelKey) => { windows?.closeSingle(panelKey); },
         quit: () => { app.quit(); },
