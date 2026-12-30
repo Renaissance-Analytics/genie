@@ -62,7 +62,7 @@ export function tynnKeyNote(state: TynnKeyState): string {
 
 /** Tynn answered the request for an agent's key with a no, or with trouble of its own (`status`): what the person can do, with the number for whoever looks into it. */
 export const tynnRefusedWords = (status: number): string =>
-    `${status >= 500 || status === 408 || status === 429 ? 'Tynn cannot take the request for this agent’s key just now' : 'Tynn did not accept the request for this agent’s key'} (${status}). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.`;
+    `${status >= 500 || status === 408 || status === 429 ? 'Tynn cannot take the request for this agent’s key just now' : 'Tynn did not accept the request for this agent’s key'} (${status}). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.`;
 
 /** After the click. `made` false: the key it has turned out to work. */
 export const renewedWords = (made: boolean): string =>
