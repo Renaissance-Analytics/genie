@@ -31,7 +31,7 @@ function world(signIn: SignIn = usual, person: (page: URL, take: (a: LoopbackAns
         get: async (n: SecretName): Promise<KeychainRead> => (store.has(n) ? { kind: 'value', value: store.get(n)! } : { kind: 'missing' }),
         set: async (n: SecretName, v: string) => { store.set(n, v); return { ok: true }; }, delete: async (n: SecretName) => { store.delete(n); return { ok: true }; },
     });
-    const sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '' }), fetch: (async (url: string, init: RequestInit) => { sent.push({ url, body: String(init.body ?? '') }); return new Response('{}'); }) as unknown as typeof fetch });
+    const sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (async (url: string, init: RequestInit) => { sent.push({ url, body: String(init.body ?? '') }); return new Response('{}'); }) as unknown as typeof fetch });
     const adapter = {
         provider: 'digitalocean', hosts: ['api.cloud.example'], reads: [],
         ways: [{ how: 'browser', allows: 'x', registerUrl: null, scopes: [], pageHost: 'login.example', signIn, open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}) }) }],

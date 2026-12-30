@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { redactSecrets } from './deploy-audit.js';
 import type { CloudProvider } from './deploy-plan.js';
-import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type Failure, type HttpAnswer, type HttpRequest, type OpenSignIn, type ProviderAdapter, type ProviderSession, type ProviderStep, type ReadByPost, type Reply, type SignInPorts } from './deploy-provider.js';
+import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type Failure, type HttpAnswer, type HttpRequest, type OpenSignIn, type ProviderAdapter, type ProviderSession, type ProviderStep, type Ran, type ReadByPost, type Reply, type SignInPorts } from './deploy-provider.js';
 
 /**
  * THE ONE WAY TO A CLOUD PROVIDER (Tynn #872): every request of every adapter goes through here.
@@ -24,7 +24,7 @@ export interface SessionPorts {
     readonly fetch: typeof fetch;
     readonly now?: () => number;
     /** The provider's own program, as Genie manages it: fixed arguments, no shell. */
-    readonly run: (provider: CloudProvider, args: readonly string[], input?: string) => Promise<Reply<{ readonly text: string }>>;
+    readonly run: (provider: CloudProvider, args: readonly string[], input?: string) => Promise<Reply<Ran>>;
     /** This machine's own key for `mark`; it never leaves the host. */
     readonly markKey: string;
     readonly timeoutMs?: number;
@@ -94,7 +94,7 @@ function isIn(answer: string, text: string): boolean {
 /** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
 interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
 
-/** The repository and branch of an approved deploy at a provider that takes no commit. */
+/** The repository and branch of an approved step that builds the newest commit, at a provider that takes none. */
 function branchOf(step: ProviderStep | null): { readonly url: string; readonly branch: string } | null | 'not-understood' {
     const wanted = step?.with;
     if (wanted === null || typeof wanted !== 'object' || !('repo' in wanted)) return null;
@@ -180,10 +180,10 @@ export class ProviderSessions {
 
     /** For one call. `step`: the person approved exactly this one; null: nothing may be changed. */
     #session(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep | null, signal: AbortSignal, seen: Seen): ProviderSession {
-        const id = step?.resource.providerId, wanted = step?.with, commit = step?.kind === 'deploy' && wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined;
+        const id = step?.resource.providerId, wanted = step?.with, commit = wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined, isDeploy = step?.kind === 'deploy';
         const answers: string[] = [];
         let hookSent = false;
-        const isOwn = (request: HttpRequest): boolean => id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
+        const isOwn = (request: HttpRequest): boolean => isDeploy && id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
         return {
             accountId: account.accountId, signal, now: this.#now,
             mark: (name, value) => this.mark(account.accountId, name, value),
@@ -199,7 +199,7 @@ export class ProviderSessions {
                 const reads = ['GET', 'HEAD'].includes(request.method.toUpperCase());
                 if (request.ownRight && !reads) {
                     const { hook } = adapter;
-                    if (!hook || hookSent || typeof commit !== 'string' || ![...seen.links].some((link) => hookFits(request, link, hook.commitIn, commit))) return stop('refused', 'Genie did not send this: it is not the deploy that was approved.');
+                    if (!hook || !isDeploy || hookSent || typeof commit !== 'string' || ![...seen.links].some((link) => hookFits(request, link, hook.commitIn, commit))) return stop('refused', 'Genie did not send this: it is not the deploy that was approved.');
                     hookSent = true;
                 }
                 if (!reads && request.read === undefined && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');

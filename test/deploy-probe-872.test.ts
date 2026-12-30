@@ -32,7 +32,7 @@ function world(answer: (asked: Asked) => Response | Promise<Response>, ways?: Co
     };
     const book = cloudAccountBook(file, keychain);
     const sessions = new ProviderSessions({
-        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: 'token-of-the-tool' }),
+        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: 'token-of-the-tool', errors: '', exit: 0 }),
         fetch: (async (url: string, init: RequestInit) => { const a = { url, method: init.method!, headers: init.headers as Record<string, string>, body: (init.body as string | undefined) ?? null }; asked.push(a); return answer(a); }) as unknown as typeof fetch,
     });
     const key: ConnectWay = { how: 'key', allows: 'x', pageUrl: 'https://cloud.example/keys', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({ authorization: `Bearer ${kept}` }) }) };
@@ -214,7 +214,7 @@ describe('the way to a provider', () => {
         const m = sessions.mark('a', 'PORT', '80');
         expect(sessions.mark('a', 'PORT', '80')).toBe(m);
         expect(new Set([m, sessions.mark('b', 'PORT', '80'), sessions.mark('a', 'HOST', '80'), sessions.mark('a', 'PORT', '81'), sessions.mark('a', 'PORT8', '0')]).size).toBe(5);
-        expect(new ProviderSessions({ fetch, run: async () => ({ ok: true, text: '' }), markKey: 'of another machine' }).mark('a', 'PORT', '80')).not.toBe(m);
+        expect(new ProviderSessions({ fetch, run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), markKey: 'of another machine' }).mark('a', 'PORT', '80')).not.toBe(m);
     });
 });
 

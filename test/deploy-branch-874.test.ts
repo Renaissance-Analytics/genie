@@ -51,7 +51,7 @@ describe('a deploy that names its branch', () => {
     const step = (wanted: ProviderStep['with']): ProviderStep => ({ kind: 'deploy', resource: { kind: 'app', name: 'web', providerId: 'app-1' }, with: wanted, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } });
     const run = async (doing: Doing, newest: () => Reply<{ readonly commit: string }> = () => ({ ok: true, commit: COMMIT }), of = step({ commit: COMMIT, repo: REPO })) => {
         const sent: string[] = [], read: unknown[] = [];
-        const sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '' }), fetch: (async (_url: string, init: RequestInit) => { sent.push(init.method!); return new Response('{}'); }) as unknown as typeof fetch });
+        const sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (async (_url: string, init: RequestInit) => { sent.push(init.method!); return new Response('{}'); }) as unknown as typeof fetch });
         const adapter = {
             provider: 'digitalocean', hosts: ['api.cloud.example'], reads: [], ways: [{ how: 'key', allows: 'x', pageUrl: 'https://cloud.example', scopes: [], open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}) }) }],
             apply: async (s: ProviderSession, _step: ProviderStep, p: ApplyPorts) => { await doing(s, p); return { ok: true, state: 'done', made: null, requestId: null }; },
@@ -84,6 +84,17 @@ describe('a deploy that names its branch', () => {
         const { done, sent } = await run(doing, newest, of);
         expect(done).toMatchObject({ ok: false, why: 'refused', made: 'nothing' });
         expect(sent).toEqual([]);
+    });
+
+    describe('making or changing a service that builds the branch at once', () => {
+        const making = (kind: 'create' | 'update', wanted: ProviderStep['with']): ProviderStep => ({ ...step(wanted), kind });
+        it.each(['create', 'update'] as const)('%s: it goes when the branch is at the approved commit, and not when it has moved', async (kind) => {
+            const doing: Doing = async (s, p) => { await look(s, p); await deploy(s, p); };
+            expect((await run(doing, undefined, making(kind, { commit: COMMIT, repo: REPO }))).sent).toEqual(['POST']);
+            const moved = await run(doing, () => ({ ok: true, commit: MOVED }), making(kind, { commit: COMMIT, repo: REPO }));
+            expect([moved.done.ok, moved.sent]).toEqual([false, []]);
+            expect((await run(doing, undefined, making(kind, { repo: REPO }))).sent).toEqual([]);
+        });
     });
 
     it('a later look that fails takes the earlier one back', async () => {

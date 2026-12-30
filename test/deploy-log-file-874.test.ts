@@ -7,7 +7,7 @@ const LOG = 'https://logs.example/build/7f3a.log?sig=0123456789abcdef0123';
 function world(answer: string) {
     const read: string[] = [];
     const sessions = new ProviderSessions({
-        markKey: 'of this machine', run: async () => ({ ok: true, text: '' }), fetch: (async () => new Response(answer)) as unknown as typeof fetch,
+        markKey: 'of this machine', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (async () => new Response(answer)) as unknown as typeof fetch,
         logFile: async (address) => { read.push(address); return { text: 'built', cut: false }; },
     });
     const key: ConnectWay = { how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({}) }) };

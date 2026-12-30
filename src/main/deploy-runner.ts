@@ -176,7 +176,7 @@ export class DeployRunner {
         const adapter = this.#ports.adapter(target.provider);
         if (!adapter) return no('Genie does not deploy to this provider.');
 
-        const wish = this.#marked(ask.wish, account.id, values), hidden = secretsIn(wish, values, HIDE_FROM);
+        const wish = this.#marked(await this.#atCommit(ask.wish), account.id, values), hidden = secretsIn(wish, values, HIDE_FROM);
         const handle: AccountHandle = { accountId: account.id, how: account.how, kept: keptInBook(accounts, account) };
         const failed = (reply: { readonly why: string; readonly reason: string }): No => {
             if (reply.why === 'sign-in-again') accounts.markSignInAgain(account.id);
@@ -202,6 +202,13 @@ export class DeployRunner {
         if (who.ok || who.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(account.accountId);
         if (who.ok) this.#ports.sessions.forget(account.accountId);
         return who.ok ? 'The program of the provider is signed in to another account now.' : who.reason;
+    }
+
+    /** Some providers build the newest commit when they make a service, so its plan says which that is. */
+    async #atCommit(wish: Wish): Promise<Wish> {
+        if (wish.kind !== 'be') return wish;
+        const { url, branch, folder } = wish.spec.repo, now = await this.#ports.newestCommit({ url, branch });
+        return { kind: 'be', spec: { ...wish.spec, repo: { url, branch, folder, commit: now.ok ? now.commit : null } } };
     }
 
     /** The mark of each value that was given is made here, so it is never the asker's word. */

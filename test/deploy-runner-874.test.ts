@@ -42,7 +42,7 @@ function world(setup: Setup = {}) {
         delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
     };
     const sessions = new ProviderSessions({
-        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: '' }),
+        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }),
         fetch: (async (url: string, init: RequestInit) => {
             const path = new URL(url).pathname;
             if (init.method === 'GET') return new Response(JSON.stringify(path === '/me' ? { id: cloud.who } : cloud.live), { status: cloud.down ? 503 : 200 });
@@ -128,6 +128,17 @@ describe('from a wish to what waits', () => {
     it('it is so already: nothing waits', async () => {
         const w = world({ steps: () => [] }), runner = await w.start();
         expect(await runner.propose(ask(spec()))).toEqual({ kind: 'nothing' });
+    });
+
+    it('the plan of a service names the newest commit of its branch as Genie read it, never as the asker says', async () => {
+        const seen: unknown[] = [];
+        let newest: { ok: true; commit: string } | { ok: false; why: 'unreachable'; reason: string } = { ok: true, commit: 'c-9' };
+        const w = world({ steps: (wish) => { if (wish.kind === 'be') seen.push(wish.spec.repo.commit); return [make('orders')]; }, ports: { newestCommit: async () => newest } }), runner = await w.start(), wish = spec();
+        if (wish.kind !== 'be') throw new Error('not a spec');
+        await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, commit: 'c-of-the-asker' } } }));
+        newest = { ok: false, why: 'unreachable', reason: 'x' };
+        await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, commit: 'c-of-the-asker' } } }));
+        expect(seen).toEqual(['c-9', null]);
     });
 
     it.each([

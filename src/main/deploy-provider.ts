@@ -81,7 +81,9 @@ export class ProviderProblem extends Error {
  * BEFORE anything is sent with it: a refresh token that works once is lost otherwise. `kept: null`: Genie keeps nothing, and the provider's
  * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell.
  */
-export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; /** `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */ run(args: readonly string[], input?: string): Promise<Reply<{ readonly text: string }>>; now(): number }
+/** A program that ran to its end. `ok` says only that it ran: `exit` other than 0 is its refusal, and `errors` is where it says why. */
+export interface Ran { readonly text: string; readonly errors: string; readonly exit: number }
+export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; /** `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */ run(args: readonly string[], input?: string): Promise<Reply<Ran>>; now(): number }
 export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>; /** For a provider's own program that sends a request with its own sign-in, which Genie never sees: it goes out this way, after the same checks. */ send?(request: HttpRequest): Promise<Reply<{ readonly answer: HttpAnswer }>> }
 
 /**
@@ -147,7 +149,8 @@ export interface WantedResource { readonly kind: ResourceKind; readonly name: st
 export interface TargetSpec {
     readonly name: string;
     readonly environment: string;
-    readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null };
+    /** `commit`: the newest of the branch, in full length, read by the host for this plan; null: it could not be read. Never the asker's word. */
+    readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null; readonly commit?: string | null };
     readonly kind: 'web' | 'worker' | 'static';
     readonly build: string | null;
     readonly start: string | null;
@@ -176,8 +179,8 @@ export interface ApplyPorts {
     /** The value of an env var of this plan, for the one request that sends it. Never kept, never logged, never in a reason. */
     secret(name: string): Promise<string>;
     /**
-     * The newest commit of a branch at the repository itself, read now, in full length. For a provider that takes no commit: its deploy step
-     * has `with.repo: { url, branch }`, and the host sends no change of such a step before this was asked and gave the approved
+     * The newest commit of a branch at the repository itself, read now, in full length. For a provider that takes no commit: a step
+     * that builds the branch, be it a deploy or the making of a service, has `with.repo: { url, branch }`, and the host sends no change of such a step before this was asked and gave the approved
      * `with.commit`. Never `sign-in-again`: that is the cloud account's.
      */
     newestCommit(repo: { readonly url: string; readonly branch: string }): Promise<Reply<{ readonly commit: string }>>;
