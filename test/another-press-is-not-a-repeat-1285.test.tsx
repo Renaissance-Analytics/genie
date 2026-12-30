@@ -164,7 +164,7 @@ describe('a form', () => {
         expect(why()).toBeNull();
     });
     const TYPED: Record<string, string> = { 'a site': 'name', 'an engine': 'major' };
-    type Opened = ReactElement<{ adding: { defaults: object } }>;
+    type Opened = ReactElement<{ adding: { workspaceId?: string; repoPath?: string; defaults: object } }>;
     const opens = (name: string, workspaceId: string) => { const one = FORMS[name]![1] as Opened; return cloneElement(one, { adding: { ...one.props.adding, workspaceId, repoPath: `/${workspaceId}`, defaults: { ...one.props.adding.defaults, workspaceId } } }); };
     const field = (name: string) => seen(FORMS[name]![0])?.elements.namedItem(TYPED[name]!) as HTMLInputElement;
     const type = (name: string, text: string) => act(async () => { const el = field(name); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); await settle(); });
