@@ -19,6 +19,11 @@ export function fullDateTime(at: number): string {
     return plain(new Date(at).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' }));
 }
 
+/** Where there is room for one of them: `3:40 PM` of the day it is, `Oct 31` of any other. */
+export function clockOrDay(at: number, now: number): string {
+    return new Date(at).toDateString() === new Date(now).toDateString() ? clockAmPm(at) : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 /** `Sat, Oct 31, 3:40 PM` — the exact time set small under a relative one. */
 export function shortDateTime(at: number): string {
     return plain(new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }));

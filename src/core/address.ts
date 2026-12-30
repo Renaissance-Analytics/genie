@@ -37,8 +37,6 @@ export interface AddressContext {
     /** This window's workstation — the machine it is connected to (a remote host's window: that host's name). */
     readonly workstation: string;
     readonly workspaces: readonly AddressWorkspace[];
-    /** Those of them that are hibernated: they keep their number (`addressed`), and have no page. */
-    readonly asleep?: ReadonlySet<string> | undefined;
     readonly agents: readonly AddressAgent[];
     /** A workspace's designed tabs (its `workspace_tabs` setting), when known. */
     readonly tabsOf?: ((workspaceId: string) => ReadonlyArray<{ id: string; name: string }> | undefined) | undefined;
@@ -116,7 +114,7 @@ export class AwakeSlugs extends Map<string, string> {
 }
 
 /** A workspace's slug, when it has a page here. */
-const slugIn = (ctx: AddressContext, workspaceId: string): string | undefined => (ctx.asleep?.has(workspaceId) ? undefined : slugsFor(ctx.workspaces).get(workspaceId));
+const slugIn = (ctx: AddressContext, workspaceId: string): string | undefined => slugsFor(ctx.workspaces).get(workspaceId);
 
 /** A workspace's designed tabs by slug (unique, never a tab word or an agent's name there). */
 function tabSlugs(ctx: AddressContext, workspaceId: string): Map<string, string> {
@@ -293,7 +291,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         }
     }
     const workspaceId = [...slugsFor(ctx.workspaces)].find(([, slug]) => slug === second)?.[0];
-    if (!workspaceId || ctx.asleep?.has(workspaceId)) return null;
+    if (!workspaceId) return null;
     const wsQuery = q(keep(['files', 'filter', 'line']));
     if (third === undefined || third === 'dashboard') return `genie://workspace/${workspaceId}${wsQuery}`;
     if (VIEW_WORDS.includes(third)) {
@@ -329,7 +327,7 @@ export interface AddressPlace {
 export function placeOf(address: string, ctx: AddressContext): AddressPlace | null {
     const m = /^genie:\/\/([^/?]+)\/([^/?]+)/.exec(address);
     if (!m || m[1]!.toLowerCase() !== ctx.workstation.toLowerCase()) return null;
-    const workspaceId = [...slugsFor(ctx.workspaces)].find(([id, slug]) => slug === m[2] && !ctx.asleep?.has(id))?.[0];
+    const workspaceId = [...slugsFor(ctx.workspaces)].find(([, slug]) => slug === m[2])?.[0];
     const found = ctx.workspaces.find((w) => w.id === workspaceId);
     return found ? { address, workstation: ctx.workstation, workspaceId: found.id, name: found.name ?? folderOf(found.path) } : null;
 }
