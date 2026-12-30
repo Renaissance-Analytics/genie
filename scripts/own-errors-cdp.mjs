@@ -241,14 +241,14 @@ try {
         }, copy.id);
     };
     const STILL = 'Genie still could not make the copy. The error is in this item.';
-    const closed = copy === null ? null : await tryAgain(), afterClosed = await copyCard();
-    check('copy-tried-closed', closed?.changed && closed.says === STILL && closed.inSight && closed.details === 'Show all' && same(afterClosed?.buttons, copy?.buttons), 'Try again in the closed card tries it, says that it still could not, and can be pressed again', { ...closed, card: afterClosed });
+    const triedClosed = copy === null ? null : await tryAgain(), afterClosed = await copyCard();
+    check('copy-tried-closed', triedClosed?.changed && triedClosed.says === STILL && triedClosed.inSight && triedClosed.details === 'Show all' && same(afterClosed?.buttons, copy?.buttons), 'Try again in the closed card tries it, says that it still could not, and can be pressed again', { ...triedClosed, card: afterClosed });
     await shot('copy-2-tried-closed');
     if (copy !== null) { await showAll(copy.id); await shot('copy-3-why'); }
     const copyWhy = await copyCard();
     check('copy-why', /EEXIST|ENOTDIR/.test(copyWhy?.text ?? '') && copyWhy.text.includes('Try again makes the copy now.'), 'Show all says why, and what Try again does', copyWhy);
-    const opened = copy === null ? null : await tryAgain(), afterOpen = await copyCard();
-    check('copy-tried-open', opened?.changed && opened.says === STILL && opened.inSight && opened.details === 'Show less' && /EEXIST|ENOTDIR/.test(afterOpen?.text ?? '') && same(afterOpen?.buttons, copy?.buttons), 'and in the open card: the same words, and the error is in it', { ...opened, card: afterOpen });
+    const triedOpen = copy === null ? null : await tryAgain(), afterOpen = await copyCard();
+    check('copy-tried-open', triedOpen?.changed && triedOpen.says === STILL && triedOpen.inSight && triedOpen.details === 'Show less' && /EEXIST|ENOTDIR/.test(afterOpen?.text ?? '') && same(afterOpen?.buttons, copy?.buttons), 'and in the open card: the same words, and the error is in it', { ...triedOpen, card: afterOpen });
     await shot('copy-4-tried-open');
     if (copy !== null) { await pressOn(copy.id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await until('it to go', async () => (await copyCard()) === null, 10_000).catch(() => null); }
     check('copy-dismissed', copy !== null && (await copyCard()) === null, 'Dismiss puts it away', await copyCard());
