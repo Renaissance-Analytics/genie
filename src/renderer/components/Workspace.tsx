@@ -363,6 +363,9 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     const [leavingTab, setLeavingTab] = useState<string | null>(null);
     const goneFrom = leavingTab !== null && view === `tab:${leavingTab}` && !designed.tabs.some((t) => t.id === leavingTab);
     useEffect(() => { if (goneFrom) { setLeavingTab(null); onViewChange?.('home'); } }, [goneFrom]);
+    /** Where the person is now, for an answer that comes later. `null`: not in this workspace any more. */
+    const viewNow = useRef<string | null>(view);
+    useEffect(() => { viewNow.current = view; return () => { viewNow.current = null; }; }, [view]);
     // THE WORKSPACE DASHBOARD (q_09d1f4a0): what waits on you, the work in flight, the last finished — no file changes.
     // THE WORKSPACE DASHBOARD (beta.33 item 10): a lane per agent — heartbeat, plan, now, its own waiting-on-you, its live
     // feed. The minute tick slides the heartbeat while nothing is pushed.
@@ -1056,7 +1059,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                         onSave={async (next, removed) => {
                             if (removed) setLeavingTab(tab.id);
                             let saved = false;
-                            try { const answer = await ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); saved = !isNo(answer); return answer; } finally { if (removed && !saved) setLeavingTab(null); }
+                            try { const answer = await ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); saved = !isNo(answer); return answer; } finally {
+                                // Left at the yes: once it is off the list its address is no page, and the window would go to Genie's own Dashboard.
+                                if (removed) { setLeavingTab(null); if (saved && viewNow.current === `tab:${tab.id}`) onViewChange?.('home'); }
+                            }
                         }}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.

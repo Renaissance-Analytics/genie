@@ -14,7 +14,8 @@ const unanswered = (name: string, reason: string | null): AddedLater => ({ title
  * A WORKSPACE BEING ADDED, ASKED FOR IN A DIALOG THAT MAY BE CLOSED BEFORE IT IS DONE (Tynn #1285). Its answer belongs to the visit it
  * was asked in: afterwards it opens nothing, and only what went wrong is said, by `onLater`. The workspace itself is in the sidebar.
  *
- * A call that fails is NO ANSWER, never a no: only the host's own answer says that it was not added. Until then it may go on there.
+ * A call that fails is NO ANSWER, never a no, and so is a connection that closed, which a window on another machine gets as an answer:
+ * only the host's own answer says that it was not added. Until then it may go on there.
  */
 export function useAdding(onLater: (said: AddedLater) => void) {
     const visit = useRef(0), turns = useRef(new Map<string, number>());
@@ -35,7 +36,10 @@ export function useAdding(onLater: (said: AddedLater) => void) {
             open.current.set(of, (open.current.get(of) ?? 0) + 1);
             setAsked(true); setError(null);
             let answer: Answer;
-            try { answer = await send(); } catch (why) {
+            try {
+                answer = await send();
+                if (!answer.ok && lineLost(answer.reason)) throw new Error(answer.reason);
+            } catch (why) {
                 if (turns.current.get(of) !== turn) return;
                 if (at === visit.current) { setAsked(false); setError(whyNot(why)); return; }
                 onLater(unanswered(name, lineLost(why) ? null : refusalReason(why)));
