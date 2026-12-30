@@ -4,6 +4,7 @@ import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { HibernatedWorkspace } from './components/HibernatedWorkspace.js';
 import { useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
@@ -308,9 +309,11 @@ export interface ShellProps {
     cloneOffers?: { workspaceId: string; count: number; onOpen: () => void } | undefined;
     /** The first-run invitation. Without it that button is a control that does nothing. */
     onAddWorkspace: (() => void) | undefined;
-    onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
+    onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
+    /** What came of asking its agents for a handoff, on the page of a workspace this window hibernated (Tynn #1285). */
+    hibernateSaid?: string | null | undefined;
     /** The rail's Browser row opens the Genie browser window (beta.35 item 36); absent = the browser surface, as before. */
-    onOpenBrowser?: (() => void) | undefined;
+    onOpenBrowser?: (() => unknown) | undefined;
     /** The terminal half of the bridge, handed to the Workspace surface. Keyed by workspace, never agent. */
     terminals?: GenieBridge['terminals'];
     /** The file panel's half of the bridge (§4.3); the Workspace surface mounts it for `?panel=files`. */
@@ -344,7 +347,7 @@ export interface ShellProps {
     /** The files windows that wait for the person, and about what (Tynn #1312). */
     filesWaiting?: readonly FilesWaiting[] | undefined;
     onPopOutFiles?: ((workspaceId: string) => unknown) | undefined;
-    onBringBackFiles?: ((workspaceId: string) => void) | undefined;
+    onBringBackFiles?: ((workspaceId: string) => unknown) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
@@ -595,6 +598,7 @@ function ShellBody({
     cloneOffers,
     onAddWorkspace,
     onWakeWorkspace,
+    hibernateSaid = null,
     onOpenBrowser,
     terminals = NO_TERMINALS,
     files = NO_FILES,
@@ -881,6 +885,8 @@ function ShellBody({
         : undefined;
     /** The workspace a route names, from the snapshot — `null` both for unknown and not-yet-loaded; the caller tells them apart. */
     const workspaceFor = (id: string) => snapshot.workspaces?.find((w) => w.id === id) ?? null;
+    // The hibernated workspace this page is of (Tynn #1285): it is in no list the pages read, so it is looked for on its own.
+    const asleepHere = parsed.surface === 'workspace' && !workspaceFor(parsed.workspaceId) ? snapshot.hibernatedWorkspaces?.find((w) => w.id === parsed.workspaceId) ?? null : null;
     // The workspace an agent's page belongs to (Tynn #805): its strip is drawn over the page.
     const agentWorkspace = parsed.surface === 'agent' ? workspaceFor(snapshot.agents.find((a) => a.id === parsed.agentId)?.workspaceId ?? '') : null;
     // The ArtBoard tab's badge on an agent's page too (Tynn #739): the strip is the same wherever you are in the workspace.
@@ -1537,7 +1543,13 @@ function ShellBody({
                         />
                         </ErrorBoundary>
                     ) : null}
-                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) ? (
+                    {canServe && asleepHere ? (
+                        <HibernatedWorkspace id={asleepHere.id} name={asleepHere.name} said={hibernateSaid}
+                            // A guest of one workspace may not wake it (the host refuses), and has no Dashboard.
+                            onWake={scoped || !onWakeWorkspace ? undefined : () => onWakeWorkspace(asleepHere.id)}
+                            onDashboard={scoped ? undefined : () => onNavigate('genie://dashboard')} />
+                    ) : null}
+                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) && !asleepHere ? (
                         <div data-surface="workspace-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
                                 No workspace is registered as{' '}

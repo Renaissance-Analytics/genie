@@ -94,6 +94,8 @@ import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { useAccounts } from './use-accounts.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
+import { everyWorkspace } from '../core/press-over.js';
+import { handoffWords } from '../core/handoff-words.js';
 import { useHostSays, useLetGo } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
@@ -1364,6 +1366,7 @@ function DesktopApp({ bridge }: AppProps) {
     // A workspace's designed tabs, once its settings are read (its tab addresses resolve from them).
     const [tabsByWorkspace, setTabsByWorkspace] = useState<ReadonlyMap<string, ReadonlyArray<{ id: string; name: string }>>>(() => new Map());
     const addressContext: AddressContext | null = snapshot.workstation && snapshot.workspaces
+        // The hibernated ones too (Tynn #1285): their address still names them, so Hibernate and a link lead to their page.
         ? { workstation: snapshot.workstation.name, workspaces: addressed({ workspaces: snapshot.workspaces, hibernatedWorkspaces: snapshot.hibernatedWorkspaces }), asleep: new Set((snapshot.hibernatedWorkspaces ?? []).map((w) => w.id)), agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents, tabsOf: (id) => tabsByWorkspace.get(id) }
         : null;
     // WHAT THIS WINDOW MAY SHOW (Tynn #690): the host's welcome, never a flag of this client's — a guest the host admitted to
@@ -1646,11 +1649,12 @@ function DesktopApp({ bridge }: AppProps) {
     // from the same stream the Agent view reads (`core/chat-view.ts`).
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
+    const allWorkspaces = useMemo(() => everyWorkspace(snapshot), [snapshot.workspaces, snapshot.hibernatedWorkspaces]);
     const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
     // An older host lists none: an empty list for each answer of its own, never one for all, which would stay the first computer's.
     const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
     const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
-    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+    useHostSays({ rows: snapshot.agents, workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
 
     useLetGo((kind, { action, of }) => shownHost.act({ kind, action, of }).then(() => {}));
 
@@ -1802,6 +1806,11 @@ function DesktopApp({ bridge }: AppProps) {
         return resolvedBridge.workspaces.onSettingsChanged?.((changed) => { if (changed === workspaceId) reloadWsSettings(resolvedBridge, workspaceId); });
     }, [resolvedBridge, workspaceId]);
     useEffect(() => { setWsView({ removePreview: false, lastOutcome: null }); }, [workspaceId]);
+    // What came of asking for handoffs, on the page of the workspace this window hibernated (Tynn #1285), until it is awake again.
+    const [hibernated, setHibernated] = useState<{ readonly of: string; readonly said: string | null } | null>(null);
+    const asleepOf = hibernated !== null && allWorkspaces?.some((w) => w.id === hibernated.of && w.asleep === true) ? hibernated.of : null;
+    useEffect(() => (asleepOf === null ? undefined : () => { setHibernated((h) => (h?.of === asleepOf ? null : h)); }), [asleepOf]);
+    const hibernateSaid = hibernated !== null && hibernated.of === workspaceId ? hibernated.said : null;
     /*
      * THE WORKSPACE'S AGENT ROSTER (agent management parity item 2; Genie 1's agents:roster / agents:adopt): its
      * `.agents/*` with no registration here, read again whenever its registered agents change — an unmount is one — and
@@ -1945,19 +1954,20 @@ function DesktopApp({ bridge }: AppProps) {
               asleep: workspaceRow.asleep === true,
               agentCount: snapshot.agents.filter((a) => a.workspaceId === workspaceId).length,
               removePreview: wsView.removePreview,
-              lastOutcome: wsView.lastOutcome,
+              // A host from before the hibernated ones were listed apart keeps it on this page.
+              lastOutcome: (workspaceRow.asleep === true ? hibernateSaid : null) ?? wsView.lastOutcome,
               agentFiles,
               settings: {
                   values: wsSettings?.values ?? null,
                   overridden: wsSettings?.overridden ?? [],
-                  onSet: (key, value) => resolvedBridge.workspaces.setSetting(workspaceId, key, value).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); return r; }),
-                  onReset: (key) => { void resolvedBridge.workspaces.resetSetting(workspaceId, key).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (key, value) => resolvedBridge.workspaces.setSetting(workspaceId, key, value).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); return r; }),
+                  onReset: (key) => resolvedBridge.workspaces.resetSetting(workspaceId, key).then((r) => { if (r.ok) reloadWsSettings(resolvedBridge, workspaceId); return r; }),
               },
               // Genie 1's default agent: this workspace's agents, the designated one, and the registry's answer (the snapshot redraws).
               defaultAgent: {
                   agents: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name })),
                   current: workspaceRow.defaultAgentId ?? null,
-                  onSet: (agentId) => { void resolvedBridge.workspaces.setDefaultAgent(workspaceId, agentId).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (agentId) => resolvedBridge.workspaces.setDefaultAgent(workspaceId, agentId),
               },
               ...(resolvedBridge.workspaces.importedAgents && resolvedBridge.workspaces.adoptAgent && roster && roster.workspaceId === workspaceId
                   ? {
@@ -1996,21 +2006,21 @@ function DesktopApp({ bridge }: AppProps) {
                   ? {
                         color: {
                             current: workspaceRow.color ?? null,
-                            onSet: (color: string) => { void resolvedBridge.workspaces.setColor?.(workspaceId, color).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                            onSet: (color: string) => resolvedBridge.workspaces.setColor?.(workspaceId, color),
                         },
                     }
                   : {}),
               governs: {
                   children: workspaceRow.governs ?? [],
                   candidates: (snapshot.workspaces ?? []).filter((w) => w.id !== workspaceId).map((w) => ({ id: w.id, name: workspaceLabel(snapshot.workspaces, w.id) })),
-                  onSet: (childIds) => { void resolvedBridge.workspaces.setGoverns(workspaceId, childIds).then((r) => { if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onSet: (childIds) => resolvedBridge.workspaces.setGoverns(workspaceId, childIds),
               },
               repos: {
                   list: repos,
                   // A no is said beside the form (Tynn #1287), not at the top of the page as well, where it stayed after a yes.
                   onAdd: (input) => resolvedBridge.workspaces.addRepo(workspaceId, input).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); return r; }),
-                  onRemove: (slug) => { void resolvedBridge.workspaces.removeRepo(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
-                  onRemoveLock: (slug) => { void resolvedBridge.workspaces.removeRepoLock(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); else setWsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
+                  onRemove: (slug) => resolvedBridge.workspaces.removeRepo(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); return r; }),
+                  onRemoveLock: (slug) => resolvedBridge.workspaces.removeRepoLock(workspaceId, slug).then((r) => { if (r.ok) reloadRepos(resolvedBridge, workspaceId); return r; }),
                   // Open: the files panel of this workspace (the repo's folder is in its tree). A per-folder deep link is a later row.
                   onOpen: () => navigate(`genie://workspace/${workspaceId}?files=`),
               },
@@ -2025,8 +2035,13 @@ function DesktopApp({ bridge }: AppProps) {
                         },
                     }
                   : {}),
-              onHibernate: () => { void resolvedBridge.workspaces.hibernate(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? `hibernated; handoffs landed from ${r.handoffs.landed.length === 0 ? 'nobody' : r.handoffs.landed.join(', ')}; ${r.handoffs.missing.length === 0 ? 'none missing' : `missing from ${r.handoffs.missing.join(', ')}`}` : r.reason }))); },
-              onWake: () => { void resolvedBridge.workspaces.wake(workspaceId).then((r) => setWsView((v) => ({ ...v, lastOutcome: r.ok ? 'awake' : r.reason }))); },
+              // What came of it is said at the top; why not, at its button (Tynn #1285).
+              onHibernate: () => {
+                  // Their names as they are now: once it is hibernated, its agents are in no list.
+                  const agents = snapshot.agents;
+                  return resolvedBridge.workspaces.hibernate(workspaceId).then((r) => { if (r.ok) { setWsView((v) => ({ ...v, lastOutcome: null })); setHibernated({ of: workspaceId, said: handoffWords(r.handoffs, agents) }); } return r; });
+              },
+              onWake: () => resolvedBridge.workspaces.wake(workspaceId).then((r) => { if (r.ok) setWsView((v) => ({ ...v, lastOutcome: 'awake' })); return r; }),
               ...(appInboxBridge && appInboxView && appInboxView.workspaceId === workspaceId
                   ? {
                         appInbox: {
@@ -2047,12 +2062,10 @@ function DesktopApp({ bridge }: AppProps) {
               onPreviewRemove: () => setWsView((v) => ({ ...v, removePreview: true })),
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
+              // The question stays with a no, and says it (Tynn #1285). What was begun there is let go of only once the workspace is gone.
               onConfirmRemove: () => {
                   const gone = whenDeleted({ workspace: workspaceId });
-                  void removeHere(workspaceId).then((r) => {
-                      if (r.ok) { gone(); navigate(DEFAULT_ROUTE); }
-                      else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
-                  });
+                  return removeHere(workspaceId).then((r) => { if (r.ok) { gone(); navigate(DEFAULT_ROUTE); } return r; });
               },
           }
         : undefined;
@@ -2717,13 +2730,9 @@ function DesktopApp({ bridge }: AppProps) {
             route={route}
             address={shownAddress}
             snapshot={snapshot}
-            onWakeWorkspace={(workspaceId) => {
-                if (!resolvedBridge) return;
-                void resolvedBridge.workspaces.wake(workspaceId).then((result) => {
-                    if (result.ok) navigate(`genie://workspace/${workspaceId}`);
-                    else showAlert({ title: 'Could not redock workspace', body: result.reason });
-                }, (error: unknown) => showAlert({ title: 'Could not redock workspace', body: error instanceof Error ? error.message : String(error) }));
-            }}
+            hibernateSaid={hibernateSaid}
+            // Why not is said at the row that was pressed (Tynn #1285).
+            onWakeWorkspace={(workspaceId) => resolvedBridge?.workspaces.wake(workspaceId).then((r) => { if (r.ok) navigate(`genie://workspace/${workspaceId}`); return r; })}
             chatDrafts={keptDrafts}
             onTyping={typing.onTyping}
             peerTyping={typing.peer}
@@ -2898,7 +2907,7 @@ function DesktopApp({ bridge }: AppProps) {
             {...(cloneOfferCount && cloneOfferCount.count > 0 ? { cloneOffers: { workspaceId: cloneOfferCount.workspaceId, count: cloneOfferCount.count, onOpen: () => setOffersFor(cloneOfferCount.workspaceId) } } : {})}
             onAddWorkspace={previewAdd}
             // The Genie browser window: this machine's sites, or — in a window driving a Tynn workstation — that workstation's.
-            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open().catch((error: unknown) => showAlert({ title: 'The browser did not open', body: refusalReason(error) })); } : undefined}
+            onOpenBrowser={resolvedBridge?.browserWindow ? () => resolvedBridge.browserWindow?.open().then((r) => (r.ok ? r : { ok: false as const, reason: r.error })) : undefined}
             addFromGit={addFromGit}
             onAddWorkspaceFromGit={startAddFromGit}
             onCancelAddGit={() => setAddFromGit(false)}

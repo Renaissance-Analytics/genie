@@ -201,9 +201,8 @@ describe('the button’s words', () => {
         render(async () => ({ ok: false, reason: 'Terminals are not ready yet.' }));
         click(terminalButton('a_fancy'));
         await flush();
-        const button = terminalButton('a_fancy')!;
-        expect(button.getAttribute('data-terminal-failed')).toBe('');
-        expect(button.getAttribute('title')).toContain('Terminals are not ready yet.');
+        expect(document.querySelector('[data-action-refused="terminal.open"]')?.textContent).toContain('Terminals are not ready yet.');
+        expect(terminalButton('a_fancy')!.getAttribute('aria-describedby')).not.toBeNull();
     });
 });
 

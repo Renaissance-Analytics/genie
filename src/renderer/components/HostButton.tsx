@@ -44,13 +44,13 @@ const heldUp = (at: AtWork | null): AtWork | null => (at !== null && (at.waits !
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
+export function useHostSays({ rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
     const shown = useShownComputer(), at = on ?? shown, here = useReadHere(at);
     useEffect(() => {
-        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update };
+        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update };
         // Right after a switch the window still holds the lists of the computer before: they say nothing of this one.
         hostSays(Object.fromEntries(Object.entries(says).filter(([, said]) => said === null || typeof said !== 'object' || here(said))), at);
-    }, [here, rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update, ...onScreen]);
+    }, [here, rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */

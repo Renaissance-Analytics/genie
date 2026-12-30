@@ -5,10 +5,13 @@ import type { RateLimitAlert } from '../../core/headroom.js';
 import { dashboardRows, shownState, statusOf, type AgentRow } from '../../core/dashboard-view.js';
 import { useDashboardFilter, type DashboardFilter } from '../dashboard-filter.js';
 import { mailRoute } from '../../core/person-inbox.js';
+import { workspacePress } from '../../core/feature-press.js';
 import { deckBadge, filterRail, type RailItem, type RailSurface } from '../../core/rail-view.js';
 import { folderName } from '../../core/workspace-name.js';
 import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import { agentStatusStyle } from '../agent-status-color.js';
+import { HostButton } from './HostButton.js';
+import { HostRow } from './HostRow.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { latestUnseen, type SoundCue } from '../../core/sound-cues.js';
 import { useSoundCues } from '../sound-cues-context.js';
@@ -70,7 +73,7 @@ export interface SidebarProps {
     /** The person collapsed or expanded it. */
     onCollapse?: ((collapsed: boolean) => void) | undefined;
     /** A ghost row requests redocking; it never navigates into hibernated data. */
-    onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
+    onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
     /** Add a workspace (Tynn #283): the `+` in the rail's tools, any time. Absent = no `+` (a control that does nothing is not offered). */
     onAddWorkspace?: (() => void) | undefined;
     /**
@@ -82,7 +85,7 @@ export interface SidebarProps {
      * THE GENIE BROWSER WINDOW (beta.35 item 36): on this machine the Browser row opens it (Genie 1's own window) rather
      * than a surface in this one. Absent (a window driving another machine) = the row is the browser surface, as before.
      */
-    onOpenBrowser?: (() => void) | undefined;
+    onOpenBrowser?: (() => unknown) | undefined;
     /** Where the collapsed state is remembered; `undefined` = the window's localStorage, `null` = nowhere (tests pass their own). */
     railStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
     /** A row's process / site indicator opens that workspace's config (Genie 1's Processes and Site Manager modals). */
@@ -118,7 +121,7 @@ export interface SidebarProps {
      */
     onOpenWorkspaceTerminal?: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     /** An agent row's folder button (Tynn #733): that workspace's Files in a NEW window, never a navigation. Absent = the button is disabled. */
-    onOpenWorkspaceFiles?: ((workspaceId: string) => void) | undefined;
+    onOpenWorkspaceFiles?: ((workspaceId: string) => unknown) | undefined;
     /** Genie Mail's unread count, on the Inbox row (Tynn #742); `null` = not read yet: no count, never a 0. */
     unreadMail?: number | null | undefined;
 }
@@ -217,17 +220,18 @@ function NavRow({
 }
 
 /** The Browser row as a door to the Genie browser window: never "current" — the window is elsewhere. */
-function BrowserDoor({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
+function BrowserDoor({ onOpen, compact = false }: { onOpen: () => unknown; compact?: boolean }) {
     return (
-        <FancySidebar.Item
+        <HostRow action="browser.open" run={onOpen}>{({ busy, press }) => <FancySidebar.Item
             data-open-browser-window=""
-            onClick={onOpen}
-            icon={<Icon name="globe" size="sm" className="shrink-0 text-[var(--fg-4)]" />}
+            aria-busy={busy ? true : undefined}
+            onClick={press}
+            icon={<Icon name={busy ? 'loader' : 'globe'} size="sm" className={`shrink-0 text-[var(--fg-4)]${busy ? ' animate-spin' : ''}`} />}
             {...(compact ? { 'aria-label': 'Browser' } : {})}
             className={compact ? RAIL_ITEM_COMPACT : RAIL_ITEM}
         >
             Browser
-        </FancySidebar.Item>
+        </FancySidebar.Item>}</HostRow>
     );
 }
 
@@ -297,18 +301,8 @@ function AgentRailRow({ agent, workspaceName, active, compact, onChat, onNavigat
     onChat: (agentId: string) => void;
     onNavigate: (route: string) => void;
     onOpenTerminal: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
-    onOpenFiles: ((workspaceId: string) => void) | undefined;
+    onOpenFiles: ((workspaceId: string) => unknown) | undefined;
 }) {
-    // A shell that did not open is said on the button (its colour and tooltip), never a dead click; the next click retries.
-    const [terminalFailed, setTerminalFailed] = useState<string | null>(null);
-    const openTerminal = () => {
-        if (!onOpenTerminal) return;
-        setTerminalFailed(null);
-        void onOpenTerminal(agent.workspaceId).then(
-            (r) => { if (!r.ok) setTerminalFailed(r.reason); },
-            (error: unknown) => setTerminalFailed(error instanceof Error ? error.message : String(error)),
-        );
-    };
     const state = shownState(agent);
     const word = statusOf(agent).word;
     // Shells and tasks still running (core/agent-shells.ts `count`); `null` = never reported, which draws nothing.
@@ -335,7 +329,6 @@ function AgentRailRow({ agent, workspaceName, active, compact, onChat, onNavigat
     const workspaceLabel = `Open ${workspaceName} Files in a new window`;
     // The WORKSPACE's terminal (Tynn #851), not the agent's: its TUI is a diagnostics tool in the agent's Settings.
     const terminalLabel = `Open a terminal in ${workspaceName} (new window)`;
-    const terminalTitle = terminalFailed === null ? terminalLabel : `The terminal did not open: ${terminalFailed} Click to try again.`;
     const settingsLabel = `${agent.name} settings`;
     return (
         <div data-rail-agent-unit="" className="relative">
@@ -364,15 +357,10 @@ function AgentRailRow({ agent, workspaceName, active, compact, onChat, onNavigat
             </FancySidebar.Item>
             {/* REAL buttons beside the row, never nested in its button (the workspace row's runtime pill does the same). */}
             <span className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
-                <Button type="button" variant="ghost" size="xs" data-agent-open-terminal={agent.id} aria-label={terminalLabel} title={terminalTitle}
-                    data-terminal-failed={terminalFailed !== null ? '' : undefined}
-                    disabled={!onOpenTerminal} onClick={openTerminal} className={`size-4 p-0 ${terminalFailed !== null ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`}>
-                    <Icon name="square-terminal" size="xs" />
-                </Button>
-                <Button type="button" variant="ghost" size="xs" data-agent-open-workspace={agent.workspaceId} aria-label={workspaceLabel} title={workspaceLabel}
-                    disabled={!onOpenFiles} onClick={() => onOpenFiles?.(agent.workspaceId)} className="size-4 p-0 text-[var(--fg-3)]">
-                    <Icon name="folder-open" size="xs" />
-                </Button>
+                <HostButton action="terminal.open" of={agent.workspaceId} during={agent.id} type="button" variant="ghost" size="xs" icon="square-terminal" data-agent-open-terminal={agent.id} aria-label={terminalLabel} title={terminalLabel}
+                    disabled={!onOpenTerminal} run={() => onOpenTerminal?.(agent.workspaceId)} className="size-4 p-0 text-[var(--fg-3)]" />
+                <HostButton action="files.window" of={agent.workspaceId} during={agent.id} type="button" variant="ghost" size="xs" icon="folder-open" data-agent-open-workspace={agent.workspaceId} aria-label={workspaceLabel} title={workspaceLabel}
+                    disabled={!onOpenFiles} run={() => onOpenFiles?.(agent.workspaceId)} className="size-4 p-0 text-[var(--fg-3)]" />
                 <Button type="button" variant="ghost" size="xs" data-agent-settings={agent.id} aria-label={settingsLabel} title={settingsLabel}
                     onClick={() => onNavigate(`genie://agent/${agent.id}?tab=settings`)} className="size-4 p-0 text-[var(--fg-3)]">
                     <Icon name="settings" size="xs" />
@@ -455,10 +443,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
             ))}
         </span>
     ) : null;
-    const openWorkspace = (workspace: RailItem): void => {
-        if (workspace.asleep) onWakeWorkspace?.(workspace.id);
-        else onNavigate(`genie://workspace/${workspace.id}`);
-    };
+    /** A hibernated one is woken, and says so until it is (Tynn #1285); any other is opened. */
+    const row = (w: RailItem, draw: (press: () => void, waking: boolean) => React.ReactNode) => (w.asleep !== true
+        ? draw(() => onNavigate(`genie://workspace/${w.id}`), false)
+        : <HostRow key={w.id} {...workspacePress('workspace.wake', w.id)} run={() => onWakeWorkspace?.(w.id)}>{({ busy, press }) => draw(press, busy)}</HostRow>);
+    /** Its moon, or that it is being woken. */
+    const moon = (waking: boolean, className = '') => <Icon name={waking ? 'loader' : 'moon'} size="sm" className={`${waking ? 'animate-spin ' : ''}${className}`.trim()} />;
     const asleepLabel = `${showAsleep ? 'Hide' : 'Show'} ${asleepCount} hibernated workspace${asleepCount === 1 ? '' : 's'}`;
     // THE HIBERNATED TOOL (Tynn #282): an eye, no words — its count and action are its name and tooltip.
     // The workspace list's own tools are not the agent list's (the owner: "The workspace UI and buttons are not carried over").
@@ -506,9 +496,10 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                     const name = w.name ?? folderName(w.path);
                     const working = (w.working ?? 0) > 0;
                     const pulsed = pulsing?.has(w.id) === true;
-                    return (
+                    return row(w, (press, waking) => (
                         <FancySidebar.Item
                             key={w.id}
+                            {...(waking ? { 'aria-busy': true } : {})}
                             data-nav={route_}
                             data-workspace={w.id}
                             {...(w.asleep === true ? { 'data-asleep': 'true' } : {})}
@@ -517,11 +508,11 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                             // THE PULSE (Genie 1's glow): its agents are working — their sessions say so, not a terminal.
                             {...(working ? { 'data-agent-active': 'true' } : {})}
                             {...(pulsed ? { 'data-workspace-pulse': 'true' } : {})}
-                            onClick={() => openWorkspace(w)}
+                            onClick={press}
                             {...(w.alert === true ? { dot: 'amber' as const, dotLabel: 'needs you' } : { 'aria-label': name })}
                             icon={
                                 <span className="font-mono text-[11px] font-semibold uppercase">
-                                    {w.asleep === true ? <Icon name="moon" size="sm" /> : name.slice(0, 2)}
+                                    {w.asleep === true ? moon(waking) : name.slice(0, 2)}
                                     {/* What sounded here, not seen yet (Tynn #1057): at the corner. */}
                                     {w.asleep === true ? null : <CueCorner cue={latestUnseen(cues, { workspaceId: w.id })} />}
                                     {/* Its colour (genie#1300): a bar under the letters — the letters stay the cue. */}
@@ -532,7 +523,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         >
                             {name}
                         </FancySidebar.Item>
-                    );
+                    ));
                 })}
                 </FancySidebar>
                 <div className="mt-auto flex flex-col items-center gap-1">
@@ -659,9 +650,10 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 const pulsed = pulsing?.has(w.id) === true;
 
                 const pills = (w.processes !== undefined ? 1 : 0) + (w.sitesTitle !== undefined ? 1 : 0);
-                return (
+                return row(w, (press, waking) => (
                     <div key={w.id} className="relative">
                     <FancySidebar.Item
+                        {...(waking ? { 'aria-busy': true } : {})}
                         data-nav={route_}
                         data-workspace={w.id}
                         {...(w.asleep === true ? { 'data-asleep': 'true' } : {})}
@@ -675,12 +667,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         {...(w.alert === null ? {} : { 'data-alert': String(w.alert) })}
                         {...((w.working ?? 0) > 0 ? { 'data-agent-active': 'true' } : {})}
                         {...(pulsed ? { 'data-workspace-pulse': 'true' } : {})}
-                        onClick={() => openWorkspace(w)}
+                        onClick={press}
                         {...(w.alert === true ? { dot: 'amber' as const, dotLabel: 'needs you' } : {})}
                         {...(w.count !== null ? { badgeLabel: `${w.count} agent${w.count === 1 ? '' : 's'}` } : {})}
                         // NO FOLDER (Tynn #1057; the owner: "The folder icon in the sidebar items is useless"): the slot is the
                         // workspace's live cue — the icon of its most recent unseen event — or nothing. A hibernated row keeps its moon.
-                        icon={w.asleep === true ? <Icon name="moon" size="sm" className="shrink-0 text-[var(--fg-4)]" /> : <CueSlot cue={latestUnseen(cues, { workspaceId: w.id })} />}
+                        icon={w.asleep === true ? moon(waking, 'shrink-0 text-[var(--fg-4)]') : <CueSlot cue={latestUnseen(cues, { workspaceId: w.id })} />}
                         badge={
                             <span className="flex shrink-0 items-center gap-1.5">
                                 {/*
@@ -727,7 +719,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         </span>
                     ) : null}
                     </div>
-                );
+                ));
             })}
             </FancySidebar>
             </div>

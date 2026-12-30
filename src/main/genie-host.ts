@@ -3777,6 +3777,7 @@ async function main(): Promise<void> {
             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
         }),
         settings,
+        workspacesDuring: (work, run) => (hostFeatures ? hostFeatures.during(work, run) : run()),
         workspaceLifecycle: {
             terminals: () => terminalHost,
             supervisor: () => processSupervisor,
