@@ -65,7 +65,7 @@ describe('what is read', () => {
         expect(asked).toHaveLength(1);
         api.changed();
         await api.read(false);
-        expect([asked.length, refreshed.mock.calls.length]).toEqual([2, 1]);
+        await vi.waitFor(() => expect([asked.length, refreshed.mock.calls.length]).toEqual([2, 1]));
     });
     it('read twice at once after one was taken back: neither shows it any more, whichever answers first', async () => {
         const answers: Record<string, Said | Promise<Said>> = { [INDEX]: list(invitation()), [`DELETE ${AT}/rel_9`]: { status: 200, body: { ok: true } } };
@@ -76,8 +76,10 @@ describe('what is read', () => {
         expect(await api.withdraw('rel_9')).toEqual({ ok: true });
         // The window hears of the change and reads; the button that was pressed reads too.
         const both = [api.read(false), api.read(false)].map(async (read) => (await read).invitations);
-        tynn(list());
         expect(await Promise.all(both)).toEqual([[], []]);
+        tynn(list());
+        await new Promise((done) => setTimeout(done, 0));
+        expect((await api.read(false)).invitations).toEqual([]);
         expect(asked.filter(([call]) => call === INDEX)).toHaveLength(2);
     });
     it('an answer from before a change never replaces the one from after it', async () => {
@@ -95,6 +97,41 @@ describe('what is read', () => {
         await first;
         expect((await second).invitations).toEqual([]);
         expect((await api.read(false)).invitations).toEqual([]);
+    });
+    it('what is known here never waits for Tynn: it is shown at once, and the window is told once when Tynn has answered', async () => {
+        const answers: Record<string, Said | Promise<Said>> = { [INDEX]: list() };
+        const { api, asked, changed } = page(answers);
+        await api.read(true);
+        let tynn!: (said: Said) => void;
+        answers[INDEX] = new Promise<Said>((answer) => { tynn = answer; });
+        api.changed();
+        const told = changed.mock.calls.length;
+        expect(await api.read(false)).toMatchObject({ contacts: [{ id: 'rel_1' }], invitations: [] });
+        expect(await api.read(false)).toMatchObject({ contacts: [{ id: 'rel_1' }], invitations: [] });
+        expect(changed).toHaveBeenCalledTimes(told);
+        tynn(list(invitation()));
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(told + 1));
+        expect((await api.read(false)).invitations).toHaveLength(1);
+        await new Promise((done) => setTimeout(done, 0));
+        expect([changed.mock.calls.length, asked.length]).toEqual([told + 1, 2]);
+    });
+    it('Tynn not reached is asked once, not again and again, also when something changed meanwhile', async () => {
+        const answers: Record<string, Said | Promise<Said>> = {};
+        const { api, asked } = page(answers);
+        answers[INDEX] = new Promise<Said>((answer) => { setTimeout(() => { api.changed(); answer('no-answer'); }, 5); });
+        expect((await api.read(true)).trouble).toMatchObject({ kind: 'offline' });
+        expect(asked).toHaveLength(1);
+    });
+    it('of the account only who is signed in, and where, changes the page: that a call failed or came through does not', async () => {
+        const over = { signedIn: true };
+        const { api, changed } = page({ [INDEX]: list() }, over);
+        await api.read(true);
+        const told = changed.mock.calls.length;
+        api.accountChanged(); api.accountChanged();
+        expect(changed).toHaveBeenCalledTimes(told);
+        over.signedIn = false;
+        api.accountChanged(); api.accountChanged();
+        expect(changed).toHaveBeenCalledTimes(told + 1);
     });
     it('signed out: the contacts stay, they need nobody signed in, and it says what does', async () => {
         const { api, asked } = page({}, { signedIn: false });

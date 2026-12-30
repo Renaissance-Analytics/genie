@@ -323,7 +323,7 @@ describe('an agent that is only away', () => {
         // Something else changed, and it still sleeps: nobody is dialled.
         harbour.mail.agentsChanged(); await harbour.mail.idle();
         expect(harbour.dials).toBe(0);
-        await set({ asleep: false });
+        await set({ asleep: false }, () => harbour.mail.agentsChanged());
         harbour.mail.agentsChanged(); await harbour.mail.idle(); await desk.mail.idle();
         expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['when you wake']);
         expect(waitingOf(desk, 'when you wake')?.state).toBe('delivered');
@@ -338,7 +338,7 @@ describe('an agent that is only away', () => {
         await set({ asleep: true });
         await desk.mail.send(desk.one, TO, 'when you wake');
         desk.online = false;
-        await set({ asleep: false });
+        await set({ asleep: false }, () => harbour.mail.agentsChanged());
         harbour.mail.agentsChanged(); await harbour.mail.idle();
         harbour.mail.agentsChanged(); await harbour.mail.idle();
         expect(harbour.dials).toBe(1);

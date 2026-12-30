@@ -369,3 +369,17 @@ describe('one relationship', () => {
         expect(q('[data-contact="rel_2"]')).not.toBeNull();
     });
 });
+
+it('in a narrow window the two buttons of each of its dialogs share its whole width, as in the pictures the owner picked', async () => {
+    await page();
+    await open();
+    const shares = (button: string) => expect(q(button)!.parentElement!.className, button).toContain('[&>*]:flex-1 sm:[&>*]:flex-none');
+    await press('[data-action="contacts-invite"]');
+    shares('[data-action="contacts-make-link"]');
+    await press('[data-action="contacts-invite-close"]');
+    await press('[data-action="contacts-answer"]');
+    shares('[data-action="contacts-open-invitation"]');
+    await type('[data-invitation-typed] input', LINK);
+    await press('[data-action="contacts-open-invitation"]');
+    shares('[data-action="contacts-accept"]');
+});

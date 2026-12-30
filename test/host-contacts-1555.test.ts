@@ -1,7 +1,7 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TYNN_VERSION_HEADER } from '../src/core/tynn-api-version.js';
 import { CONTACTS_RECHECK_MS, CONTACTS_WAKE_LOOK_MS, HostContacts, workstationCalls } from '../src/main/host-contacts.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
@@ -338,7 +338,7 @@ describe('the contacts of a running host', () => {
         h.world.silent = false;
         // Cut by them, then one that stays in the list and no longer stands.
         await push(row('r4'));
-        expect(h.lost.at(-1)).toEqual(['r4']);
+        await vi.waitFor(() => expect(h.lost.at(-1)).toEqual(['r4']));
         await push({ ...row('r4'), stands: false });
         expect(h.lost).toEqual([['r3', 'r4'], ['r4'], []]);
         await push({ ...row('r4'), stands: false });

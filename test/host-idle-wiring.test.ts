@@ -32,6 +32,10 @@ describe('genie-host.ts', () => {
         expect(host().replace(/\s+/g, ' ')).toContain('onLost: () => { relayHostService.judge(); },');
     });
 
+    it('the contacts page hears of its account through its own look at it (Tynn #1555)', () => {
+        expect(host()).toContain('account.onChange(() => contactsPort.accountChanged());');
+    });
+
     it('no second reading of the clock is left beside it', () => {
         expect(host()).not.toMatch(/Date\.now\(\) - lastBusy/);
     });
