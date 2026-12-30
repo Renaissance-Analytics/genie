@@ -428,10 +428,14 @@ export class Store {
         });
     }
 
-    /** Both lists, read and then written for the record of a stop (Tynn #1602), after every change asked for before it. */
+    /**
+     * THE RECORD OF A STOP, read and written in one step (Tynn #1602): every change asked for before it is in what it reads, and one asked
+     * for meanwhile comes after what it writes. A record ends any restore in flight here, as `writeRunningAtQuit` does.
+     */
     atQuitStep<T>(work: (lists: AtQuitLists) => Promise<T>): Promise<T> {
         const read = async () => { const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]); return { running, interrupted }; };
-        return work({ pending: () => this.#atQuit(read), markRunningAtQuit: (ids) => this.writeRunningAtQuit(ids), markInterruptedAtQuit: (ids) => this.writeInterruptedAtQuit(ids) });
+        const write = (file: string) => async (ids: readonly string[]) => { this.#restoring = false; await writeJsonAtomic(file, ids); };
+        return this.#atQuit(() => work({ pending: read, markRunningAtQuit: write(this.runningAtQuitFile), markInterruptedAtQuit: write(this.interruptedAtQuitFile) }));
     }
 
     /** The shutdown was called off, and it runs again. */
