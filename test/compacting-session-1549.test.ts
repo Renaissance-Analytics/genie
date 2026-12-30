@@ -26,7 +26,7 @@ beforeEach(async () => {
     expect(host.prompt(record.id, 'go', 'you')).toBe(true);
 });
 afterEach(async () => {
-    vi.runOnlyPendingTimers();
+    if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
     vi.useRealTimers();
     host.stopAll();
     await host.settled();
