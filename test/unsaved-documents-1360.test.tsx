@@ -177,7 +177,8 @@ describe('it is kept', () => {
             drawn.beside = (_path, m) => new Promise((r) => { answers.push(() => r(b64(body(m)))); });
             const p = await panel(); await open(p); await edit(`${LARGE} a`); await until('the first question', () => answers.length === 1);
             await edit(`${LARGE} ab`); await act(async () => { answers[0]!(); }); await wait(300);
-            expect([drawn.written, kept()]).toEqual([0, []]);
+            // Nothing is read, and nothing is asked again before the next pause.
+            expect([drawn.written, kept(), answers.length]).toEqual([0, [], 1]);
             await until('the second question', () => answers.length === 2); await act(async () => { answers[1]!(); });
             await until('it on disk', () => kept().length === 1);
             expect([drawn.written, kept()]).toEqual([0, [['note.md', b64(`${LARGE} ab`)]]]);
@@ -234,6 +235,16 @@ describe('its editor cannot give it', () => {
         drawn.cannot = true; await edit('early and late'); await until('the note', () => p.now().keptNote !== null);
         expect(kept()).toEqual([['note.md', b64('early')]]);
         expect(rig.shelf.lost().map((l) => [l.path, l.why])).toEqual([['note.md', 'document']]);
+    });
+
+    it('it is discarded after another file was kept: what was kept of it before goes too', async () => {
+        const p = await panel(); await open(p); await edit('early'); await until('it on disk', () => kept().length === 1);
+        drawn.cannot = true; await edit('early and late'); await until('the note', () => p.now().keptNote !== null);
+        await open(p, 'plain.txt'); await act(async () => { p.now().edit!.onChange('typed'); }); await until('both on disk', () => kept().length === 2);
+        await act(async () => { p.now().onCloseTab('note.md'); });
+        await act(async () => { document.querySelector<HTMLElement>('[data-action="discard"]')!.click(); });
+        await until('only the other one', () => kept().length === 1);
+        expect(kept()).toEqual([['plain.txt', 'typed']]);
     });
 });
 

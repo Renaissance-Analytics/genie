@@ -64,9 +64,8 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     const library = useRef<Awaited<ReturnType<typeof documents>> | null>(null);
     /** What was read out last, and of which state: the same one is not turned into bytes twice. */
     const readOut = useRef<{ readonly of: DocumentModel; readonly base64: string } | null>(null);
-    /** Being turned into bytes beside the window; which state could not be, and is read here; and how long the file was last. */
+    /** Being turned into bytes beside the window; one that cannot be is read here; and how long the file was last. */
     const beside = useRef<{ readonly of: DocumentModel; readonly answer: Promise<boolean> } | null>(null);
-    const notBeside = useRef<DocumentModel | null>(null);
     const size = useRef(0);
     const dirtyRef = useRef(onDirtyChange);
     dirtyRef.current = onDirtyChange;
@@ -160,13 +159,13 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         };
         const ahead: DocumentContent['ahead'] = () => {
             const m = modelRef.current;
-            if (m === null || size.current < BESIDE || readOut.current?.of === m || notBeside.current === m) return null;
+            if (m === null || size.current < BESIDE || readOut.current?.of === m) return null;
             if (beside.current?.of === m) return beside.current.answer;
             const asked = writtenBeside(path, m);
             if (asked === null) return null;
             const answer = asked.then((base64) => {
                 if (modelRef.current !== m) return false;
-                if (base64 === null) notBeside.current = m; else { readOut.current = { of: m, base64 }; size.current = base64.length; }
+                if (base64 !== null) { readOut.current = { of: m, base64 }; size.current = base64.length; }
                 return true;
             });
             beside.current = { of: m, answer };
