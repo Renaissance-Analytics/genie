@@ -14,9 +14,10 @@ export const REFUSED_AGAIN_MS = 5 * 60_000;
 /**
  * An account's probe as the panel shows it: being read now, `again` = the provider refused it and it is read once more soon, or why
  * the last read failed. `null`: nothing to say. A failure's
- * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details".
+ * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details"; `at` is absent
+ * where no read said it, but a look at who is signed in (Tynn #1579).
  */
-export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
+export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at?: number };
 
 export interface UsageProbePorts {
     /**

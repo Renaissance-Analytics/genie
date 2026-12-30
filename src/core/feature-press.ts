@@ -47,7 +47,8 @@ const proc = { thing: 'proc' as const, ids: (a: { processId: string }) => [a.pro
 const service = { thing: 'service' as const, ids: (a: { serviceId: string }) => [a.serviceId] };
 const tool = { ids: (a: { tool: string }) => [a.tool] };
 const version = { ids: (a: { version: string | null }) => [a.version] };
-const installs = { ...once, long: true as const, ...version };
+/** With the version it takes the place of: an Update is not the plain install of the same one. */
+const installs = { ...once, long: true as const, ids: (a: { version: string; replaces?: string }) => [a.version, a.replaces] };
 const removes = { ...once, ...version };
 
 /**
@@ -73,6 +74,11 @@ export const FEATURE_PRESSES = {
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.restore': { ids: (a) => [a.workspaceId, a.trashId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.cleanUp': { ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'kept.measure': { lanes: on('kept') },
+    'kept.plan': { lanes: on('kept') },
+    'kept.forget': { ...quiet, lanes: NONE },
+    'kept.confirm': { ...once, ids: (a) => [a.planId], lanes: on('kept') },
+    'kept.everything': { lanes: NONE },
     'storage.emptyTrash': { ...once, ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
     'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo], lanes: (a) => [`issues ${a.workspaceId}`] },
     'whatsNew.show': { ...quiet, lanes: own('news') },
@@ -170,8 +176,9 @@ export const FEATURE_PRESSES = {
     // Another browser of the same version is another install.
     'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])], lanes: TOOLS },
     'toolchain.removeJava': { ...removes, lanes: TOOLS },
-    'toolchain.setDefault': { ids: (a) => [a.lang], lanes: TOOLS },
-    'toolchain.machinePath': { lanes: TOOLS },
+    // The system's own is one of the choices: never the same as a version, nor as a press without one.
+    'toolchain.setDefault': { ids: (a) => (a.version === null ? [a.lang, 'the system', 'its own'] : a.version === undefined ? [a.lang] : [a.lang, a.version]), lanes: TOOLS },
+    'toolchain.machinePath': { ids: (a) => [a.apply ? 'on' : 'off'], lanes: TOOLS },
     'deck.answer': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
     'deck.answerForm': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
     'deck.dismiss': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
@@ -236,6 +243,9 @@ const LONG_MS = 60 * 60_000;
 /** A setting, by its key: Save, Reset and a sound's file are the same work on it. */
 export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save', of: markOf(key) });
 
+/** A package of the Marketplace, downloaded for its review or installed: one piece of work, wherever its button is. */
+export const marketplacePress = (packageId: string): AtWork => ({ action: 'marketplace.install', of: markOf(packageId) });
+
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
 export function pressOfFeature(action: FeatureAction): AtWork {
     if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));
@@ -250,6 +260,9 @@ export function listedFeature(action: FeatureAction): { readonly work: AtWork; r
     // One that lacks what it is about is refused by whoever does it, in its own words.
     try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined, stays: row.long === true }; } catch { return null; }
 }
+
+/** Whether it installs, updates, repairs, removes or otherwise changes a tool of this machine: none begins during an update (Tynn #1535). */
+export const changesTools = (action: FeatureAction): boolean => /^(?:toolchain[.](?:install|remove|update$|repair|startDocker$|composerAlias$|setDefault$|machinePath$)|tailscale[.]install$)/.test(action.kind);
 
 /** A stop or a cancel, which waits for nothing asked before it. */
 export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;
@@ -279,7 +292,7 @@ export function sameFeature(action: FeatureAction): string | undefined {
 
 const LANE_WORDS: Readonly<Record<string, string>> = {
     sites: 'the last change of a site', site: 'this site’s last action', proc: 'this process’s last action', procs: 'the last new process', service: 'this engine’s last action', engines: 'the last change of the workspace’s engines',
-    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
+    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', kept: 'the last look at what is kept', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
     tynn: 'the Tynn sign-in', github: 'the GitHub sign-in', tailscale: 'Tailscale', firewall: 'the firewall change', remote: 'the last remote access change', plugin: 'this plugin’s last change', keyring: 'the keyring',
 };
 /** What it is, for whoever waits for it in that lane. */

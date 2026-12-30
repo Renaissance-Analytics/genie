@@ -162,6 +162,8 @@ export const ICON_NAMES: readonly string[] = [
     'loader',
     // A chat message queued behind the agent's current step.
     'clock',
+    // Settings, Storage (Tynn #1526): the page, and an organisation's own rule.
+    'hard-drive', 'building-2',
     // The Tynn tab's live board (genie#1295 B4): following Tynn, or reconnecting to it.
     'radio', 'wifi-off',
     // The Tynn tab's Issues (genie#1295 I1): each issue type's icon (named in data, ISSUE_TYPE_LOOK; tynn.ai's `broom` is

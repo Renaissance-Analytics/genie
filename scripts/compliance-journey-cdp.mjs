@@ -38,6 +38,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, Cdp, gone, hostPid, killHard, launch, makeHome, sleep, until, WIN } from './crash-cdp-lib.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { signInToGithub, startFakeGithub } from './fake-github.mjs';
+import { filesUnder, unlessGone } from './files-under.mjs';
 
 process.env.GENIE_PAGE_PROBE ??= '1';
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
@@ -83,16 +84,11 @@ writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
-    const found = new Map(), at = folders[workspace];
-    const walk = (sub) => {
-        for (const e of readdirSync(join(at, sub), { withFileTypes: true })) {
-            const name = sub === '' ? e.name : `${sub}/${e.name}`;
-            if (name === '.git') continue;
-            if (e.isDirectory()) walk(name);
-            else if (e.isFile()) found.set(name, createHash('sha256').update(readFileSync(join(at, name))).digest('hex'));
-        }
-    };
-    walk('');
+    const found = new Map();
+    for (const { path, name, file } of filesUnder(folders[workspace], { skip: (n) => n === '.git' })) {
+        const bytes = file ? unlessGone(() => readFileSync(path)) : null;
+        if (bytes !== null) found.set(name, createHash('sha256').update(bytes).digest('hex'));
+    }
     return found;
 };
 /** What is new (+), changed (~) or gone (-). */

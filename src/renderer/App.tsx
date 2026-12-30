@@ -63,7 +63,7 @@ import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
-import { toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
+import { formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -136,6 +136,7 @@ import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
+import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
 import { useAskOnce } from './use-councils.js';
@@ -145,6 +146,8 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
 import { deviceForms } from './kept-forms-device.js';
+import { filesOf, keepFilesWith, letFilesGo, unsavedIn } from './kept-files.js';
+import { deviceFiles } from './kept-files-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
@@ -169,7 +172,8 @@ import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { useAgentFiles } from './use-agent-files.js';
-import { ShownComputerContext, useAlertFrom, useAtComputer } from './shown-computer.js';
+import { PutAwayContext, usePutAwayOf } from './put-away.js';
+import { ShownComputerContext, useAlertFrom, useAtComputer, useReadHere } from './shown-computer.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
@@ -434,11 +438,13 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const local = ownWindowBridge();
     const link = local?.deviceLink;
     const pairedNow = useRef<string[]>([]);
+    /** The machines the person forgets, asked about what is unsaved there: a share link's that ends by itself is not one. */
+    const givenUp = useRef(new Set<string>());
     const unmoved = useRef<string[]>([]);
     const hosts = typeof window === 'undefined' ? null : knownHosts(window.localStorage, {
         hosts: () => pairedNow.current,
         forget: (url) => {
-            void forgetPairedHost(() => link?.forget(url), readPaired, (reason) => setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason })), () => { pairedNow.current = pairedNow.current.filter((u) => u !== url); });
+            void forgetPairedHost(() => link?.forget(url), readPaired, (reason) => { givenUp.current.delete(url); setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason })); }, () => { pairedNow.current = pairedNow.current.filter((u) => u !== url); if (givenUp.current.delete(url)) letFilesGo(url); });
         },
     });
     const [remembered, setRemembered] = useState<string[]>([]);
@@ -783,7 +789,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         upgrade,
         upgradeHost: startUpgrade,
         hostUpdate: hostUpdateView,
-        forget: (url: string) => { hosts?.forget(url); setKnown(hosts?.list() ?? []); showRemembered(); },
+        forget: (url: string) => { givenUp.current.add(url); hosts?.forget(url); setKnown(hosts?.list() ?? []); showRemembered(); },
         tynnWorkstations,
         reloadTynnWorkstations,
         recheckTynnWorkstations,
@@ -857,6 +863,8 @@ export function App({ bridge }: AppProps) {
     useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
     // And what is typed in a form (Tynn #1287).
     useEffect(() => { const device = deviceForms(); if (device) void keepFormsWith(device).catch((error: unknown) => { console.warn('[genie] what was typed in forms could not be read:', error); }); }, []);
+    // What is typed in a file and not saved too (Tynn #1360), before a panel is there to take it.
+    useLayoutEffect(() => { keepFilesWith(deviceFiles()); }, []);
     // A request that has just come up is not answered by the second half of a press on the last one (Tynn #1332).
     const [hold] = useState(() => new ApprovalHold());
     return <ApprovalHoldContext.Provider value={hold}>{entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />}</ApprovalHoldContext.Provider>;
@@ -1317,6 +1325,8 @@ function DesktopApp({ bridge }: AppProps) {
     useLayoutEffect(() => { answersOf(answersAt); formsOf(answersAt); }, [answersAt]);
     // Which computer it shows, by its address: two can have one name (Tynn #1438). '' is this one.
     const shownAt = resolvedBridge === ownBridge ? '' : remote.shownAt ?? 'another host';
+    // What is typed in its files belongs to that computer.
+    useLayoutEffect(() => { filesOf(shownAt); }, [shownAt]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -1424,6 +1434,9 @@ function DesktopApp({ bridge }: AppProps) {
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, shownHost] = useFeatures(resolvedBridge, localRevision);
     useRunningHeard(features.toolchain?.running);
+    // After a switch the window holds the other computer's until the first answer: that one's says nothing of what was put away here.
+    const featuresHere = useReadHere(shownAt);
+    const refusalsAway = usePutAwayOf(shownAt, featuresHere(features) ? features.toolchain : null);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
@@ -1605,7 +1618,7 @@ function DesktopApp({ bridge }: AppProps) {
         return () => clearInterval(t);
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
-        shownHost.act(action).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+        shownHost.act(action).then((answer) => ({ ok: true as const, ...(formStaysOpen(action, answer) ? { stays: true } : {}) }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
     useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
@@ -1724,7 +1737,7 @@ function DesktopApp({ bridge }: AppProps) {
     const sayAddFailed = (e: unknown) => { setTynnPick(undefined); setAddPreview({ ok: false, reason: failureWords(e) }); };
     // The workspace on screen — its own views, or one of its agents' pages, which sit under its strip (Tynn #805).
     const workspaceId = routeWorkspace(route, snapshot.agents);
-    const [wsView, setWsView] = useState<{ removePreview: boolean; lastOutcome: string | null }>({ removePreview: false, lastOutcome: null });
+    const [wsView, setWsView] = useState<{ removePreview: boolean; unsavedFiles?: readonly string[] | null; lastOutcome: string | null }>({ removePreview: false, lastOutcome: null });
     // The repo registry (§6.1) of the workspace on screen: read once per workspace, re-read after an add or remove.
     const [repos, setRepos] = useState<readonly RepoEntry[] | null>(null);
     // WORKSPACE-LEVEL FAULTS for the Dashboard's group headers (a registered repo whose folder is gone): every
@@ -1798,6 +1811,8 @@ function DesktopApp({ bridge }: AppProps) {
         return resolvedBridge.workspaces.onSettingsChanged?.((changed) => { if (changed === workspaceId) reloadWsSettings(resolvedBridge, workspaceId); });
     }, [resolvedBridge, workspaceId]);
     useEffect(() => { setWsView({ removePreview: false, lastOutcome: null }); }, [workspaceId]);
+    const workspaceNow = useRef(workspaceId);
+    workspaceNow.current = workspaceId;
     /*
      * THE WORKSPACE'S AGENT ROSTER (agent management parity item 2; Genie 1's agents:roster / agents:adopt): its
      * `.agents/*` with no registration here, read again whenever its registered agents change — an unmount is one — and
@@ -1941,6 +1956,7 @@ function DesktopApp({ bridge }: AppProps) {
               asleep: workspaceRow.asleep === true,
               agentCount: snapshot.agents.filter((a) => a.workspaceId === workspaceId).length,
               removePreview: wsView.removePreview,
+              unsavedFiles: wsView.unsavedFiles,
               lastOutcome: wsView.lastOutcome,
               agentFiles,
               settings: {
@@ -2040,13 +2056,13 @@ function DesktopApp({ bridge }: AppProps) {
                         },
                     }
                   : {}),
-              onPreviewRemove: () => setWsView((v) => ({ ...v, removePreview: true })),
+              onPreviewRemove: () => { void unsavedIn(shownAt, workspaceId).catch(() => null).then((unsavedFiles) => { if (workspaceNow.current === workspaceId) setWsView((v) => ({ ...v, removePreview: true, unsavedFiles })); }); },
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
               onConfirmRemove: () => {
                   const gone = whenDeleted({ workspace: workspaceId });
                   void removeHere(workspaceId).then((r) => {
-                      if (r.ok) { gone(); navigate(DEFAULT_ROUTE); }
+                      if (r.ok) { gone(); letFilesGo(shownAt, workspaceId); navigate(DEFAULT_ROUTE); }
                       else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
                   });
               },
@@ -2687,7 +2703,7 @@ function DesktopApp({ bridge }: AppProps) {
         <HostPathPickerContext.Provider value={pickHostPath}>
         <PluginEditorsContext.Provider value={pluginEditors}>
         <PanelHostContext.Provider value={panelHost}>
-        <ShownComputerContext.Provider value={shownAt}>
+        <ShownComputerContext.Provider value={shownAt}><PutAwayContext.Provider value={refusalsAway}>
         {localState?.phase === 'failed' ? (
             <div role="alert" className="fixed bottom-4 left-1/2 z-50 flex max-w-xl -translate-x-1/2 items-center gap-3 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 text-sm text-[var(--fg-1)] shadow-lg">
                 <span>{localState.reason}</span>
@@ -2843,6 +2859,8 @@ function DesktopApp({ bridge }: AppProps) {
             // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
             refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             onAnswerDeckItem={(item, optionId, note) => {
+                // Its page opens in this window; the answer puts the notice away (Tynn #1526).
+                if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.
@@ -3148,7 +3166,7 @@ function DesktopApp({ bridge }: AppProps) {
             />
         ) : null}
         {windowScope.kind === 'workstation' ? connectingTo : null}
-        </ShownComputerContext.Provider>
+        </PutAwayContext.Provider></ShownComputerContext.Provider>
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>

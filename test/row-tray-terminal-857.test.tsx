@@ -7,8 +7,8 @@ import { Dashboard } from '../src/renderer/components/Dashboard.js';
 
 /**
  * THE ROW TRAY'S `Terminal →` (Tynn #857). The owner (2026-11-18): the expanded Dashboard row's Terminal → only went to the
- * workspace's home page. It must open a real SHELL in that agent's workspace, in a window of its own: the path the agents
- * sidebar button and the row's Open window → Terminal take since #851 (`onOpenTerminalWindow` → `scratchTerminal`).
+ * workspace's home page. It must open a real SHELL in that agent's workspace, in a window of its own: the path the
+ * row's Open window → Terminal takes since #851 (`onOpenTerminalWindow` → `scratchTerminal`).
  * It never navigates and never opens the agent (its TUI); a terminal that did not open says why, on the button.
  *
  * Interaction is a claim about a live DOM, so the clicks run in happy-dom through the real Dashboard.

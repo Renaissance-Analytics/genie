@@ -2,13 +2,13 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 /**
  * THE DASHBOARD'S STATUS FILTER, ONE SOURCE OF TRUTH (Tynn #733): which of the Sleeping and Stopped agents are shown.
- * The Dashboard and the sidebar's agent list both read and write it here — a change in one is in the other at once, in
- * this window by the listeners below and in another window by the `storage` event, and it is remembered across a restart
+ * Whatever shows it reads and writes it here — a change is everywhere at once, in this window by the listeners below
+ * and in another window by the `storage` event, and it is remembered across a restart
  * under the key the Dashboard has always used.
  *
  * NEEDS YOU (Tynn #730): the third filter, beside them — only the agents with something waiting on the person (the Deck's
  * items, attached to the agent rows). It lives in the same store: the same listeners, the same `storage` event, the same
- * remembered-across-a-restart. It is NOT part of `DashboardFilter` (the sidebar's agent list follows Sleeping / Stopped only).
+ * remembered-across-a-restart. It is NOT part of `DashboardFilter`.
  */
 export type ShowKind = 'sleeping' | 'stopped';
 export interface DashboardFilter { readonly sleeping: boolean; readonly stopped: boolean }

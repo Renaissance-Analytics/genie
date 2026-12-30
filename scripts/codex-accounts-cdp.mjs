@@ -28,9 +28,10 @@ import { callFunction } from './cdp-call.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { filesUnder, unlessGone } from './files-under.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/codex-accounts-1190'), PORT = 9511, INSPECT = 9512, sessions = [], checks = [];
 /** When this row began: nothing older is ever taken for one of its own processes (end-own-tree.mjs). */
@@ -112,7 +113,8 @@ try {
     seed(join(NOTES, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'notes', version: '1.0.0', description: 'Fixture.' }));
     seed(join(NOTES, '.mcp.json'), JSON.stringify({ mcpServers: { notebook: { command: 'node', args: ['--version'] } } }));
     /** Every file of the main home and what is in it, but for the conversations. */
-    const mainNow = () => { const seen = []; const walk = (dir, at) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, e.name), name = `${at}${e.name}`; if (['sessions', 'archived_sessions'].includes(name)) continue; if (e.isDirectory()) walk(path, `${name}/`); else seen.push(`${name} ${createHash('sha256').update(readFileSync(path)).digest('hex')}`); } }; walk(mainHome, ''); return JSON.stringify(seen.sort()); };
+    const mainNow = () => JSON.stringify([...filesUnder(mainHome, { skip: (name) => ['sessions', 'archived_sessions'].includes(name) })]
+        .flatMap(({ path, name }) => { const bytes = unlessGone(() => readFileSync(path)); return bytes === null ? [] : [`${name} ${createHash('sha256').update(bytes).digest('hex')}`]; }).sort());
     const mainBefore = mainNow();
 
     const stubDir = join(root, 'stub'); mkdirSync(join(stubDir, 'homes'), { recursive: true });
@@ -224,7 +226,7 @@ try {
     check('C3b', mainOther !== null, 'Main is still signed in: it has Switch', mainOther ?? await card(MAIN));
     // C9: what stayed with Main, said once, and what is in Studio's folder.
     const inStudio = (name) => { try { return readFileSync(join(studio.configDir, name), 'utf8'); } catch { return null; } };
-    const holdsPlanted = (dir) => readdirSync(dir, { withFileTypes: true }).some((e) => (e.isDirectory() ? holdsPlanted(join(dir, e.name)) : e.isFile() && readFileSync(join(dir, e.name)).includes(PLANTED)));
+    const holdsPlanted = (dir) => [...filesUnder(dir)].some((f) => f.file && unlessGone(() => readFileSync(f.path).includes(PLANTED)) === true);
     const notice = await maybe('the notice', () => text(`${POP} [data-settings-left="codex"]`), 15_000);
     check('C9a', /^1 deny rule that may hold a key stayed with Main: nothing on Studio stops what it denies\. The approval setting/.test(notice ?? '') && !/hook|notify|MCP server/.test(notice ?? ''), 'after the switch: that a rule which stops something is not there, and nothing else (Tynn #1243)', notice);
     await page.shot('04a-notice-after-switch');
@@ -333,7 +335,7 @@ try {
     const studioItems = await items(studio.id);
     check('C8e', studioItems.includes('Sign out and remove'), 'Studio\'s menu has Sign out and remove', studioItems);
     await page.shot('11-studio-menu');
-    const conversations = () => { const found = []; const walk = (dir) => { for (const e of readdirSync(dir, { withFileTypes: true })) { if (e.isDirectory()) walk(join(dir, e.name)); else found.push(e.name); } }; walk(join(mainHome, 'sessions')); return found.sort(); };
+    const conversations = () => [...filesUnder(join(mainHome, 'sessions'))].map((f) => basename(f.path)).sort();
     const before = conversations();
     check('C8f', lstatSync(join(studio.configDir, 'sessions')).isSymbolicLink() && before.some((n) => n.includes(String(thread))), 'CONTROL: Studio\'s sessions is a link, and wren\'s conversation is in the main home', before);
     check('C8g', await page.call(() => { const el = [...document.querySelectorAll('[data-row-item]')].find((e) => e.textContent.trim() === 'Sign out and remove'); el?.click(); return Boolean(el); }), 'Sign out and remove takes a click');

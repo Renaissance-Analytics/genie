@@ -46,7 +46,7 @@ export interface OutsideCandidate {
     readonly to: string;
     readonly text: string;
     readonly sentAt: string;
-    readonly origin?: { readonly station: string; readonly stationName: string } | undefined;
+    readonly origin?: { readonly station: string; readonly stationName: string; readonly agentName?: string | undefined } | undefined;
 }
 
 /** A name another workstation gave, at most this long where it is shown: a label, never a document. */
@@ -74,7 +74,9 @@ export function stationLabel(origin: { readonly station: string; readonly statio
 export function outsideSender(message: Pick<OutsideCandidate, 'from' | 'origin'>): string | null {
     if (!message.origin) return null;
     const peer = readPeer(message.from);
-    return peer ? `${word(peer.name)}@${word(peer.workspace)}@${stationLabel(message.origin)}` : null;
+    if (!peer) return null;
+    const { agentName } = message.origin;
+    return `${agentName === undefined ? `${word(peer.name)}@${word(peer.workspace)}` : word(agentName)}@${stationLabel(message.origin)}`;
 }
 
 /** The trigger's props for an outside message to a known agent here; `null` for mail from here or to nobody known. */

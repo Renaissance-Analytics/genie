@@ -96,7 +96,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
                     running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
                 },
                 prompt: (content) => { if (run.busy) throw new Error('a turn is running'); run.busy = options.oneAtATime === true; run.prompts.push(content); }, cancel: () => Promise.resolve(),
-                kill: () => { run.killed = true; if (!options.keepsRunning) { running = false; processes = processes.filter((p) => p.pid !== pid); } },
+                // Its exit is told right after, as a real one's is: the next run's rows wait for it (Tynn #1575).
+                kill: () => { run.killed = true; if (!options.keepsRunning && running) { running = false; processes = processes.filter((p) => p.pid !== pid); setImmediate(() => { events.onExit?.(null, 'SIGTERM'); }); } },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
                 ...(provider === 'codex' ? { runCommand: (name: string) => { run.commands.push(name); return Promise.resolve(); } } : {}),
             };
@@ -186,8 +187,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
     });
 
     describe.each(PROVIDERS)('%s', (provider) => {
-        it.each<[string, (w: World, id: AgentId) => boolean]>([
-            ['a message of the person', (w, id) => w.host.promptWith(id, 'the next thing', [], 'you').ok],
+        it.each<[string, (w: World, id: AgentId) => boolean | Promise<boolean>]>([
+            ['a message of the person', async (w, id) => (await w.host.promptWith(id, 'the next thing', [], 'you')).ok],
             ["another agent's mail", (w, id) => w.host.deliver(id, 'the next thing', 'vega')],
             ['a step of a flow', (w, id) => w.host.deliverFlowPrompt(id, 'the next thing', 'genie', null) !== null],
             ['a job Genie runs at a time', (w, id) => w.host.prompt(id, 'the next thing', 'genie')],
@@ -199,7 +200,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await step(LONG_MS);
             expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
             waits(w, id);
-            expect(give(w, id)).toBe(true);
+            expect(await give(w, id)).toBe(true);
             await arrives(() => w.said(w.runs[1]), 'the next thing');
             await step(5_000);
             expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Account 1', THREAD], ['Account 2', THREAD]]);

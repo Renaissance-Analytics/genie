@@ -13,7 +13,7 @@ export const langLane = (lang: DefaultLang): string => `lang ${lang}`;
 /** The system's package managers, and its installers that ask for the administrator: they lock the whole system themselves. */
 export const PACKAGES = 'packages';
 const NAMES: Readonly<Record<string, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', docker: 'Docker', git: 'Git', gh: 'GitHub CLI', npm: 'npm', composer: 'Composer', vcredist: 'the Visual C++ runtime' };
-const named = (tool: string): string => NAMES[tool] ?? (LANG_LABEL as Readonly<Record<string, string>>)[tool] ?? tool;
+export const named = (tool: string): string => NAMES[tool] ?? (LANG_LABEL as Readonly<Record<string, string>>)[tool] ?? tool;
 const CLI_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code' };
 
 /** A tool that brings its own updater touches itself, or the language it comes with; any other goes through the system's package manager. */
@@ -77,7 +77,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
                 return consent !== true ? run() : lanes.run({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run: (signal) => unlessStopped(signal, `Playwright ${version ?? PLAYWRIGHT_STABLE}`, run) });
             },
         } } : {}),
-        ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => change(langLane(lang), `the change of ${LANG_LABEL[lang]}’s default`, () => tc.defaults!.set(lang, version)) } } : {}),
+        ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => lanes.run({ lanes: [langLane(lang)], says: `the change of ${LANG_LABEL[lang]}’s default`, same: `default ${lang} ${JSON.stringify(version)}`, last: true, run: () => tc.defaults!.set(lang, version) }) } } : {}),
         ...(tc.older ? { older: {
             ...tc.older,
             replace: (lang, installed, replaces) => change(langLane(lang), `the older ${LANG_LABEL[lang]} being replaced`, () => tc.older!.replace(lang, installed, replaces)),
