@@ -424,6 +424,8 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
             // While it goes on the chat's end says it, once (Tynn #1549); the line in the chat is the record of it.
             await arrives(() => w.last(id), 'Switching to Account 2');
+            // Recorded already, and read back from the disk: only the chat leaves it out for now.
+            await arrives(() => JSON.stringify(w.host.ledgerFor(id)), 'Restarting on Account 2.');
             expect(w.chat(id).join('\n')).not.toContain('Restarting on Account 2');
             expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
             w.runs[1]!.ready(true);
