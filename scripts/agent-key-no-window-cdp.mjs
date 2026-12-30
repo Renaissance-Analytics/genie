@@ -164,14 +164,23 @@ try {
 
     say('A says what it did about two security alerts');
     const REASON = 'the fix needs a paid plan';
-    const asked = () => cdp.evaluate('document.body.innerText.includes("the fix needs a paid plan")');
-    const askedBefore = await asked();
+    // What asks the person: the item genie-host lists, and its card on the page. In a small page the card may be folded to its line, so it is read whole.
+    const asking = () => cdp.evaluate(`(async () => {
+        const item = ((await window.genieTest.snapshot()).deckItems ?? []).find((i) => JSON.stringify(i).includes('${REASON}'));
+        const card = item ? [...document.querySelectorAll('[data-notice-toast]')].find((el) => el.getAttribute('data-notice-toast') === item.id) : null;
+        return { listed: item ? item.notice : null, card: card ? card.getAttribute('data-notice-class') : null, says: (card?.textContent ?? '').includes('${REASON}'),
+            inView: document.body.innerText.includes('${REASON}'), column: (document.querySelector('[data-toast-column]')?.innerText ?? '').slice(0, 400) };
+    })()`);
+    const askedBefore = await asking();
     const answers = [];
     for (const args of [{ ref: 'acme/app#1', outcome: 'fixed', note: 'updated the parser' }, { ref: 'acme/app#2', outcome: 'needs-person', note: REASON }]) answers.push((await callTool(genie, 'checkIssues', { action: 'handled', ...args })).parsed?.result?.content?.[0]?.text ?? 'no answer');
     check(answers.every((text) => /"ok": ?true/.test(text)), '4a-its-word-on-an-alert-is-taken', answers.join(' ').slice(0, 300));
     const kept = JSON.parse(readFileSync(NOTICES, 'utf8')).alerts.map((alert) => `${alert.ref} ${alert.handled?.by}: ${alert.handled?.verb}, ${alert.handled?.note}`);
     check(kept.includes(`acme/app#1 ${a.name}: fixed, updated the parser`) && kept.includes(`acme/app#2 ${a.name}: needs-person, ${REASON}`), '4b-and-kept-beside-the-alert', kept.join('; '));
-    check(!askedBefore && Boolean(await until('the person to be asked', 15_000, asked)), '4c-the-person-is-asked-with-its-reason', `asked before: ${askedBefore}`);
+    const isAsked = (now) => now.listed === 'action' && now.card === 'action' && now.says;
+    await until('the person to be asked', 15_000, async () => isAsked(await asking()));
+    const askedNow = await asking();
+    check(askedBefore.listed === null && isAsked(askedNow), '4c-the-person-is-asked-with-its-reason', `before ${JSON.stringify(askedBefore)} after ${JSON.stringify(askedNow)}`);
 
     const host = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8'));
     const matching = pgrep(`remote-debugging-port=${PORT}`);
