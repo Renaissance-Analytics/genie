@@ -237,7 +237,7 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
 }
 
 /**
- * SAID OVER THE PAGE, SO NO ROW MOVES (Tynn #1285): a version, or the system's own, that was not made the default; and one that was not
+ * SAID AT THE BOTTOM OF THE PAGE, SO NO ROW MOVES (Tynn #1285): a version, or the system's own, that was not made the default; and one that was not
  * removed, which is a refusal about a version that is there with nothing to press. An install's stays in the panel, with its button.
  */
 export function liesOverPage(r: ToolchainRefusal, tc: ToolchainSection): boolean {
