@@ -229,13 +229,27 @@ try {
     const copy = await until('the copy that was not made', copyCard, 20_000).catch(() => null);
     check('copy-said', copy !== null && copy.kind === 'action' && copy.text.includes('its next update will stop running agents, terminals and sites') && same(copy.buttons, ['Try again', 'Open the log', 'Dismiss']), 'it says so and what it means, with Try again, Open the log and Dismiss', copy);
     await shot('copy-1-said');
-    if (copy !== null) { await showAll(copy.id); await shot('copy-2-why'); }
+    /** Try again, pressed with a real click in the card as it is: whether the card showed that it works, what it says of it then, and which way its details go. */
+    const tryAgain = async () => {
+        await page.evaluate((id) => { const card = document.querySelector(`[data-notice-toast="${id}"]`); window.__changed = 0; new MutationObserver((l) => { window.__changed += l.length; }).observe(card, { subtree: true, childList: true, attributes: true, characterData: true }); return true; }, copy.id);
+        await pressOn(copy.id, 'retry').catch((e) => console.log(`NOTE ${e.message}`));
+        await until('its answer', () => page.evaluate(() => window.__changed > 0 && /Genie still could not make the copy[.]/.test(document.body.textContent)), 20_000).catch(() => null);
+        await sleep(1_000);
+        return page.evaluate((id) => {
+            const card = document.querySelector(`[data-notice-toast="${id}"]`), said = [...(card?.querySelectorAll('*') ?? [])].filter((el) => el.textContent.includes('Genie still could not make the copy')).at(-1), r = said?.getBoundingClientRect(), c = card?.getBoundingClientRect();
+            return { changed: window.__changed > 0, says: said?.textContent.trim() ?? null, inSight: Boolean(r) && r.height > 0 && r.top >= c.top && r.bottom <= c.bottom + 1 && c.bottom <= innerHeight, details: card?.querySelector('[data-action="deck-expand"]')?.textContent.trim() ?? null };
+        }, copy.id);
+    };
+    const STILL = 'Genie still could not make the copy. The error is in this item.';
+    const closed = copy === null ? null : await tryAgain(), afterClosed = await copyCard();
+    check('copy-tried-closed', closed?.changed && closed.says === STILL && closed.inSight && closed.details === 'Show all' && same(afterClosed?.buttons, copy?.buttons), 'Try again in the closed card tries it, says that it still could not, and can be pressed again', { ...closed, card: afterClosed });
+    await shot('copy-2-tried-closed');
+    if (copy !== null) { await showAll(copy.id); await shot('copy-3-why'); }
     const copyWhy = await copyCard();
     check('copy-why', /EEXIST|ENOTDIR/.test(copyWhy?.text ?? '') && copyWhy.text.includes('Try again makes the copy now.'), 'Show all says why, and what Try again does', copyWhy);
-    if (copy !== null) await pressOn(copy.id, 'retry').catch((e) => console.log(`NOTE ${e.message}`));
-    const still = await until('its answer', () => page.evaluate(() => /Genie still could not make the copy[.]/.test(document.body.textContent)), 20_000).catch(() => false), copyAfter = await copyCard();
-    check('copy-tried-again', still === true && same(copyAfter?.buttons, copy?.buttons), 'Try again tries it, says that it still could not, and can be pressed again', copyAfter);
-    await shot('copy-3-tried-again');
+    const opened = copy === null ? null : await tryAgain(), afterOpen = await copyCard();
+    check('copy-tried-open', opened?.changed && opened.says === STILL && opened.inSight && opened.details === 'Show less' && /EEXIST|ENOTDIR/.test(afterOpen?.text ?? '') && same(afterOpen?.buttons, copy?.buttons), 'and in the open card: the same words, and the error is in it', { ...opened, card: afterOpen });
+    await shot('copy-4-tried-open');
     if (copy !== null) { await pressOn(copy.id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await until('it to go', async () => (await copyCard()) === null, 10_000).catch(() => null); }
     check('copy-dismissed', copy !== null && (await copyCard()) === null, 'Dismiss puts it away', await copyCard());
     code = checks.every((c) => c.ok) ? 0 : 1;
