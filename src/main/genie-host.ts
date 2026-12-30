@@ -1431,7 +1431,7 @@ async function main(): Promise<void> {
             },
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
-                agents: atStop.agents,
+                agents: () => hostRegistry.listAgents(),
                 probe: atStop.probe,
                 waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
                     if (outcome.interrupted.length) {

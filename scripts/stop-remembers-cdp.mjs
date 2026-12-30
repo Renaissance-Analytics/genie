@@ -18,6 +18,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { WIN, alive, attach, check, cleanQuit, failures, gone, hostPid, killHard, launch, makeHome, readOr, running, since, sleep, step, tickerOff, tickerOn, ticksOf, twoStreamingAgents, until, whyOf } from './crash-cdp-lib.mjs';
 import { pressKey } from './launcher-row-lib.mjs';
@@ -37,6 +38,13 @@ const cli = (args, ms) => { const r = spawnSync(LAUNCHER, args, { encoding: 'utf
 const json = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const launcherPid = () => json(readOr(join(RUNTIME, 'launcher.json')))?.pid ?? null;
 const listed = () => ['running-at-quit.json', 'interrupted-at-quit.json'].map((name) => json(readOr(join(RUNTIME, name))) ?? []);
+
+/** A function in the page, its values passed as arguments; what it answers. */
+async function inPage(cdp, fn, ...args) {
+    const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+    if (f.error || f.result.exceptionDetails) throw new Error(`the page: ${f.error?.message ?? f.result.exceptionDetails.exception?.description ?? f.result.exceptionDetails.text}`);
+    return f.result.result.value;
+}
 
 /** The live provider an agent's own rows name, or null. Each provider counts its ticks from 1, so the highest number may still be the one before's. */
 async function streams(id) {
@@ -116,9 +124,9 @@ async function round(way, two, third) {
     console.log(`  the life of this round:\n    ${readOr(h.lifecycle).slice(from).split(/\r?\n/).filter((l) => /shutdown|restore|agents|serving/.test(l)).slice(-20).map((l) => l.slice(0, 220)).join('\n    ')}`);
     // Whoever did not come back is started by hand, so that the next way begins as this one did.
     for (const a of two) if (!back.has(a.id)) {
-        await session.cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, "graceful"); true`, 15_000);
+        await inPage(session.cdp, (id) => { window.genieTest.agents.restart(id, 'graceful'); return true; }, a.id);
         await until(() => running(session.cdp, a.id), 30_000, 1_000);
-        await session.cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(a.id)}, 'Stream ticks until stopped.')`, 15_000);
+        await inPage(session.cdp, (id) => (window.genieTest ?? window.genie).prompt(id, 'Stream ticks until stopped.'), a.id);
     }
     const old = new Set(before);
     if (!await until(async () => { for (const a of two) { const pid = await streams(a.id); if (pid === null || old.has(pid)) return false; } return true; }, 60_000, 1_000)) throw new Error(`${way}: the agents do not stream again`);
@@ -137,12 +145,12 @@ async function main() {
     tickerOn();
     await start(); await open('first');
     const { workspaceId, agents: two } = await twoStreamingAgents(session.cdp, 'worker');
-    const added = await session.cdp.evaluate(`(window.genieTest ?? window.genie).addAgent(${JSON.stringify(workspaceId)}, { name: 'resting', purpose: 'Stopped by the person.', provider: 'codex' })`, 30_000);
+    const added = await inPage(session.cdp, (id) => (window.genieTest ?? window.genie).addAgent(id, { name: 'resting', purpose: 'Stopped by the person.', provider: 'codex' }), workspaceId);
     if (added?.ok !== true) throw new Error(`the third agent was not added: ${added?.reason}`);
     const third = { id: added.id, name: 'resting' };
-    await session.cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(third.id)}, "graceful"); true`, 15_000);
+    await inPage(session.cdp, (id) => { window.genieTest.agents.restart(id, 'graceful'); return true; }, third.id);
     check(await until(() => running(session.cdp, third.id), 30_000, 1_000) === true, 'CONTROL: the third agent ran');
-    await session.cdp.evaluate(`(window.genieTest ?? window.genie).stopAgent(${JSON.stringify(third.id)}); true`, 15_000);
+    await inPage(session.cdp, (id) => { (window.genieTest ?? window.genie).stopAgent(id); return true; }, third.id);
     await until(async () => await running(session.cdp, third.id) === false, 30_000, 1_000);
     if (failures.length > 0) throw new Error('its setup failed');
     for (const way of WAYS) await round(way, two, third);
