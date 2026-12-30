@@ -61,6 +61,8 @@ export interface AssignedWorkspacesPorts {
 export const ASSIGNED_RECHECK_MS = 5 * 60_000;
 /** How long one that could not be cloned is left before it is tried again by itself; assigning it again tries at once. */
 export const CLONE_RETRY_MS = [ASSIGNED_RECHECK_MS, 30 * 60_000, 2 * 3_600_000] as const;
+/** Tynn was too busy to give a clone its access, or did not answer: looked again this soon. */
+export const BUSY_RETRY_MS = 60_000;
 /** Tynn refuses a longer message, and the whole report with it. */
 export const MESSAGE_MAX = 500;
 const CUT = '…';
@@ -119,6 +121,9 @@ const NO_ADDRESS: Readonly<Record<string, string>> = {
 /** Which step it stopped at, with the reason in words. */
 class Stopped extends Error { constructor(readonly step: ProvisionStep, reason: string) { super(reason); } }
 
+/** Nothing is wrong with it: Tynn could not say just now. */
+class NotNow extends Error {}
+
 export class AssignedWorkspaces {
     readonly #p: AssignedWorkspacesPorts;
     readonly #kept = new Map<string, Kept>();
@@ -132,6 +137,8 @@ export class AssignedWorkspaces {
     #seq = 0;
     #running: Promise<void> | null = null;
     #again = false;
+    /** One was put off by a busy Tynn. */
+    #soon = false;
     #stopped = false;
     #cancel: (() => void) | null = null;
 
@@ -160,12 +167,13 @@ export class AssignedWorkspaces {
         this.#running = (async () => {
             do {
                 this.#again = false;
+                this.#soon = false;
                 try { await this.#pass(); } catch (error) { this.#p.log(`assigned workspaces: ${said(error)}`); }
             } while (this.#again && !this.#stopped);
         })().finally(() => {
             this.#running = null;
             this.#cancel?.();
-            if (!this.#stopped) this.#cancel = this.#p.schedule(() => { void this.look(); }, ASSIGNED_RECHECK_MS);
+            if (!this.#stopped) this.#cancel = this.#p.schedule(() => { void this.look(); }, this.#soon ? BUSY_RETRY_MS : ASSIGNED_RECHECK_MS);
         });
         return this.#running;
     }
@@ -215,6 +223,12 @@ export class AssignedWorkspaces {
         try {
             await this.#bring(w, kept);
         } catch (error) {
+            if (error instanceof NotNow) {
+                this.#soon = true;
+                if (rung) this.#rung.add(w.id);
+                this.#p.log(`assigned workspaces: ${w.slug} waits: ${error.message}`);
+                return;
+            }
             const tries = failed?.tries ?? 0;
             this.#failed.set(w.id, { tries: tries + 1, next: this.#p.now() + CLONE_RETRY_MS[Math.min(tries, CLONE_RETRY_MS.length - 1)]! });
             const step = error instanceof Stopped ? error.step : 'agent_config';
@@ -262,6 +276,7 @@ export class AssignedWorkspaces {
         const url = w.cloneUrl;
         if (url === null) throw new Stopped('cloning', NO_ADDRESS[w.reason ?? ''] ?? 'Tynn gave no address to clone this workspace from.');
         if (!/^(?:https:\/\/|ssh:\/\/|git@)/i.test(url)) throw new Stopped('cloning', 'Tynn gave an address for this workspace that Genie does not clone from.');
+        const credentials = await this.#credentials();
         await this.#tell(w.id, { step: 'cloning', status: 'running' });
         const part = `${path}.part`;
         let step: ProvisionStep = 'cloning';
@@ -269,7 +284,6 @@ export class AssignedWorkspaces {
         let urls: readonly string[] = [url];
         try {
             await this.#p.folders.discard(part);
-            const credentials = await this.#credentials();
             access = gitAccess(credentials, urls);
             await this.#p.git.clone(url, part, access);
             await this.#tell(w.id, { step, status: 'done' });
@@ -293,7 +307,8 @@ export class AssignedWorkspaces {
 
     /** Short-lived, asked for at each clone, held only while it runs. */
     async #credentials(): Promise<unknown> {
-        const { status, body } = await this.#p.call('GET', '/git-credential');
+        const { status, body } = await this.#p.call('GET', '/git-credential').catch((error: unknown) => { throw new NotNow(`Tynn did not answer when asked for its access: ${said(error)}`); });
+        if (status === 408 || status === 429 || status >= 500) throw new NotNow(`Tynn could not give its access just now (HTTP ${status})`);
         return status === 200 && isRecord(body) ? body.credentials : null;
     }
 
