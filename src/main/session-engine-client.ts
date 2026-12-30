@@ -872,7 +872,7 @@ export class SessionEngineClient {
         return this.#value('engine.start', [record, cwd, how.why ? { why: how.why } : {}, env], { ok: false, reason: NOT_CONNECTED });
     }
 
-    stop(agentId: AgentId, options: { graceful?: boolean } = {}): Promise<boolean> {
+    stop(agentId: AgentId, options: { graceful?: boolean; again?: boolean } = {}): Promise<boolean> {
         return this.#value('engine.stop', [agentId, options], false);
     }
 

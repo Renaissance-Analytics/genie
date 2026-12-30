@@ -1640,6 +1640,12 @@ export class SessionHost {
     readonly #endedReady = new Map<AgentId, { readonly accepts: PromptAccepts; writing: number }>();
     /** Of those, the ones the person stopped in the wait: they stay stopped, unless they are started again. `kept`: what waited for each. */
     readonly #stoppedInWait = new Map<AgentId, { readonly accepts: PromptAccepts; readonly kept: Set<string> }>();
+    /**
+     * ENDED IN ORDER TO BE STARTED AGAIN, and not up yet (Tynn #1542), by whatever did it: a move, a setting, the person's Restart, a new
+     * version of its CLI, a workspace that moved. Every such stop says so (`again`); an update that comes in between finds them here.
+     * `cut`: a turn of it was cut. `failed`: what its new run was to be sent again.
+     */
+    readonly #startsAgain = new Map<AgentId, { readonly accepts: PromptAccepts; readonly cut: boolean; readonly failed?: { readonly prompt: OverloadedPrompt; kept: boolean } | undefined }>();
     /** Whether one of them comes back changed, by a Stop or a start of the person's. */
     #returns: ((agentId: AgentId, comes: boolean, cut?: boolean) => void) | null = null;
     /** `cut`: a turn of it was cut, which the next Genie is to know. */
@@ -1652,14 +1658,32 @@ export class SessionHost {
         this.#shutdownPending = true;
         // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
         for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
-        // Between the two runs of a move (Tynn #1542): its new run is not started in the update, and it comes back after it like the ones that were ready.
-        for (const id of this.#moving) {
-            const provider = this.#running.has(id) ? undefined : (this.#cutByMove.get(id)?.of.provider ?? this.#currentRecord?.(id)?.provider);
-            if (provider === undefined) continue;
-            this.#endedReady.set(id, { accepts: promptAcceptsFor(provider), writing: 0 });
-            this.#returns?.(id, true, this.#cutByMove.get(id)?.of.turnCut === true);
-        }
+        for (const id of this.#startsAgain.keys()) this.#againAfterUpdate(id);
+        // Each says that Genie waits.
+        for (const id of [...this.#running.keys()]) this.#emit(id);
     }
+    /** Between two runs as the update comes (Tynn #1542): its new run is not started in it, and it comes back after it like the ones that were ready. */
+    #againAfterUpdate(agentId: AgentId): void {
+        const again = this.#startsAgain.get(agentId);
+        if (!again || this.#running.has(agentId)) return;
+        if (!this.#endedReady.has(agentId)) this.#endedReady.set(agentId, { accepts: again.accepts, writing: 0 });
+        if (again.failed && !again.failed.kept) { again.failed.kept = true; this.#keepFailed(agentId, again.failed.prompt); }
+        // What waited in the run that ended goes to the next one, as this start would have given it.
+        void this.#keptBecomes(agentId, 'carried').catch(() => undefined);
+        this.#returns?.(agentId, true, again.cut);
+        this.#emit(agentId);
+    }
+    /** What the provider was too busy for, kept for the next run under the message it already is. */
+    #keepFailed(agentId: AgentId, { id, text, by, sent }: OverloadedPrompt): void {
+        void this.#inOrder(agentId, async () => {
+            const prompt = { by, text, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null, ...(sent ? { attachments: [...sent.attachments] } : {}) };
+            await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id: id ?? randomUUID(), status: 'carried', prompt, [RUN_FIELD]: randomUUID() }]);
+            this.#histories.delete(agentId);
+            this.#emit(agentId);
+        }).catch((error: unknown) => { console.error(`[genie] the message to send again could not be kept: ${error instanceof Error ? error.message : String(error)}`); });
+    }
+    /** Its start was refused before it reached this host: nothing starts it again by itself. */
+    startsNoMore(agentId: AgentId): void { this.#startsAgain.delete(agentId); }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
         this.#shutdownPending = false;
@@ -1682,11 +1706,13 @@ export class SessionHost {
         this.#endedReady.set(agentId, { accepts: entry.accepts, writing: 0 });
         this.stop(agentId, { graceful: false, ready: true });
     }
-    /** Its new start after an update that was called off was refused: what was kept says that it was not sent, and nothing more is kept. */
-    notComingBack(agentId: AgentId): void {
+    /** Its new start after an update that was called off was refused: why, on the agent and in its chat; what was kept says that it was not sent, and nothing more is kept. */
+    notComingBack(agentId: AgentId, reason: string | null = null): void {
+        this.#startsAgain.delete(agentId);
         if (!this.#endedReady.delete(agentId)) return;
         void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
-        this.#emit(agentId);
+        if (reason === null) this.#emit(agentId);
+        else void this.#staysStopped(agentId, reason, notStartedAgain(reason)).catch(() => undefined);
     }
     /** Every message kept for its next run is `status` from now on; which ones (`only`: of these). After what is on its way to the chat. */
     #keptBecomes(agentId: AgentId, status: 'undelivered' | 'carried', only?: ReadonlySet<string>): Promise<string[]> {
@@ -1739,6 +1765,13 @@ export class SessionHost {
     }
 
     start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | StartRefused {
+        const started = this.#startNow(record, cwd, how);
+        // Up again, or refused: from here on nothing brings it back by itself. One that only waits (`launchUnblocked`) still comes.
+        if (this.#running.has(record.id) || (!started.ok && !this.#blockedStarts.has(record.id))) this.#startsAgain.delete(record.id);
+        return started;
+    }
+
+    #startNow(record: AgentRecord, cwd: string, how: StartHow): { ok: true } | StartRefused {
         const existing = this.#running.get(record.id);
         // This start is the newest word on the agent: one a sign-in refused earlier no longer waits to be started.
         this.#blockedStarts.delete(record.id);
@@ -2786,7 +2819,7 @@ export class SessionHost {
         const why = this.#approvalWhere(entry.startRecord!).untrusted ? CUT_BY_UNTRUST : CUT_BY_SETTING;
         this.#cutting.add(agentId);
         session.carryToNextRun();
-        this.stop(agentId, { graceful: false, now: true });
+        this.stop(agentId, { graceful: false, now: true, again: true });
         void this.#startAfterCut(agentId, entry, why, inTurn).catch(() => { this.#cutting.delete(agentId); });
         return true;
     }
@@ -2802,7 +2835,7 @@ export class SessionHost {
         const did = `${why} ${commands ? MAY_STILL_RUN : verdict?.untracked ? `${WORK_STOPPED} ${OUTSIDE_MAY_RUN}` : WORK_STOPPED}`;
         const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
         if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut, `${did} `); return; }
-        this.notice(agentId, `${did} ${STARTING_AGAIN}`, { chat: true });
+        await this.tell(agentId, `${did} ${STARTING_AGAIN}`);
         await this.deliverOwed(agentId, cut);
     }
 
@@ -2993,13 +3026,13 @@ export class SessionHost {
         this.#moving.add(agentId);
         try {
             session.carryToNextRun();
-            this.stop(agentId, { graceful: false });
+            this.stop(agentId, { graceful: false, again: true, setting: true });
             if (!hasEnded(await this.ended(agentId).catch(() => null))) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
             const cut = wasEnded && entry.midTurn === true ? { text: SETTING_CUT, by: 'genie' } : undefined;
             const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
             if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut); return; }
             this.#moveStarted.add(agentId);
-            if (wasEnded) this.notice(agentId, SETTING_RESTARTED, { chat: true });
+            if (wasEnded) await this.tell(agentId, SETTING_RESTARTED);
             await this.deliverOwed(agentId, cut);
         } finally { this.#moving.delete(agentId); this.#moveStarted.delete(agentId); }
     }
@@ -3349,13 +3382,14 @@ export class SessionHost {
             session.notice(restartingWords(active.label, newChat), { level: 'info', chat: true });
             // What waits goes to the new run (`deliverOwed` below): carried, never "undelivered" meanwhile (Tynn #1089).
             session.carryToNextRun();
-            this.stop(agentId, { graceful: false });
+            this.stop(agentId, { graceful: false, again: true });
+            const again = this.#startsAgain.get(agentId);
             const verdict = await this.ended(agentId);
             if (this.#folderFree) await this.#folderFree(active);
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
             if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { await this.#keepCut(agentId); return; }
-            if (!started.ok) { this.refusals.delete(agentId); this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
+            if (!started.ok) { this.refusals.delete(agentId); if (again) this.#startsAgain.set(agentId, again); this.#moveBack(runRecord, cwd, from, active, started.reason); return; }
             this.#moveStarted.add(agentId);
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
@@ -3524,7 +3558,7 @@ export class SessionHost {
         this.#trackMove(new Promise<void>((resolve) => { back = resolve; }));
         setTimeout(() => {
             void (async () => {
-                if (this.#running.get(id)) { this.stop(id, { graceful: false }); await this.ended(id); }
+                if (this.#running.get(id)) { this.stop(id, { graceful: false, again: true }); await this.ended(id); }
                 // Before it is handed what waits: that must not wait for the same move again.
                 if (to) this.#toldStayed.set(id, to.id);
                 if (this.#folderFree) await this.#folderFree(from);
@@ -3537,6 +3571,8 @@ export class SessionHost {
                     this.#wayBack.set(id, { ...last, ...BETWEEN_RUNS, starting: false, turnState: 'failed', account: { id: from.id, label: from.label }, failure: { reason: again.reason, fixes: ['Restart'], exit: null, at: this.#clock() } });
                     this.#emit(id);
                 }
+                // An update came in between: it starts after that, and is told then what the move cut.
+                if (again.ok && this.endedForShutdown(id)) return;
                 // What the move carried goes to this run instead (Tynn #1089): carried is never left waiting for nobody.
                 if (again.ok && to) {
                     this.#stayedWhy.set(id, { to: to.id, why, said });
@@ -3605,8 +3641,8 @@ export class SessionHost {
             if (only && !only(words.by)) continue;
             if (words.turn && this.#neverBegan.has(agentId)) { this.#owedNoMore(agentId, words); continue; }
             const entry = this.#running.get(agentId);
-            // Between two runs of a move: the next one's hand-over has them.
-            if (!entry && this.#moving.has(agentId)) return;
+            // Between two runs of a move, or stopped for an update: the next one's hand-over has them.
+            if (!entry && (this.#moving.has(agentId) || this.#endedReady.has(agentId))) return;
             let refused = 'it is not running';
             if (entry?.session.running) {
                 try {
@@ -4512,7 +4548,7 @@ export class SessionHost {
         setTimeout(() => {
             void (async () => {
                 if (!this.#running.get(id)?.session.needsNewDriver) return;
-                this.stop(id, { graceful: false });
+                this.stop(id, { graceful: false, again: true });
                 const verdict = await this.ended(id);
                 if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
                 await this.#readingLeft(record.provider);
@@ -4537,12 +4573,15 @@ export class SessionHost {
         setTimeout(() => {
             void (async () => {
                 if (old === undefined || this.#running.get(id)?.session !== old) return;
-                this.stop(id, { graceful: false });
+                const resend = { prompt: failed, kept: false };
+                this.stop(id, { graceful: false, again: true, failed: resend });
                 const verdict = await this.ended(id);
                 if (verdict && !verdict.verified && verdict.survivors.length > 0) return;
                 await this.#readingLeft(record.provider);
                 const started = this.start(this.#currentRecord?.(id) ?? record, cwd, { why: 'overload-reload' });
                 if (!started.ok) return;
+                // An update came in between: it is kept, and handed over with the rest after it.
+                if (resend.kept) return;
                 this.#onTurnEnd?.(id, 'restarted');
                 const session = this.#running.get(id)?.session;
                 if (!session?.running) return;
@@ -4561,12 +4600,20 @@ export class SessionHost {
      * provider alive, so the owner had agents they could not stop AND a capacity figure that
      * never came back down.
      */
-    stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean; /** For the update it is ready for (`endForShutdown`). */ ready?: boolean } = {}): boolean {
+    stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean; /** For the update it is ready for (`endForShutdown`). */ ready?: boolean;
+        /** Whoever stops it starts it again (`#startsAgain`). */ again?: boolean; /** For a new tool setting, over which the driver may have ended it in a turn. */ setting?: boolean; failed?: { readonly prompt: OverloadedPrompt; kept: boolean } } = {}): boolean {
         const entry = this.#running.get(agentId);
+        if (entry || options.again !== true) this.#startsAgain.delete(agentId);
+        // Restarted while it waits for the update: it comes back after it as it is, with what waits.
+        else if (this.#shutdownPending && this.#endedReady.has(agentId)) return true;
         if (!entry) { this.#cutting.delete(agentId); return this.#stopInWait(agentId) || (this.#waitingStarts?.stop(agentId) ?? false); }
         // Started again after an update that was called off, and stopped before it was handed what was kept.
-        if (options.ending !== true && options.ready !== true && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
+        if (options.ending !== true && options.ready !== true && !(options.again === true && this.#shutdownPending) && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
 
+        if (options.again === true) {
+            const { session } = entry, move = this.#moving.has(agentId) ? this.#cutByMove.get(agentId) : undefined;
+            this.#startsAgain.set(agentId, { accepts: entry.accepts, cut: move ? move.of.turnCut : (session.inTurn && !session.limitIdle) || (options.setting === true && !session.running && entry.midTurn === true), failed: options.failed });
+        }
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
         this.#keepCutWork(agentId, entry);
@@ -4589,6 +4636,8 @@ export class SessionHost {
         const done = (verdict: StopVerdict): void => {
             if (this.#ending.get(agentId) === ending) this.#ending.delete(agentId);
             this.#verdicts.set(agentId, verdict);
+            // Whoever wanted to start it again does not, beside what is left; a move and a new setting do beside commands.
+            if (!verdict.verified && verdict.survivors.length > 0 && !(verdict.commandsOnly === true && (this.#moving.has(agentId) || this.#cutting.has(agentId)))) this.#startsAgain.delete(agentId);
             if (!verdict.verified && verdict.commandsOnly !== true && verdict.survivors.length > 0) this.#leftovers.set(agentId, verdict.survivors);
             else { this.#leftovers.delete(agentId); this.#stoppingIn.delete(agentId); }
             this.#lifecycle?.ended(agentId, entry.run, verdict);
@@ -4617,6 +4666,7 @@ export class SessionHost {
             this.#ending.set(agentId, ending);
             void ending.then((v) => { done(v); this.#emit(agentId); });
         }
+        if (this.#shutdownPending) this.#againAfterUpdate(agentId);
         this.#emit(agentId);
         return true;
     }

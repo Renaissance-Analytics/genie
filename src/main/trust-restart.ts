@@ -15,7 +15,7 @@ export interface TrustRestartPorts {
 
 /** Ends a run that whoever asks starts again (a new version of its CLI, a workspace that moved); `ok: false` when a process of it is left. */
 export const stopToStartAgain = (host: Pick<SessionHost, 'stop' | 'ended'>) => async (id: string): Promise<{ ok: true } | { ok: false; reason: string }> => {
-    host.stop(id as AgentId);
+    host.stop(id as AgentId, { again: true });
     const verdict = await host.ended(id as AgentId);
     return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
 };
@@ -29,7 +29,7 @@ export const trustRestart = (ports: TrustRestartPorts) => async (id: AgentId, wh
     const gone = ports.folderGone(record);
     if (gone !== null) return { ok: false, reason: gone };
     const cuts = host.cutsTurn(id);
-    host.stop(id);
+    host.stop(id, { again: true });
     const verdict = await host.ended(id);
     if (verdict && !verdict.verified && verdict.survivors.length > 0) return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
     const started = await ports.start(record, { why });

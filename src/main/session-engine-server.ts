@@ -562,7 +562,7 @@ export class SessionEngineServer {
                 return (this.#options.startSession ?? ((r, cwd, h) => host.start(r, cwd, h)))(record, str(1), how && how.why !== undefined ? { why: startWhyOf(how.why) } : {});
             }
             case 'engine.stop':
-                return host.stop(id(), (args[1] as { graceful?: boolean } | undefined) ?? {});
+                return host.stop(id(), (args[1] as { graceful?: boolean; again?: boolean } | undefined) ?? {});
             case 'engine.prompt':
                 return host.prompt(id(), str(1), by(2), (args[3] as Parameters<SessionHost['prompt']>[3]) ?? {});
             case 'engine.handOff':

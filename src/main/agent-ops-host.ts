@@ -62,7 +62,8 @@ export interface AgentOpsPorts {
     };
     host: {
         start(record: AgentRecord, cwd: string, how?: { readonly why?: StartWhy }): ({ ok: true } | StartRefused) | Promise<{ ok: true } | StartRefused>;
-        stop(id: AgentRecord['id']): boolean | Promise<boolean>;
+        /** `again`: whoever stops it starts it again, so an update that comes in between brings it back (Tynn #1542). */
+        stop(id: AgentRecord['id'], how?: { readonly again: true }): boolean | Promise<boolean>;
         /**
          * How the last stop ended, once it has (`SessionHost.ended`): a restart starts only after it. REQUIRED: it was
          * optional, main.ts never passed it, and every restart inside Claude's stop grace was refused "still stopping".
@@ -208,7 +209,7 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
      * ended (its grace, its kill, a fresh reading); a stop that left processes running refuses the restart, naming them,
      * BEFORE a fresh restart discards the thread.
      */
-    await ports.host.stop(record.id);
+    await ports.host.stop(record.id, { again: true });
     const verdict = await ports.host.ended(record.id);
     if (verdict && !verdict.verified && verdict.survivors.length > 0) {
         return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };

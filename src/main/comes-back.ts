@@ -70,14 +70,15 @@ export class ComesBack {
         await host.ended(record.id);
         // Stopped by the person meanwhile.
         if (!host.endedForShutdown(record.id) && !host.startedIds().includes(record.id)) return;
-        const started = await start(record);
+        // One that fails is a refusal too: the person is told.
+        const started = await start(record).catch((error: unknown): StartRefused => ({ ok: false, reason: wordsOf(error) }));
         if (!host.startedIds().includes(record.id)) {
             if (!host.endedForShutdown(record.id)) return;
             // Another update began before it was up: it comes back with that one.
             if (started.ok) { drain().add({ id, interrupted }); return; }
             // It waits for something short, and starts by itself then, with what waited (`launchUnblocked`).
             if (started.held) { await lists.dropFromAtQuit(id); await host.deliverKept(record.id, then); return; }
-            host.notComingBack(record.id);
+            host.notComingBack(record.id, started.reason);
             throw new Error(started.reason);
         }
         await lists.dropFromAtQuit(id);

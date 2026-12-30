@@ -37,6 +37,7 @@ let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], ends: (() =
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-1542-between-')); hosts = []; drains = []; ends = [];
     atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
+    atlas = { ...atlas, permissions: 'all' };
     busy = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'busy', provider: 'claude' });
 });
 afterEach(async () => {
@@ -59,8 +60,9 @@ function genie(options: { slow?: boolean } = {}) {
         snapshot: () => [...processes], killTree: killed,
         ...(options.slow ? { read: async () => { await ended; return [...processes]; }, reap: async (targets: readonly ProcessInfo[]) => killed(targets) } : {}),
     };
+    const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
     const host = new SessionHost({
-        userData: dir, processTree: tree, stopGraceMs: 0, activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
+        userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => undefined; },
         driverFor: (record) => ({ events }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
@@ -71,14 +73,16 @@ function genie(options: { slow?: boolean } = {}) {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' }); },
                 prompt: (content) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, cancel: () => Promise.resolve(),
                 kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
-            };
+                // It cannot take a new tool setting, and ends over it.
+                setShellLines: () => { run.exit(); return Promise.reject(Object.assign(new Error('refused'), { code: 'shell_lines_refused' })); },
+            } as SessionDriver;
             return driver;
         },
     } as ConstructorParameters<typeof SessionHost>[0]);
     hosts.push(host);
-    const store = new Store(dir), records = [atlas, busy], find = (id: string) => records.find((r) => r.id === id) ?? null;
+    const store = new Store(dir);
     const drain: AgentShutdownDrain = new AgentShutdownDrain({
-        agents: () => records.map(({ id, name }) => { const s = host.probe(id); return { id, name, running: s?.running === true, inTurn: s?.inTurn === true, ...host.drainFacts(id) }; }),
+        agents: () => records().map(({ id, name }) => { const s = host.probe(id); return { id, name, running: s?.running === true, inTurn: s?.inTurn === true, ...host.drainFacts(id) }; }),
         notify: () => undefined, hold: () => host.holdForShutdown(), release: () => host.releaseAfterShutdown(),
         end: (id, interrupted) => back.end(id, interrupted), restart: (list) => back.restart(list),
     });
@@ -92,7 +96,7 @@ function genie(options: { slow?: boolean } = {}) {
         host, store, drain, accounts, state, said, timers, find, of, letItEnd: () => { endNow(); }, first: () => of(atlas.id)[0]!, last: () => of(atlas.id).at(-1)!,
         all: () => of(atlas.id).slice(1).flatMap((r) => r.prompts).join('\n'),
         /** The other agent is in a turn, so the update waits for it all along. */
-        begins() { for (const r of records) { host.start(r, dir); host.prompt(r.id, 'the work'); } },
+        begins() { for (const r of records()) { host.start(r, dir); host.prompt(r.id, 'the work'); } },
         async ends() { await back.written(); drain.force(); await host.stopAll(); await host.drained(5_000); },
     };
 }
@@ -104,6 +108,7 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
     'a move to another account': { cut: true, go: (g) => { g.accounts.active = B; g.host.accountChanged('claude'); g.host.accountSwitched('claude', { account: B, headroom: null }); g.host.moveNow('claude', atlas.id); } },
     'the person’s Restart': { cut: true, go: (g) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: sessionHostPort(() => g.host as never), startRefusal: () => null, cwdFor: () => dir } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart') },
     'a restart for its workspace’s trust': { cut: true, go: (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust') },
+    'a new tool setting that ended its session': { cut: true, go: (g) => { atlas = { ...atlas, permissions: 'ask' }; g.host.toolSettingChanged(atlas.id); } },
     'its Tynn connection, repaired': {
         cut: false,
         go: (g) => {

@@ -29,7 +29,7 @@ export interface HostTynnRecoveryPorts {
         probe(id: AgentId): { readonly running?: boolean | undefined; readonly inTurn?: boolean | undefined } | null;
         subscribe(listener: (id: AgentId) => void): () => void;
         notice(id: AgentId, text: string): boolean;
-        stop(id: AgentId): boolean;
+        stop(id: AgentId, how: { readonly again: true }): boolean;
         ended(id: AgentId): Promise<StopVerdict | null>;
         start(record: AgentRecord, cwd: string, how?: { readonly why?: 'tynn-recovery' }): { ok: true } | { ok: false; reason: string } | Promise<{ ok: true } | { ok: false; reason: string }>;
         deliverOwed(id: AgentId): Promise<number>;
@@ -81,7 +81,7 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
         const record: AgentRecord = { ...known, threadId: ports.threadOf(id) ?? known.threadId };
         log(`tynn recovery: restarting ${record.name} on ${record.threadId ?? 'a new conversation'}`);
         const agent = id as AgentId;
-        ports.host.stop(agent);
+        ports.host.stop(agent, { again: true });
         const verdict = await ports.host.ended(agent);
         if (verdict && !verdict.verified && verdict.survivors.length > 0) {
             log(`tynn recovery: ${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}`);
