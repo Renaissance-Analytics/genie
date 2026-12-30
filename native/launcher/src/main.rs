@@ -21,6 +21,9 @@
 //!                                 profile, installed bare, said on the console
 //!   genie --doctor                Genie's doctor mode: the client's --doctor, nothing else started
 //!   genie uninstall [--yes]       stop the host gracefully and remove the programs folder (the data root is kept)
+//!   genie over [look] --from <manifests> [--folder <installer's folder>] [--hand <folder> --installer <pid>] [--silent] [--damaged]
+//!                                 the downloaded installer over a Genie that is here (Windows; src/over.rs): `look` says with
+//!                                 its exit code whether there is one, else the question, the update and its end
 //!   genie install --from <folder> [--profile both|client] [--channel stable|dev] [--yes]
 //!   genie status [--json]         what is installed and running
 //!   genie ensure-host             adopt the running host or start the current one
@@ -127,6 +130,7 @@ fn main() -> ExitCode {
             }
         }
         Some("--logon") => cmd_logon(roots),
+        Some("over") => cmd_over(roots, &text[1..]),
         // THE MIGRATION'S CARD (L9): the Windows installer starts it on an update, before the packages install; it closes
         // once the launcher has a client window attached.
         Some("moving-card") => {
@@ -267,7 +271,7 @@ fn console_probe() {
 }
 
 fn shown_to_a_person(first: Option<&str>) -> bool {
-    first.map_or(false, |f| f.starts_with(control::GENIE_LINK)) || matches!(first, None | Some("open" | "--updated" | "--logon" | "serve" | "--hidden" | "setup" | "--doctor" | "moving-card"))
+    first.map_or(false, |f| f.starts_with(control::GENIE_LINK)) || matches!(first, None | Some("open" | "--updated" | "--logon" | "serve" | "--hidden" | "setup" | "--doctor" | "moving-card" | "over"))
 }
 
 /// Open Genie. A launcher already running is asked for a window; otherwise this one becomes the launcher, starts the host
@@ -563,6 +567,75 @@ fn cmd_install(roots: &Roots, rest: &[String]) -> ExitCode {
     }
 }
 
+/// The downloaded installer over a Genie that is here (Tynn #1532; over.rs). `look` is asked first: with no Genie of the
+/// launcher's here the installer goes its ordinary way.
+fn cmd_over(roots: Roots, rest: &[String]) -> ExitCode {
+    use genie_launcher::over::{self, Found, Hand, Run};
+    let look = rest.first().map_or(false, |a| a == "look");
+    let mut from: Option<PathBuf> = None;
+    let mut folder: Option<PathBuf> = None;
+    let mut dir: Option<PathBuf> = None;
+    let mut installer: Option<u32> = None;
+    let (mut silent, mut damaged) = (false, false);
+    let mut i = usize::from(look);
+    while i < rest.len() {
+        let value = rest.get(i + 1).cloned();
+        i += match rest[i].as_str() {
+            "--silent" => {
+                silent = true;
+                1
+            }
+            "--damaged" => {
+                damaged = true;
+                1
+            }
+            "--from" => {
+                from = value.map(PathBuf::from);
+                2
+            }
+            "--folder" => {
+                folder = value.map(PathBuf::from);
+                2
+            }
+            "--hand" => {
+                dir = value.map(PathBuf::from);
+                2
+            }
+            "--installer" => {
+                installer = value.and_then(|v| v.parse().ok());
+                2
+            }
+            other => return fail(&format!("over: unknown option '{other}'")),
+        };
+    }
+    let Some(from) = from else { return fail("over needs --from <folder>") };
+    let keys = keys::trusted_keys(&roots);
+    let hand = dir.zip(installer).map(|(dir, installer)| Hand { dir, installer });
+    let run = Run { roots, keys, from, folder, hand, damaged };
+    if look {
+        return ExitCode::from(if run.look() == Found::NotHere { over::NOT_HERE } else { over::DONE });
+    }
+    if let Err(why) = private_code_root(&run.roots) {
+        run.said(&why);
+        return ExitCode::from(over::REFUSED);
+    }
+    ExitCode::from(if silent { over::silent(&run) } else { over_window(&run) })
+}
+
+/// The question in Genie's own window. Where no window can be made nothing is changed, and that is said.
+fn over_window(run: &genie_launcher::over::Run) -> u8 {
+    #[cfg(feature = "ui")]
+    let shown = genie_launcher::ui::run_over(run);
+    #[cfg(not(feature = "ui"))]
+    let shown: Result<u8, String> = Err("this launcher was built without its window".to_string());
+    shown.unwrap_or_else(|why| {
+        let words = format!("Genie was not updated: its window could not be shown ({why}). Nothing was changed.");
+        run.said(&words);
+        genie_launcher::forward::say(&words);
+        genie_launcher::over::REFUSED
+    })
+}
+
 /// The packages the bridge AppImage carries, when this launcher runs from its mount: `$APPDIR/packages` beside this
 /// program, with `$APPIMAGE` set by the AppImage's runtime.
 #[cfg(unix)]
@@ -584,7 +657,8 @@ fn bridge_packages() -> Option<PathBuf> {
 #[cfg(unix)]
 fn cmd_bridge(roots: Roots, packages: PathBuf, text: Vec<String>) -> ExitCode {
     let exit_after = std::env::var("APPIMAGE_EXIT_AFTER_INSTALL").as_deref() == Ok("true");
-    if bridge_installed(&roots).is_none() {
+    let was_here = bridge_installed(&roots).is_some();
+    if !was_here {
         let silent = std::env::var("APPIMAGE_SILENT_INSTALL").as_deref() == Ok("true") || roots.runtime_dir().is_dir();
         eprintln!("genie: the bridge AppImage installs Genie's programs from {} ({})", packages.display(), if silent { "Genie was here: silently" } else { "the setup window" });
         if silent {
@@ -593,8 +667,9 @@ fn cmd_bridge(roots: Roots, packages: PathBuf, text: Vec<String>) -> ExitCode {
             let code = std::sync::Arc::new(std::sync::Mutex::new(ExitCode::SUCCESS));
             let out = code.clone();
             let r = roots.clone();
+            let from = packages.clone();
             let work: Box<dyn FnOnce() + Send> = Box::new(move || {
-                let c = bridge_install(&r, &packages, text, exit_after);
+                let c = bridge_install(&r, &from, text, exit_after);
                 *out.lock().unwrap_or_else(|p| p.into_inner()) = c;
             });
             #[cfg(feature = "ui")]
@@ -608,7 +683,7 @@ fn cmd_bridge(roots: Roots, packages: PathBuf, text: Vec<String>) -> ExitCode {
             let c = *code.lock().unwrap_or_else(|p| p.into_inner());
             return c;
         }
-        let done = match cmd_setup(&roots, packages, "stable".to_string(), false) {
+        let done = match cmd_setup(&roots, packages.clone(), "stable".to_string(), false) {
             Ok(()) => ExitCode::SUCCESS,
             Err(why) => fail(&why),
         };
@@ -619,7 +694,41 @@ fn cmd_bridge(roots: Roots, packages: PathBuf, text: Vec<String>) -> ExitCode {
     if exit_after {
         return ExitCode::SUCCESS;
     }
+    // OPENED BY A PERSON OVER A GENIE THAT IS HERE (Tynn #1532): an AppImage that brings a newer one asks, and updates it. This
+    // file is also what many people start Genie with, long after that Genie has updated itself: with the same or an older
+    // one in it, it opens the installed Genie, as it always did. A link or an option is for that Genie too.
+    let plain = text.iter().all(|a| a == "--no-sandbox") && std::env::var("APPIMAGE_SILENT_INSTALL").as_deref() != Ok("true");
+    if was_here && plain {
+        if let Some(code) = bridge_over(&roots, &packages) {
+            return code;
+        }
+    }
     hand_over_from_bridge(&roots, text)
+}
+
+/// The update by what this AppImage brings: `None` when Genie is to be opened as it is.
+#[cfg(unix)]
+fn bridge_over(roots: &Roots, packages: &std::path::Path) -> Option<ExitCode> {
+    use genie_launcher::over::{self, Found, Run};
+    let run = Run { roots: roots.clone(), keys: keys::trusted_keys(roots), from: packages.to_path_buf(), folder: None, hand: None, damaged: false };
+    match run.look() {
+        Found::Newer { .. } | Found::Refused(_) => {}
+        Found::Same { have } => {
+            run.log(&format!("this AppImage brings {}, which is installed: Genie is opened", have.build));
+            return None;
+        }
+        Found::Older { have, brings } => {
+            run.log(&format!("this AppImage brings {}, and the newer {} is installed: nothing is changed and Genie is opened", brings.build, have.build));
+            return None;
+        }
+        Found::NotHere => return None,
+    }
+    let code = over_window(&run);
+    // Cancelled with no Genie running: the person still wanted Genie.
+    if code == over::CANCELLED && over::running_launcher(roots).is_none() {
+        return None;
+    }
+    Some(ExitCode::from(code))
 }
 
 #[cfg(unix)]

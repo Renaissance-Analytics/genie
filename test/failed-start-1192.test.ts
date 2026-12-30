@@ -34,7 +34,7 @@ const SLOW = { timeout: 30_000, interval: 50 };
 
 /**
  * The stand-in. In a folder of `quits.json` it writes that line and ends before it answers; with `silent` it does neither, and with
- * `refuses` it answers the first request with an error. Otherwise it
+ * `refuses` it answers the first request with an error, and nothing after that. Otherwise it
  * answers, writes down what each turn was given, and replies.
  */
 const program = (dir: string) => `'use strict';
@@ -57,6 +57,7 @@ else if (line !== undefined && line !== 'refuses') process.stderr.write(line + S
 else require('node:readline').createInterface({ input: process.stdin }).on('line', (text) => {
     const m = JSON.parse(text);
     if (m.type === 'control_request' && line === 'refuses') { send({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'not now' } }); return; }
+    if (line === 'refuses') return;
     if (m.type === 'control_request') { send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: (ANSWERS[m.request.subtype] || (() => ({})))(m.request) } }); return; }
     if (m.type !== 'user') return;
     fs.appendFileSync(at('got.txt'), JSON.stringify(m.message.content) + String.fromCharCode(10));
@@ -146,9 +147,9 @@ describe.each([['“all tools”', { unasked: true }], ['a setting that asks', {
         ['gives no answer in time', 'silent', 'did not finish starting in time'],
         ['answers with an error', 'refuses', 'answered its start with an error'],
     ])('it %s: it is ended, with that as the reason, and what it was given is kept', async (_which, line, words) => {
-        // The driver waits 30 seconds for that answer; here half a second.
+        // The driver waits 30 seconds for an answer; here half a second for the one that never comes. An error takes as long as the program takes to start.
         const real = globalThis.setTimeout;
-        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fire: () => void, ms?: number, ...rest: []) => real(fire, ms === 30_000 ? 500 : ms, ...rest)) as typeof setTimeout);
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fire: () => void, ms?: number, ...rest: []) => real(fire, ms === 30_000 && line === 'silent' ? 500 : ms, ...rest)) as typeof setTimeout);
         try {
             quits({ all: line });
             const h = hostOn(), record = agent();

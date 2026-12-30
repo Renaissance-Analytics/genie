@@ -1,5 +1,5 @@
 import { Button } from '@particle-academy/react-fancy';
-import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { aboutRecord, formKey, ofWorkspace, putForm, readForms, type FormWords } from '../core/form-drafts.js';
 
 /**
@@ -110,6 +110,43 @@ export function sentOn<T extends object>(part: object, input: T): T { const from
 export function wasSaved(input: object): void {
     const from = senders.get(input);
     if (from && JSON.stringify(from.form.read()) === JSON.stringify(from.sent)) from.form.drop();
+}
+
+/** The answer to a form that was sent: only a yes that closes it, never one that has something to say about a field. */
+const taken = (answer: unknown): boolean => typeof answer === 'object' && answer !== null && 'ok' in answer && answer.ok === true && !('stays' in answer && answer.stays === true);
+
+export interface KeptFields {
+    /** What a field begins with: what was typed in it, or `value`. Only a field that asks this is kept. */
+    readonly start: <T extends string | boolean>(name: string, value: T) => T;
+    /** On the form itself. */
+    readonly onChange: (event: FormEvent<HTMLFormElement>) => void;
+    /** What the form is sent with: its words go once the host took them. */
+    readonly sends: <A extends unknown[]>(send: (...what: A) => unknown) => (...what: A) => Promise<unknown>;
+}
+/**
+ * A form that reads its fields as it is sent, not as they are typed (Tynn #1360): each is kept all the same, by its name. A field
+ * with a secret in it does not ask for its `start`, and is not kept.
+ */
+export function useKeptFields(form: KeptForm): KeptFields {
+    const [begun] = useState(form.read);
+    const starts = new Map<string, string | boolean>();
+    return {
+        start: <T extends string | boolean>(name: string, value: T): T => {
+            starts.set(name, value);
+            return typeof begun[name] === typeof value ? begun[name] as T : value;
+        },
+        onChange: ({ target }) => {
+            if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
+            const start = starts.get(target.name), now = typeof start === 'boolean' && target instanceof HTMLInputElement ? target.checked : target.value;
+            if (start !== undefined) form.put(target.name, now === start ? undefined : now);
+        },
+        sends: (send) => async (...what) => {
+            const sent = sentFrom(form, {});
+            const answer = await send(...what);
+            if (taken(answer)) wasSaved(sent);
+            return answer;
+        },
+    };
 }
 
 /** `then`, once the call named `key` was under way and is neither that nor refused any more: the host said yes. */
