@@ -1,4 +1,5 @@
 import { waitingWords } from '../../core/unsaved-files.js';
+import { LostEdits } from './LostEdits.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { McpRow } from '../../core/agent-mcp.js';
@@ -100,6 +101,8 @@ export interface WorkspaceOpsProps {
     readonly agentCount: number;
     /** The remove is CONFIRMED on a card first. */
     readonly removePreview: boolean;
+    /** The files with edits that are lost with it (Tynn #1360); `null` = Genie could not look. */
+    readonly unsavedFiles?: readonly string[] | null | undefined;
     readonly lastOutcome: string | null;
     readonly onHibernate: () => void;
     readonly onWake: () => void;
@@ -791,6 +794,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     <p className="mt-1 text-[var(--fg-2)]">
                         Genie forgets this workspace and its {ops.agentCount} agents. The folder <span className="font-mono">{workspace.path}</span> is not touched — every file stays where it is.
                     </p>
+                    <LostEdits paths={ops.unsavedFiles} />
                     <div className="mt-2 flex gap-2">
                         <Button size="xs" color="red" type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg px-3 py-1.5 text-xs">Remove from Genie</Button>
                         <Button size="xs" type="button" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
