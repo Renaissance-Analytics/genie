@@ -18,7 +18,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
     readonly workspaceTrust: Pick<WindowServices['workspaceTrust'], 'trust' | 'untrust'>;
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
-    | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
+    | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'kept' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
     | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
@@ -53,12 +53,13 @@ export function tynnIntegration(state: FeatureState, account: TynnAccountPort | 
 
 /** Identical machine facts for the window and the host, with caller state supplied explicitly. */
 export function machineFeatureSnapshot(services: MachineFeatureServices, state: FeatureState, ports: MachineFeaturePorts):
-    Pick<FeatureData, 'integrations' | 'issueWatch' | 'storage' | 'version' | 'whatsNew' | 'plugins' | 'remote'> {
+    Pick<FeatureData, 'integrations' | 'issueWatch' | 'storage' | 'kept' | 'version' | 'whatsNew' | 'plugins' | 'remote'> {
     return {
         // GitHub as the account read it from GitHub (beta.33 item 25) — never a value a window sent.
         integrations: { ...tynnIntegration(state, ports.tynnAccount), github: ports.githubAccount ? ports.githubAccount.view() : signedOutGithubView(NO_GITHUB), ...services.integrations(), lastSync: state.lastSync ?? null, keyring: ports.keyring?.view() ?? null, ...(ports.keyring?.notice?.() ? { keyringNotice: ports.keyring.notice!() } : {}) },
         issueWatch: ports.issueWatch ? ports.issueWatch() : null,
         storage: ports.storage ? ports.storage.views() : null,
+        kept: ports.kept ? ports.kept.view() : null,
         version: ports.appVersion ? ports.appVersion() : null,
         whatsNew: ports.whatsNew ? ports.whatsNew(state.whatsNewShown === true) : null,
         plugins: { dir: services.pluginsDir, publisherChecksOff: services.settings.snapshot().publisher_checks_off === true, entries: services.plugins.list(), panels: catalogPanels(services.catalogDefinitions()) as never, editors: catalogEditors(services.catalogDefinitions()) },
@@ -108,6 +109,20 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             else if (action.kind === 'storage.cleanUp') await ports.storage.cleanUp(action.workspaceId, action.itemIds);
             else if (action.kind === 'storage.restore') await ports.storage.restore(action.workspaceId, action.trashId);
             else await ports.storage.empty(action.workspaceId, action.approval);
+            break;
+        }
+        case 'kept.measure':
+        case 'kept.plan':
+        case 'kept.forget':
+        case 'kept.confirm':
+        case 'kept.everything': {
+            if (!ports.kept) throw new Error('this window cannot look at what is kept beside the chats');
+            // Looking takes as long as it takes: the page says that it goes on, and the action answers at once.
+            if (action.kind === 'kept.measure') void ports.kept.measure();
+            else if (action.kind === 'kept.plan') void ports.kept.plan(action.rule);
+            else if (action.kind === 'kept.forget') ports.kept.forget();
+            else if (action.kind === 'kept.confirm') await ports.kept.confirm(action.planId);
+            else await ports.kept.keepEverything();
             break;
         }
         case 'issueWatch.refresh':

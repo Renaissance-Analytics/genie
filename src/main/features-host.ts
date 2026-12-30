@@ -2,9 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
 import { WorkBook, type AtWork, type Listed } from '../core/at-work.js';
-import { goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
+import { changesTools, goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { answerOf, changedParts, withChange, type FeatureChange } from './feature-parts.js';
+import { askedFor } from './not-started.js';
 import { TakenBack, WorkLanes, type LaneSays } from './work-lanes.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
@@ -188,7 +189,9 @@ export class HostFeatures {
     /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
     readonly #lanes = new WorkLanes((says) => { this.#said(says, false); }, (line) => { this.ports.lifecycleLog?.(line); });
     /** The presses under way, by their work. `began`: a part of it was done, so it is taken back no more. */
-    readonly #presses = new Map<symbol, { readonly key: string | null; readonly listed: Listed | null; readonly askers: FeatureAskers; readonly wait: LongWait; began: boolean; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
+    readonly #presses = new Map<symbol, { readonly action: FeatureAction; readonly key: string | null; readonly listed: Listed | null; readonly askers: FeatureAskers; readonly wait: LongWait; began: boolean; waits?: boolean; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
+    /** Genie is about to stop (Tynn #1535): what waits for its turn meanwhile, by its press, and who writes it down. */
+    #held: { readonly what: Map<symbol, string>; readonly tell: (what: readonly string[]) => void } | null = null;
     #asked = 0;
     /** Which Stops came since a start was asked (Tynn #1285). */
     readonly #stops = new StopMarks();
@@ -277,11 +280,11 @@ export class HostFeatures {
                     askers.each.add(me);
                     const over = () => { if (same !== undefined && this.#joined.get(same) === askers) this.#joined.delete(same); };
                     const keep = (change: FeatureChange, by: FeatureCaller) => { if (!askers.kept.has(by)) { askers.kept.add(by); if (by.live) by.state = withChange(by.state, change, by.last).state; } };
-                    this.#presses.set(token, { key: listed ? `${listed.work.action} ${listed.work.of}` : null, listed: listed && !joined ? this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) : null, askers, began: false, wait: new LongWait(action.kind, this.ports.lifecycleLog) });
+                    this.#presses.set(token, { action, key: listed ? `${listed.work.action} ${listed.work.of}` : null, listed: listed && !joined ? this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) : null, askers, began: false, wait: new LongWait(action.kind, this.ports.lifecycleLog) });
                     if (same !== undefined && !joined) this.#joined.set(same, askers);
                     let change: FeatureChange;
                     try {
-                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), kind: action.kind, same, first, run: async () => {
+                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), kind: action.kind, same, first, heldToo: changesTools(action), run: async () => {
                             try {
                                 if (overtaken()) throw new Error(stoppedFirst('It'));
                                 this.#check(context);
@@ -336,8 +339,33 @@ export class HostFeatures {
     #letGo(action: Extract<FeatureAction, { kind: 'work.takeBack' | 'work.end' }>, context: CallContext): void {
         if (!hasFullControl(context)) throw new Error('only someone with full control of this machine stops what it is doing');
         const key = `${String(action.action)} ${String(action.of)}`;
-        for (const press of [...this.#presses.values()].filter((one) => one.key === key)) (action.kind === 'work.end' ? press.end : press.takeBack)?.();
+        for (const [token, press] of [...this.#presses].filter(([, one]) => one.key === key)) {
+            const let_go = action.kind === 'work.end' ? press.end : press.takeBack;
+            let_go?.();
+            // The person wants it no more: nothing is said of it later.
+            if (let_go && this.#held?.what.delete(token)) this.#tellHeld();
+        }
     }
+
+    /** Genie is about to stop (Tynn #1535): what waits is not begun. `tell` gets what waits, as it changes, for the next host to say. */
+    hold(tell: (what: readonly string[]) => void): void {
+        if (this.#held) return;
+        this.#held = { what: new Map(), tell };
+        this.#lanes.hold();
+        for (const [token, press] of this.#presses) if (press.waits) this.#keepHeld(token);
+    }
+
+    /** It does not stop after all. */
+    release(): void { const held = this.#held; this.#held = null; held?.tell([]); this.#lanes.release(); }
+
+    /** A look, and one that joined another's work, are not named: the first changes nothing, the second is that work. */
+    #keepHeld(token: symbol): void {
+        const press = this.#presses.get(token);
+        if (!this.#held || !press?.listed || press.began || this.#held.what.has(token)) return;
+        this.#held.what.set(token, askedFor(press.action)); this.#tellHeld();
+    }
+
+    #tellHeld(): void { this.#held?.tell([...this.#held.what.values()]); }
 
     /** A lane of the Toolchain speaks to the press it was asked in: it waits, it runs, it is over (work-lanes.ts). */
     laneSays(says: LaneSays): void { this.#said(says, true); }
@@ -349,6 +377,9 @@ export class HostFeatures {
         const waits = says !== null && 'waits' in says ? says.waits : null;
         if (waits) press.wait.waits(waits.behind ?? 'toolchain'); else if (says !== null) press.wait.over(); else press.wait.drop();
         if (begins && says !== null && 'runs' in says) press.began = true;
+        press.waits = waits !== null;
+        // Its window may go before this host does: what is over without having begun stays on the list.
+        if (waits) this.#keepHeld(token!); else if (says !== null && this.#held?.what.delete(token!)) this.#tellHeld();
         press.takeBack = press.began ? undefined : waits?.takeBack; press.end = waits ? waits.end : says !== null && 'runs' in says ? says.runs.end : undefined;
         press.listed?.waits(waits?.for ?? null, press.takeBack !== undefined); press.listed?.stops(press.end !== undefined);
     }
