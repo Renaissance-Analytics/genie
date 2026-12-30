@@ -61,6 +61,8 @@ export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
 /** What is pinned for the person on this host (Tynn #1611, core/pins.ts): read by whoever may see the host, changed with full control of it. */
 export const PINS_METHODS = ['pins.list', 'pins.act'] as const;
 export type PinsMethod = (typeof PINS_METHODS)[number];
+/** The model servers a person added on this host (Tynn #1610, main/model-servers-host.ts): seen with full control of it, changed by its owner alone. */
+export const MODEL_SERVERS_METHODS = ['modelServers.list', 'modelServers.save', 'modelServers.try', 'modelServers.act'] as const;
 export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'councils.act'] as const;
 export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 
@@ -299,6 +301,7 @@ export const REMOTE_METHODS = [
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
     ...PINS_METHODS,
+    ...MODEL_SERVERS_METHODS,
     ...COMPLIANCE_METHODS,
     ...ACCESS_METHODS,
 ] as const;
@@ -364,6 +367,8 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     councils: 'local-councils',
     // That something was pinned, changed or taken off (Tynn #1611): every window of this machine reads the pins again.
     pins: 'local-pins',
+    // That a model server changed, or what is seen of it (Tynn #1610): every window reads them again.
+    modelServers: 'local-model-servers',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
     compliance: 'local-compliance' } as const;
 
@@ -374,6 +379,8 @@ export const ACTIVITY_LOG_EVENT = 'activity-log';
 export const COUNCILS_EVENT = 'councils';
 /** That the pins changed (Tynn #1611), to another machine's window: it reads them again. A signal, no rows. */
 export const PINS_EVENT = 'pins';
+/** The same of the model servers (Tynn #1610). */
+export const MODEL_SERVERS_EVENT = 'model-servers';
 
 /** That the accounts of this host changed (Tynn #1285), to another machine's window that may read them now: it reads them again. A counter, and nothing of any account. */
 export const ACCOUNTS_EVENT = 'accounts';
@@ -609,6 +616,11 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'councils.act': 'write',
     'pins.list': 'read',
     'pins.act': 'write',
+    // What agents on such a server read and write goes to its address (Tynn #1610): for the host's owner alone (remote-host.ts HOST_OWNER_ONLY).
+    'modelServers.list': 'read',
+    'modelServers.save': 'write',
+    'modelServers.try': 'write',
+    'modelServers.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
     'activityLog.clear': 'read',

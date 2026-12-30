@@ -43,6 +43,8 @@ export interface OllamaRoomOptions {
     readonly file: string;
     /** The names a turn runs on. A caller adds the name before it calls `beforeTurn`. */
     readonly busy: () => ReadonlySet<string>;
+    /** Called off: a load that is under way is let go. */
+    readonly signal?: AbortSignal;
     /** The certificates to trust. Tests name theirs. */
     readonly roots?: () => readonly string[];
     readonly now?: () => number;
@@ -137,7 +139,7 @@ export class OllamaRoom {
 
     /** Without a text, so nothing is answered: it is only loaded. */
     async #load(what: { readonly model: string; readonly options?: { readonly num_ctx: number } }): Promise<'loaded' | 'failed' | { readonly needsBytes: number | null; readonly freeBytes: number | null }> {
-        const said = await this.#ask('POST', '/api/generate', { ...what, stream: false }, LOAD_MS), short = NEEDS.exec(text(said?.body, 'error'));
+        const said = await this.#ask('POST', '/api/generate', { ...what, stream: false }, LOAD_MS, this.o.signal), short = NEEDS.exec(text(said?.body, 'error'));
         // Its own words for too little memory. Any other failure is no reason to load a smaller one.
         return said?.status === 200 ? 'loaded' : short ? { needsBytes: bytes(short[1], short[2]), freeBytes: bytes(short[3], short[4]) } : 'failed';
     }
@@ -240,8 +242,8 @@ export class OllamaRoom {
         return all.find((m) => (m.name === kept.original || list.get(m.name)?.parent === kept.original) && m.context !== null && m.context >= kept.context);
     }
 
-    async #ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ readonly status: number; readonly body: unknown } | null> {
-        const said = await askLocal(this.o.address + path, { method, timeoutMs, ...(this.o.roots === undefined ? {} : { roots: this.o.roots }), ...(this.o.elsewhere?.key ? { headers: { authorization: `Bearer ${this.o.elsewhere.key}` } } : {}), ...(body === null ? {} : { body: JSON.stringify(body) }) });
+    async #ask(method: string, path: string, body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<{ readonly status: number; readonly body: unknown } | null> {
+        const said = await askLocal(this.o.address + path, { method, timeoutMs, ...(signal === undefined ? {} : { signal }), ...(this.o.roots === undefined ? {} : { roots: this.o.roots }), ...(this.o.elsewhere?.key ? { headers: { authorization: `Bearer ${this.o.elsewhere.key}` } } : {}), ...(body === null ? {} : { body: JSON.stringify(body) }) });
         if (said.kind !== 'answer') return null;
         // DELETE says nothing.
         try { return { status: said.status, body: JSON.parse(said.body.toString('utf8')) }; } catch { return { status: said.status, body: null }; }

@@ -30,7 +30,7 @@ export class FarLmStudio {
     #last: Promise<unknown> = Promise.resolve();
 
     /** `key`: the one saved for this very address. */
-    constructor(private readonly o: { readonly address: string; readonly key?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }) {}
+    constructor(private readonly o: { readonly address: string; readonly key?: string; /** Called off: a load that is under way is let go. */ readonly signal?: AbortSignal; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }) {}
 
     /** The name to send to, with what is really loaded under it. Asked before each turn. */
     beforeTurn(model: string, want: number): Promise<FarCopy> { return this.#alone(() => this.#ready(model, want, false)); }
@@ -77,7 +77,7 @@ export class FarLmStudio {
     }
 
     async #load(model: string, context: number): Promise<Loaded> {
-        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, headers: this.#headers, ...this.#roots, body: JSON.stringify({ model, context_length: context }) });
+        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, ...(this.o.signal === undefined ? {} : { signal: this.o.signal }), headers: this.#headers, ...this.#roots, body: JSON.stringify({ model, context_length: context }) });
         if (said.kind !== 'answer') return 'failed';
         if (said.status === 200) return 'loaded';
         if (said.status === 404) return 'gone';

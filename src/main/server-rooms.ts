@@ -55,7 +55,7 @@ export class ServerRooms {
             if ('ok' in at) return at;
             const m = await this.#model(at, model);
             if ('ok' in m) return m;
-            const room = m.server === 'ollama' ? await this.#ollama(at).check(model, m.want) : await this.#lmStudio(at).check(model, m.want, { second });
+            const room = m.server === 'ollama' ? await this.#ollama(at, signal).check(model, m.want) : await this.#lmStudio(at, signal).check(model, m.want, { second });
             if (!room.ok) return this.#refused(at, m, room);
             await this.#others(at, m, model, room.name);
             const forwarder = await startForwarder({ to: at.saved.address, server: m.server, ...(at.key === null ? {} : { serverKey: at.key }), ...this.#roots });
@@ -120,10 +120,10 @@ export class ServerRooms {
     #forget(id: string): void { rmSync(this.#file(id), { force: true }); }
     get #roots(): { readonly roots?: () => readonly string[] } { return this.o.roots === undefined ? {} : { roots: this.o.roots }; }
 
-    #ollama({ saved: { id, address }, key }: At): OllamaRoom {
-        return new OllamaRoom({ address, file: this.#file(id), busy: () => new Set(this.#turns.get(id)), elsewhere: { mark: id, ...(key === null ? {} : { key }) }, ...this.#roots, ...(this.o.log === undefined ? {} : { log: this.o.log }) });
+    #ollama({ saved: { id, address }, key }: At, signal?: AbortSignal): OllamaRoom {
+        return new OllamaRoom({ address, ...(signal === undefined ? {} : { signal }), file: this.#file(id), busy: () => new Set(this.#turns.get(id)), elsewhere: { mark: id, ...(key === null ? {} : { key }) }, ...this.#roots, ...(this.o.log === undefined ? {} : { log: this.o.log }) });
     }
-    #lmStudio({ saved: { address }, key }: At): FarLmStudio { return new FarLmStudio({ address, ...(key === null ? {} : { key }), ...this.#roots }); }
+    #lmStudio({ saved: { address }, key }: At, signal?: AbortSignal): FarLmStudio { return new FarLmStudio({ address, ...(signal === undefined ? {} : { signal }), ...(key === null ? {} : { key }), ...this.#roots }); }
 
     async #at(id: string): Promise<At | NoWay> {
         const saved = this.o.servers.all.find((s) => s.id === id);
