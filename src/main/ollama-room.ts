@@ -89,7 +89,8 @@ export class OllamaRoom {
             if (have === null || have < kept.context) {
                 // Without a text: this only loads it.
                 if ((await this.#ask('POST', '/api/generate', { model: name, stream: false }, 600_000))?.status !== 200) return no('failed');
-                have = await this.#loaded(name);
+                // Two names with the same weights and the same context are loaded once, and listed under the first one's name (measured).
+                have = await this.#loaded(name) ?? await this.#sharing(kept, list);
             }
             if (have === null) return no('failed');
             return have < kept.context ? { ok: false, why: 'small', have, want: kept.context } : { ok: true, name, context: have };
@@ -172,10 +173,17 @@ export class OllamaRoom {
     }
 
     /** The context it is loaded with. `null`: it is not loaded, or Ollama does not say. */
-    async #loaded(name: string): Promise<number | null> {
+    async #loaded(name: string): Promise<number | null> { return (await this.#running()).find((m) => m.name === name)?.context ?? null; }
+
+    async #running(): Promise<ReadonlyArray<{ readonly name: string; readonly context: number | null }>> {
         const models = ((await this.#ask('GET', '/api/ps', null, 5_000))?.body as { readonly models?: unknown } | null | undefined)?.models;
-        const context = Array.isArray(models) ? (models as readonly { readonly context_length?: unknown }[]).find((m) => text(m, 'name') === name)?.context_length : null;
-        return typeof context === 'number' ? context : null;
+        return (Array.isArray(models) ? models as readonly { readonly context_length?: unknown }[] : []).map((m) => ({ name: text(m, 'name'), context: typeof m?.context_length === 'number' ? m.context_length : null }));
+    }
+
+    /** The same model, loaded under another name with the room an agent needs. `null`: there is none. */
+    async #sharing(kept: KeptName, list: ReadonlyMap<string, Listed>): Promise<number | null> {
+        const same = (await this.#running()).filter((m) => m.name === kept.original || list.get(m.name)?.parent === kept.original);
+        return same.find((m) => m.context !== null && m.context >= kept.context)?.context ?? null;
     }
 
     async #ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ readonly status: number; readonly body: unknown } | null> {
