@@ -294,11 +294,21 @@ try {
         const seen = { looks: 0, bare: [] }; window.__line1579 = seen;
         new MutationObserver(() => { const el = document.querySelector(s); if (!el) return; seen.looks += 1; if (!el.querySelector('[data-account-usage-failed], [data-account-usage-reading]') && seen.bare.length < 3) seen.bare.push(el.textContent.slice(0, 200)); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     }, inMain);
+    const stand = () => page.call((s) => [...document.querySelectorAll(`${s} [data-action]`)].map((b) => `${b.getAttribute('data-action')} ${Math.round(b.getBoundingClientRect().top)}`).join(), inMain), stood = await stand();
     claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
     c = await a.when('somebody else, with no press', inMain, (x) => x.live === 'On another account now' && /is on another account now, so this one/.test(x.text), 60_000);
     const line = await page.call(() => window.__line1579);
     check('A9', r.ok && r.c !== null && c !== null && line.looks > 0 && line.bare.length === 0, 'found by a look, with no press: the badge and the line under it change together', { ...line, card: c ?? await a.read(inMain) });
     await page.shot('09b-claude-main-somebody-else-no-press');
+    check('A9b', stood.includes('check-usage') && await stand() === stood, 'and no button of the card has moved', { before: stood, after: await stand() });
+    // Its own sign-in again: the read that works says so on the badge as well, not the next look, and the line goes with nothing moving.
+    claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
+    const again = await click(`${inMain} [data-action="check-usage"]`), readAt = Date.now();
+    c = await a.when('its own again', inMain, (x) => isIn({ ...x, can: x.can.filter((y) => y !== 'account-sign-in') }, 12), 10_000);
+    check('A9c', again && c !== null && !(await has(`${inMain} [data-account-usage-failed]`)), 'its own sign-in again: the badge and the usage say so together', { ms: Date.now() - readAt, card: c ?? await a.read(inMain) });
+    const usageAt = (of) => of.split(',').find((x) => x.startsWith('check-usage')), back = await stand();
+    check('A9d', usageAt(back) !== undefined && usageAt(back) === usageAt(stood), 'and Check usage now stands where it stood, with Sign in again gone too', { before: stood, after: back });
+    await page.shot('09c-claude-main-its-own-again');
     claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
     await a.close();
 
