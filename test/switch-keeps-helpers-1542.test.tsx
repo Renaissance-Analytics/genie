@@ -380,7 +380,9 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         w.runs[1]!.events.onUpdate?.(says('Both go on.'));
         w.runs[1]!.events.onTurnEnd?.(REPLIED);
         await step(3 * MIN);
-        expect(w.runs[1]!.prompts).toHaveLength(1);
+        // Asked once to start them again, and then told once to go on with its work (Tynn #1537).
+        expect(w.runs[1]!.prompts).toHaveLength(2);
+        expect(textOf(w.runs[1]!.prompts[1])).toMatch(/^Go on now with the work you had open before the restart/);
         expect(w.chat(id).join(' ')).toContain('Started again after the restart: 2 helpers.');
         expect(w.chat(id).join(' ')).not.toContain('Helper failed');
     });
