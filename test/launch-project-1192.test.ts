@@ -10,7 +10,7 @@ import { ReminderBook } from '../src/core/inbox-reminders.js';
 import { inboxNotices } from '../src/main/inbox-notices.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { wireInboxPush } from '../src/main/inbox-push.js';
-import { CUT_BY_SETTING, CUT_BY_UNTRUST, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
+import { CUT_BY_SETTING, CUT_BY_UNTRUST, fileNotReadWords, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { PluginGuardMemory, pluginGuardOption } from '../src/main/plugin-guard-memory.js';
 import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
@@ -349,11 +349,11 @@ describe('a Claude agent in a project that brings a plugin', () => {
             }, 40_000);
 
             const at = (where: 'person' | 'project' | 'local') => (where === 'person' ? join(account, 'settings.json') : join(ws, '.claude', where === 'project' ? 'settings.json' : 'settings.local.json'));
-            it.each(['person', 'project', 'local'] as const)('it asks, with a yes to every question, where the settings switch that mode off, or cannot be read (%s)', async (where) => {
-                for (const text of [JSON.stringify(NO_BYPASS), '{ not json']) {
+            it.each(['person', 'project', 'local'] as const)('it asks, with a yes to every question, where the settings switch that mode off, or cannot be read, and then the chat names the file (%s)', async (where) => {
+                for (const [text, says] of [[JSON.stringify(NO_BYPASS), []], ['{ not json', [fileNotReadWords(at(where))]]] as const) {
                     put(at(where), text);
                     await start('all');
-                    expect([runs[0]!.unasked, runs[0]!.launched, runs[0]!.plugins !== undefined, notices()], text).toEqual([false, 'run', true, []]);
+                    expect([runs[0]!.unasked, runs[0]!.launched, runs[0]!.plugins !== undefined, notices()], text).toEqual([false, 'run', true, says]);
                     expect(await runs[0]!.events.onRequestPermission!(call as never)).toEqual({ outcome: 'selected', optionId: 'allow_once' });
                     await again();
                 }
@@ -787,9 +787,9 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(runs[0]!.plugins, setting).toMatchObject({ marketplaces: HUB, continueWithoutPolicy: true });
                 await again();
             }
-            put(join(account, 'settings.json'), '{ not json');
+            const broken = put(join(account, 'settings.json'), '{ not json');
             await start('all');
-            expect([runs[0]!.plugins, notices()]).toEqual([{ marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true }, []]);
+            expect([runs[0]!.plugins, notices()]).toEqual([{ marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true }, [fileNotReadWords(broken)]]);
         });
 
         it('a marketplace of the person’s that the driver left out is said, with why', async () => {
@@ -915,7 +915,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             [{ code: NOT_EFFECTIVE, reason: 'guard_absent' }, 'did not take the limits'],
             [{ code: NOT_EFFECTIVE, reason: 'skill_shell_not_blocked' }, 'commands in the files of skills'],
             [{ code: 'skill_shell_not_blocked' }, 'commands in the files of skills'],
-            [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, '“odd” (/p/odd, from odd@shop)'],
+            [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, '“odd”, which comes from the marketplace “shop” (/p/odd)'],
             [{ code: 'plugin_not_allowed', plugin: { name: 'odd', path: '/p/odd', source: 'odd@shop' } }, 'own code may have run'],
         ])('the driver ends the session with %o: plain words, no new start by itself; since no tool ran the message is kept, and the chat says that a restart gives it to the agent', async (pluginGuard, words) => {
             await gave();
