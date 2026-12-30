@@ -110,8 +110,9 @@ describe('a panel says where its box is', () => {
         pane.dispatchEvent(new Event('scroll'));
         expect(said.slice(n)).toEqual([[KEY, SITE, { ...WHERE, x: 40 }, true]]);
         const beside = document.createElement('div'); document.body.append(beside); beside.dispatchEvent(new Event('scroll')); expect(said).toHaveLength(n + 1);
+        const off = vi.spyOn(document, 'removeEventListener');
         await act(async () => { root.render(null); });
-        document.dispatchEvent(new Event('scroll')); expect(said).toHaveLength(n + 1);
+        document.dispatchEvent(new Event('scroll')); expect([said.length, off.mock.calls.filter(([what]) => what === 'scroll').length]).toEqual([n + 1, 1]);
         rects.set('[data-site-panel-box]', [-10, 150, 500, 600]);
     });
 });
