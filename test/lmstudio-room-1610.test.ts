@@ -10,23 +10,26 @@ import { estimatedBytes, LmStudioRoom, ownCopyOf, type KeptCopy } from '../src/m
 
 const MODEL = 'openai/gpt-oss-20b', WANT = 65_536, OWN = ownCopyOf(MODEL, WANT), GIB = 1_024 ** 3;
 interface Loaded { id: string; context: number }
-let models: Map<string, Loaded[]>, calls: string[], down: number, free: number, needs: string, most: number, loadFails: boolean, server: Server, address: string, folder: string, file: string, busy: Set<string>, writtenAtLoad: number[];
+let models: Map<string, Loaded[]>, calls: string[], down: number, free: number, needs: string, most: number, loadFails: boolean, missing: boolean, cut: boolean, elsewhere: Loaded[] | null, server: Server, address: string, folder: string, file: string, busy: Set<string>, writtenAtLoad: number[];
 const written = (): KeptCopy[] => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as KeptCopy[] : []);
-const lms = (args: readonly string[]): Promise<{ code: number | null; out: string }> => {
+const lms = (args: readonly string[]): Promise<{ code: number | null; out: string; missing?: true }> => {
+    if (missing) return Promise.resolve({ code: null, out: '', missing: true });
     calls.push(args.join(' '));
     const after = (flag: string): string | undefined => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; }, said = (code: number, out = '') => Promise.resolve({ code, out });
+    if (args[0] === 'unload' && elsewhere?.some((c) => c.id === args[1])) { elsewhere = []; return said(0); }
     if (args[0] === 'unload') { for (const list of models.values()) { const i = list.findIndex((c) => c.id === args[1]); if (i >= 0) { list.splice(i, 1); return said(0); } } return said(1); }
     if (args.includes('--estimate-only')) return said(0, needs);
     writtenAtLoad.push(written().length);
     const id = after('--identifier') ?? args[1]!, list = models.get(args[1]!);
     if (loadFails || !list || [...models.values()].flat().some((c) => c.id === id)) return said(1, 'Error');
-    list.push({ id, context: Math.min(Number(after('--context-length') ?? 8_192), most) });
+    if (cut) return Promise.resolve({ code: null, out: '' });
+    (elsewhere ?? list).push({ id, context: Math.min(Number(after('--context-length') ?? 8_192), most) });
     return said(0);
 };
 const room = (): LmStudioRoom => new LmStudioRoom({ address, file, busy: () => busy, lms, free: () => free });
 const did = (what: string): string[] => calls.filter((c) => c.startsWith(what) && !c.includes('--estimate-only'));
 beforeEach(async () => {
-    models = new Map([[MODEL, []], ['qwen/other', [{ id: 'qwen/other', context: 8_192 }]]]); calls = []; down = 0; free = 40 * GIB; needs = 'Estimated Total Memory: 16.39 GiB'; most = Infinity; loadFails = false; busy = new Set(); writtenAtLoad = [];
+    models = new Map([[MODEL, []], ['qwen/other', [{ id: 'qwen/other', context: 8_192 }]]]); calls = []; down = 0; free = 40 * GIB; needs = 'Estimated Total Memory: 16.39 GiB'; most = Infinity; loadFails = false; missing = false; cut = false; elsewhere = null; busy = new Set(); writtenAtLoad = [];
     server = createServer((req, res) => {
         if (down > 0) { down -= 1; res.destroy(); return; }
         res.end(JSON.stringify(req.url === '/api/v1/models' ? { models: [...models].map(([key, list]) => ({ key, type: 'llm', loaded_instances: list.map((c) => ({ id: c.id, config: { context_length: c.context } })) })) } : { error: 'Unexpected endpoint' }));
@@ -79,6 +82,30 @@ describe('which copy an agent uses', () => {
         expect(written()).toEqual([]);
         loadFails = false; most = 8_192;
         expect(await room().beforeTurn(MODEL, WANT)).toEqual({ ok: false, why: 'failed' });
+    });
+
+    it('no program of LM Studio here: said as that, not as too little room, and nothing is touched', async () => {
+        models.get(MODEL)!.push({ id: MODEL, context: 8_192 }); missing = true;
+        expect(await room().beforeTurn(MODEL, WANT)).toEqual({ ok: false, why: 'program', have: 8_192, want: WANT });
+        expect(await room().makeRoom(MODEL, WANT)).toEqual({ ok: false, why: 'program', have: 8_192, want: WANT });
+        expect(models.get(MODEL)).toHaveLength(1);
+        expect(written()).toEqual([]);
+    });
+
+    it('a load that was cut off may still arrive: its name stays written down, so the late copy is Genie’s own', async () => {
+        cut = true;
+        expect(await room().beforeTurn(MODEL, WANT)).toEqual({ ok: false, why: 'failed' });
+        expect(written().map((k) => k.id)).toEqual([OWN]);
+        models.get(MODEL)!.push({ id: OWN, context: WANT });
+        expect(await room().beforeTurn(MODEL, WANT)).toEqual({ ok: true, name: OWN, context: WANT, own: true });
+    });
+
+    it('the address leads to another LM Studio than the program loads into: the copy does not stay there', async () => {
+        elsewhere = [];
+        expect(await room().beforeTurn(MODEL, WANT)).toEqual({ ok: false, why: 'failed' });
+        expect(did('load')).toHaveLength(1);
+        expect(elsewhere).toEqual([]);
+        expect(written()).toEqual([]);
     });
 
     it('a name like its own that it did not write down is not its own', async () => {
