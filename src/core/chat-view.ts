@@ -82,6 +82,8 @@ export interface ChatMessage {
     queuedForStart?: boolean;
     /** It goes in a moment, once Genie's reading of the account's usage has left (Tynn #1378). */
     queuedForReading?: boolean;
+    /** Genie is about to stop for an update or a quit: this is kept, and sent after it (Tynn #1535). */
+    queuedForUpdate?: boolean;
     /** It goes right after the turn in which the agent starts its background work again (Tynn #1119). */
     queuedForBackground?: boolean;
     /** Tynn #1089: carried for the agent's next run while none is up: "Waiting · sent when <agent> is back". */
@@ -484,6 +486,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
             ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
             ...(awaitsReturn ? { queuedForReturn: true }
+                : queued && detail.session?.waitsForUpdate === true ? { queuedForUpdate: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
                 : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }
                 : queued && detail.session?.bringsBack === true ? { queuedForBackground: true }
@@ -669,6 +672,7 @@ function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages:
     if (works) return { words: 'Working', since: lastAt(rows, (e) => e.kind === 'turn') };
     if (s.starting === true) return { words: 'Starting', since: sent === null || (said !== null && said > sent) ? said : sent };
     if (!owed) return null;
+    if (s.waitsForUpdate === true) return { words: 'Waiting until Genie is back', since: null, still: true };
     if (s.bringsBack === true) return { words: 'Starting its background work again', since: sent };
     if (s.waitsForReading === true) return { words: 'Reading the account’s usage', since: sent };
     return s.running ? { words: 'Sending', since: sent } : still;
@@ -769,18 +773,18 @@ export function mailSubject(text: string): string {
  * it is not (the session sees it only when the agent calls `receive`), so the person's FTQ answer never reached the chat
  * at all (the owner, beta.33: "I did not see the msg post from answering the FTQ appear").
  */
-export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string } | undefined; readonly outbound?: { readonly stationName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
+export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string; readonly agentName?: string } | undefined; readonly outbound?: { readonly stationName?: string; readonly agentName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
     // BOTH ENDS NAMED WHERE THE REGISTRY IS (Tynn #621): the chat's own rows are one workspace's agents, and a sender outside
     // them (Genie's own agent, an agent of another workspace, an app) was shown as its raw id.
     // An agent on another machine, the owner's or another person's (Tynn #1268), is its address with that machine's name.
-    const away = (id: string, stationName: string | undefined): string | null => {
+    const away = (id: string, at: { readonly stationName?: string; readonly agentName?: string } | undefined): string | null => {
         const station = readPeer(id)?.station;
-        return station === undefined ? null : outsideSender({ from: id, origin: { station, stationName: stationName ?? station } });
+        return station === undefined ? null : outsideSender({ from: id, origin: { station, stationName: at?.stationName ?? station, agentName: at?.agentName } });
     };
-    const named = (id: string, stationName?: string, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id) ?? away(id, stationName));
+    const named = (id: string, at?: { readonly stationName?: string; readonly agentName?: string }, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id) ?? away(id, at));
     return messages.map((m) => {
-        const fromName = named(m.from, m.origin?.stationName, m.app);
-        const toName = named(m.to, m.outbound?.stationName);
+        const fromName = named(m.from, m.origin, m.app);
+        const toName = named(m.to, m.outbound);
         return { id: m.id, from: m.from, to: m.to, text: m.text, sentAt: m.sentAt, readAt: m.readAt,
             ...(fromName !== null ? { fromName } : {}), ...(toName !== null ? { toName } : {}),
             ...(m.deliveryRefusal ? { deliveryRefusal: m.deliveryRefusal } : {}),

@@ -33,6 +33,8 @@ import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-sto
 
 /** A DEFINITE refusal by the other station, in its words (cross-station-link.ts): settled, never retried. */
 export class StationRefused extends Error {}
+/** The other workstation does not take this one message now (core/cross-station.ts `NotNow`): it stays, and others may go. */
+export class StationLater extends Error {}
 
 export interface StationLink {
     call(method: CrossStationMethod, arg: unknown): Promise<unknown>;

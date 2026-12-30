@@ -206,7 +206,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         w.onStop = () => { delete w.onStop; queueMicrotask(() => { const up = w.host.start(w.record, dir); kept = up.ok ? w.host.promptWith(w.record.id, 'in between', [], 'you') : up; }); };
         w.moveTo(second());
         await arrives(() => w.runs[1], 'in between');
-        expect(kept).toEqual({ ok: true });
+        expect(await kept).toEqual({ ok: true });
         expect(said(w.runs[1]).split('in between')).toHaveLength(2);
         expect(said(w.runs[0])).not.toContain('in between');
         // One new run, and the move's: a start asked for meanwhile makes none of its own, and is not refused.

@@ -141,6 +141,10 @@ const RECORD_READ_MS = 15_000;
 
 /** The longest a chat may take to be written and read before what an agent is owed is handed over: past it the words go without what waited there. */
 const OWED_READ_MS = 30_000;
+/** A message for an agent's next run that could not be written is tried again after these. */
+const KEEP_AGAIN_MS = [100, 400, 1_500];
+const ONLY_YOURS = 'Only your own messages can be withdrawn.';
+type Sent = { ok: true } | { ok: false; reason: string | null };
 
 /** How long a start may go unanswered before the person is told (Tynn #558). A normal start takes about a second. */
 export const START_REPORT_MS = 20_000;
@@ -174,7 +178,7 @@ export function raisesApprovals(provider: string, permissions?: AgentPermissions
     return null;
 }
 import { threadIdIsResumable, threadKeyFor, type AgentId, type AgentPermissions, type AgentRecord } from '../core/identity.js';
-import { promptContent, type Attachment, type PromptAccepts } from '../core/prompt-content.js';
+import { promptContent, type Attachment, type PromptAccepts, type PromptBlock } from '../core/prompt-content.js';
 import type { LiveSession } from '../core/roster.js';
 import { describeProcesses, START_UNKNOWN, stillRunning, systemProcessTree, type ProcessInfo, type ProcessTree } from '../core/process-tree.js';
 import {
@@ -206,7 +210,7 @@ import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderReply } from '../core/older-chat.js';
 import { pageRows, readLedgerBefore, readMessagesBefore } from '../core/thread-pages.js';
-import { heldPrompts, isOwed, promptDeliveries, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
+import { heldPrompts, isOwed, promptDeliveries, waitsForNextRun, type PromptAction, type PromptDelivery } from '../core/prompt-delivery.js';
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
@@ -822,6 +826,8 @@ interface Running {
     restartAsk?: { due: boolean; timer: ReturnType<typeof setTimeout> | undefined; look: ReturnType<typeof setTimeout> | undefined; readonly done: (may: boolean) => void } | undefined;
     /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
     servers?: readonly McpServer[];
+    /** Its minute is over (`#bringBack`), and something else still held what waited: that goes into the turn that runs, not after it. */
+    intoTurn?: boolean | undefined;
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
@@ -895,6 +901,7 @@ function endedWords(how: StartHow): string {
     if (how.why === 'account-move' && how.movedFrom && how.account) return `Genie moved you from ${how.movedFrom.label} to ${how.account.label}, in a new Claude process.`;
     if (how.why === 'account-move-back' && how.account) return `Genie could not move you to another account, so you run on ${how.account.label} again, in a new Claude process.`;
     if (how.why === 'boot-restore') return 'Genie was started again, and you with it, in a new Claude process.';
+    if (how.why === 'called-off') return 'Genie stopped you for a restart that was called off, and started you again in a new Claude process.';
     if (how.why === 'cli-update') return 'Claude Code was updated, so Genie restarted you in a new process.';
     if (how.why === 'settings') return 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
     return 'You were restarted, in a new Claude process.';
@@ -904,7 +911,11 @@ const NOT_TOLD = 'The agent was not told to carry on: ';
 /** `withNext`: it did nothing when it moved, so it is told with the work it moved for (Tynn #1480). */
 interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly withNext?: boolean }
 /** `turn`: they are about the turn that was cut, and void when it turns out never to have begun (Tynn #1214). */
-interface OwedWords { readonly id: string; readonly text: string; readonly by: string; readonly turn?: true }
+/** `keep`: not a word of Genie's about the run, but a message for the next one that could not be written down yet (Tynn #1535). */
+interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; keep?: true }
+
+/** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
+const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
 
 export class SessionHost {
     /** Serialises one agent's draft actions: two rapid Send presses must never deliver the same draft twice. */
@@ -1571,6 +1582,23 @@ export class SessionHost {
         return [...this.#running.keys()];
     }
 
+    /** Whether this agent has a run: one that is up, ending, or that left processes (Tynn #1526). */
+    isOpen(agentId: AgentId): boolean { return this.#running.has(agentId) || this.#ending.has(agentId) || this.#leftovers.has(agentId); }
+
+    /**
+     * THE HELPERS THE LAST RUN LEFT CUT OFF OR STILL WAITED FOR, by id, of an agent that has stopped (Tynn #1526): their chats are gone on
+     * with. Right at the stop they are known here (`now`); later the saved chat says them. `null` = it cannot be told.
+     */
+    helpersLeftNow(agentId: AgentId): ReadonlySet<string> | null {
+        const left = this.#cutAtStop.get(agentId);
+        return left === undefined || this.#cutUnread.has(agentId) ? null : helpersIn(left.cut);
+    }
+    async helpersLeft(agentId: AgentId): Promise<ReadonlySet<string> | null> {
+        const now = this.helpersLeftNow(agentId);
+        if (now !== null) return now;
+        try { const saved = await this.#savedCut(agentId, ''); return saved === null ? new Set() : helpersIn(saved.cut); } catch { return null; }
+    }
+
     /** A provider's CLI was looked for (every check, install and start does): an agent that says it is not installed stops saying so once it is there. */
     cliMeasured(provider: string): void {
         const failed = [...this.#running.values()].filter((e) => e.provider === provider && e.session.startFailure?.install !== undefined);
@@ -1599,18 +1627,97 @@ export class SessionHost {
      */
     #shutdownPending = false;
     readonly #shutdownAgents = new Set<AgentId>();
+    /**
+     * STOPPED BECAUSE THEY WERE READY (Tynn #1535), before the common stop, with what each run took as files. From that stop until its new
+     * run was handed what is kept for it, what is sent to one is kept (`#keepCarried`), in the order it came: whoever sends hears
+     * neither a refusal nor a failure. Nothing starts one until the update is over. `writing`: messages on their way to its chat.
+     */
+    readonly #endedReady = new Map<AgentId, { readonly accepts: PromptAccepts; writing: number }>();
+    /** Of those, the ones the person stopped in the wait: they stay stopped, unless they are started again. `kept`: what waited for each. */
+    readonly #stoppedInWait = new Map<AgentId, { readonly accepts: PromptAccepts; readonly kept: Set<string> }>();
+    /** Whether one of them comes back changed, by a Stop or a start of the person's. */
+    #returns: ((agentId: AgentId, comes: boolean) => void) | null = null;
+    setReturns(changed: (agentId: AgentId, comes: boolean) => void): void { this.#returns = changed; }
 
     /** Let current turns finish; keep queued/new work for the next run, without cancelling a tool. */
     holdForShutdown(): void {
         if (this.#shutdownPending) return;
         for (const id of this.#running.keys()) this.#shutdownAgents.add(id);
         this.#shutdownPending = true;
+        // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
+        for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
     }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
         this.#shutdownPending = false;
         this.#shutdownAgents.clear();
+        // The ones that were stopped stay in `#endedReady` until each was handed what was kept (`deliverOwed`), or did not start (`notComingBack`).
+        this.#stoppedInWait.clear();
         for (const [id, entry] of this.#running) { this.#releaseWork(entry); this.#emit(id); }
+        // Up again since an update before this one, and not handed what was kept: that one's hand-over found this one waiting.
+        for (const id of this.#endedReady.keys()) if (this.#running.has(id)) void this.deliverKept(id).catch(() => undefined);
+    }
+    /** This agent is ready for the shutdown that is held for: its session ends now (`AgentShutdownDrain`). */
+    endForShutdown(agentId: AgentId): void {
+        const entry = this.#running.get(agentId);
+        if (!this.#shutdownPending || !entry) return;
+        this.#endedReady.set(agentId, { accepts: entry.accepts, writing: 0 });
+        this.stop(agentId, { graceful: false, ready: true });
+    }
+    /** Its new start after an update that was called off was refused: what was kept says that it was not sent, and nothing more is kept. */
+    notComingBack(agentId: AgentId): void {
+        if (!this.#endedReady.delete(agentId)) return;
+        void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
+        this.#emit(agentId);
+    }
+    /** Every message kept for its next run is `status` from now on; which ones (`only`: of these). After what is on its way to the chat. */
+    #keptBecomes(agentId: AgentId, status: 'undelivered' | 'carried', only?: ReadonlySet<string>): Promise<string[]> {
+        return this.#inOrder(agentId, async () => {
+            // Deleted meanwhile: its chat is not made again.
+            if (this.#currentRecord?.(agentId) === null) return [];
+            const { rows } = await this.#inTime(async () => { await this.settled(agentId); return readPromptRows(this.#store(), agentId); });
+            const states = promptDeliveries(rows), from = status === 'carried' ? 'undelivered' : 'carried';
+            const ids = heldPrompts(rows).map((p) => p.id).filter((id) => states.get(id) === from && only?.has(id) !== false);
+            if (ids.length === 0) return ids;
+            const run = randomUUID();
+            await openAgentThread(this.#store(), agentId).record(ids.map((id) => ({ kind: 'prompt_delivery' as const, id, status, [RUN_FIELD]: run })));
+            this.#histories.delete(agentId);
+            this.#emit(agentId);
+            return ids;
+        });
+    }
+    /** A Stop of one that waits for the restart: it stays stopped, and what was kept for it is the person's to send. */
+    #stopInWait(agentId: AgentId): boolean {
+        const waits = this.#endedReady.get(agentId);
+        if (!waits) return false;
+        this.#endedReady.delete(agentId);
+        const kept = new Set<string>();
+        if (this.#shutdownPending) this.#stoppedInWait.set(agentId, { accepts: waits.accepts, kept });
+        void this.#keptBecomes(agentId, 'undelivered').then((ids) => { for (const id of ids) kept.add(id); }).catch(() => undefined);
+        this.#waitingStarts?.stop(agentId);
+        this.#blockedStarts.delete(agentId);
+        this.#returns?.(agentId, false);
+        this.#emit(agentId);
+        return true;
+    }
+    /** Started again after such a Stop, while the update still waits: it comes back with the others, and gets what waited. */
+    #backInWait(agentId: AgentId): boolean {
+        const stopped = this.#shutdownPending ? this.#stoppedInWait.get(agentId) : undefined;
+        if (!stopped) return false;
+        this.#stoppedInWait.delete(agentId);
+        this.#endedReady.set(agentId, { accepts: stopped.accepts, writing: 0 });
+        // Read when its turn comes: the Stop may still be putting them down.
+        void this.#keptBecomes(agentId, 'carried', stopped.kept).catch(() => undefined);
+        this.#returns?.(agentId, true);
+        this.#emit(agentId);
+        return true;
+    }
+    /** Whether it was ended because it was ready, and is not back yet. */
+    endedForShutdown(agentId: AgentId): boolean { return this.#endedReady.has(agentId) && !this.#running.has(agentId); }
+    /** What the wait before a shutdown asks of an agent, beside its probe. */
+    drainFacts(agentId: AgentId): { background: boolean; openCalls: number } {
+        const entry = this.#running.get(agentId);
+        return entry ? { background: entry.background.count(entry.rows) > 0, openCalls: entry.session.callsUnderWay } : { background: false, openCalls: 0 };
     }
 
     start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | StartRefused {
@@ -1618,6 +1725,8 @@ export class SessionHost {
         // This start is the newest word on the agent: one a sign-in refused earlier no longer waits to be started.
         this.#blockedStarts.delete(record.id);
         if (existing) return { ok: true };
+        // Stopped for an update: not before that is over, and its old process has ended. What is sent meanwhile is kept.
+        if (this.#endedReady.has(record.id) ? this.#shutdownPending || this.#ending.has(record.id) : this.#backInWait(record.id)) return { ok: true };
         // A setting/crash replacement of an existing identity must still get its session in the
         // host, so the final restore record cannot drop it. Its work remains held by mayTakeWork.
         if (this.#shutdownPending && !this.#shutdownAgents.has(record.id)) return { ok: false, reason: 'Genie is shutting down; new agent sessions wait for restart.' };
@@ -2049,7 +2158,7 @@ export class SessionHost {
                     entry.midTurn = true;
                     // The fresh read covered the work that waited for it, which this turn now carries; the next work reads again.
                     const running = this.#running.get(record.id);
-                    if (running) { running.freshTrust = false; running.lookedAt = undefined; }
+                    if (running) { running.freshTrust = false; running.lookedAt = undefined; running.intoTurn = undefined; }
                     this.#onTurnNumbered?.(record.id, event.n);
                     // It works again: that it was not told to carry on is over.
                     if (this.refusals.get(record.id)?.startsWith(NOT_TOLD)) this.refusals.delete(record.id);
@@ -2214,7 +2323,8 @@ export class SessionHost {
             const record = this.#currentRecord ? this.#currentRecord(id) : asked.record;
             const started = record ? this.start(record, asked.cwd, asked.how) : null;
             // Genie itself had ended this one to start it again: it gets what waited, or the person is told.
-            if (started && asked.how.why === 'settings') void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
+            if (started && !started.ok && !this.#blockedStarts.has(id)) this.notComingBack(id);
+            if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
             this.#emit(id);
         }
         for (const [id, entry] of [...this.#running]) {
@@ -2689,6 +2799,7 @@ export class SessionHost {
 
     /** A message for an agent between the two runs of a cut: kept for the second, which gets it once. One its sender tells again is not. */
     #keptForNextRun(agentId: AgentId, text: string, by: string | null, context: PromptContext): boolean {
+        if (this.#endedReady.has(agentId)) return context.retold !== true && this.#keepForReturn(agentId, text, by);
         if (!this.#cutting.has(agentId) || context.retold === true) return false;
         if (by === 'you') this.#onPersonTurn?.(agentId);
         // One that could not be written down goes to the second as it is, once that runs.
@@ -3270,7 +3381,7 @@ export class SessionHost {
                     ready: () => reported && session.promptable && !session.held && takesWork(),
                     ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
-                    releaseIntoTurn: () => { session.releaseIntoTurn(); },
+                    releaseIntoTurn: () => { entry.intoTurn = true; this.#releaseWork(entry); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
                     goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
                     goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
@@ -3304,7 +3415,7 @@ export class SessionHost {
     /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
     #tellToGoOn(agentId: AgentId, entry: Running, name: string): void {
         const { session } = entry;
-        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
+        if (session.toldByGenie || [...this.#owedWords.get(agentId) ?? []].some((w) => w.keep !== true)) return;
         // A provider's command goes alone, so nothing can go above it.
         if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
         try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); }
@@ -3314,7 +3425,10 @@ export class SessionHost {
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
     #releaseWork(entry: Running, midTurn = false): void {
         entry.bring?.step();
-        entry.session.releaseWork(midTurn);
+        // Its minute is over (Tynn #1535): also what waited for a new read of the trust then does not wait for the turn's end.
+        if (entry.intoTurn === true && !midTurn) entry.session.releaseIntoTurn();
+        else entry.session.releaseWork(midTurn);
+        if (!entry.session.workWaiting) entry.intoTurn = undefined;
     }
 
     /** Words that go ahead of the next message, after any held for it already. */
@@ -3401,7 +3515,7 @@ export class SessionHost {
         return words === null ? null : this.#owe(agentId, words, 'genie', onlyTheTurn(cut.cut, of));
     }
 
-    #owe(agentId: AgentId, text: string, by: string, turn = false): OwedWords {
+    #owe(agentId: AgentId, text: string, by: string | null, turn = false): OwedWords {
         const words: OwedWords = { id: randomUUID(), text, by, ...(turn ? { turn: true as const } : {}) };
         const owed = this.#owedWords.get(agentId);
         if (owed) owed.add(words); else this.#owedWords.set(agentId, new Set([words]));
@@ -3606,7 +3720,7 @@ export class SessionHost {
     /** A message that must reach the agent, now or when its turn ends (AgentSession.deliver); false = no session. */
     deliver(agentId: AgentId, text: string, by: string | null = 'you'): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) return this.#keptForNextRun(agentId, text, by, {});
+        if (!entry || this.#endedReady.has(agentId)) return this.#keptForNextRun(agentId, text, by, {});
         if (by === 'you') this.#onPersonTurn?.(agentId);
         entry.session.deliver(text, by);
         this.#emit(agentId);
@@ -3618,9 +3732,11 @@ export class SessionHost {
      * Your message WITH files (the composer's attach): sent as prompt content blocks, or refused with the reason —
      * naming the file — when the provider cannot take one. Never sent without the files it was written about.
      */
-    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you'): { ok: true } | { ok: false; reason: string | null } {
+    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you'): Sent | Promise<Sent> {
         const entry = this.#running.get(agentId);
-        if (!entry || !entry.session.running) return this.#keepForMove(agentId, text, attachments, by) ? { ok: true } : { ok: false, reason: null };
+        // Answered once it is written down: refused, it stays where it was typed.
+        if (this.#endedReady.has(agentId) || ((!entry || !entry.session.running) && by === 'you' && this.#moving.has(agentId))) return this.#keepCarried(agentId, text, attachments, by, entry?.accepts);
+        if (!entry || !entry.session.running) return { ok: false, reason: null };
         const command = this.#yourCommand(agentId, entry, text, by, attachments.length > 0);
         if (command !== null) return command;
         const built = promptContent(text, attachments, entry.accepts, (bytes) => Buffer.from(bytes).toString('base64'));
@@ -3667,12 +3783,6 @@ export class SessionHost {
         // Edit on a message already WITHDRAWN (kept in the thread, Tynn #843): out of the thread, as Discard takes a draft —
         // decided by the record itself, below; anything else that is no longer queued answers why.
         let notQueued: { ok: false; reason: string } | null = null;
-        if (action === 'withdraw' || action === 'edit') {
-            const taken = this.withdrawQueued(agentId, id, action);
-            if (taken.ok || action === 'withdraw') return Promise.resolve(taken);
-            notQueued = taken;
-            action = 'discard';
-        }
         const resolve = async (): Promise<{ ok: true; waiting?: true } | { ok: false; reason: string }> => {
             // This agent's rows only: no other agent writes to its chat.
             const { rows } = await this.#inTime(async () => { await this.settled(agentId); return readPromptRows(this.#store(), agentId); });
@@ -3702,7 +3812,35 @@ export class SessionHost {
             this.#emit(agentId);
             return { ok: true };
         };
+        if (action === 'withdraw' || action === 'edit') {
+            const how = action, taken = this.withdrawQueued(agentId, id, how);
+            if (taken.ok) return Promise.resolve(taken);
+            return this.#inOrder(agentId, () => this.#takeBack(agentId, id, how, taken)).then((kept) => {
+                if (kept !== null || how === 'withdraw') return kept ?? taken;
+                notQueued = taken;
+                action = 'discard';
+                return this.#inOrder(agentId, resolve);
+            });
+        }
         return this.#inOrder(agentId, resolve);
+    }
+
+    /**
+     * WITHDRAW / EDIT ONE THAT IS KEPT FOR THE NEXT RUN (Tynn #1535): in no session's queue, between two runs or before the new one was
+     * handed it, so it is taken back in the chat itself, in line with the hand-over (`#inOrder`). `null`: it is not such a one.
+     */
+    async #takeBack(agentId: AgentId, id: string, action: 'withdraw' | 'edit', refused: { ok: false; reason: string }): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+        // Handed over while this waited for its turn, and still in the queue of the new run.
+        const now = this.withdrawQueued(agentId, id, action);
+        if (now.ok) return now;
+        const { rows } = await this.#inTime(async () => { await this.settled(agentId); return readPromptRows(this.#store(), agentId); });
+        const row = heldPrompts(rows).find((p) => p.id === id), status = promptDeliveries(rows).get(id), session = this.#running.get(agentId)?.session;
+        if (!row || !(status === 'carried' || (status === 'queued' && session?.running !== true)) || session?.hasQueuedPrompt(id) === true) return null;
+        if (row.by !== 'you') return refused.reason === ONLY_YOURS ? refused : { ok: false, reason: ONLY_YOURS };
+        await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id, status: action === 'edit' ? 'discarded' : 'withdrawn', [RUN_FIELD]: randomUUID() }]);
+        if (this.#running.has(agentId)) this.#readHistoryAgain(agentId); else this.#histories.delete(agentId);
+        this.#emit(agentId);
+        return { ok: true };
     }
 
     /**
@@ -3715,7 +3853,7 @@ export class SessionHost {
     withdrawQueued(agentId: AgentId, id: string, action: 'withdraw' | 'edit'): { ok: true } | { ok: false; reason: string } {
         const session = this.#running.get(agentId)?.session;
         const taken = session?.running ? session.withdrawPrompt(id, action === 'edit' ? 'discarded' : 'withdrawn') : 'gone';
-        if (taken === 'not-yours') return { ok: false, reason: 'Only your own messages can be withdrawn.' };
+        if (taken === 'not-yours') return { ok: false, reason: ONLY_YOURS };
         if (taken !== 'gone') {
             this.#emit(agentId);
             return { ok: true };
@@ -3746,24 +3884,67 @@ export class SessionHost {
      * YOUR MESSAGE WHILE THE AGENT CHANGES ACCOUNTS (Tynn #1190): its old run is stopped and the new one is not up yet. Kept as carried,
      * ahead of the hand-over to the new run (`deliverOwed`, one line for both). `false`: no move, a command, or a file nobody can take.
      */
-    #keepForMove(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null): boolean {
-        if (by !== 'you' || !this.#moving.has(agentId) || slashCommandOf(text) !== null) return false;
-        const accepts = this.#running.get(agentId)?.accepts;
+    #keepForMove(agentId: AgentId, text: string, by: string | null): boolean {
+        return by === 'you' && this.#moving.has(agentId) && this.#keepForReturn(agentId, text, by);
+    }
+
+    /**
+     * A message for an agent between two runs, kept as carried: its next run gets it, and the chat says that it waits. Answered when it is
+     * written, or refused with why it could not be (Tynn #1535): then the text stays where it was typed.
+     */
+    async #keepCarried(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null, accepts = this.#endedReady.get(agentId)?.accepts): Promise<Sent> {
+        const yours = by === null || by === 'you';
+        if (yours && slashCommandOf(text) !== null) return { ok: false, reason: `${this.#shutdownPending ? 'Genie is about to stop' : 'The agent is about to start again'}, so this command was not sent. Send it once the agent is back.` };
         const built = attachments.length === 0 ? null : accepts ? promptContent(text, attachments, accepts, (bytes) => Buffer.from(bytes).toString('base64')) : undefined;
-        if (built === undefined || built?.ok === false) return false;
-        this.#onPersonTurn?.(agentId);
+        if (built === undefined) return { ok: false, reason: null };
+        if (built?.ok === false) return { ok: false, reason: built.reason };
+        if (by === 'you') this.#onPersonTurn?.(agentId);
         const sent = built === null ? null : { content: typeof built.content === 'string' ? [{ type: 'text' as const, text: built.content }] : built.content, attachments: built.names };
+        try { await this.#writeKept(agentId, randomUUID(), text, by, sent); return { ok: true }; }
+        catch (error) { return { ok: false, reason: `Genie could not write this message down for the agent’s next run (${error instanceof Error ? error.message : String(error)}), so it was not sent. Send it again in a moment.` }; }
+    }
+
+    /** The same for one whose sender hears yes or no at once (a nudge, a flow, mail): its words are owed until they are written, whatever comes in between. */
+    #keepForReturn(agentId: AgentId, text: string, by: string | null): boolean {
+        if ((by === null || by === 'you') && slashCommandOf(text) !== null) return false;
+        if (by === 'you') this.#onPersonTurn?.(agentId);
+        const words = this.#owe(agentId, text, by);
+        words.keep = true;
+        void this.#writeKept(agentId, words.id, text, by, null, words).catch(() => { /* still owed: written before Genie ends (`#keepOwed`), or handed to the next run here */ });
+        return true;
+    }
+
+    /** What could not be written yet, once more before this Genie ends. Lost only if that fails too, and then it is said. */
+    async #keepOwed(): Promise<void> {
+        await Promise.all([...this.#owedWords].flatMap(([agentId, owed]) => [...owed].filter((w) => w.keep === true).map(async (words) => {
+            try { await this.#writeKept(agentId, words.id, words.text, words.by, null, words); }
+            catch (error) { console.error(`[genie] a message from ${words.by ?? 'you'} for ${this.#currentRecord?.(agentId)?.name ?? agentId} could not be written down before Genie ended, and is lost: ${error instanceof Error ? error.message : String(error)}`); }
+        })));
+    }
+
+    /** Into the agent's chat as carried, in its turn; tried again for a moment when the file is held. `words`: what is owed until then, and not written when it was handed over meanwhile. */
+    async #writeKept(agentId: AgentId, id: string, text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null, words?: OwedWords): Promise<void> {
+        const waits = this.#endedReady.get(agentId), yours = by === null || by === 'you', run = randomUUID();
+        if (waits) waits.writing += 1;
         const write = async (): Promise<void> => {
-            const id = randomUUID(), run = randomUUID();
-            await openAgentThread(this.#store(), agentId).record([
-                { kind: 'message', speaker: 'you', peerName: null, text, ...(sent ? { attachments: [...sent.attachments] } : {}), pending: { id, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null }, [RUN_FIELD]: run },
-                { kind: 'prompt_delivery', id, status: 'carried', [RUN_FIELD]: run },
-            ]);
-            this.#histories.delete(agentId);
+            for (let tried = 0; words === undefined || this.#owedWords.get(agentId)?.has(words) === true; tried += 1) {
+                try {
+                    await openAgentThread(this.#store(), agentId).record([
+                        { kind: 'message', speaker: yours ? 'you' : 'peer', peerName: yours ? null : by, text, ...(sent ? { attachments: [...sent.attachments] } : {}), pending: { id, content: sent ? JSON.parse(JSON.stringify(sent.content)) : null }, [RUN_FIELD]: run },
+                        { kind: 'prompt_delivery', id, status: 'carried', [RUN_FIELD]: run },
+                    ]);
+                    if (words) this.#owedNoMore(agentId, words);
+                    break;
+                } catch (error) {
+                    const wait = KEEP_AGAIN_MS[tried];
+                    if (wait === undefined) throw error;
+                    await new Promise<void>((resolve) => { setTimeout(resolve, wait); });
+                }
+            }
+            if (this.#running.has(agentId)) this.#readHistoryAgain(agentId); else this.#histories.delete(agentId);
             this.#emit(agentId);
         };
-        void this.#inOrder(agentId, write).catch(() => undefined);
-        return true;
+        await this.#inOrder(agentId, () => write().finally(() => { if (waits) waits.writing -= 1; }));
     }
 
     /** The rows a session writes for a prompt it queued and could not deliver (`promptRow`, `#leaveQueuedAsDrafts`). */
@@ -3788,7 +3969,7 @@ export class SessionHost {
      * when the agent has no running session. `only` narrows it to the prompts of the senders it accepts: a flow's prompts
      * at the agent's next run (Tynn #826), leaving the person's drafts for them.
      */
-    deliverOwed(agentId: AgentId, then?: { text: string; by: string; turn?: true }, only?: (by: string | null) => boolean): Promise<number> {
+    deliverOwed(agentId: AgentId, then?: { text: string; by: string; turn?: true }, only?: (by: string | null) => boolean, kept = false): Promise<number> {
         // `then` (the word to carry on after a Restart cut a turn) goes AFTER what was owed. Owed from here on, whatever fails below.
         if (then) this.#owe(agentId, then.text, then.by, then.turn);
         // A Restart ended the move's new run before it was up: this run is told what the move cut.
@@ -3817,7 +3998,10 @@ export class SessionHost {
             if (this.#running.get(agentId) !== entry || !entry.session.running) return 0;
             const states = promptDeliveries(rows);
             let handed = 0;
-            for (const p of heldPrompts(rows)) {
+            const waiting = heldPrompts(rows);
+            // What the update held, and nothing older: a draft that was not delivered stays the person's to send. Theirs go first.
+            const those = kept ? waiting.filter((p) => waitsForNextRun(states.get(p.id))).sort((a, b) => Number(b.by === 'you' || b.by === null) - Number(a.by === 'you' || a.by === null)) : waiting;
+            for (const p of those) {
                 // Written after all, though the write said it failed: the message is what is owed, not the words kept here.
                 for (const words of this.#owedWords.get(agentId) ?? []) if (words.id === p.id) this.#owedNoMore(agentId, words);
                 if (!isOwed(states.get(p.id))) continue;
@@ -3847,9 +4031,27 @@ export class SessionHost {
             try { return await waited(); } finally {
                 if (entry) { entry.handing = (entry.handing ?? 1) - 1; if (entry.session.behindRunBefore) this.#emit(agentId); }
                 await this.#handWords(agentId, only);
+                this.#isBack(agentId);
             }
         };
         return this.#inOrder(agentId, deliver);
+    }
+
+    /** Its new run has what was kept over an update that was called off: from here on it is told directly. Not before what is still being written. */
+    #isBack(agentId: AgentId): void {
+        const waits = this.#endedReady.get(agentId);
+        if (!waits || this.#shutdownPending || !this.#running.has(agentId)) return;
+        if (waits.writing === 0) this.#endedReady.delete(agentId);
+        else void this.deliverKept(agentId).catch(() => undefined);
+    }
+
+    /**
+     * AFTER AN UPDATE OR A QUIT (Tynn #1535): what was held for this agent over it (carried by the run that ended, or kept while none
+     * ran) is handed to the run now up, once, the person's messages first; `then` goes after it. The restore never did, so it waited
+     * for the person's own Restart, in a chat that said it would be sent.
+     */
+    deliverKept(agentId: AgentId, then?: { text: string; by: string; turn?: true }): Promise<number> {
+        return this.deliverOwed(agentId, then, undefined, true);
     }
 
     /**
@@ -4203,8 +4405,8 @@ export class SessionHost {
      */
     handOff(agentId: AgentId, text: string, by: string | null = null, context: PromptContext = {}): { queued: string | null } | null {
         const entry = this.#running.get(agentId);
-        if (!entry) return this.#keptForNextRun(agentId, text, by, context) || this.#keepForMove(agentId, text, [], by) ? { queued: null } : null;
-        if (!entry.session.running) return this.#keepForMove(agentId, text, [], by) ? { queued: null } : null;
+        if (!entry || this.#endedReady.has(agentId)) return this.#keptForNextRun(agentId, text, by, context) || this.#keepForMove(agentId, text, by) ? { queued: null } : null;
+        if (!entry.session.running) return this.#keepForMove(agentId, text, by) ? { queued: null } : null;
         // The phone's text-only message comes this way: the same check as the composer's (Tynn #440).
         const command = this.#yourCommand(agentId, entry, text, by, false);
         if (command !== null) return command.ok ? { queued: null } : null;
@@ -4298,15 +4500,19 @@ export class SessionHost {
      * provider alive, so the owner had agents they could not stop AND a capacity figure that
      * never came back down.
      */
-    stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean } = {}): boolean {
+    stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean; /** For the update it is ready for (`endForShutdown`). */ ready?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) { this.#cutting.delete(agentId); return this.#waitingStarts?.stop(agentId) ?? false; }
+        if (!entry) { this.#cutting.delete(agentId); return this.#stopInWait(agentId) || (this.#waitingStarts?.stop(agentId) ?? false); }
+        // Started again after an update that was called off, and stopped before it was handed what was kept.
+        if (options.ending !== true && options.ready !== true && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
 
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
         this.#keepCutWork(agentId, entry);
         if (!this.#moving.has(agentId) && !this.#wayBack.has(agentId)) this.#commandAfterMove.delete(agentId);
         this.#neverBegan.delete(agentId);
+        // Genie stops for an update or a quit, and starts it again: what waits here is carried, never "not delivered" (Tynn #1535).
+        if (this.#shutdownPending) entry.session.carryToNextRun();
         const unread = entry.session.noteUnread(entry.provider, entry.startRecord?.threadId ?? null);
         entry.restartAsk?.done(false);
         for (const id of entry.session.waitingCommandIds) this.#commandsLeft.add(id);
@@ -4397,6 +4603,7 @@ export class SessionHost {
         // Stops still reading, reaping or verifying (Genie's asynchronous tree, genie#1201): a quit before their kill would
         // leave the provider behind. Bounded by the caller's own wait.
         await Promise.all([...this.#ending.values()].map((e) => e.catch(() => undefined)));
+        void this.#keepOwed();
         await Promise.all([this.#decidedWithin(exitWithinMs), ...[...this.#stopped].filter((s) => s.exit === null).map((s) => s.exitedWithin(exitWithinMs))]);
         await this.settled();
     }
@@ -4745,6 +4952,7 @@ export class SessionHost {
             inTurn: session.inTurn,
             // Also while what waits for it cannot be read yet, because the run before is still writing (Tynn #1575).
             starting: session.starting || ((entry.handing ?? 0) > 0 && session.behindRunBefore && !session.inTurn),
+            ...(this.#shutdownPending ? { waitsForUpdate: true as const } : {}),
             ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
             ...(entry.bring?.holds === true ? { bringsBack: true as const } : {}),
             startedAt,
