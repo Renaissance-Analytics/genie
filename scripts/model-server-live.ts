@@ -13,7 +13,8 @@ const says = async (what: string, address: string, want: RegExp): Promise<void> 
     if (!want.test(said)) bad += 1;
     console.log(`${want.test(said) ? 'RIGHT' : 'WRONG'} ${what}, ${((Date.now() - t) / 1000).toFixed(1)} s | ${said}`);
 };
-const quiet = createServer(() => undefined);
+// Read, so that it notices when the other end hangs up: without it the port is never shut.
+const quiet = createServer((s) => { s.on('error', () => undefined); s.resume(); });
 await new Promise<void>((done) => { quiet.listen(0, '127.0.0.1', done); });
 const at = `http://127.0.0.1:${(quiet.address() as AddressInfo).port}`;
 await says('packets are dropped', process.argv[2]!, /^There is no connection to .*firewall/);

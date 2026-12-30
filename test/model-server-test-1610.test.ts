@@ -87,7 +87,7 @@ describe('not reached: why, and what to do', () => {
     it('no computer of that name', async () => { expect(await told('http://no-such-computer.invalid:11434')).toMatch(/no computer with the name no-such-computer[.]invalid/i); });
 
     it('it takes the connection and says nothing: busy, and no word of a firewall', async () => {
-        const said = await told(await listen(createSocket(() => undefined)));
+        const said = await told(await listen(createSocket((s) => { s.on('error', () => undefined); s.resume(); })));
         expect(said).toMatch(/takes the connection.*does not answer.*busy/s);
         expect(said).not.toMatch(/firewall|OLLAMA_HOST/);
     });
