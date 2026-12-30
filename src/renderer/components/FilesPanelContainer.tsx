@@ -64,6 +64,8 @@ export interface FilesPanelContainerProps {
     routeFile?: string | null | undefined;
     /** The line the route's file opens at (openFileForUser, Tynn #804). */
     routeLine?: number | null | undefined;
+    /** How often that line was asked for again (Tynn #1543). */
+    routeLineAsked?: number | undefined;
     routeFilter?: 'changed' | null | undefined;
     onRouteChange?: ((file: string | null, filter: 'changed' | null) => void) | undefined;
     /** Which files are shown, and which wait after a crash (Tynn #1488); absent = this page's own. */
@@ -76,7 +78,7 @@ export function FilesPanelContainer(props: FilesPanelContainerProps) {
     return <PanelOfWorkspace key={`${machine} ${props.workspace.id}`} machine={machine} {...props} />;
 }
 
-function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, onPin, onClose, popped, onPopOut, onPause, onResume, single, onOpenInPane, onDirtyChange, routeFile, routeFilter, onRouteChange, routeLine = null, front = filesInFront() }: FilesPanelContainerProps & { machine: string }) {
+function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, onPin, onClose, popped, onPopOut, onPause, onResume, single, onOpenInPane, onDirtyChange, routeFile, routeFilter, onRouteChange, routeLine = null, routeLineAsked, front = filesInFront() }: FilesPanelContainerProps & { machine: string }) {
     const [eagerTree, setTree] = useState<readonly TreeNode[] | null>(null);
     /*
      * THE TREE, A FOLDER AT A TIME (the owner, 2026-10-19: "I can't load files below the 3rd layer and when it opens all
@@ -706,7 +708,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     // Said once, in the tab it is about.
     const inFront = bench.active !== null && dirty.includes(bench.active) ? bench.active : null, notKept = inFront === null ? undefined : stuck.includes(inFront) ? 'document' as const : standing.notKept[inFront];
     const keptNote = notKept !== undefined ? notKeptWords(notKept) : inFront !== null && standing.others.includes(inFront) ? 'Another unsaved version of this file is kept. It comes when you save or discard this one.' : null;
-    const panel = <FilesPanel keptNote={keptNote} {...(held === null ? {} : { held: { path: held, onOpen: () => { front.release(workspace.id, held); setReleased((n) => n + 1); } } })} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
+    const panel = <FilesPanel keptNote={keptNote} {...(held === null ? {} : { held: { path: held, onOpen: () => { front.release(workspace.id, held); setReleased((n) => n + 1); } } })} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} lineAsked={routeLineAsked} />;
     return (
         <>
             {gitProblemRow}

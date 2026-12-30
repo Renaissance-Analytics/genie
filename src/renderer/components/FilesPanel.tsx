@@ -112,6 +112,8 @@ export interface FilesPanelProps {
     readonly onExpandedChange?: ((ids: readonly string[]) => void) | undefined;
     /** The line the open file lands on (the route's `line=`, openFileForUser's) — Fancy's FileViewer scrolls to it and highlights it. */
     readonly line?: number | null | undefined;
+    /** Grows each time that line is asked for again: the editor goes back to it (Tynn #1543). */
+    readonly lineAsked?: number | undefined;
     /** The tab in front. Absent = the open text file's (`open.path`); a plugin tab in front has no `open`. */
     readonly active?: string | null | undefined;
     /**
@@ -272,7 +274,13 @@ export function filesViewMenu(p: { readonly onPin?: (() => void) | undefined; re
 /** Narrower than this, the tree and a file do not both have room (Tynn #1497). */
 const BOTH_FIT = 560;
 
-export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied, keptNote = null }: FilesPanelProps) {
+/**
+ * The editor goes to its line when the line or the column it is given changes. No column is column 1, so giving it by turns asks for the
+ * same place again and moves nothing else; the editor's own `revealLine` would take the keyboard as well.
+ */
+const onceMore = (asked: number): { cursorColumn?: number } => (asked % 2 === 1 ? { cursorColumn: 1 } : {});
+
+export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, lineAsked = 0, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied, keptNote = null }: FilesPanelProps) {
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
@@ -572,10 +580,10 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                         const missing = leftOutWords(out, { hasColours: own !== PLAIN, hasMarks: baseline !== undefined, editable: edit !== undefined });
                                         return kind.kind === 'media' ? (
                                             // SEAMLESS (the owner, 2026-10-21: "they shouldn't have that stupid border"): no device frame, no rounded box.
-                                            <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme="auto" className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
+                                            <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme={theme ?? 'auto'} className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
                                         ) : (
                                             <div data-editor-theme={theme ?? 'auto'} className="flex h-full min-h-0 flex-col">
-                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line] } : {})} theme={theme ?? 'auto'}>
+                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line], ...onceMore(lineAsked) } : {})} theme={theme ?? 'auto'}>
                                                 <PanelClickToEnd className="flex min-h-0 flex-1 flex-col">
                                                     <CodeEditor.Panel className="min-h-0 flex-1" />
                                                 </PanelClickToEnd>

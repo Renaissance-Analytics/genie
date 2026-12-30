@@ -63,7 +63,7 @@ import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
-import { toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
+import { formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -1411,11 +1411,13 @@ function DesktopApp({ bridge }: AppProps) {
         }, address);
     };
     useEffect(() => { arriveNow(); }, [route]);
+    /** How often the page already shown was asked for again (Tynn #1543: a link to a file at its line, after scrolling away). */
+    const [pageAsked, setPageAsked] = useState(0);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
     const navigate = (asked: string): void => {
         const next = throughLink(asked);
         if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
-        if (next === route) arriveNow();
+        if (next === route) { arriveNow(); setPageAsked((n) => n + 1); }
     };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
@@ -1612,7 +1614,7 @@ function DesktopApp({ bridge }: AppProps) {
         return () => clearInterval(t);
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
-        shownHost.act(action).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+        shownHost.act(action).then((answer) => ({ ok: true as const, ...(formStaysOpen(action, answer) ? { stays: true } : {}) }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
     useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
@@ -2706,6 +2708,7 @@ function DesktopApp({ bridge }: AppProps) {
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
+            pageAsked={pageAsked}
             chatAsked={chatAsked}
             alertToasts={alertToasts}
             outsideExchanges={outsideList}

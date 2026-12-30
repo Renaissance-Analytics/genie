@@ -573,6 +573,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             {editing ? (
                 <div data-site-edit={s.id} className="basis-full">
                     <AddSiteForm
+                        keptAs={{ workspaceId: s.workspaceId, record: s.id }}
                         formId="edit-site"
                         submitLabel="Save"
                         defaults={{ ...editing.defaults, hint: `Editing ${editing.host}. Saved to the workspace’s project.json; a running site comes back up as edited.` }}
@@ -628,6 +629,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
             </Header>
             <FormOfEach open={adding?.kind === 'site' ? adding : null} of={(one) => one.workspaceId}>{(one) => (
                 <AddSiteForm
+                    keptAs={{ workspaceId: one.workspaceId, record: one.repoPath }}
                     root={one.repoPath}
                     defaults={one.defaults}
                     existingHosts={(hosting?.sites ?? []).map((s) => s.host)}
@@ -862,7 +864,7 @@ export function ProcessLogView({ process: p, log }: { process: NonNullable<Featu
 /** The form, open until the host took the process; a no is said in it, with what was filled in still there (Tynn #1287). */
 function AddProcessAsk({ workspaces, onAction, onClose }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; onClose: () => void }) {
     const { busy, refused, send } = useSend();
-    return <AddProcessForm workspaces={workspaces} busy={busy} refused={refused} onCancel={onClose} onSubmit={(a) => { void send(() => onAction(a), onClose); }} />;
+    return <AddProcessForm workspaces={workspaces} busy={busy} refused={refused} onCancel={onClose} onSubmit={async (a) => { let answer: unknown; await send(async () => { answer = await onAction(a); return answer; }, onClose); return answer; }} />;
 }
 
 /** "Add process": a button that opens the labelled form in a modal. The only hook in the Processes tab, kept out of the panel. */
