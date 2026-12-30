@@ -18,22 +18,20 @@ import { reviews, TODAY, type Reviews, type ReviewsOver } from './support/review
  * Here Genie is stopped before and after each write it makes and each mail it sends, one place after the other, and the next one starts
  * on what is on the disk. The inbox is the real one. What is stopped does nothing any more: it waits for ever.
  */
-const disk = vi.hoisted(() => ({ watched: false, stopAt: Infinity, places: [] as string[], stopped: false, at: null as null | (() => void) }));
+const disk = vi.hoisted(() => ({ watched: false, stopAt: Infinity, places: [] as string[], stopped: false, writing: 0 }));
 /** A place where Genie can be stopped. */
 const place = vi.hoisted(() => async (name: string): Promise<void> => {
     if (!disk.watched) return;
     if (disk.stopped || disk.places.length >= disk.stopAt) { disk.stopped = true; await new Promise<never>(() => undefined); }
     disk.places.push(name);
-    const { at } = disk;
-    disk.at = null;
-    at?.();
 });
 vi.mock('../src/main/store.js', async (original) => {
     const real = await original<typeof import('../src/main/store.js')>();
     return { ...real, writeJsonAtomic: async (...args: Parameters<typeof real.writeJsonAtomic>) => {
         const name = basename(args[0]);
         await place(`before ${name}`);
-        await real.writeJsonAtomic(...args);
+        disk.writing += 1;
+        try { await real.writeJsonAtomic(...args); } finally { disk.writing -= 1; }
         await place(`after ${name}`);
     } };
 });
@@ -50,7 +48,7 @@ const until = async (what: string, so: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 1000; i += 1) { if (await so()) return; await new Promise((r) => { setTimeout(r, 5); }); }
     throw new Error(`never: ${what}`);
 };
-const fresh = async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1606-')); Object.assign(disk, { watched: false, stopAt: Infinity, places: [], stopped: false, at: null }); };
+const fresh = async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1606-')); Object.assign(disk, { watched: false, stopAt: Infinity, places: [], stopped: false }); };
 const clear = async () => { disk.watched = false; for (const g of up.splice(0)) g.engine.stop(); await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); };
 beforeEach(async () => { up = []; await fresh(); });
 afterEach(clear);
@@ -80,14 +78,14 @@ function lastStep(g: Genie, says: string = GAP[2]): void { g.reply('wren', says)
 /** An agent's answer that waits for a person. */
 async function waiting(g: Genie): Promise<void> {
     const [tool] = complianceTools({ resolveCaller: () => ({ agentId: WREN.id as AgentId, agentName: WREN.name, workspaceId: 'shop', workspacePath: join(dir, 'shop') }), compliance: g.host });
-    const { text } = await tool!.handler({ action: 'answer', answers: { 'Q-CARD-DATA': 'no' } } as never, { server: 'genie', tool: 'compliance', headers: {} });
+    const { text } = await tool!.handler({ action: 'answer', answers: { 'Q-CARD-DATA': 'no' } } as never, { server: 'genie', tool: 'compliance', headers: { 'genie-session': 'wren' } });
     expect(JSON.parse(text)).toMatchObject({ saved: false });
     expect(g.held.items()).toHaveLength(1);
 }
-/** Nothing more happens: it is stopped, or done. */
+/** Nothing more happens: it is stopped, or done, and no write is under way. */
 const still = async () => {
     let n = -1;
-    await until('it to be still', async () => { const now = disk.places.length; if (now === n) return true; n = now; await new Promise((r) => { setTimeout(r, 60); }); return false; });
+    await until('it to be still', async () => { const now = disk.places.length; if (now === n && disk.writing === 0) return true; n = now; await new Promise((r) => { setTimeout(r, 60); }); return false; });
 };
 
 const CASES = [
@@ -162,19 +160,22 @@ describe('a run', () => {
         expect((await genie()).told()).toEqual([expect.stringMatching(/interrupted: the run of .*did not finish and there is no report of it.*run it again/)]);
     });
 
-    it('whose report is being saved when Genie quits: it is told that it is saved, and the next start says nothing else', async () => {
-        const g = await genie();
-        await underWay(g);
-        disk.watched = true;
-        // The first thing it writes after its last step: Genie is told to quit there, and what it began goes on.
-        disk.at = () => { g.engine.stop(); };
-        lastStep(g);
-        await until('the report', () => existsSync(report()));
-        await still();
+    it.each([['its report', GAP, /its report is saved/], ['its answers', APPLY, /One answer is saved/]] as const)('that has %s saved when Genie quits: it is told that they are, and the next start says nothing else', async (_what, flow, saved) => {
+        let quit = (): void => undefined;
+        const g = await genie({ answers: { refusal: async () => null, save: async () => { quit(); return { end: { kind: 'answers', found: 1, asked: 1 }, told: 'One answer is saved.' }; } } });
+        const write = g.host.writeReport.bind(g.host);
+        g.host.writeReport = async (...given) => { quit(); return write(...given); };
+        await underWay(g, flow);
+        let quits = 0;
+        quit = () => { quits += 1; g.engine.stop(); };
+        lastStep(g, flow[2]);
+        await until('Genie to quit while it is saved', () => quits === 1);
+        await until('the run to be over', () => g.engine.builtins!.inFlightCount() === 0);
+        // In the line of the mails, behind the one about its end.
+        await g.mail.isAbout(null, null);
         const next = await genie();
         await next.mail.tellLost();
-        expect(next.told()).toHaveLength(1);
-        expect(next.told()[0]).toMatch(/its report is saved/);
+        expect(next.told()).toEqual([expect.stringMatching(saved)]);
     });
 
     it('and another right after it: two mails, each with its own key', async () => {
