@@ -2876,7 +2876,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
             refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             // What is not an approval says that it is under way at its button, until this is over (Tynn #1285).
-            onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
+            onAnswerDeckItem={(item, optionId, note): unknown => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
