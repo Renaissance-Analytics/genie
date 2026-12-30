@@ -117,6 +117,7 @@ import {
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { newHostSince, newRunSince } from './host-record.mjs';
 import { endIn } from './launcher-log.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -124,7 +125,7 @@ import { packTrack } from './pack-track.mjs';
 import { publicKeyOf, signManifestBytes } from './sign-manifest.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -522,6 +523,12 @@ writeFileSync(TICKER, String(process.pid));
 
 // -------------------------------------------------------------------------------- the client and three ticker agents
 let hostPid = null;
+/** host.json as it named that host: a later one can have its number (Windows), never its start. */
+let hostRun = null;
+/** The host `rec` names is this run's own now, also when it has the number of the one before. */
+const keepHost = (rec) => { if (Number.isInteger(rec?.pid)) { if (newHostSince(hostRun, rec, alive)) hostPids.again(rec.pid); else hostPids.add(rec.pid); } };
+/** The host of `hostRun` has ended: its process is gone, or its number is a later host's. */
+const hostGone = () => { const now = hostRecord(); return (now?.pid === hostPid && newHostSince(hostRun, now, alive) !== null) || hostPids.gone(hostPid); };
 let a = null;
 /** Three codex agents, started and prompted through `session`, each streaming from ONE provider pid. */
 async function startAgents(session) {
@@ -573,7 +580,8 @@ async function startAgents(session) {
 /** POSITIVE CONTROL: the pids read are real, live, and what they say they are — before anything is updated. */
 function controls(session) {
     step('5', `positive control: host.json (${HOST_RECORD}) and the process table`);
-    hostPid = hostRecord()?.pid ?? null;
+    hostRun = hostRecord();
+    hostPid = hostRun?.pid ?? null;
     check(alive(hostPid) && /host\.js/.test(commandLine(hostPid)), '5. CONTROL: host.json names a LIVE genie-host process', `pid ${hostPid}: ${commandLine(hostPid).slice(0, 160)}`);
     check(hostPid === ensured.value.pid, '6. CONTROL: it is the host the launcher started', `${ensured.value.pid} / ${hostPid}`);
     const pids = agents.map((ag) => ag.pid);
@@ -818,17 +826,20 @@ async function clientTakenBack() {
     const first = launcherPid();
     endPid(first);
     await until(() => (!alive(first) ? true : null), 15_000);
+    // The next one is told by the launcher.json it writes, not by its number, which can be the first one's.
+    const wrote = () => { try { return statSync(join(RUNTIME, 'launcher.json')).mtimeMs; } catch { return 0; } }, firstWrote = wrote();
     startLauncher();
-    const second = await until(() => { const p = launcherPid(); return p !== first && alive(p) ? p : null; }, 30_000);
-    if (second) launcherPids.add(second);
+    const second = await until(() => { const p = launcherPid(); return alive(p) && wrote() > firstWrote ? p : null; }, 30_000);
+    if (second) launcherPids.again(second);
     const again = await until(async () => { const r = trackRow(await updatesNow(), 'client'); return r?.applyFailed ? r : null; }, 30_000);
     check(second !== null && existsSync(FILE) && String(again?.applyFailed?.why).includes(BAD), '19a. the next launcher has it too', JSON.stringify(again));
     await endClient(session);
     session = null;
     const stopped = await wireCall(RUNTIME, 'launcher.stopHost', [], 120_000);
     const started = await wireCall(RUNTIME, 'launcher.ensureHost', [], 120_000);
-    if (Number.isInteger(started.value?.pid)) hostPids.add(started.value.pid);
-    check(stopped.ok && started.ok && started.value?.pid !== hostPid && started.value?.build === OLD, '19b. CONTROL: another host runs', stopped.reason ?? started.reason ?? JSON.stringify(started.value));
+    const another = hostRecord();
+    keepHost(another);
+    check(stopped.ok && started.ok && started.value?.pid === another?.pid && newHostSince(hostRun, another, alive) !== null && started.value?.build === OLD, '19b. CONTROL: another host runs', stopped.reason ?? started.reason ?? JSON.stringify(started.value));
     await open('taken-back-again', '19c', NEW);
     const still = await notice();
     check(shows(still), '19c. a window after both: still said, once', JSON.stringify(still));
@@ -938,7 +949,7 @@ async function addProcessAndSite(session) {
     const site = await act({ kind: 'hosting.createSite', workspaceId: w.id, repoPath: folder, form: { name: SITE, mode: 'static', devServer: null, hostPort: null, root: '.', spa: false } });
     const up = await until(async () => { const r = await runtimeNow(session); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000);
     check(up !== null, '9b. CONTROL: the kept process and the site run before the update', `${made} / ${site}: ${JSON.stringify(up ?? await runtimeNow(session).catch((e) => e.message))}`);
-    return { keptPid: keptIn(up)?.pid ?? null };
+    return { kept: keptIn(up) ?? null };
 }
 
 /** 15f: the launcher opened Genie again after the swap. Its window has no debugger port: it is ended, and the row opens a client of its own. */
@@ -1080,10 +1091,10 @@ async function hostUpdate(broken) {
     }
 
     step('14', `the host after it: a new pid at ${expectBuild}, the old one gone`);
-    const rec = await until(() => { const r = hostRecord(); return r && r.pid !== hostPid && alive(r.pid) ? r : null; }, 60_000) ?? hostRecord();
-    if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
-    check(hostPids.gone(hostPid), `14a. the old host pid ${hostPid} is gone`, alive(hostPid) ? `the pid is now: ${commandLine(hostPid).slice(0, 200)}` : '');
-    check(rec?.pid !== hostPid && alive(rec?.pid) && rec?.build === expectBuild, `14b. a NEW host runs ${expectBuild}`, JSON.stringify(rec));
+    const rec = await until(() => newHostSince(hostRun, hostRecord(), alive), 60_000) ?? hostRecord();
+    keepHost(rec);
+    check(hostGone(), `14a. the old host pid ${hostPid} is gone`, alive(hostPid) ? `the pid is now: ${commandLine(hostPid).slice(0, 200)}` : '');
+    check(newHostSince(hostRun, rec, alive) !== null && rec.build === expectBuild, `14b. a NEW host runs ${expectBuild}`, JSON.stringify(rec));
     const exe = Number.isInteger(rec?.pid) ? commandLine(rec.pid) : '';
     check(exe.includes(join(CODE_ROOT, 'host', expectBuild)) || (WIN && exe.toLowerCase().includes(join(CODE_ROOT, 'host', expectBuild).toLowerCase())), `14c. it runs from the host ${expectBuild}'s own folder`, exe.slice(0, 240));
     const st = state();
@@ -1178,7 +1189,7 @@ async function hostUpdate(broken) {
         step('17', 'the kept process and the site run again (≤ 60 s)');
         const again = await until(async () => { const r = await runtimeNow(b); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000) ?? await runtimeNow(b);
         const kept = keptIn(again);
-        check(kept?.state === 'running' && Number.isInteger(kept.pid) && alive(kept.pid) && kept.pid !== extras.keptPid, '17a. the kept process runs again, a new process of the host gone back to', JSON.stringify(again.processes));
+        check(newRunSince(extras.kept, kept) !== null && alive(kept.pid), '17a. the kept process runs again, a new process of the host gone back to', JSON.stringify(again.processes));
         check(siteIn(again)?.state === 'running', '17b. the site runs again', JSON.stringify(again.sites));
     }
     if (broken) await saidByGenie(b, rec?.build ?? expectBuild);
@@ -1333,8 +1344,8 @@ async function versionSkew() {
     check(act.ok, "13a. the tray's \"Update host\" was chosen", act.reason ?? '');
     const ended = await until(async () => { const u = await updatesNow(); const p = u?.hostUpdate?.phase; return ['done', 'rolled-back', 'failed'].includes(p) ? u.hostUpdate : null; }, 540_000, 2_000);
     check(ended?.phase === 'done', `13b. the host update ended done`, JSON.stringify(ended));
-    const rec = await until(() => { const r = hostRecord(); return r && r.pid !== hostPid && alive(r.pid) ? r : null; }, 60_000) ?? hostRecord();
-    if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
+    const rec = await until(() => newHostSince(hostRun, hostRecord(), alive), 60_000) ?? hostRecord();
+    keepHost(rec);
     check(rec?.build === NEW && alive(rec?.pid), `13c. a new host runs ${NEW}`, JSON.stringify(rec));
     const reopened = await until(() => {
         const m = /Genie opened again after the host's update \((\{.*\})\)/.exec(readOr(LAUNCHER_LOG).slice(logAt));
@@ -1478,9 +1489,9 @@ async function launcherFirst() {
     step('14', 'the host update ends (≤ 540 s), with nothing else asked');
     const ended = await until(() => (['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? watch.last() : null), 540_000, 1_000);
     check(ended?.phase === 'done', '14a. the host update ended done', JSON.stringify(ended));
-    const rec = await until(() => { const r = hostRecord(); return r && r.pid !== hostPid && alive(r.pid) ? r : null; }, 60_000) ?? hostRecord();
-    if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
-    check(rec?.build === NEW && hostPids.gone(hostPid), `14b. a new host runs ${NEW}, the old one is gone`, JSON.stringify(rec));
+    const rec = await until(() => newHostSince(hostRun, hostRecord(), alive), 60_000) ?? hostRecord();
+    keepHost(rec);
+    check(rec?.build === NEW && hostGone(), `14b. a new host runs ${NEW}, the old one is gone`, JSON.stringify(rec));
     const st = state();
     check(all.every((t) => st[t]?.current === NEW), `14c. launcher, host, client and browser are all at ${NEW} after one click`, JSON.stringify(st));
     check(launcherPid() === next, '14d. the launcher that took over is the one that did it', `${next} / ${launcherPid()}`);

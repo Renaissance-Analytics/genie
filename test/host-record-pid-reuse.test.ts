@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { newHostSince, sameHost } from '../scripts/host-record.mjs';
+import { newHostSince, newRunSince, sameHost } from '../scripts/host-record.mjs';
 import { OwnPids } from '../scripts/launcher-row-lib.mjs';
 
 /*
@@ -40,6 +40,26 @@ describe('a new host in host.json', () => {
     });
 });
 
+describe('a process Genie keeps, started again', () => {
+    const kept = { state: 'running', pid: 1728, since: 1_000 };
+    it('with the number of the one that was killed: it is the new run', () => {
+        const now = { state: 'running', pid: 1728, since: 2_000 };
+        expect(newRunSince(kept, now)).toBe(now);
+    });
+    it('with a number of its own: it is the new run', () => {
+        const now = { state: 'running', pid: 1729, since: 2_000 };
+        expect(newRunSince(kept, now)).toBe(now);
+    });
+    it('the same run still, one that waits to be started, or none at all: no new run', () => {
+        expect(newRunSince(kept, { ...kept })).toBeNull();
+        expect(newRunSince(kept, { state: 'restarting', pid: null, since: 2_000 })).toBeNull();
+        expect(newRunSince(kept, { state: 'running', pid: null, since: 2_000 })).toBeNull();
+        expect(newRunSince(kept, { state: 'stopped', pid: null, since: 2_000 })).toBeNull();
+        expect(newRunSince(kept, null)).toBeNull();
+        expect(newRunSince(null, { state: 'running', pid: 1728, since: 2_000 })).toBeNull();
+    });
+});
+
 describe('a run’s own processes', () => {
     it('a number used again by the run’s next host is kept with the start of that one', () => {
         let start = 1_000;
@@ -53,12 +73,17 @@ describe('a run’s own processes', () => {
     });
 });
 
-describe('the rows that wait for a new host', () => {
-    const row = (name: string) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), 'utf8');
-    it.each(['migrate-single-install-row.mjs', 'published-host-update-row.mjs', 'dashboard-notices-cdp.mjs'])('%s asks by number and start', (name) => {
-        const text = row(name);
-        expect(text).toContain("from './host-record.mjs'");
-        expect(text).toMatch(/newHostSince\(/);
-        expect(text).not.toMatch(/pid !== (hostBefore|oldPid|before\.pid|u\.before\.pid)\b|hostAfter !== hostBefore/);
+describe('the checks that wait for a program started again', () => {
+    const text = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    it.each([
+        ['scripts/migrate-single-install-row.mjs', /newHostSince\(/], ['scripts/published-host-update-row.mjs', /newHostSince\([\s\S]*newRunSince\(/],
+        ['scripts/dashboard-notices-cdp.mjs', /newHostSince\(/], ['scripts/launcher-updates-row.mjs', /newHostSince\([\s\S]*newRunSince\(/],
+        ['scripts/launcher-launch-check.mjs', /newHostSince\(/], ['scripts/safe-mode-cdp.mjs', /newHostSince\(/], ['scripts/rebuilt-machine-row.ts', /!sameHost\(/],
+        ['scripts/hang-cdp.mjs', /windowRun !== runBefore/], ['scripts/quit-keeps-host-cdp.mjs', /b\.windowRun !== a\.windowRun/],
+        ['scripts/typed-text-cdp.mjs', /evaluate\(WHICH_RUN\)\) !== run/], ['scripts/question-draft-kept-cdp.mjs', /app !== was/],
+        ['test/genie-host-process.test.ts', /newRunSince\(kept, p\)/],
+    ])('%s asks by the start, not by the number alone', (path, asks) => {
+        expect(text(path)).toMatch(asks);
+        expect(text(path)).not.toMatch(/([pP]id|\bp|'process\.pid'\)\)) !== (was|pid|hostBefore|hostPid|hostA|hostC|oldPid|firstPid|first|before\.pid|u\.before\.pid|first\.record\.pid|windowBefore|keptBefore|extras\.keptPid)\b|b[.]windowPid !== a[.]windowPid|hostAfter !== hostBefore/);
     });
 });

@@ -10,3 +10,14 @@ export const sameHost = (a, b) => isRecord(a) && isRecord(b) && a.pid === b.pid 
 
 /** `now` when it is the record of another host than `before`, whose process runs; `null` otherwise. */
 export const newHostSince = (before, now, isAlive) => (isRecord(now) && !sameHost(before, now) && isAlive(now.pid) ? now : null);
+
+/**
+ * `now` when a process Genie keeps runs again since `before` (both as features.snapshot shows it), `null` otherwise. Told by
+ * `since`, the moment it came into its state: a run that began later is another run, whatever number the system gave it
+ * (gate 1229-232308-7b1c53: killed as 1728, back as 1728).
+ */
+export const newRunSince = (before, now) => (typeof before?.since === 'number' && typeof now?.since === 'number' && now.state === 'running'
+    && Number.isInteger(now.pid) && now.since > before.since ? now : null);
+
+/** Which run of a program answers, asked of the program itself: its number and when it began (`performance.timeOrigin`). */
+export const WHICH_RUN = "process.pid + '@' + Math.round(performance.timeOrigin)";

@@ -43,6 +43,7 @@ import { connectSocket, pidAlive } from '../src/main/engine-launch.js';
 import { ownProtocolClient, type OwnProtocolClient } from '../src/main/own-protocol-client.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { tunnelDoor, tunnelLinkOf } from '../src/main/window-tunnel.js';
+import { sameHost } from './host-record.mjs';
 
 if (!process.env['CI'] && userInfo().username !== 'genie' && process.env['REBUILT_ROW_ALLOW'] !== '1') {
     console.error('refusing: this starts genie-host and writes keychain entries; test machines only');
@@ -289,7 +290,7 @@ async function main(): Promise<void> {
     const atStart = DATA_ROOT_RULES.filter((r) => r.atStart === true).map((r) => r.path);
     const notMade = atStart.filter((p) => !existsSync(join(home, ...p.split('/'))));
     check(atStart.length > 5 && notMade.length === 0, '11-machine-files-made-again', notMade.length > 0 ? `not made: ${notMade.join(', ')}` : `${atStart.length} at-start path(s)`);
-    check(readFileSync(join(runtime, 'host.token'), 'utf8') !== oldToken && second.record.pid !== first.record.pid, '12-a-new-token-and-a-new-host');
+    check(readFileSync(join(runtime, 'host.token'), 'utf8') !== oldToken && !sameHost(second.record, first.record), '12-a-new-token-and-a-new-host');
     check(registryLeft.length >= 2 && keptWhole(registryLeft, registryOnDisk()) === '', '13-registry-record-for-record', keptWhole(registryLeft, registryOnDisk()));
 
     step('3.2 it says what it could not restore');
