@@ -207,6 +207,17 @@ describe('a Stop during the wait', () => {
         expect(times('rename the folder', await given(g))).toBe(1);
     });
 
+    it('of one that still works: what waits in it says that it was not sent, and it does not come back (Tynn #1542)', async () => {
+        const old = genie();
+        await old.waiting();
+        expect(await old.host.promptWith(busy.id, 'rename the folder', [])).toEqual({ ok: true });
+        expect(old.host.stop(busy.id)).toBe(true);
+        await expect.poll(() => messages(old, busy.id).find((m) => m.text === 'rename the folder')).toMatchObject({ delivered: false, queued: false });
+        await old.ends();
+        expect(await old.store.readRunningAtQuit()).toEqual([atlas.id]);
+        expect(messages(old, busy.id).find((m) => m.text === 'rename the folder')).toMatchObject({ delivered: false, queued: false });
+    });
+
     it('holds when the update is called off, also while its old process still ends', async () => {
         const g = genie({ slow: true });
         for (const r of [atlas, busy]) { g.host.start(r, dir); g.host.prompt(r.id, 'the work'); }

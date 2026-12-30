@@ -115,14 +115,14 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
             g.first().events.onTurnEnd?.(END);
             return hostTynnRecovery({
                 names: async () => [atlas.id], waiting: () => false, recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id) },
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againOver: (id) => { g.host.againOver(id); } },
             }).recover();
         },
     },
     'a new version of its CLI': {
         cut: true,
         go: (g) => drainedCliUpdate('claude', 'Claude Code', {
-            agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), stop: stopToStartAgain(g.host),
+            agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host),
             start: async (id) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId); return r; }, progress: () => undefined, log: () => undefined,
         }, async () => 'done', () => null),
     },
@@ -245,11 +245,54 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect(g.of(atlas.id)).toHaveLength(2);
     });
 
-    it('its start was refused on the way: nothing brings it back', async () => {
+    const NO = { ok: false as const, reason: 'Its workspace is asleep.' }, gone = (): never => { throw new Error('its folder is gone'); };
+    const restart = (g: Genie, start: () => unknown, cwdFor: () => string = () => dir) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: { ...sessionHostPort(() => g.host as never), start }, startRefusal: () => null, cwdFor } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart');
+    const cli = (g: Genie, start: () => Promise<typeof NO>, update: () => Promise<string>) => drainedCliUpdate('claude', 'Claude Code', {
+        agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host), start, progress: () => undefined, log: () => undefined,
+    }, update, () => null);
+    /** Each try that ends without a start: refused before the host is asked, or broken off on the way. */
+    const ENDS: Record<string, (g: Genie) => Promise<unknown>> = {
+        'a changed trust, refused': (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: async () => NO })(atlas.id, 'trust'),
+        'a changed trust, broken off': (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: gone })(atlas.id, 'trust'),
+        'the person’s Restart, refused': (g) => restart(g, async () => NO),
+        'the person’s Restart, broken off': (g) => restart(g, async () => NO, gone),
+        'a new version of its CLI, and no start': (g) => cli(g, async () => NO, async () => 'done'),
+        'a new version of its CLI that failed, and no start': (g) => cli(g, async () => NO, gone),
+        'its Tynn connection, refused': async (g) => {
+            g.first().events.onTurnEnd?.(END);
+            let done: () => void = () => undefined;
+            const refused = new Promise<void>((resolve) => { done = resolve; });
+            void hostTynnRecovery({
+                names: async () => [atlas.id], waiting: () => false, recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againOver: (id) => { g.host.againOver(id); } },
+            }).recover();
+            await refused;
+        },
+    };
+    it.each(Object.entries(ENDS))('%s: that try is over, and no later update brings the agent back', async (_name, tried) => {
         const g = genie();
         g.begins();
-        await trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: async () => { g.host.startsNoMore(atlas.id); return { ok: false, reason: 'Its workspace is asleep.' }; } })(atlas.id, 'trust');
+        await tried(g).catch(() => undefined);
+        await wait(50);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.startedIds()).not.toContain(atlas.id);
         void g.drain.begin('upgrade', () => undefined);
         expect(g.host.endedForShutdown(atlas.id)).toBe(false);
+        await g.ends();
+        expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+    });
+
+    it('two tries at once, and the first is refused: the update still finds the one that goes on', async () => {
+        const g = genie();
+        g.begins();
+        let go: () => void = () => undefined;
+        const free = new Promise<void>((resolve) => { go = resolve; });
+        const long = cli(g, async () => NO, async () => { await free; return 'done'; });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await restart(g, async () => NO);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(true);
+        go();
+        await long;
     });
 });
