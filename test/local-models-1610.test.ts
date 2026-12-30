@@ -1,3 +1,4 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -153,10 +154,17 @@ describe('looking for a server', () => {
     });
 
     it('nothing is asked by loading the code: only a call asks', async () => {
-        const real = globalThis.fetch;
+        // Node says here each request that any code of this process starts.
         let asked = 0;
-        globalThis.fetch = (() => { asked += 1; return Promise.reject(new Error('asked')); }) as typeof fetch;
-        try { vi.resetModules(); await import('../src/main/local-servers.js'); expect(asked).toBe(0); } finally { globalThis.fetch = real; }
+        const count = (): void => { asked += 1; };
+        subscribe('http.client.request.start', count);
+        try {
+            vi.resetModules();
+            const again = await import('../src/main/local-servers.js');
+            expect(asked).toBe(0);
+            await again.lookForServer(await serve(ollama));
+            expect(asked).toBe(1);
+        } finally { unsubscribe('http.client.request.start', count); }
     });
 
     it('looks for both on this computer at once, each at its own port', async () => {
