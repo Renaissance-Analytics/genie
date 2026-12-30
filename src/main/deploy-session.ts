@@ -197,6 +197,12 @@ export class ProviderSessions {
         });
     }
 
+    /** The text without the account's own sign-in, and without what is shaped like one. */
+    async without(account: AccountHandle, text: string): Promise<string> {
+        const read = await account.kept.read().catch(() => null);
+        return String(redactSecrets(text, read?.ok && read.kept !== null ? signInTexts(read.kept) : []));
+    }
+
     /** The digest of an env var's value: the same value under the same name in the same account, and nothing else, gives the same mark. */
     mark(accountId: string, name: string, value: string): string {
         return createHmac('sha256', this.#ports.markKey).update(JSON.stringify([accountId, name, value])).digest('hex');

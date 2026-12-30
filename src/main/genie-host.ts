@@ -4453,6 +4453,8 @@ async function main(): Promise<void> {
         pins,
         // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
         compliance,
+        // THE AGENTS' `deploy` (Tynn #875): each agent's own workspace; it approves nothing, and connects nothing.
+        deploy: deployment.forAgents,
         // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.
         ...(computerLoad ? { computerLoad } : {}),
         openedBy: (terminalId, agentId) => { openers.opened(terminalId, agentId); },

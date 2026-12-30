@@ -98,6 +98,8 @@ export interface GenieToolParts {
     readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** `compliance` (Tynn #512): what an agent may ask and answer of its own workspace. Absent = no such tool (the window, doctor mode). */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** `deploy` (Tynn #875): what an agent may ask of its workspace's deployments. Absent = no such tool (the window, doctor mode). */
+    readonly deploy?: import('./mcp-tools-deploy.js').DeployForAgents;
     /** `computerLoad` (Tynn #1439): what uses this computer. Absent = no such tool (the window, doctor mode). */
     readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
     /** An agent opened that terminal (Tynn #1439). */
@@ -215,6 +217,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
         ...(p.pins ? { pin: { resolveCaller: p.resolveCaller, pins: p.pins } } : {}),
         ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.computerLoad ? { computerLoad: { resolveCaller: p.resolveCaller, load: p.computerLoad } } : {}),
+        ...(p.deploy ? { deploy: { resolveCaller: p.resolveCaller, deploy: p.deploy, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.compliance ? { compliance: { resolveCaller: p.resolveCaller, compliance: p.compliance, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.playwright ? {
             playwright: {

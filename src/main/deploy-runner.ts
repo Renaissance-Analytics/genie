@@ -9,7 +9,7 @@ import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import { asReached, repositoryAt } from './deploy-branch.js';
 import { keptInBook } from './deploy-connect.js';
-import { approvalClass, canonicalJson, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
+import { approvalClass, canonicalJson, type ApprovalClass, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Wish } from './deploy-provider.js';
 import type { KeyLook } from './deploy-keys.js';
 import type { AccountHandle, ProviderSessions } from './deploy-session.js';
@@ -65,6 +65,8 @@ export interface DeployItem {
 /** `values`: the env vars' values by name. They go to the provider and nowhere else. */
 export interface DeployAsk { readonly workspaceId: string; readonly targetId: string; readonly wish: Wish; readonly by: AuditActor; readonly values?: Readonly<Record<string, string>> }
 export type Proposed = { readonly kind: 'nothing' } | { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'waiting' | 'running'; readonly itemId: string };
+/** A plan that was only looked at: nothing waits, and nothing was written down of it. */
+export type Looked = { readonly ok: true; readonly plan: Plan<ProviderStep>; readonly cls: ApprovalClass; readonly why: string; readonly first: readonly PersonFirst[]; readonly trial: string | null } | { readonly ok: false; readonly reason: string };
 export type Answered = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface RunnerPorts {
@@ -149,9 +151,15 @@ export class DeployRunner {
     /** Genie quits. What is under way at the provider goes on there; its end is not known here. */
     close(): void { this.#stop.abort(); }
 
-    /** From an agent or the person. Nothing is changed by it but what the person's rules let go alone. */
-    async propose(ask: DeployAsk): Promise<Proposed> {
+    async look(ask: DeployAsk): Promise<Looked> {
+        const read = await this.#read(ask, ask.values ?? {});
+        return read.ok ? { ok: true, plan: read.plan, ...approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind), first: read.first, trial: read.trial } : read;
+    }
+
+    /** From an agent or the person. Nothing is changed by it but what the person's rules let go alone. `hash`: only when it is still this plan. */
+    async propose(ask: DeployAsk, hash?: string): Promise<Proposed> {
         const values = ask.values ?? {}, read = await this.#read(ask, values);
+        if (read.ok && hash !== undefined && read.plan.steps.length > 0 && read.plan.hash !== hash) return { kind: 'refused', reason: 'It is not as it was when this was planned. Plan it again.' };
         return read.ok ? this.#post(ask, read, values, null) : { kind: 'refused', reason: read.reason };
     }
 
@@ -291,6 +299,7 @@ export class DeployRunner {
             const posted = await this.#post(item, read, values, approvalId === null ? null : 'It changed since you approved it, and nothing was done. Look at it again.', item);
             return posted.kind === 'refused' ? this.#end(id, 'failed', posted.reason) : this.#drop(id);
         }
+        if (approvalId !== null && read.target.adopted && !read.target.managed) this.#ports.targets.update(item.targetId, { managed: true });
         // The person saw these very ones and approved: they are not asked about again.
         if (approvalId !== null) { try { this.#ports.keys.letPass(item.workspaceId, read.plan.keys); } catch (error) { this.#ports.log(`deploy ${id}: ${words(error)}`); } }
         this.#set(id, { plan: read.plan });

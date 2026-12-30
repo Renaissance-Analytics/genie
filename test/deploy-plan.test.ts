@@ -133,11 +133,14 @@ describe('what an agent may do as the person set it', () => {
             expect(agent(doing('destroy'), rules({ tidy: 'alone' })).cls).toBe('approval');
         });
     });
-    it('a target found at the provider that Genie may not manage is refused, whatever the rules say', () => {
+    it('a target found at the provider waits for the person whatever the rules let go, and says that Approve lets Genie manage it', () => {
         const found = target({ adopted: true, managed: false });
         const verdict = agent(doing('deploy', { target: found }));
-        expect(verdict.cls).toBe('refused');
-        expect(verdict.why).toMatch(/read-only/i);
+        expect(verdict.cls).toBe('approval');
+        expect(verdict.why).toMatch(/Approve also lets Genie manage it/);
+        expect(approvalClass(doing('destroy', { target: found }), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('approval');
+        expect(agent(doing('deploy', { target: found }), rules({ again: 'never', first: 'never' })).cls).toBe('refused');
+        expect(agent(doing('deploy', { target: { ...found, managed: true } })).cls).toBe('alone');
         expect(agent(makePlan(input({ target: found, steps: [] }))).cls).toBe('free');
     });
 });

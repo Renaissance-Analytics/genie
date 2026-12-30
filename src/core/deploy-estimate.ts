@@ -97,6 +97,9 @@ export function billChange(prices: readonly StepPrice[]): BillChange {
     };
 }
 
+/** One sum for each currency. */
+export const sumMoney = (all: readonly Money[]): Money[] => sums(all);
+
 /** Whether the provider says that something is to be paid for it: a snapshot, a term that is not over. What only gets less is no cost. */
 export const costsMore = (price: StepPrice): boolean => isPrice(price) && [price.monthly, price.once].some((money) => size(money) !== null && !money!.amount.startsWith('-'));
 

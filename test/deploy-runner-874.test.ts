@@ -143,6 +143,16 @@ describe('from a wish to what waits', () => {
         expect(seen).toEqual(['c-9', null]);
     });
 
+    it('a service that was there already waits once; from the person\'s Approve on Genie manages it', async () => {
+        const w = world({ target: { adopted: true, managed: false } }), { runner, id, item } = await waiting(w, again('c-2'));
+        expect([item()?.why, w.cloud.sent, w.targets.get('tgt-1')?.managed]).toEqual(['Genie has not changed this service before: it was there already. Approve also lets Genie manage it.', [], false]);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([w.cloud.sent, w.targets.get('tgt-1')?.managed]).toEqual([['/deploy/shop'], true]);
+        expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
+        await runner.quiet('tgt-1');
+    });
+
     describe('what looks like a key in the commit (Tynn #876)', () => {
         const at = (own: boolean) => ({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'm', own }] }) as const;
         it('a deploy that would go alone waits; the person lets it go, and what they let pass is kept', async () => {
@@ -201,7 +211,7 @@ describe('from a wish to what waits', () => {
 
     it.each([
         ['a target of another workspace', { target: { workspaceId: 'ws-2' } }], ['a target of another account', { target: { accountId: 'acc-9' } }],
-        ['an account of another provider', { target: { provider: 'vercel' as const } }], ['a target Genie may not manage', { target: { adopted: true, managed: false } }],
+        ['an account of another provider', { target: { provider: 'vercel' as const } }],
     ])('%s is refused, and nothing is sent', async (_what, setup) => {
         const w = world(setup), runner = await w.start();
         expect((await runner.propose(ask(again('c-2')))).kind).toBe('refused');

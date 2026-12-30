@@ -5,6 +5,7 @@ import type { AppLevel } from '../core/app-inbox.js';
 import { cloudAccountBook, type CloudAccountBook } from './deploy-accounts.js';
 import { DeployAudit } from './deploy-audit.js';
 import { newestCommitAt } from './deploy-branch.js';
+import { DeployDesk } from './deploy-desk.js';
 import { deployDeck, type DeployDeck } from './deploy-deck.js';
 import { keyLook } from './deploy-keys.js';
 import type { CloudProvider } from './deploy-plan.js';
@@ -13,6 +14,7 @@ import { deployRuleBook, type RuleBook } from './deploy-rule-book.js';
 import { DeployRunner, type DeployItem } from './deploy-runner.js';
 import { ProviderSessions } from './deploy-session.js';
 import { targetBook, type TargetBook } from './deploy-targets.js';
+import type { DeployForAgents } from './mcp-tools-deploy.js';
 import type { Keychain } from './keychain.js';
 
 /** DEPLOYMENT ON THIS HOST (Tynn #874): its accounts, places, rules, record and plans, put together once. All of its files are in one folder. */
@@ -33,6 +35,8 @@ export interface DeployHost {
     readonly sessions: ProviderSessions;
     readonly runner: DeployRunner;
     readonly deck: DeployDeck;
+    readonly desk: DeployDesk;
+    readonly forAgents: DeployForAgents;
     onChange(listener: () => void): () => void;
     stop(): void;
 }
@@ -58,10 +62,11 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
         markKey: randomBytes(32).toString('hex'),
         run: async () => ({ ok: false, why: 'refused', reason: 'Genie does not have the program of this provider.' }),
     });
+    const adapter = (provider: CloudProvider): ProviderAdapter | null => adapters.get(provider) ?? null;
+    const newestCommit = (repo: { readonly url: string; readonly branch: string }): ReturnType<typeof newestCommitAt> => { mkdirSync(folder, { recursive: true }); return newestCommitAt(repo, folder); };
     const runner = new DeployRunner({
         sessions, accounts, targets, rules, audit, file: file('plans.json'), log: ports.log,
-        adapter: (provider) => adapters.get(provider) ?? null,
-        newestCommit: (repo) => { mkdirSync(folder, { recursive: true }); return newestCommitAt(repo, folder); },
+        adapter, newestCommit,
         keys: keyLook(folder),
         changed: () => { for (const listener of [...listeners]) listener(); },
         ended: (item, how) => {
@@ -69,7 +74,9 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
             if (agent !== null) void ports.tell(agent, { key: `deploy:${item.id}:${how}`, ...endedMail(item, how, targets.get(item.targetId)?.name ?? 'a service') }).catch((error: unknown) => ports.log(`deploy: its agent was not told: ${String(error)}`));
         },
     });
+    const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter, newestCommit });
     return {
+        desk, forAgents: { desk, audit, rulesFor: (target) => rules.rulesFor(target) },
         accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, agentId: ports.agentId }),
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
         stop: () => runner.close(),

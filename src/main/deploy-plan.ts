@@ -19,7 +19,9 @@ import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
  * - free: no steps (a read, a plan).
  * - alone: the rules let an agent do all of it without the person.
  * - approval: it waits for the person.
- * - refused: the rules say never, or the target was found at the provider and the person has not let Genie manage it (section 4.5).
+ * - refused: the rules say never.
+ * A target that was found at the provider waits for the person whatever the rules let go, until they approved a first change: that lets Genie
+ * manage it (section 4.5), and the plan says so.
  * What the person asks for is never refused by the rules. What Genie itself proposes is only the cleaning up after a failed deploy, which has
  * a rule of its own (`tidy`).
  */
@@ -115,17 +117,21 @@ function deedOf(step: PlanStep, target: DeployTarget): Deed {
 
 const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known' };
 
+const FOUND = 'Genie has not changed this service before: it was there already. Approve also lets Genie manage it.';
+
 /** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
 export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
-    if (plan.target.adopted && !plan.target.managed) return { cls: 'refused', why: 'This service was found at the provider and is read-only: Genie may not change it until the person lets Genie manage it.' };
+    const found = plan.target.adopted && !plan.target.managed;
     if (by === 'genie') {
+        if (found) return { cls: 'approval', why: FOUND };
         // The rules on prices do not hold it back: the bill is as it was before that deploy. What the deletion itself costs does.
         if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
         if (plan.steps.some((step: PlanStep & { readonly price?: StepPrice }) => step.price !== undefined && costsMore(step.price))) return { cls: 'approval', why: 'Cleaning this up costs something itself.' };
         return ownOnly && plan.steps.every((step) => step.kind === 'destroy') ? { cls: 'alone', why: 'The rules let this go without asking.' } : { cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' };
     }
     const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);
+    if (found && !(leave === 'never' && by === 'agent')) return { cls: 'approval', why: FOUND };
     // No rule lets a key go out alone: what was read by others cannot be taken back.
     if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: plan.keys.looked ? 'It holds what looks like a key.' : 'Genie could not look for keys in it.' };
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };

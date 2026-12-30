@@ -72,6 +72,8 @@ export interface HostMcpPorts {
     readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** This host's compliance answers, for the `compliance` tool (Tynn #512). Absent = no such tool. */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** This host's deployments, for the `deploy` tool (Tynn #875). Absent = no such tool. */
+    readonly deploy?: import('./mcp-tools-deploy.js').DeployForAgents;
     /** What uses this computer, for the `computerLoad` tool (Tynn #1439). Absent = no such tool. */
     readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
     /** An agent opened that terminal (Tynn #1439): what runs in it is the agent's. */
@@ -217,6 +219,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
             ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),
+            ...(ports.deploy ? { deploy: ports.deploy, log: ports.log } : {}),
             ...(ports.hosting ? { hosting: ports.hosting } : {}),
             ...(ports.workspaceTrusted ? { workspaceTrusted: ports.workspaceTrusted } : {}),
             ...(ports.workspaceTrustedNow ? { workspaceTrustedNow: ports.workspaceTrustedNow } : {}),
