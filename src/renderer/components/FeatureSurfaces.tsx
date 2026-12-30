@@ -73,6 +73,8 @@ import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { FormOfEach, useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
+import { ToolsSettingLine } from './ToolsSettingLine.js';
+import type { AgentRow } from '../../core/dashboard-view.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type RowActions, type SiteGuest } from './hosting-rows.js';
 import { LostEdits } from './LostEdits.js';
@@ -2502,7 +2504,7 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     return <Input defaultValue={String(value)} onBlur={(e) => onAction({ kind: 'settings.set', key: def.key, value: e.target.value })} aria-label={def.label} />;
 }
 
-export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
+export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], agents = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; /** Whose Tools setting the defaults for workspaces point to (Tynn #1635). */ agents?: readonly AgentRow[] | undefined; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
     const values = data.settings.values;
     // A cloud workstation (Tynn #1635): what has no effect there is not shown.
     const cloud = data.remote?.alwaysOn === true;
@@ -2511,6 +2513,9 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null && hasEffect(def.key, cloud)) : null;
+    const toolsLine = <ToolsSettingLine agents={agents} workspaceName={(id) => workspaces.find((w) => w.id === id)?.name ?? id} />;
+    // Looked for by the word a person has for it, though no setting here has that name.
+    const asksForTools = q.trim().length > 3 && 'approval gates approvals permissions'.includes(q.trim().toLowerCase());
     const row = (def: SettingDef) => (
         <li key={def.key} data-setting={def.key} className={`${SETTING_ROW} gap-x-4 py-2.5`}>
             <div className={SETTING_WORDS}>
@@ -2568,8 +2573,9 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     {/* One that may only look reads every value, and changes none (Tynn #1265); the menu and the search stay. */}
                     <OnlyLookLine className="px-6 pt-4" />
                     <LookOff>
+                    {results !== null && asksForTools ? <div className="px-6">{toolsLine}</div> : null}
                     {results !== null ? (
-                        results.length === 0 ? (
+                        results.length === 0 ? asksForTools ? null : (
                             <p className="px-6 py-4 text-sm text-[var(--fg-3)]">No setting matches “{q.trim()}”.</p>
                         ) : (
                             <ul data-settings-results className="divide-y divide-[var(--border-1)] px-6" data-skeleton={values === null ? '' : undefined}>
@@ -2617,7 +2623,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
-                            {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
+                            {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}{toolsLine}</SetSection> : null}
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (
                                 <>

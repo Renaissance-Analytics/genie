@@ -582,7 +582,7 @@ function AgentViewBody({
     // arrives after the touch is shown beside that control (`controlOutcome`), not only in the line under the header.
     const [ownSettingsSection, setOwnSettingsSection] = useState<SettingsSection | null>(null);
     const [touched, setTouched] = useState<{ control: SettingsControl; before: string | null } | null>(null);
-    useEffect(() => { setOwnSettingsSection(null); setTouched(null); }, [agent.id]);
+    useEffect(() => { setOwnSettingsSection(null); setTouched(null); }, [agent.id, settingsSectionProp]);
     const budgetLimit = ops?.budgetUsd ?? null;
     const plan = planFor(session);
     // The plan's steps (the board): from the latest plan update in the rows; null keeps the step/of line alone.
@@ -1245,7 +1245,7 @@ function AgentViewBody({
                             tui: onTakeOver !== undefined,
                             appWakeCap: ops?.onSetAppWakeCap !== undefined,
                         });
-                        const shown = settingsSectionShown(sections, settingsSectionProp ?? ownSettingsSection);
+                        const shown = settingsSectionShown(sections, ownSettingsSection ?? settingsSectionProp);
                         const has = new Set(sections.find((s) => s.id === shown)?.controls ?? []);
                         const beside = controlOutcome(touched, ops?.lastOutcome ?? null);
                         const outcomeFor = (c: SettingsControl) => (beside?.control === c ? <span data-control-outcome={c} className="ml-2 text-[var(--fg-2)]">{beside.text}</span> : null);

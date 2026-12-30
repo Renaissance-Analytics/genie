@@ -80,7 +80,8 @@ export const SETTINGS: readonly SettingDef[] = [
     { key: 'limit_terminals', group: 'agents', scope: 'workspace', label: 'Terminals per workspace', description: 'How many terminals may be open at once in a workspace — yours and the ones agents open. One more is refused and says why.', type: 'enum', options: ['1', '2', '3', '4', '6', '8', '12', '16', '24'], default: '8' },
     { key: 'limit_processes', group: 'agents', scope: 'workspace', label: 'Background processes per workspace', description: 'How many background processes (queue workers, watchers, servers) may run at once in a workspace. One more is refused and says why.', type: 'enum', options: ['1', '2', '3', '4', '6', '8', '12', '16', '24'], default: '8' },
     { key: 'default_agent', group: 'agents', scope: 'workspace', label: 'Provider for new agents', description: 'The provider a new agent in this workspace uses unless told otherwise.', type: 'enum', options: ['claude', 'codex'], default: 'claude' },
-    { key: 'approval_gates', group: 'agents', scope: 'workspace', label: 'Approval gates', description: 'Which tool calls park for your approval.', type: 'enum', options: ['all', 'writes', 'none'], default: 'writes' },
+    // Retired, as `sidebar_width` is (settings-nav.ts RETIRED): kept known here so that what is stored of it stays stored.
+    { key: 'approval_gates', group: 'agents', scope: 'workspace', label: 'Approval gates', description: 'Which tool calls park for your approval.', type: 'enum', options: ['all', 'writes', 'none'], default: 'writes', hidden: true },
     // PRIMARY WORKSPACE (Genie 1's `primary_workspace`, Settings → General): where a new workspace lands, and where a folder
     // picker opened from the workstation starts (core/add-workspace.ts). Drawn as a folder with Browse, not a text box.
     { key: 'primary_workspace', group: 'general', scope: 'host', label: 'Primary workspace', description: 'Default destination for NEW projects created from Genie. Existing projects can live anywhere — this is a default, not a constraint.', type: 'string', default: '', hidden: true },
@@ -120,7 +121,7 @@ export const SETTINGS: readonly SettingDef[] = [
     { key: 'account_settings_left_seen', group: 'agents', scope: 'host', label: 'What stayed behind, seen', description: 'The notice about deny and ask rules that stay with the main account, once put away.', type: 'string', default: '{}', hidden: true },
     { key: 'rate_limit_refresh', group: 'workstation', scope: 'host', label: 'Rate-limit refresh on the Dashboard', description: 'How often each provider’s rate-limit reading in the Dashboard header may change, in seconds. A reading that arrives sooner is ignored, so many agents reporting at once do not churn the window.', type: 'enum', options: ['30', '60', '120', '300'], default: '60' },
     { key: 'theme', group: 'appearance', scope: 'device', label: 'Theme', description: 'Dark, light, or follow the system.', type: 'enum', options: ['dark', 'light', 'system'], default: 'system' },
-    { key: 'sidebar_width', group: 'appearance', scope: 'device', label: 'Sidebar width', description: 'Pixels.', type: 'string', default: '208' },
+    { key: 'sidebar_width', group: 'appearance', scope: 'device', label: 'Sidebar width', description: 'Pixels.', type: 'string', default: '208', hidden: true },
     // One row per alert kind, DERIVED from the registry — never a hand-kept list.
     ...alertSoundSettings(),
     ...alertSoundFileSettings(),
