@@ -100,7 +100,8 @@ export function carryRequest(body: string, server: LocalServer): Carried {
             });
         });
         if (names.has(null)) return no('Two tools would have the same name on this server.');
-        if (groups.size > 0) edits.push({ from: tools.from, to: tools.to, text: `[${written.join(',')}]` });
+        // Also a group with no tool in it: this server does not know the word.
+        if (list.some((t) => t?.type === 'namespace')) edits.push({ from: tools.from, to: tools.to, text: `[${written.join(',')}]` });
     }
 
     const input = one('input')!, conversation = read['input'] as readonly Said[];
@@ -122,8 +123,9 @@ export function carryRequest(body: string, server: LocalServer): Carried {
 
 /** One line of a streamed answer: a call of a tool that was taken out of its group gets the group back. */
 export function giveBack(line: string, groups: ReadonlyMap<string, ToolGroup>): string {
-    if (groups.size === 0 || !line.startsWith('data: {') || !line.includes('"function_call"')) return line;
-    try { JSON.parse(line.slice(6)); } catch { return line; }
+    if (groups.size === 0 || !/^data: ?[{]/.test(line) || !line.includes('"function_call"')) return line;
+    const start = line.indexOf('{');
+    try { JSON.parse(line.slice(start)); } catch { return line; }
     const edits: Array<Part & { readonly text: string }> = [];
     const look = (at: number): void => {
         if (line[at] === '[') { for (const i of items(line, at)) look(i.from); return; }
@@ -135,7 +137,7 @@ export function giveBack(line: string, groups: ReadonlyMap<string, ToolGroup>): 
         }
         for (const m of all) look(m.from);
     };
-    look(6);
+    look(start);
     let out = line;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.text + out.slice(e.to);
     return out;

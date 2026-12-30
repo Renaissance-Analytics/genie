@@ -60,7 +60,7 @@ function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<
     answer.on('end', () => { if (answer.complete) res.end(rest); else res.destroy(); });
 }
 
-export async function startForwarder({ to, server, roots }: { readonly to: string; readonly server: LocalServer; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }): Promise<Forwarder> {
+export async function startForwarder({ to, server, serverKey, roots }: { readonly to: string; readonly server: LocalServer; /** The key a person saved for THIS address (main/model-servers.ts). */ readonly serverKey?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }): Promise<Forwarder> {
     const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`);
 
     const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -76,7 +76,7 @@ export async function startForwarder({ to, server, roots }: { readonly to: strin
             body = Buffer.from(carried.body, 'utf8');
             groups = carried.groups;
         }
-        const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
+        const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(serverKey === undefined ? {} : { authorization: `Bearer ${serverKey}` }), ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
         const up = openLocal(target + path, { method: req.method ?? 'POST', headers, ...(roots === undefined ? {} : { roots }) }, (answer) => {
             const status = answer.statusCode ?? 502;
             // Codex would follow it, with the whole conversation.
