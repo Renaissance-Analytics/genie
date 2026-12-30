@@ -591,10 +591,22 @@ fn genie_is_not_updated_when_its_host_does_not_come_back() {
     assert_eq!(why_not_finished(ended), "The new version is installed, but Genie's host did not start.");
 }
 
+/// What genie-host writes as its last word (src/main/genie-host.ts `shutdown`): told to stop, and for an update.
+const TOLD_TO_STOP: &str = "a window asked";
+const FOR_AN_UPDATE: &str = "an update is installing";
+
+#[test]
+fn the_host_ends_with_the_words_that_are_looked_for() {
+    let host = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/main/genie-host.ts")).unwrap();
+    for (from, why) in [("onShutdown: () => void", TOLD_TO_STOP), ("exit: () =>", FOR_AN_UPDATE)] {
+        assert!(host.contains(&format!("{from} shutdown('{why}')")), "{why}");
+    }
+}
+
 /// How a host ends on its own word, `at` milliseconds since 1970; `boot` once a later host has read it as it starts.
-fn host_ended(r: &Roots, at: u128, boot: Value) {
+fn host_ended(r: &Roots, reason: &str, at: u128, boot: Value) {
     std::fs::remove_file(r.runtime_dir().join("host.json")).unwrap();
-    std::fs::write(r.runtime_dir().join(genie_launcher::host::CLEAN_EXIT_FILE), json!({"at": at as u64, "reason": "stopped", "pid": 1, "boot": boot}).to_string()).unwrap();
+    std::fs::write(r.runtime_dir().join(genie_launcher::host::CLEAN_EXIT_FILE), json!({"at": at as u64, "reason": reason, "pid": 1, "boot": boot}).to_string()).unwrap();
 }
 fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
@@ -602,7 +614,7 @@ fn now_ms() -> u128 {
 
 #[test]
 fn a_host_the_person_stopped_during_the_update_is_not_one_that_failed() {
-    let ended = all_named_new("over-runs-stopped", NEW, |r| host_ended(r, now_ms(), Value::Null)).0;
+    let ended = all_named_new("over-runs-stopped", NEW, |r| host_ended(r, TOLD_TO_STOP, now_ms(), Value::Null)).0;
     assert_eq!(ended, Ok(Updated::HostStopped));
     let v = over::ended(&ended, NEW, NONE_RAN);
     assert_eq!((v["screen"].as_str(), v["title"].as_str()), (Some("done"), Some("Genie is updated")));
@@ -619,7 +631,7 @@ fn a_silent_run_whose_host_the_person_stopped_ends_well_and_says_it() {
             Ok(())
         })
         .unwrap();
-        host_ended(r, now_ms(), Value::Null);
+        host_ended(r, TOLD_TO_STOP, now_ms(), Value::Null);
         Some(json!({"tracks": [], "hostUpdate": null, "atWork": false}))
     };
     with_launcher("over-silent-stopped", NEW, then, |base, r, from, key| {
@@ -631,11 +643,18 @@ fn a_silent_run_whose_host_the_person_stopped_ends_well_and_says_it() {
     });
 }
 
+/// The host of before ends the same way for the update itself: a new one that never came up after it has failed.
+#[test]
+fn a_new_host_that_did_not_start_after_the_updates_own_drain_has_failed() {
+    let ended = all_named_new("over-runs-drained", NEW, |r| host_ended(r, FOR_AN_UPDATE, now_ms(), Value::Null)).0;
+    assert_eq!(why_not_finished(ended), "The new version is installed, but Genie's host did not start.");
+}
+
 /// What an earlier run left, and what a host that is starting keeps until it serves, say nothing of the host of now.
 #[test]
 fn a_host_that_failed_is_not_taken_for_one_the_person_stopped() {
-    let earlier = std::thread::spawn(|| all_named_new("over-runs-stopped-before", NEW, |r| host_ended(r, now_ms() - 3_600_000, Value::Null)).0);
-    let starting = all_named_new("over-runs-stopped-boot", NEW, |r| host_ended(r, now_ms(), json!({"pid": 2, "build": NEW}))).0;
+    let earlier = std::thread::spawn(|| all_named_new("over-runs-stopped-before", NEW, |r| host_ended(r, TOLD_TO_STOP, now_ms() - 3_600_000, Value::Null)).0);
+    let starting = all_named_new("over-runs-stopped-boot", NEW, |r| host_ended(r, TOLD_TO_STOP, now_ms(), json!({"pid": 2, "build": NEW}))).0;
     for ended in [starting, earlier.join().unwrap()] {
         assert_eq!(why_not_finished(ended), "The new version is installed, but Genie's host did not start.");
     }
