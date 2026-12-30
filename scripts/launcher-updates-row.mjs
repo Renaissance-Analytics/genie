@@ -666,18 +666,22 @@ async function realWaiterWentOn(session, waiter) {
     await openAgentPage(session, waiter);
     const line = await until(() => goesOnLine(session), 30_000);
     check(String(line).trim().endsWith('The agent goes on with its work.'), '16w. the chat says in one line what was cut and that the agent goes on', String(line));
-    await wordsAreInside(session);
+    await wordsAreInside(session, waiter.id);
     await sleep(1_500);
     await pageShot(session, `host-update-goes-on-real-${OS}.png`);
 }
 const goesOnLine = (session) => askPage(session, () => (document.querySelector('[data-chat="pinned"]')?.innerText ?? '').split('\n').find((l) => l.includes('ran in the background before the restart') || l.includes('Started again after the restart')) ?? null);
-/** What the agent was told is for the agent: closed inside that line, and nowhere else in the chat. */
-async function wordsAreInside(session) {
+/**
+ * What the agent was told is for the agent: with a message of the person waiting, the words go in front of that message and the chat shows
+ * them nowhere; the stream says once that they were given. (With none they are closed inside that line: test/bring-back-host-1119.test.ts.)
+ */
+async function wordsAreInside(session, id) {
     const words = await askPage(session, () => {
         const all = [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message]')].filter((el) => el.textContent.includes('Go on now with the work'));
         return { closed: all.filter((el) => el.matches('details[data-chat-carried]:not([open])')).length, other: all.filter((el) => !el.matches('details')).length };
     });
-    check(words?.closed === 1 && words.other === 0, '16w. the words for the agent are closed inside that line, and nowhere else in the chat', JSON.stringify(words));
+    const told = await askPage(session, (agent) => window.genieTest.agentDetail(agent).then((x) => x.rows.filter((r) => r.event.kind === 'notice' && r.event.message === 'Genie told it to go on with its work.').length), id);
+    check(words?.closed === 0 && words.other === 0 && told === 1, '16w. the words for the agent went with the message that waited: not in the chat, and said once in the stream', JSON.stringify({ ...words, told }));
 }
 /** It went on by itself, told once: no window was open when it did, and nobody typed. */
 async function waiterWentOn(session, waiter) {
@@ -692,7 +696,7 @@ async function waiterWentOn(session, waiter) {
     const line = await until(() => goesOnLine(session), 30_000);
     check(String(line).includes('Wait for the check of the push') && String(line).trim().endsWith('The agent goes on with its work.'), '16w. the chat says in one line what was cut and that the agent goes on', String(line));
     await sleep(1_500);
-    await wordsAreInside(session);
+    await wordsAreInside(session, waiter.id);
     await pageShot(session, `host-update-goes-on-${OS}.png`);
 }
 /** POSITIVE CONTROL: the pids read are real, live, and what they say they are — before anything is updated. */
