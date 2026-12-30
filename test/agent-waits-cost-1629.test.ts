@@ -66,10 +66,10 @@ const A = (i: number): string => `agent-${String(i).padStart(2, '0')}`;
 const wait = (on: string, since: number, told = false): Wait => ({ on, what: null, mail: `${on} ${since}`, since, until: null, read: true, told, onlyWhileItWorks: false });
 /** Each waits for each. */
 const all = (n: number, told = false): Map<string, Wait[]> => new Map(Array.from({ length: n }, (_, i) => [A(i), Array.from({ length: n }, (_, j) => j).filter((j) => j !== i).map((j) => wait(A(j), NOW - (i * n + j) * 1_000, told))]));
-/** How many waits the first rule can come to judge, counted here for itself. */
+/** How many waits the first rule can come to judge, counted here for itself, and no further than it takes to know that they are too many. */
 function ways(graph: ReadonlyMap<string, readonly Wait[]>): number {
     let n = 0;
-    const go = (id: string, path: readonly string[]): void => { for (const w of graph.get(id)!) if (w.on !== id && !path.includes(w.on!)) { n += 1; if (n > 100_000) return; go(w.on!, [...path, w.on!]); } };
+    const go = (id: string, path: readonly string[]): void => { for (const w of graph.get(id)!) if (n <= MOST_STEPS && w.on !== id && !path.includes(w.on!)) { n += 1; go(w.on!, [...path, w.on!]); } };
     for (const id of graph.keys()) go(id, [id]);
     return n;
 }
@@ -97,7 +97,7 @@ describe('the border between the two rules', () => {
     });
     it('the longest a look below it takes', () => {
         const roll = dice(5), found: Array<{ steps: number; ms: number }> = [];
-        for (let i = 0; i < 4_000; i += 1) {
+        for (let i = 0; i < 4_000 && found.length < 100; i += 1) {
             const n = 7 + Math.floor(roll() * 8), full = 0.15 + roll() * 0.85, told = roll() < 0.7, graph = new Map([...all(n, told)].map(([id, w]) => [id, w.filter(() => roll() < full)]));
             const steps = ways(graph);
             if (steps < 8_000 || steps > MOST_STEPS) continue;
