@@ -7,7 +7,10 @@ import { DoctorApp, type DoctorBridge, type DoctorDetail } from './DoctorApp.js'
 import { registerAppIcons } from './icons.js';
 import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
 import { useApprovalAnswers } from './use-approval-answers.js';
+import { followLook } from './window-look.js';
 import './styles.css';
+// The editor's own sheet, for a changed file opened from the agent's view (Tynn #1528).
+import '@particle-academy/fancy-code/styles.css';
 
 /**
  * The doctor window's renderer (`genie --doctor`): DoctorApp over the doctor preload's `genieDoctor`. Pushed, never
@@ -45,6 +48,7 @@ function Doctor({ bridge }: { bridge: DoctorBridge }) {
 
 registerAppIcons();
 initTheme();
+followLook();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from doctor.html');
 const bridge = window.genieDoctor;

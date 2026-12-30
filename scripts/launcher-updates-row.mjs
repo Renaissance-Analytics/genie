@@ -117,6 +117,7 @@ import {
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { endIn } from './launcher-log.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { packTrack } from './pack-track.mjs';
@@ -699,19 +700,16 @@ async function applyClient(id, build, dir) {
     const applied = await wireCall(RUNTIME, 'launcher.apply', [{ track: 'client' }], 60_000);
     check(applied.ok && applied.value?.build === build && state().client?.current === build, `${id}. and applied`, applied.reason ?? JSON.stringify(applied.value));
 }
-/** How the launcher saw the start `pid` end, from its log (≤ 10 s). */
-const endOf = (pid) => until(() => {
-    const m = new RegExp(`[(]pid ${pid}[)] ended ([0-9]+) ms after it was started, exit code ([^ ,]+), another window open: (true|false), counted: (true|false)`).exec(readOr(LAUNCHER_LOG));
-    return m ? { ms: Number(m[1]), code: m[2], beside: m[3] === 'true', counted: m[4] === 'true' } : null;
-}, 10_000);
+/** How the launcher saw the start `pid` end, from its log since `from`, taken before the start (≤ 10 s). */
+const endOf = (pid, from) => until(() => endIn(readOr(LAUNCHER_LOG), pid, from), 10_000);
 /** A window asked of the launcher `times` times, each gone by itself with an error, which counts. */
 async function openedAndGone(times) {
     for (let n = 1; n <= times; n++) {
-        const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
+        const from = readOr(LAUNCHER_LOG).length, opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
         if (Number.isInteger(pid)) installedClientPids.add(pid);
         const gone = opened.ok && await until(() => (!alive(pid) ? true : null), 20_000);
         check(opened.value?.build === BAD && gone === true, `the client ${BAD} was started and closed at once`, opened.reason ?? JSON.stringify(opened.value));
-        const end = await endOf(pid);
+        const end = await endOf(pid, from);
         check(end !== null && end.code !== '0' && end.code !== 'unknown' && end.counted, `it ended with an error, and is counted (another window open: ${end?.beside})`, JSON.stringify(end));
         await sleep(1_500);
     }
@@ -744,7 +742,7 @@ async function browserOpenedAndClosed(id) {
     check(applied.ok && state().browser?.current === GOOD && state().client?.trial === true, `${id}. the browser ${GOOD} is applied, its client still on trial`, applied.reason ?? JSON.stringify(state()));
     const press = () => wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'openBrowser' }], 15_000);
     for (let n = 1; n <= 3; n++) {
-        const before = new Set((await browserMains()).map((p) => p.key));
+        const before = new Set((await browserMains()).map((p) => p.key)), from = readOr(LAUNCHER_LOG).length;
         await press();
         const one = await until(async () => (await browserMains()).find((p) => !before.has(p.key)) ?? null, 30_000, 250);
         if (one) installedClientPids.add(one.pid);
@@ -759,7 +757,7 @@ async function browserOpenedAndClosed(id) {
             check(before.size === 0 && now.length === 1 && now[0].pid === one?.pid && String(said).includes('"browserUp":true'), `${id}. asked for while it is open: the running browser is told, and nothing is started`, `${said}; ${JSON.stringify(now.map((p) => p.pid))}`);
         }
         const closed = one ? await closeBrowserWindow(one.pid) : false;
-        const end = one ? await endOf(one.pid) : null;
+        const end = one ? await endOf(one.pid, from) : null;
         check(closed && end?.code === '0' && end.ms < 20_000 && !end.beside && !end.counted, `${id}.${n} the browser opened and closed: it ended with 0, and is not counted`, JSON.stringify(end));
         await sleep(2_000);
     }
@@ -851,9 +849,9 @@ async function clientTakenBack() {
     const over = await until(async () => ((await failedNotice(session)) === null ? true : null), 15_000);
     check(over === true && !existsSync(FILE), '21b. the open window lets go of the notice by itself');
     for (let n = 1; n <= 3; n++) {
-        const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
+        const from = readOr(LAUNCHER_LOG).length, opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
         if (Number.isInteger(pid)) installedClientPids.add(pid);
-        const end = await endOf(pid);
+        const end = await endOf(pid, from);
         check(opened.value?.build === GOOD && end?.code === '0' && end.beside && !end.counted, `21c.${n} opened beside the open window, it hands over to it with 0 and is not counted`, opened.reason ?? JSON.stringify(end));
         await sleep(1_500);
     }

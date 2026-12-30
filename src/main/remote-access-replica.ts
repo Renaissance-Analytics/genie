@@ -25,7 +25,7 @@ export interface RemoteAccessView {
     machineLock?(): MachineLockView | null;
     /** genie-host knows `askLock` (Tynn #1355). */
     asksLock?(): boolean;
-    activePin(): { code: string; expiresAt: number } | null;
+    activePin(): { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
     devices(): Device[];
@@ -82,7 +82,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     neverLocks(): boolean { return this.#status.neverLocks === true; }
     machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
     asksLock(): boolean { return this.#status.asksLock === true; }
-    activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
+    activePin(): { code: string; expiresAt: number; replaces?: string | undefined } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }
     connections(): RemoteAccessStatus['connections'] { return [...this.#status.connections]; }

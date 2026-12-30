@@ -165,7 +165,8 @@ export interface RemoteAccessStatus {
     readonly machineLock?: MachineLockView;
     /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
     readonly asksLock?: boolean;
-    readonly pin: { code: string; expiresAt: number } | null;
+    /** `replaces`: the paired device it is for; absent = a new one, or an older host. */
+    readonly pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
     readonly pinEnded?: PinEnded | null;
     readonly devices: Device[];
