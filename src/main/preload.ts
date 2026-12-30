@@ -1,4 +1,5 @@
-import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
+import type { FilesWaiting } from '../core/unsaved-files.js';
+import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import { LOCAL_FRAME_CHANNELS, type LocalFramePort } from '../core/local-frame.js';
@@ -85,6 +86,19 @@ const bridge: PreloadBridge = {
         load: () => ipcRenderer.invoke('genie:form-drafts') as Promise<never>,
         save: (host, key, words) => { ipcRenderer.send('genie:form-draft', host, key, words); },
     },
+    // What is typed in a file and not saved, kept on this device (Tynn #1360).
+    unsavedFiles: {
+        take: (at, panel, which) => ipcRenderer.sendSync('genie:unsaved-files-take', at, panel, which) as ShelfTaken,
+        leave: (at, panel, files) => { ipcRenderer.sendSync('genie:unsaved-files-leave', at, panel, files); },
+        put: (at, panel, files, gone) => ipcRenderer.invoke('genie:unsaved-files-put', at, panel, files, gone) as Promise<ShelfAnswer>,
+        unsaved: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-list', machine, workspaceId) as Promise<readonly string[]>,
+        letGo: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-let-go', machine, workspaceId) as Promise<void>,
+        onFree: (listener) => {
+            const handler = (_e: unknown, at: UnsavedPlace) => listener(at);
+            ipcRenderer.on('genie:unsaved-files-free', handler);
+            return () => { ipcRenderer.removeListener('genie:unsaved-files-free', handler); };
+        },
+    },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.
     remoteQuestions: {
@@ -142,13 +156,6 @@ const bridge: PreloadBridge = {
                 return () => { ipcRenderer.removeListener('genie:files-windows-changed', handler); };
             },
             unsaved: {
-                leave: (workspaceId, files) => { ipcRenderer.sendSync('genie:files-unsaved-leave', workspaceId, files); },
-                take: (workspaceId) => ipcRenderer.sendSync('genie:files-unsaved-take', workspaceId) as readonly UnsavedFile[],
-                onLeft: (listener) => {
-                    const handler = (_e: unknown, workspaceId: string) => listener(workspaceId);
-                    ipcRenderer.on('genie:files-unsaved-left', handler);
-                    return () => { ipcRenderer.removeListener('genie:files-unsaved-left', handler); };
-                },
                 hold: (workspaceId, paths) => { ipcRenderer.sendSync('genie:files-unsaved-hold', workspaceId, paths); },
                 onAsked: (listener) => {
                     const handler = (_e: unknown, workspaceId: string) => listener(workspaceId);

@@ -23,7 +23,6 @@ import { guardWindowLinks } from './external-links.js';
 import { WHATS_NEW_ROUTE, genieDocsUrl } from '../core/whats-new.js';
 import { appMenuTemplate } from './app-menu.js';
 import { FilesWindows } from './files-windows.js';
-import type { UnsavedFile } from '../core/unsaved-files.js';
 import { SeparateWindows } from './separate-windows.js';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
@@ -97,6 +96,8 @@ import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
+import { openUnsavedFiles } from './unsaved-file-store.js';
+import { registerUnsavedFiles } from './unsaved-files-ipc.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { FormDraftStore } from './form-draft-store.js';
 import { readFormWords } from '../core/form-drafts.js';
@@ -1632,16 +1633,17 @@ async function boot(): Promise<void> {
     // grant; a window's channel is its own protocol session's since 2f-2 (Tynn #941, device-link-protocol.ts). main holds none.
     ipcMain.handle('genie:files-bringback', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string') filesWindows?.bringBack(workspaceId); });
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
-    // Unsaved text of a panel that goes waits here for the one that comes (Tynn #1312). Asked and answered at once, since the
-    // asking window may be closing; each of these must set its `returnValue`, or that window stands still.
-    ipcMain.on('genie:files-unsaved-leave', (event, workspaceId: string, files: readonly UnsavedFile[]) => {
-        filesWindows?.leave(workspaceId, files);
-        event.returnValue = null;
-        // Its own window may be there already.
-        const there = separateWindows.find(FilesWindows.route(workspaceId));
-        if (there && there.webContents !== event.sender) there.webContents.send('genie:files-unsaved-left', workspaceId);
+    // WHAT IS TYPED IN A FILE AND NOT SAVED, on this device (Tynn #1360), by the machine and workspace it is on. A panel is known by its
+    // window too: one that is gone without a word holds nothing any more.
+    const unsavedFiles = openUnsavedFiles(app.getPath('userData'));
+    process.on('exit', () => unsavedFiles.flush());
+    app.on('will-quit', () => unsavedFiles.flush());
+    registerUnsavedFiles(ipcMain, unsavedFiles, (at, from) => {
+        // Its own window may be there already; only this machine's files have one.
+        const there = at.machine === '' ? separateWindows.find(FilesWindows.route(at.workspaceId)) : undefined;
+        if (there && there.webContents.id !== from) there.webContents.send('genie:unsaved-files-free', at);
     });
-    ipcMain.on('genie:files-unsaved-take', (event, workspaceId: string) => { event.returnValue = filesWindows?.take(workspaceId) ?? []; });
+    // A window that closes asks this and waits: it must set its `returnValue`, or that window stands still.
     ipcMain.on('genie:files-unsaved-hold', (event, workspaceId: string, paths: readonly string[]) => { filesWindows?.hold(workspaceId, paths); event.returnValue = null; });
     ipcMain.on('genie:files-unsaved-stay', (_event, workspaceId: string) => filesWindows?.stay(workspaceId));
     ipcMain.handle('genie:files-unsaved-waiting', () => filesWindows?.waiting() ?? []);
