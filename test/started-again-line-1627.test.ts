@@ -289,21 +289,21 @@ describe('the line of a restart, and a command that the helper wrote a little di
         it('the new one was over: the old one stays, with what is known of it', () => {
             const cut = next([...later('b2', 'Run it in background', null), task({ event: 'ended', taskId: 'b2', status: 'completed', summary: 'done' })]);
             expect(cut.tasks.map((t) => t.id)).toEqual(['b1']);
-            expect(askWords(cut, { why: 'You were restarted.' })).toContain('- b1: Run it in background, command: npm run dev. Known: a command with the same description was started after the restart, and what it runs is not known. It is over.');
+            expect(askWords(cut, { why: 'You were restarted.' })).toContain('- b1: Run it in background, command: npm run dev (a command with the same description was started after an earlier restart, and what it runs is not known; it is over)');
         });
 
         it('the agent started another: both stay, and it is told of that, also once it was kept with the chat', () => {
             const cut = keptCut(next(command('b2', 'cd /work/app && npm run dev', 'Run it in background', null)));
             expect(cut.tasks.map((t) => t.id).sort()).toEqual(['b1', 'b2']);
             const words = askWords(cut, { why: 'You were restarted.' });
-            expect(words).toContain('- b1: Run it in background, command: npm run dev. Known: you started another command after the restart: cd /work/app && npm run dev');
+            expect(words).toContain('- b1: Run it in background, command: npm run dev (after an earlier restart you started another command: cd /work/app && npm run dev)');
             expect(words).toMatch(/start only one of the two/);
         });
 
         it('CONTROL: nothing was started: it is asked for as before', () => {
             const cut = next([]);
             expect(cut.tasks).toEqual(own.tasks);
-            expect(askWords(cut, { why: 'You were restarted.' })).not.toContain('Known');
+            expect(askWords(cut, { why: 'You were restarted.' })).not.toMatch(/earlier restart/);
         });
     });
 
