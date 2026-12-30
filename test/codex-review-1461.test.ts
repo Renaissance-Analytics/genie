@@ -40,6 +40,7 @@ if (!s.leaves) process.stdin.on('data', (chunk) => {
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
         else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, web_search: search, ...s.more } });
+        else if (method === 'experimentalFeature/list') answer({ data: [...Object.entries({ shell_tool: true, ...Object.fromEntries(args.map((a) => /^features[.](.*)=false$/.exec(a)).filter(Boolean).map((m) => [m[1], false])), ...s.listed })].filter(([, enabled]) => enabled !== null).map(([name, enabled]) => ({ name, enabled })), nextCursor: null });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
         else answer({});
@@ -273,6 +274,15 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         for (const features of [{ apps: false, multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
     });
 
+    it('what Codex lists as on counts too: no start; nor where it does not list one (Tynn #1586)', async () => {
+        for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) {
+            expect(await refused({ listed: { [name]: true } }), name).toBe(`${REPLACED}${WHO}`);
+            expect(await refused({ listed: { [name]: null } }), `${name}, not listed`).toBe(`${NOT_HELD}${WHO}`);
+        }
+        // CONTROL: any other one is no matter of a review.
+        expect(await refused({ listed: { another: true } })).toBe('it started');
+    }, 60_000);
+
     describe('a provider of the person that needs a variable a review does not pass (Tynn #1586)', () => {
         const mine = (provider: Record<string, unknown>) => ({ more: { model_provider: 'mine', model_providers: { mine: { name: 'Mine', ...provider }, other: { env_key: 'OTHER_KEY' } } } });
         const needs = (name: string): string => `Codex takes a value from the variable ${name} here, and a review does not get it, so it did not start.${WHO}`;
@@ -332,6 +342,8 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         ['the sandbox does not run', { exec: { exitCode: 1, stdout: '' } }],
         ['the profile in the settings', { config: ':workspace' }],
         ['the tools in the settings', { more: { features: { goals: true } } }],
+        ['the tools Codex has on', { listed: { goals: true } }],
+        ['goals is not in the list of Codex', { listed: { goals: null } }],
         ['the profile of the conversation', { thread: { activePermissionProfile: null } }],
         ['the sandbox of the conversation', { thread: { sandbox: { type: 'workspaceWrite', networkAccess: false } } }],
         ['the network of the conversation', { thread: { sandbox: { type: 'readOnly', networkAccess: true } } }],
