@@ -40,9 +40,10 @@ export interface ModelServersOptions {
     readonly log?: (line: string) => void;
 }
 
-/** What every server starts with. Measured: an agent's instructions and tools alone take up to 15,000 tokens. */
+/** What the fields start with, until the person types another number. Measured: an agent's instructions and tools alone take up to 15,000 tokens. */
 const FRESH = { context: 65_536, atOnce: 1, stopAfterMs: null } as const;
-const MIN_CONTEXT = 16_384, MAX_AT_ONCE = 16, MIN_STOP_MS = 60_000, MAX_NAME = 40;
+/** The field counts in minutes. */
+const MIN_STOP_MS = 60_000, MAX_NAME = 40;
 const HERE = 'This computer';
 const NO_KEYCHAIN = 'Genie keeps keys only in the keychain of a computer, and this one keeps its secrets another way.';
 const NO_ANSWER = 'The keychain of this computer is locked or did not answer';
@@ -125,8 +126,9 @@ export class ModelServers {
         if (isThisComputer(address) && Object.values(LOCAL_ADDRESS).some((own) => new URL(own).port === new URL(address).port)) return `That is this very computer. Its models are under ${HERE}.`;
         const twin = others.find((s) => s.address === address);
         if (twin) return `That address is already there, as ${twin.name}.`;
-        if (!Number.isInteger(context) || context < MIN_CONTEXT) return `An agent needs room for at least ${MIN_CONTEXT.toLocaleString('en-US')} tokens.`;
-        if (!Number.isInteger(atOnce) || atOnce < 1 || atOnce > MAX_AT_ONCE) return `Agents at once: a number from 1 to ${MAX_AT_ONCE}.`;
+        // The person's own numbers, with no highest one of ours: what fits is said beside the field, from the server and its model.
+        if (!Number.isSafeInteger(context) || context < 1) return 'Room for an agent: a whole number of tokens.';
+        if (!Number.isSafeInteger(atOnce) || atOnce < 1) return 'Agents at once: a whole number, 1 or more.';
         if (stopAfterMs !== null && !(Number.isInteger(stopAfterMs) && stopAfterMs >= MIN_STOP_MS)) return 'Stop without an answer: at least one minute.';
         return { id, name, address, hasKey, context, atOnce, stopAfterMs };
     }

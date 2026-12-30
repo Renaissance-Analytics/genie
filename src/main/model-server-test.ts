@@ -48,7 +48,7 @@ export function whyNot(address: string, said: LocalAnswer, withKey: boolean): Se
     if (said.kind === 'absent') return failed(`There is no way from here to ${hostname}.`, 'Look at the address, and whether both computers are on the same network.');
     if (said.kind === 'silent') return failed(`${hostname} takes the connection on port ${at}, but does not answer.`, 'It may be busy with a model. Try again in a moment, or start the program there again.');
     if (said.kind === 'untrusted') return failed(`This computer does not trust the certificate of ${hostname}.`, 'Install the certificate of your company or of that server on this computer, then try again.');
-    if (said.kind === 'broken') return protocol === 'https:' ? failed(`${hostname} does not speak https on port ${at}.`, `Try http://${hostname}:${at}.`) : failed(`${hostname} breaks the connection on port ${at}.`, `Look at the port. ${PORTS}`);
+    if (said.kind !== 'answer') return protocol === 'https:' ? failed(`${hostname} does not speak https on port ${at}.`, `Try http://${hostname}:${at}.`) : failed(`${hostname} breaks the connection on port ${at}.`, `Look at the port. ${PORTS}`);
     if (said.status === 401 || said.status === 403) return withKey ? failed(`${hostname} does not take this key.`, 'Type the key again, or make a new one on that server.') : failed(`${hostname} wants a key.`, 'Type the key that server gave you.');
     if (said.status >= 300 && said.status < 400) return failed(`${hostname} sends on to another address, and Genie does not follow.`, 'Type the address the server really has.');
     return failed(`Something answers on port ${at} of ${hostname}, but it is neither Ollama nor LM Studio.`, `Look at the port. ${PORTS}`);
