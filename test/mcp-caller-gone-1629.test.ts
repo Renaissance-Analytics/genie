@@ -62,7 +62,9 @@ describe('calls that came in while the host was held', () => {
         it(`${accept}: a caller that ${leaves} its connection before the call began: it does not run`, async () => {
             const r = await held([{ name: 'one', leaves }, { name: 'two', leaves }, { name: 'three', leaves }], accept);
             expect(r.began).toEqual([]);
-            expect(r.log).toEqual(Array.from({ length: 3 }, () => 'tool call not begun, its caller had gone: act'));
+            // Windows drops what was not read yet when a connection is reset: those calls are never seen here.
+            const seen = leaves === 'resets' && process.platform === 'win32' ? 0 : 3;
+            expect(r.log).toEqual(Array.from({ length: seen }, () => 'tool call not begun, its caller had gone: act'));
         });
         it(`${accept}: one that stays is answered, beside one that ${leaves}`, async () => {
             const r = await held([{ name: 'gone', leaves }, { name: 'here', leaves: 'stays' }], accept);
