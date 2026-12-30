@@ -147,9 +147,14 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
 export class WorkstationRemovedError extends Error {}
 export const saysRemoved = (status: number, body: unknown): boolean => status === 410 && typeof body === 'object' && body !== null && (body as { error?: unknown }).error === 'workstation_removed';
 
+/** Tynn did not say whether a grant still holds: it was busy, faulty or not reached (Tynn #1587). Not a yes, and not a no. */
+export class TynnUnansweredError extends Error {}
+export const GRANT_UNANSWERED = 'Tynn did not answer whether this access still holds. Try again in a moment.';
+
 export interface RelayHostPorts {
     ticket(): Promise<{ ticket: string; relayEndpoint: string }>;
     keys(): Promise<TynnJwk[]>;
+    /** Whether Tynn says the grant still holds; throws {@link TynnUnansweredError} when it does not say. */
     introspect(token: string): Promise<boolean>;
 }
 
@@ -176,15 +181,20 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
         async keys() {
             const res = await input.fetch(`${base}/api/v1/workstations/grants/public-keys`, { headers: withTynnVersion({ accept: 'application/json' }) });
             const body = (await res.json()) as { keys?: unknown };
-            return Array.isArray(body.keys) ? (body.keys as TynnJwk[]) : [];
+            // A busy Tynn publishes no keys here: that is no list, not an empty one (Tynn #1587).
+            if (!res.ok || !Array.isArray(body.keys)) throw new Error(`Tynn did not answer with its grant keys (${res.status})`);
+            return body.keys as TynnJwk[];
         },
         async introspect(token) {
+            let res: Response;
             try {
-                const res = await input.fetch(`${base}/api/v1/workstations/grants/introspect`, { method: 'POST', headers: withTynnVersion({ 'content-type': 'application/json', accept: 'application/json' }), body: JSON.stringify({ token }) });
-                return ((await res.json()) as { active?: unknown }).active === true;
-            } catch {
-                return false; // cannot confirm it is still good → not active
+                res = await input.fetch(`${base}/api/v1/workstations/grants/introspect`, { method: 'POST', headers: withTynnVersion({ 'content-type': 'application/json', accept: 'application/json' }), body: JSON.stringify({ token }) });
+            } catch (error) {
+                throw new TynnUnansweredError(error instanceof Error ? error.message : String(error));
             }
+            if (res.status === 408 || res.status === 429 || res.status >= 500) throw new TynnUnansweredError(`Tynn answered ${res.status}`);
+            // Any other answer that does not say active is a no.
+            return ((await res.json().catch(() => null)) as { active?: unknown } | null)?.active === true;
         },
     };
 }
@@ -201,7 +211,11 @@ export function grantValidator(input: { workstationId: string; keys: () => Promi
             check = verifyMemberGrant(token, { keys: keys ?? [], workstationId: input.workstationId });
         }
         if (!check.ok) return check;
-        return (await input.introspect(token)) ? check : { ok: false, reason: 'grant is no longer active' };
+        try {
+            return (await input.introspect(token)) ? check : { ok: false, reason: 'grant is no longer active' };
+        } catch {
+            return { ok: false, reason: GRANT_UNANSWERED, unanswered: true };
+        }
     };
 }
 
@@ -216,7 +230,7 @@ export type RelayHostStatus =
 export interface RelayHostHandle {
     status(): RelayHostStatus;
     stop(): void;
-    /** Re-check every live session's grant with Tynn now, rather than at the next timer (a link was just revoked). */
+    /** Re-check every live session's grant with Tynn now, rather than at the next timer (a link was just revoked): one Tynn does not confirm ends. */
     revalidate(): Promise<void>;
 }
 
