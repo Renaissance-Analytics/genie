@@ -898,7 +898,7 @@ function Ceiling([string]$name) {
         'usage-on-switch' { return 540 }
         'limit-hold' { return 540 }
         'account-switch-truth' { return 540 }
-        'title-bar-calm' { return 480 }
+        'title-bar-calm' { return 660 }
         'files-watch' { return 240 }
         { $_ -in 'chat-drafts', 'artboard' } { return 420 }
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }

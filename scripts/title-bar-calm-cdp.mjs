@@ -6,11 +6,15 @@
  *   node scripts/title-bar-calm-cdp.mjs            (Linux: under xvfb-run when there is no display)
  *
  * Seeded: two Claude accounts, Main and Aux (active), Main left for its 5-hour limit, which has reset, and "When the active account runs out" at
- * Ask me. The agent atlas runs a command on Aux. Then:
- *   B1 the title bar offers the way back to Main, with Switch back: that is a decision
- *   B2 Switch back: the title bar has only the pills, though atlas still follows
- *   B3 the Accounts panel says it whole, names atlas, and has Switch now, also in a window 480 wide
- *   B4 Switch now: atlas goes on on Main, and in no frame of all that did anything in the title bar move
+ * Ask me. The agents atlas and vega each run a command on Aux. Then:
+ *   B1 the title bar offers the way back to Main, with Switch back: that is a decision; and so does the chat
+ *   B2 Switch back: the title bar has only the pills, though both still follow
+ *   B3 the Accounts panel says it whole, names both, and has Switch now, also in a window 480 wide
+ *   C1 the chat of one that follows says so once, in its status line, which keeps its height, its one line and its Stop where it was
+ *   C2 Switch now stands in that line; in a window 480 wide in its menu, where a click moves that agent and no other
+ *   C3 in no frame of that did the line or the conversation under it move
+ *   B5 a switch offer stands under the news in the panel; the news then says less, and Switch and Not now stay where they are
+ *   B4 the panel's Switch now: vega goes on on Main, and in no frame did anything in the title bar move
  * Pictures of each at 1440 and 480, light and dark.
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -63,8 +67,8 @@ class Cdp {
 
 // THE ACCOUNTS. Names are fixtures (no person). Main is the default home, Aux has a folder of its own.
 const MAIN = 'account_legacy_claude', AUX = `account_${'d'.repeat(32)}`;
-const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1084aaaa0001', MIN = 60_000, HOUR = 60 * MIN;
-const LINE = '[data-accounts-active-out]', CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]', NEWS = `${POP} [data-accounts-way-back]`;
+const THREADS = ['5b0c6a1e-84d2-4c3f-9e7a-1643aaaa0001', '5b0c6a1e-84d2-4c3f-9e7a-1643aaaa0002'], MIN = 60_000, HOUR = 60 * MIN;
+const LINE = '[data-accounts-active-out]', CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]', NEWS = `${POP} [data-accounts-way-back]`, OFFER = `${POP} [data-switch-offer]`;
 
 /** Where every button of the title bar is, and what its pills say. */
 const BAR = () => {
@@ -83,6 +87,26 @@ const WATCH = () => {
     return first.length > 0;
 };
 const WATCHED = () => { const s = window.__calm1643; s.on = false; return { frames: s.frames, line: s.line, moved: s.moved }; };
+/** The top of one chat: its status line, the buttons in it, and whether a second line stands under it. */
+const TOP = (chat) => {
+    const box = document.querySelector(chat), line = box?.querySelector('[data-chat-context]'); if (!line) return null;
+    const at = (el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) }; };
+    const own = at(line), buttons = [...line.querySelectorAll('button')].filter((el) => getComputedStyle(el).visibility === 'visible' && el.getBoundingClientRect().width > 0);
+    const whole = (el) => { const r = at(el), hit = document.elementFromPoint((r.left + r.right) / 2, r.top + r.height / 2); return r.left >= own.left && r.right <= own.right && r.top >= own.top && r.top + r.height <= own.top + own.height && Boolean(hit) && (hit === el || el.contains(hit)); };
+    const words = [...line.querySelectorAll('[data-chat-doing], [data-chat-account]')];
+    return { second: box.querySelector('[data-chat-active-out]')?.textContent ?? null, says: words.map((el) => el.textContent), why: line.querySelector('[data-chat-account]')?.getAttribute('title') ?? null, line: own, log: at(box.querySelector('[data-chat-frame]')).top,
+        oneLine: words.every((el) => el.getBoundingClientRect().height < 24), buttons: buttons.map((el) => ({ is: el.getAttribute('data-action'), whole: whole(el), ...at(el) })), wide: Math.round(box.getBoundingClientRect().width) };
+};
+/** In every frame from here on: whether what `parts` name stands anywhere else than at first, or is not there. */
+const HOLD = (name, parts) => {
+    const seen = { frames: 0, gone: 0, moved: [], on: true };
+    const places = () => parts.map((s) => { const el = document.querySelector(s); if (!el) return null; const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)}`; });
+    const first = places(); (window.__held1643 ??= {})[name] = seen;
+    const look = () => { if (!seen.on) return; seen.frames++; const now = places(); if (now.includes(null)) seen.gone++; else if (now.join(' ') !== first.join(' ') && seen.moved.length < 5) seen.moved.push(now.join(' ')); requestAnimationFrame(look); };
+    look();
+    return first.includes(null) ? null : first.join(' ');
+};
+const HELD = (name) => { const s = window.__held1643[name]; s.on = false; return { frames: s.frames, gone: s.gone, moved: s.moved }; };
 /** No colour or place still changes, for eight frames together; not within five seconds is a failure. */
 const AT_REST = () => new Promise((ok, no) => {
     const end = performance.now() + 5_000; let quiet = 0;
@@ -104,16 +128,21 @@ try {
     const workspace = join(root, 'workspace'), genie = join(root, '.genie'), runtime = join(genie, 'runtime'), stubDir = join(root, 'stub'), stub = join(stubDir, 'claude.mjs'), auxDir = join(genie, 'accounts', 'claude', AUX);
     for (const dir of [workspace, OUT, stubDir, auxDir]) mkdirSync(dir, { recursive: true });
     copyFileSync(resolve('scripts/usage-on-switch-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
-    writeFileSync(join(stubDir, 'status.json'), JSON.stringify({
-        '': { loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max', limit: { five_hour: 0.1, seven_day: 0.12 }, delayMs: 0 },
-        [auxDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'aux@example.invalid', subscriptionType: 'max', configDirectory: auxDir, limit: { five_hour: 0.2, seven_day: 0.33 }, delayMs: 0 },
+    const reads = (five) => writeFileSync(join(stubDir, 'status.json'), JSON.stringify({
+        '': { loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max', limit: { five_hour: five, seven_day: 0.12 }, delayMs: 0 },
+        [auxDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'aux@example.invalid', subscriptionType: 'max', configDirectory: auxDir, limit: { five_hour: 0.2, seven_day: 0.33 }, delayMs: 0, holdMs: 20 * MIN },
     }));
+    reads(0.1);
     const calls = () => { try { return readFileSync(join(stubDir, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: genie, GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: stub };
     for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
-    const atlas = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'atlas' && a.provider === 'claude');
-    demand(atlas, 'the seeded claude agent');
+    const seeded = json(join(runtime, 'agents.json')) ?? [], first = seeded.find((a) => a.name === 'atlas' && a.provider === 'claude');
+    demand(first, 'the seeded claude agent');
+    const atlas = { ...first, threadId: THREADS[0] }, vega = { ...first, id: `agent_${'a1b2c3e1'.repeat(4)}`, name: 'vega', threadId: THREADS[1] };
+    writeFileSync(join(runtime, 'agents.json'), JSON.stringify([atlas, vega, ...seeded.filter((a) => a.id !== first.id)], null, 2));
+    /** The runs of one agent, by its conversation: the folder of each. */
+    const runsOf = (a) => calls().filter((c) => !c.probe && c.args.includes('--print') && c.args[c.args.indexOf('--resume') + 1] === a.threadId).map((c) => c.dir);
     const now = Date.now(), created = new Date(now - 24 * HOUR).toISOString();
     writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude: AUX }, accounts: [
         { id: MAIN, provider: 'claude', legacy: true, label: 'Main', labelEdited: true, home: join(root, '.claude'), identity: { name: null, email: 'main@example.invalid', plan: 'max' }, createdAt: created },
@@ -124,7 +153,7 @@ try {
     writeFileSync(join(genie, 'switch-back.json'), JSON.stringify([{ provider: 'claude', left: MAIN, taken: AUX, at: now - HOUR, spent: [{ window: '5h', resetsAtMs: now - 2 * MIN }],
         windows: [{ window: '5h', leftPct: 90, resetsAtMs: now + 4 * HOUR, over: false }, { window: '7d', leftPct: 88, resetsAtMs: now + 72 * HOUR, over: false }], dueAt: now - 2 * MIN, dueWindow: '5h', readAt: now - MIN }]));
     mkdirSync(join(root, '.claude', 'projects', '-workspace'), { recursive: true });
-    writeFileSync(join(root, '.claude', 'projects', '-workspace', `${SESSION}.jsonl`), `${JSON.stringify({ type: 'summary', sessionId: SESSION })}\n`);
+    for (const id of THREADS) writeFileSync(join(root, '.claude', 'projects', '-workspace', `${id}.jsonl`), `${JSON.stringify({ type: 'summary', sessionId: id })}\n`);
 
     const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
@@ -168,28 +197,45 @@ try {
     await size(1440);
     await closeWhatsNew((expression) => page.evaluate(expression));
 
-    // atlas, busy on Aux with a command.
-    const CHAT = `[data-chat="pinned"][data-chat-subject="${atlas.id}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`, FIELD = `${BOX} textarea, ${BOX} [contenteditable="true"]`;
-    await page.evaluate((h) => { window.location.hash = h; return true; }, `#genie://agent/${atlas.id}?tab=stream`);
-    await until('atlas with its composer', () => there(FIELD), 60_000);
-    demand(await page.evaluate((s) => { const f = document.querySelector(s); f?.focus(); return document.activeElement === f; }, FIELD), 'the composer takes focus');
-    await page.send('Input.insertText', { text: 'U1643 a long piece of work' });
-    await click(`${BOX} [data-react-fancy-prompt-input-send]`);
-    if (!(await maybe('atlas started', async () => calls().some((c) => !c.probe && c.args.includes('--print')), 30_000)) && await there('[data-action="start-agent"]')) await click('[data-action="start-agent"]');
-    await until('atlas mid-turn', () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') === 'true', CHAT), 90_000);
-    await until('its command', async () => /npm run build|Build it/.test((await text('[data-surface="agent"]')) ?? ''), 60_000);
+    // Both, busy on Aux with a command; atlas last, so its chat is the one shown.
+    const chatOf = (a) => `[data-chat="pinned"][data-chat-subject="${a.id}"]`, CHAT = chatOf(atlas);
+    const show = async (a) => { await page.evaluate((h) => { window.location.hash = h; return true; }, `#genie://agent/${a.id}?tab=stream`); await until(`${a.name}'s chat`, () => there(`${chatOf(a)} [data-chat-composer]`), 60_000); };
+    for (const a of [vega, atlas]) {
+        const box = `${chatOf(a)} [data-chat-composer] [data-react-fancy-prompt-input]`, field = `${box} textarea, ${box} [contenteditable="true"]`;
+        await show(a);
+        await until('the composer takes focus', () => page.evaluate((s) => { const f = document.querySelector(s); f?.focus(); return Boolean(f) && document.activeElement === f; }, field), 60_000);
+        await page.send('Input.insertText', { text: 'U1643 a long piece of work' });
+        await click(`${box} [data-react-fancy-prompt-input-send]`);
+        if (!(await maybe(`${a.name} started`, async () => runsOf(a).length > 0, 30_000)) && await there('[data-action="start-agent"]')) await click('[data-action="start-agent"]');
+        await until(`${a.name} mid-turn`, () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') === 'true', chatOf(a)), 90_000);
+        await until('its command', async () => /npm run build|Build it/.test((await text('[data-surface="agent"]')) ?? ''), 60_000);
+    }
+    /** The chat of atlas in that width: beside the page, or over it in a narrow window. */
+    const chatIn = async (width) => {
+        await size(width);
+        const folded = () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-place') === 'folded', CHAT);
+        if (await folded()) { await click('[data-chat-strip]'); await until('the chat is open', async () => !(await folded()), 10_000); }
+        await away(); await sleep(400); await page.evaluate(AT_REST);
+    };
+    const chatPictures = async (name, look) => {
+        for (const width of [1440, 480]) { await chatIn(width); await look(width, await page.evaluate(TOP, CHAT)); for (const l of ['light', 'dark']) { await theme(l); await shot(`${name}-${width}-${l}`); } await theme('light'); }
+        await size(1440);
+    };
 
     // B1: the decision.
     const offer = await maybe('the offer', async () => { const t = await text(LINE); return /has reset/.test(t ?? '') ? t : null; }, 60_000);
     check('B1a', /^Main’s 5-hour limit has reset[.]Switch back$/.test(offer ?? ''), 'the title bar offers the way back, with Switch back', offer);
     await pictures('01-asks', async (width) => { const b = await page.evaluate(BAR); check(`B1b-${width}`, /Switch back$/.test(b.says ?? '') && b.beside === 2, 'and in this width', b.says); });
 
-    // B2: Switch back. atlas is not cut for it, so it still follows.
+    const asked = {};
+    await chatPictures('04-chat-asks', (width, t) => { asked[width] = t; check(`B1c-${width}`, /has reset[.]Switch back$/.test(t?.second ?? '') && t.says.at(-1) === '· on Aux' && t.oneLine, 'the chat asks it too, in a line of its own', t); });
+
+    // B2: Switch back. Nobody is cut for it, so both still follow.
     await click(`${LINE} [data-action="switch-account"]`); await away();
     demand(await maybe('Main active', () => page.evaluate(() => /Main|main@/.test(document.querySelector('[data-title-bar] [data-account-chip="claude"]')?.textContent ?? '')), 30_000), 'Main is the active account');
     await panel(true);
     const news = await maybe('the news in the panel', async () => { const t = await text(NEWS); return /follows/.test(t ?? '') ? t : null; }, 30_000);
-    check('B2a', /^Back on Main: its 5-hour limit has reset[.] 1 agent follows when it is quiet: atlas runs /.test(news ?? ''), 'atlas still follows, and the panel says so by its name', news);
+    check('B2a', /^Back on Main: its 5-hour limit has reset[.] 2 agents follow when they are quiet: .*runs /.test(news ?? '') && /atlas/.test(news) && /vega/.test(news), 'both still follow, and the panel says so by their names', news);
     // Main is read once it is active: its share stands in the pill before anything is measured.
     await maybe('Main read', async () => /12%/.test((await text(CHIP)) ?? ''), 30_000);
     await panel(false);
@@ -205,22 +251,65 @@ try {
             const fits = (el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; }, r = button?.getBoundingClientRect(), hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
             return { words: box.textContent, fits: fits(box), button: button?.textContent ?? null, reached: Boolean(button && hit && (hit === button || button.contains(hit))) };
         }, NEWS);
-        check(`B3-${width}`, seen !== null && /atlas runs /.test(seen.words) && seen.fits && seen.button === 'Switch now' && seen.reached, 'the panel says it whole, with Switch now where a click reaches it', seen);
+        check(`B3-${width}`, seen !== null && /atlas/.test(seen.words) && /vega/.test(seen.words) && seen.fits && seen.button === 'Switch now' && seen.reached, 'the panel says it whole, with Switch now where a click reaches it', seen);
     });
 
-    // B4: Switch now, with a real click, and every frame of the title bar meanwhile.
+    // C1: the chat says it once.
+    await panel(false);
+    await chatPictures('05-chat-follows', (width, t) => {
+        const was = asked[width], stop = (x) => x?.buttons.find((b) => b.is === 'stop-turn'), narrow = width === 480;
+        check(`C1a-${width}`, t?.second === null && t.says.at(-1) === '· switching to Main when it is quiet' && /5-hour limit has reset/.test(t.why ?? ''), 'its status line says it, with no second line, and why in the tooltip', t);
+        check(`C1b-${width}`, t?.oneLine && t.line.height === was.line.height && t.line.top === was.line.top && Boolean(stop(t)) && JSON.stringify(stop(t)) === JSON.stringify(stop(was)), 'the line is one line, as high as before, and Stop is where it was', { was: { line: was.line, stop: stop(was) }, now: { line: t?.line, stop: stop(t) } });
+        check(`C1c-${width}`, t?.buttons.map((b) => b.is).join() === (narrow ? 'chat-more,stop-turn' : 'switch-now,stop-turn') && t.buttons.every((b) => b.whole), narrow ? 'its menu and Stop are whole, where a click reaches them' : 'Switch now and Stop are whole, where a click reaches them', t?.buttons);
+    });
+
+    // C2: in the narrow window, from the menu, with real clicks.
+    await chatIn(480);
+    demand(await page.evaluate(HOLD, 'chat', [`${CHAT} [data-chat-context]`, `${CHAT} [data-chat-frame]`]), 'the top of the chat is watched');
+    if (await there(`${CHAT} [data-action="chat-more"]`)) {
+        await click(`${CHAT} [data-action="chat-more"]`); await until('its menu', () => there('[data-menu-switch-now]'), 10_000); await sleep(400);
+        check('C2a', /^Back on Main: its 5-hour limit has reset[.] This agent follows when it is quiet[.]$/.test((await text('[data-menu-account]')) ?? ''), 'the menu says it whole', await text('[data-menu-account]'));
+        for (const l of ['light', 'dark']) { await theme(l); await shot(`06-chat-menu-480-${l}`); }
+        await theme('light');
+        await click('[data-menu-switch-now]'); await away();
+    }
+    const one = await maybe('atlas on Main', async () => runsOf(atlas).at(-1) === null, 60_000);
+    check('C2b', one && runsOf(atlas).length === 2 && runsOf(vega).length === 1, 'Switch now there: atlas goes on on Main, in its own conversation, and vega is not touched', { atlas: runsOf(atlas), vega: runsOf(vega) });
+    const calm = await maybe('its line', async () => { const t = await page.evaluate(TOP, CHAT); return t?.says.at(-1) === '· on Main' ? t : null; }, 60_000);
+    await sleep(1_000);
+    const heldChat = await page.evaluate(HELD, 'chat');
+    check('C3', calm !== null && calm.second === null && calm.line.height === asked[480].line.height && heldChat.frames > 20 && heldChat.gone === 0 && heldChat.moved.length === 0, 'and in no frame did its status line or the conversation under it move', { ...heldChat, now: calm });
+    await size(1440);
+
+    // B5: a switch offer comes under the news, in the open panel; the news then says less.
     await panel(true);
+    const left = await maybe('only vega', async () => { const t = await text(NEWS); return /1 agent follows when it is quiet: vega runs /.test(t ?? '') ? t : null; }, 20_000);
+    check('B5a', left !== null, 'only vega follows now', left ?? await text(NEWS));
+    reads(0.96);
+    await click(`${POP} [data-account="${MAIN}"] [data-action="check-usage"]`); await away();
+    const near = await maybe('the offer', () => text(OFFER), 60_000);
+    check('B5b', /Switch.*Not now$/.test(near ?? '') && await page.evaluate((a, b) => { const x = document.querySelector(a), y = document.querySelector(b); return Boolean(x && y && (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING)); }, NEWS, OFFER), 'Main is near its limit: a switch is offered, under the news', near);
+    await page.evaluate((s) => { document.querySelector(s)?.scrollIntoView({ block: 'nearest' }); return true; }, `${NEWS} [data-action="switch-now"]`);
+    await sleep(500); await page.evaluate(AT_REST); await shot('07-panel-offer-under-news-1440-light');
+
+    // B4: the panel's Switch now, with a real click, and every frame of the title bar and of the offer meanwhile.
     demand(await page.evaluate(WATCH), 'the title bar is watched');
+    const offered = await page.evaluate(HOLD, 'offer', [`${OFFER} [data-action="switch-offer-switch"]`, `${OFFER} [data-action="switch-offer-dismiss"]`]);
     if (await there(`${NEWS} [data-action="switch-now"]`)) { await click(`${NEWS} [data-action="switch-now"]`); await away(); }
-    const moved = await maybe('atlas on Main', async () => calls().some((c) => !c.probe && c.dir === null && c.args.includes('--resume') && c.args[c.args.indexOf('--resume') + 1] === SESSION), 60_000);
-    check('B4a', moved, 'Switch now: atlas goes on on Main, on its own thread');
+    const moved = await maybe('vega on Main', async () => runsOf(vega).at(-1) === null, 60_000);
+    check('B4a', moved && runsOf(vega).length === 2 && runsOf(atlas).length === 2, 'Switch now: vega goes on on Main, in its own conversation', { atlas: runsOf(atlas), vega: runsOf(vega) });
     const after = await maybe('nobody follows', async () => { const t = await text(NEWS); return t !== null && !/follow/.test(t) ? t : null; }, 60_000);
     check('B4b', /^Back on Main: its 5-hour limit has reset[.]$/.test(after ?? ''), 'then it says only that it went back, with nothing to press', after);
     await sleep(1_000);
-    const watched = await page.evaluate(WATCHED);
+    const watched = await page.evaluate(WATCHED), heldOffer = await page.evaluate(HELD, 'offer');
     check('B4c', watched.frames > 20 && watched.line === 0 && watched.moved.length === 0, 'in no frame was there a line in the title bar, and nothing in it moved', watched);
+    check('B5c', offered !== null && heldOffer.frames > 20 && heldOffer.gone === 0 && heldOffer.moved.length === 0, 'the news over it says less, and in no frame did Switch or Not now move', { at: offered, ...heldOffer });
+    await shot('08-panel-offer-stays-1440-light');
+    reads(0.1);
+    await click(`${POP} [data-account="${MAIN}"] [data-action="check-usage"]`); await away();
+    demand(await maybe('the offer gone', async () => !(await there(OFFER)) && /12%/.test((await text(CHIP)) ?? ''), 60_000), 'Main has room again, as before');
     await panel(false);
-    for (const width of [1440, 480]) { await size(width); const b = await page.evaluate(BAR); check(`B4d-${width}`, b.says === null && b.height === bars[width].height && JSON.stringify(b.places) === JSON.stringify(bars[width].places), 'the title bar is as it was while atlas followed', { was: bars[width].places, now: b.places }); }
+    for (const width of [1440, 480]) { await size(width); const b = await page.evaluate(BAR); check(`B4d-${width}`, b.says === null && b.height === bars[width].height && JSON.stringify(b.places) === JSON.stringify(bars[width].places), 'the title bar is as it was while they followed', { was: bars[width].places, now: b.places }); }
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

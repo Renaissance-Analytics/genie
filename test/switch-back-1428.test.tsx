@@ -455,7 +455,7 @@ describe('on screen', () => {
         await act(async () => { back.click(); });
         expect(onSwitch).toHaveBeenCalledWith(C, 'back');
         await show(FOLLOW);
-        await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-active-out] [data-action="switch-now"]')!.click(); });
+        await act(async () => { host.querySelector<HTMLButtonElement>('[data-chat-context] [data-action="switch-now"]')!.click(); });
         expect(onNow).toHaveBeenCalledTimes(1);
     });
     it('one piece of news, one colour, in the line, the chat and the popover: going back is no warning, a way back that failed is, and so is the way out', async () => {

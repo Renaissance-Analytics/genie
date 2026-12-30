@@ -6,7 +6,9 @@ import type { AccountsAction, AccountsActResult } from '../src/core/account-sett
 import { accountsView } from '../src/core/accounts-view.js';
 import type { ActiveOutView } from '../src/core/active-out.js';
 import type { AccountHeadroom } from '../src/core/headroom-board.js';
+import type { SwitchOffer } from '../src/core/switch-offer.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
+import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
@@ -131,5 +133,120 @@ describe('no account has room', () => {
             await draw(view, null, at(65));
             expect(red()).toEqual(['ok', false, false]);
         }
+    });
+});
+
+describe('the chat says once that its agent still switches', () => {
+    const WHY = 'Back on Account 1: its 5-hour limit has reset.', TOLD: ActiveOutView = { words: `${WHY} This agent follows when it is quiet.`, moveNow: true };
+    const MOVES = { label: 'Account 2', movesTo: 'Account 1', whenQuiet: true as const }, BUSY = { text: 'Working · Plan 3/18 · Write the words down', tone: 'ok' as const };
+    const onNow = vi.fn(async () => ({ ok: true })), onStop = vi.fn(async () => ({ ok: true }));
+    const chat = async (more: Partial<ChatThread>, { width = 520, stop = true }: { width?: number; stop?: boolean } = {}) => {
+        onNow.mockClear();
+        const thread = { agentId: 'a1', name: 'wren', fidelity: 'declared', unread: null, context: BUSY, messages: [], ...more } as unknown as ChatThread;
+        await act(async () => { root.render(<ChatFlyout thread={thread} dockWidth={width} onSend={() => {}} onClose={() => {}} onSwitchAccount={() => {}} onSwitchNow={onNow} onStopTurn={stop ? onStop as never : undefined} />); });
+    };
+    const line = () => host.querySelector<HTMLElement>('[data-chat-context]')!, row = () => host.querySelector('[data-chat-active-out]'), at = (s: string) => line().querySelector<HTMLElement>(s);
+
+    it('in its status line, with no second one under it; why it moves is in the tooltip', async () => {
+        await chat({ account: MOVES, activeOut: TOLD });
+        expect(row()).toBeNull();
+        expect(at('[data-chat-account]')!.textContent).toBe('· switching to Account 1 when it is quiet');
+        expect(host.textContent).not.toContain('has reset');
+        expect(at('[data-chat-account]')!.title).toContain(WHY);
+    });
+
+    it('with its next work: no second one either, and nothing to press', async () => {
+        await chat({ context: { text: 'Idle', tone: 'muted' }, account: { label: 'Account 2', movesTo: 'Account 1', withWork: true } }, { stop: false });
+        expect([row(), at('[data-chat-account]')!.textContent, line().querySelectorAll('button').length]).toEqual([null, '· switching to Account 1 with its next work', 0]);
+    });
+
+    it('nor for any other line that only informs', async () => {
+        for (const [name, view] of Object.entries(CALM)) { await chat({ activeOut: view }); expect(row(), name).toBeNull(); }
+    });
+
+    it('CONTROL: an offer, a way back that was refused and no room at all keep a line of their own', async () => {
+        for (const [name, [view, button]] of Object.entries(ASKS)) {
+            await chat({ activeOut: view });
+            expect([row()?.textContent?.includes(view.words), row()?.querySelector('button')?.textContent], name).toEqual([true, button]);
+        }
+        await chat({ activeOut: NO_ROOM });
+        expect(row()!.textContent).toBe(NO_ROOM.words);
+    });
+
+    it('Switch now stands in the status line where there is room, before Stop, which stays at the end', async () => {
+        await chat({ account: MOVES, activeOut: TOLD });
+        expect([...line().querySelectorAll('button')].map((b) => b.dataset.action)).toEqual(['switch-now', 'stop-turn']);
+        await press(at('[data-action="switch-now"]')!);
+        expect(onNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('in a narrow chat it is in the menu of that line, under the whole of it in words', async () => {
+        await chat({ account: MOVES, activeOut: TOLD }, { width: 380 });
+        expect([...line().querySelectorAll('button')].map((b) => b.dataset.action)).toEqual(['chat-more', 'stop-turn']);
+        await press(at('[data-action="chat-more"]')!);
+        expect(document.querySelector('[data-menu-account]')!.textContent).toBe(TOLD.words);
+        await press([...document.querySelectorAll('[data-menu-switch-now]')].at(-1)!);
+        expect(onNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing jumps: the line is as high with and without it, on one line, and the place of Stop is kept free once the turn is over', async () => {
+        const box = () => line().className;
+        await chat({ account: { label: 'Account 2' } });
+        const before = box();
+        expect([...line().classList]).toContain('min-h-9');
+        for (const width of [520, 380]) {
+            await chat({ account: MOVES, activeOut: TOLD }, { width });
+            expect(box()).toBe(before);
+            for (const part of ['[data-chat-doing]', '[data-chat-account]']) expect([...at(part)!.classList]).toContain('truncate');
+            expect(at('[data-stop-place]')).toBeNull();
+            const stop = at('[data-action="stop-turn"]')!.textContent;
+            await chat({ account: MOVES, activeOut: TOLD }, { width, stop: false });
+            expect([at('[data-stop-place]')?.textContent, at('[data-stop-place]')?.classList.contains('invisible')]).toEqual([stop, true]);
+        }
+        // CONTROL: with nothing to press beside it, no place is kept.
+        await chat({ account: { label: 'Account 2' } }, { stop: false });
+        expect(at('[data-stop-place]')).toBeNull();
+    });
+});
+
+describe('two notices in the Accounts panel', () => {
+    /** happy-dom lays nothing out: a notice is as high here as it has letters. */
+    const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+    beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.textContent!.length; } }); });
+    afterEach(() => { Object.defineProperty(HTMLElement.prototype, 'offsetHeight', real); });
+    const OFFER: SwitchOffer = { id: 'o1', provider: 'claude', accountId: A, label: 'Account 1', window: '5h', leftPct: 4, over: false, resetsAtMs: NOW + 3_600_000, targets: [{ accountId: B, label: 'Account 2', room: 'reported', leftPct: 80, resetsAtMs: NOW + 3_600_000, window: '5h' }] };
+    const show = (stillOn: number, offer: SwitchOffer | null, activeOut?: ActiveOutView) => act(async () => {
+        const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, ...(stillOn > 0 ? { stillOn: [{ accountId: B, label: 'Account 2', count: stillOn }] } : {}), ...(activeOut ? { activeOut } : {}) };
+        root.render(<AccountsChip view={view} offer={offer} now={NOW} onSwitch={() => {}} onAccountsAct={onAct} onDismissOffer={() => {}} />);
+    });
+    const slots = () => [...document.querySelectorAll<HTMLElement>('[data-account-popover="claude"] [data-notice-place]')];
+    /** Where the offer begins: under the places above it. */
+    const top = () => slots().slice(0, slots().findIndex((el) => el.querySelector('[data-switch-offer]'))).reduce((sum, el) => sum + Math.max(el.offsetHeight, Number.parseInt(el.style.minHeight || '0', 10)), 0);
+
+    it('the upper one goes, and Switch and Not now under it stay where they are', async () => {
+        await show(12, null); await panel(); await show(12, OFFER);
+        const was = top();
+        expect(was).toBeGreaterThan(10);
+        await show(0, OFFER);
+        expect([document.querySelector('[data-accounts-still-on]'), top()]).toEqual([null, was]);
+        // Its place is empty, and goes with the last notice under it.
+        expect(slots().map((el) => el.childElementCount)).toEqual([0, 1]);
+        await show(0, null);
+        expect(slots()).toEqual([]);
+    });
+
+    it('it says less, and they stay too', async () => {
+        await show(0, null, FOLLOWS); await panel(); await show(0, OFFER, FOLLOWS);
+        const was = top();
+        await show(0, OFFER, CALM['went back']);
+        expect(document.querySelector('[data-accounts-news]')!.textContent).toBe('Back on Account 1: its 5-hour limit has reset.');
+        expect([was > 10, top()]).toEqual([true, was]);
+    });
+
+    it('opened again, the panel has no empty place', async () => {
+        await show(12, null); await panel(); await show(12, OFFER); await show(0, OFFER);
+        const chip = host.querySelector('[data-account-chip="claude"]')!;
+        await press(chip); await press(chip);
+        expect(slots().map((el) => [el.childElementCount, el.style.minHeight])).toEqual([[1, '']]);
     });
 });

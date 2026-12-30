@@ -657,7 +657,7 @@ row_limit-hold() { need_build && need_display && on_display timeout 480 node scr
 # Tynn #1160: offers name signed-in accounts, a refusal shows with Retry, an automatic switch is said only once it happened.
 row_account-switch-truth() { need_build && need_display && on_display timeout 480 node scripts/account-switch-truth-cdp.mjs; }
 # Tynn #1643: what only informs of an account is not in the title bar; the Accounts panel says it, with its button.
-row_title-bar-calm() { need_build && need_display && on_display timeout 420 node scripts/title-bar-calm-cdp.mjs; }
+row_title-bar-calm() { need_build && need_display && on_display timeout 600 node scripts/title-bar-calm-cdp.mjs; }
 row_site-panel() { need_app && need_keyring && timeout 280 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/site-panel-cdp.mjs; }
 row_site-panel-locked() { need_app && SITE_PANEL_LOCKED=1 CDP_PORT=9408 timeout 120 node scripts/site-panel-cdp.mjs; }
 # "Open in your browser" on a site row, a panel bar and the Genie browser, and the row's reach word from the real trust store
@@ -1061,7 +1061,7 @@ ceiling() {
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
         account-switch-truth) echo 540 ;;
-        title-bar-calm) echo 480 ;;
+        title-bar-calm) echo 660 ;;
         files-watch) echo 240 ;;
         chat-drafts|artboard) echo 420 ;;
         ui-lag|renderer-crash) echo 480 ;;
