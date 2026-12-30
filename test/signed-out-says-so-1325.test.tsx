@@ -290,7 +290,10 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
             const looked = card(NOBODY), pressed = card(ELSE);
             await looked.press(); looked.now.answer = ELSE; await looked.live.refresh();
             await pressed.press(); await pressed.live.refresh();
-            expect(looked.line()).toMatchObject({ state: 'failed', code: USAGE_FAILURE.homeOtherAccount });
+            // What the read itself answers, asked here and not taken from a card.
+            const answer = (await usageReadRefusal(two, pressed.ports))!;
+            expect(answer.code).toBe(USAGE_FAILURE.homeOtherAccount);
+            expect(looked.line()).toEqual({ state: 'failed', code: answer.code, reason: answer.detail });
             expect(looked.line()).toEqual(pressed.line());
             // And the same where nothing was ever read.
             const never = card(ELSE);
