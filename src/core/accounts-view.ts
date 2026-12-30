@@ -122,7 +122,8 @@ export interface KnownAccountRecord {
 function usageSaid(provider: string, live: ClaudeAccountLive | undefined, last: UsageProbeState | undefined): UsageProbeState | undefined {
     if (live?.elsewhere !== true || last?.state === 'reading') return last;
     const { code, detail } = homeOtherAccount(provider);
-    return { state: 'failed', code, reason: detail };
+    // When a read said so too: only that is more than a look (signed-in-notice.ts).
+    return { state: 'failed', code, reason: detail, ...(last?.state === 'failed' && last.at !== undefined ? { at: last.at } : {}) };
 }
 
 export function accountsView(known: readonly KnownAccountRecord[], readings: readonly AccountHeadroom[], active: Readonly<Record<string, string>>, live: Readonly<Record<string, ClaudeAccountLive>> = {}, extras: AccountsViewExtras = {}): ProviderAccountsView[] {
