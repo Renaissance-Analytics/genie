@@ -10,6 +10,8 @@
  *   3 the list opened: what is still unresolved      4 back from another tab and the Dashboard: where they were in it
  *   5 opened by the command, from the Dashboard
  *   6 its runs      7 its findings      8 its guides      9 a guide opened: still that one after another tab (Tynn #520)
+ *  10 the ? of a question, of one in the list and of a name, wide and narrow, light and dark: nothing on the page moves, and Yes and
+ *     No stay free (Tynn #1658)
  *
  * How many questions there are is read from the host, never written here, so new content does not break this.
  * Prints a PASS/FAIL line per check, then `### compliance-page=PASS|FAIL`; exits non-zero on FAIL.
@@ -35,7 +37,7 @@ const WORKSPACE = 'crash';
 const profile = join(h.ws, '.ai', 'compliance', 'profile.json');
 const saved = () => { try { return Object.keys(JSON.parse(readFileSync(profile, 'utf8')).answers).length; } catch { return 0; } };
 let app = null;
-setTimeout(() => { check(false, 'the-6-min-cap'); void finish(); }, 6 * 60_000).unref();
+setTimeout(() => { check(false, 'the-8-min-cap'); void finish(); }, 8 * 60_000).unref();
 
 async function finish() {
     for (const [from, to] of [[h.hostLog, 'genie-host.log'], [join(h.root, 'electron-compliance.log'), 'electron.log']]) { try { if (existsSync(from)) copyFileSync(from, join(OUT, to)); } catch { /* held */ } }
@@ -165,6 +167,54 @@ try {
     const back9 = await until(guide, 15_000, 200);
     check(read9 !== null && JSON.stringify(back9) === JSON.stringify(read9), '9b-the-same-guide-is-open-on-return', JSON.stringify({ read9, back9 }));
     await shot('9-a-guide');
+
+    // 10. WHY MIGHT I NEED THIS? (Tynn #1658)
+    await press('[data-compliance-tab="workspace"]');
+    await until(asking, 15_000, 200);
+    const rows = () => page(() => JSON.stringify([...document.querySelectorAll('[data-workspace-body="compliance"] :is(button, h1, h2, p)')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })));
+    /** The ? at `selector`: opened by a click, looked at, and closed by Esc. */
+    async function why(name, selector) {
+        await until(() => page((q) => { const e = document.querySelector(q); e?.scrollIntoView({ block: 'center' }); return e !== null; }, selector), 10_000, 100);
+        await sleep(300);
+        const before = await rows();
+        await press(selector);
+        const open = await until(() => page((q) => {
+            const panel = document.querySelector('[data-what-is-this]'), ask = document.querySelector(q);
+            if (!panel || !panel.querySelector('[data-why], [data-about] [data-what]') || panel.classList.contains('invisible')) return null;
+            const p = panel.getBoundingClientRect(), row = ask.closest('[data-compliance-next], [data-open-question]');
+            const answers = [...(row?.querySelectorAll('[data-answer]') ?? [])];
+            const over = answers.filter((b) => { const r = b.getBoundingClientRect(); return r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom; });
+            const inner = panel.firstElementChild;
+            return { over: over.map((b) => b.dataset.answer), inSight: p.left >= 0 && p.top >= 0 && p.right <= innerWidth && p.bottom <= innerHeight, answers: row ? answers.length : null, below: inner.scrollHeight - inner.clientHeight, says: panel.textContent.slice(0, 160) };
+        }, selector), 10_000, 100);
+        check(open !== null && open.inSight && open.over.length === 0 && open.answers !== 0, `10-${name}-opens-in-sight-and-leaves-yes-and-no-free`, JSON.stringify(open));
+        check((await rows()) === before, `10-${name}-nothing-on-the-page-moved`);
+        await shot(`10-${name}`);
+        await until(() => page(() => document.querySelector('[data-what-is-this]')?.contains(document.activeElement) === true), 5_000, 50);
+        for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        check(Boolean(await until(() => page((q) => document.querySelector('[data-what-is-this]') === null && document.activeElement === document.querySelector(q), selector), 5_000, 50)), `10-${name}-esc-closes-it-and-the-keyboard-is-back`);
+    }
+    // One question that decides several has them all behind its ?: taken as it comes, whatever the content asks first.
+    await why('first-to-answer', '[data-compliance-next] [data-help]');
+    await press('[data-compliance-next] [data-answer="no"]');
+    await until(() => page(() => document.querySelector('[data-compliance-group="does_not_apply"] [data-help]') !== null), 15_000, 200);
+    await press('[data-compliance-group="unresolved"] [data-action="toggle-group"]');
+    for (const width of [1440, 480]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await sleep(600);
+        if (width < 900 && await page(() => document.querySelector('[aria-label="Close chat"]') !== null)) await press('[aria-label="Close chat"]');
+        for (const theme of ['light', 'dark']) {
+            await page((to) => { document.documentElement.classList.toggle('dark', to === 'dark'); document.documentElement.setAttribute('data-theme', to); }, theme);
+            await why(`question-${width}-${theme}`, '[data-compliance-next] [data-help]');
+            await why(`law-${width}-${theme}`, '[data-obligation="OBL-HIPAA"] [data-help]');
+            await why(`applies-${width}-${theme}`, '[data-compliance-group="applies"] [data-help]');
+            await why(`does-not-apply-${width}-${theme}`, '[data-compliance-group="does_not_apply"] [data-help]');
+        }
+    }
+    await press('[data-obligation="OBL-HIPAA"] [data-help]');
+    await press('[data-what-is-this] [data-action="show-sources"]');
+    check(Boolean(await until(() => page(() => document.querySelectorAll('[data-what-is-this] a[href^="https:"]').length > 0), 10_000, 100)), '10-the-sources-are-one-click-further');
+    await shot('10-sources');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }
