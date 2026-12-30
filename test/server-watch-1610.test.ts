@@ -1,7 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createServer, type AddressInfo } from 'node:net';
+import { describe, expect, it } from 'vitest';
 import { judge, NOTHING_SEEN, watchWords, type Look, type ServerState } from '../src/core/server-watch.js';
-import { watchServer, workBehind, type WatchPorts } from '../src/main/server-watch.js';
+import { listenerOf, watchServer, whoListens, workBehind, type WatchPorts } from '../src/main/server-watch.js';
 
 /* Tynn #1610: while an agent works on a model of the person's own, its server is watched. A busy one is never called dead. */
 
@@ -101,36 +101,34 @@ describe('the watch', () => {
     });
 });
 
-describe.skipIf(process.platform === 'darwin')('the work of who listens, on this system', () => {
-    const kids: ChildProcess[] = [];
-    afterEach(() => { for (const k of kids.splice(0)) k.kill('SIGKILL'); });
-    /** Listens, and a child of it works or not. */
-    const server = async (works: boolean): Promise<number> => {
-        const child = `setInterval(() => {}, 1000); if (${works}) { const go = () => { const t = Date.now(); while (Date.now() - t < 200); setImmediate(go); }; go(); }`;
-        const code = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' }); process.on('exit', () => c.kill()); process.stdin.on('end', () => process.exit(0)); process.stdin.resume(); const s = require('net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port));`;
-        const p = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'inherit'] });
-        kids.push(p);
-        return Number(await new Promise<string>((r) => { p.stdout.once('data', (d: Buffer) => { r(d.toString()); }); }));
-    };
-    const end = async (): Promise<void> => { for (const k of kids) { k.stdin?.end(); await new Promise((r) => { k.once('exit', r); }); } };
-    const share = async (port: number): Promise<number> => {
-        const a = (await workBehind(port, /node/i))!; await new Promise((r) => { setTimeout(r, 2_000); }); const b = (await workBehind(port, /node/i))!;
-        return (b.usedMs - a.usedMs) / (b.at - a.at);
-    };
+describe('the work behind a port, from what Genie counts anyway', () => {
+    const program = (pid: number, parent: number, name: string, cpuMs: number) => ({ pid, parent, name, cpuMs, startedAtMs: 0, memoryBytes: 0 });
+    const read = (processes: ReturnType<typeof program>[], atMs = 5_000) => ({ atMs, processes });
+    const MANY = [program(10, 1, 'ollama.exe', 100), program(11, 10, 'llama-server.exe', 2_000), program(12, 11, 'conhost.exe', 3), program(20, 1, 'com.docker.backend.exe', 9_000), program(30, 1, 'LM Studio.exe', 50)];
+    const at = (pid: number | null, now = 6_000) => ({ listens: () => Promise.resolve(pid), now: () => now });
 
-    it('its child\'s work counts, and standing still is standing still', async () => {
-        const busy = await server(true), idle = await server(false);
-        await new Promise((r) => { setTimeout(r, 2_000); });
-        expect(await share(busy)).toBeGreaterThan(0.2);
-        expect(await share(idle)).toBeLessThan(0.05);
-        await end();
-    }, 90_000);
+    it('who listens and all it started, as old as the count is', async () => {
+        expect(await workBehind(11434, read(MANY), at(10))).toEqual({ at: 5_000, usedMs: 2_103 });
+        expect(await workBehind(1234, read(MANY), at(30))).toEqual({ at: 5_000, usedMs: 50 });
+    });
 
-    it('a program that is not one of the two servers (a container\'s door): nothing is known', async () => {
-        const port = await server(true);
-        expect(await workBehind(port)).toBeNull();
-        await end();
-    }, 60_000);
+    it.each<[string, Parameters<typeof workBehind>]>([
+        ['a container\'s door', [11434, read(MANY), at(20)]], ['nobody that can be told', [11434, read(MANY), at(null)]], ['one that is in no count', [11434, read(MANY), at(99)]],
+        ['no count here', [11434, null, at(10)]], ['the counter ended: an old count is no standstill', [11434, read(MANY), at(10, 40_000)]],
+    ])('%s: nothing is known', async (_name, args) => { expect(await workBehind(...args)).toBeNull(); });
 
-    it('nobody listens there: nothing is known', async () => { expect(await workBehind(1)).toBeNull(); }, 60_000);
+    it('Windows says who listens, in any language, on either kind of address', () => {
+        const said = ['Aktive Verbindungen', '', '  Proto  Lokale Adresse         Remoteadresse          Status           PID',
+            '  TCP    127.0.0.1:114340       0.0.0.0:0              ABH\u00d6REN         7', '  TCP    127.0.0.1:11434        127.0.0.1:50122        HERGESTELLT     8',
+            '  TCP    [::]:11434             [::]:0                 ABH\u00d6REN         4312', '  UDP    0.0.0.0:11434          *:*                                    9'].join('\r\n');
+        expect(listenerOf(said, 11434)).toBe(4312);
+        expect(listenerOf(said, 1234)).toBeNull();
+    });
+
+    it('who listens is found on this system', async () => {
+        const server = createServer(); await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+        expect(await whoListens((server.address() as AddressInfo).port, [])).toBe(process.pid);
+        await new Promise((r) => { server.close(r); });
+        expect(await whoListens(1, [])).toBeNull();
+    }, 30_000);
 });
