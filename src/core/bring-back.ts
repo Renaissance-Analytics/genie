@@ -101,12 +101,30 @@ function startedIn(rows: readonly TimedEvent[]): Set<string> {
     return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
 }
 
+/** A command's words, without quotes and without what ends a sentence: copied out of one, a command keeps its full stop. */
+const wordsOf = (command: string): string[] => oneLine(command.replace(/["'`]/g, '')).split(' ').filter((w) => !/^[.,;]*$/.test(w));
+
+/**
+ * The same command written a little differently (Tynn #1627, measured): all the words of the one stand together in the other, and they are
+ * more than a program's name. So with a word more, or from another folder first; never with another file, script or option.
+ */
+function alike(a: string | null, b: string | null): boolean {
+    if (a === null || b === null) return false;
+    const x = wordsOf(a), y = wordsOf(b), [fewer, more] = x.length < y.length ? [x, y] : [y, x];
+    return fewer.length > 1 && more.some((_, at) => fewer.every((word, i) => more[at + i] === word));
+}
+
 /**
  * Which of it runs again, or did, by this run's rows: a helper under its own id; a command as a new task of the same owner with the same
- * command, or the same words. A helper's own command is known by its description only, which the helper words anew: there the owner is
- * enough, one for one.
+ * command, or the same words, or a command that is {@link alike}. Where a helper's own command is known by its description only, which the
+ * helper words anew, the owner is enough. One for one.
  */
 export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
+    return broughtBack(cut, rows).back;
+}
+
+/** That, and who started another command, which is none of it. */
+function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly others: ReadonlySet<string | undefined> } {
     const started = startedIn(rows);
     const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
     const shells = agentShells(rows);
@@ -115,6 +133,7 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     const rules: readonly ((t: CutTask, s: { readonly command: string | null; readonly description: string | null }) => boolean)[] = [
         (t, s) => same(t.command, s.command),
         (t, s) => same(t.description, s.description),
+        (t, s) => alike(t.command, s.command),
         (t) => t.owner !== undefined && t.command === null,
     ];
     for (const rule of rules) for (const t of cut.tasks) {
@@ -122,7 +141,7 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
         const found = [...free].find((s) => s.owner === t.owner && rule(t, s));
         if (found) { free.delete(found); back.add(t.id); }
     }
-    return back;
+    return { back, others: new Set([...free].map((s) => s.owner)) };
 }
 
 /** Why the agent did not start one again, in its own words: its lines `- id: why`. */
@@ -345,7 +364,7 @@ export class BringBack {
     #settle(now: boolean): void {
         if (this.#phase !== 'settling') return;
         const rows = this.#ports.rows();
-        const back = backIn(this.#cut, rows), said = this.#reasons(rows), started = startedIn(rows);
+        const { back, others } = broughtBack(this.#cut, rows), said = this.#reasons(rows), started = startedIn(rows);
         const runs = new Set(agentShells(rows).running.map((s) => s.key));
         const waits = this.#cut.tasks.some((t) => t.owner !== undefined && !back.has(t.id) && !said.has(t.id) && started.has(t.owner) && runs.has(t.owner));
         if (waits && !now) return;
@@ -357,7 +376,7 @@ export class BringBack {
         this.#ports.letGo();
         this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
             ?? (i.owner === undefined || helpers.has(i.id) ? unsaid
-                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it')) + (this.#goesOn ? GOES_ON : ''));
+                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : others.has(i.owner) ? 'its helper started another command' : 'its helper finished without it')) + (this.#goesOn ? GOES_ON : ''));
         if (!failed) this.#ports.keep(null);
     }
 
