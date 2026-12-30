@@ -1,6 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -16,6 +16,7 @@ import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
+import { NoticePlaces } from './NoticePlaces.js';
 import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
@@ -90,20 +91,10 @@ function useKeptOrder(open: boolean, activeId: string | undefined): (ranked: rea
     };
 }
 
-/**
- * WHAT COMES AND GOES BY ITSELF stands under the signed-in account, and one that comes stands under those that are there: nothing a person is
- * about to press moves for it (Tynn #1591).
- */
-function asTheyCame(there: { current: readonly string[] }, notices: Readonly<Record<string, ReactNode>>): ReactNode {
-    const names = Object.keys(notices).filter((n) => notices[n]);
-    there.current = [...there.current.filter((n) => names.includes(n)), ...names.filter((n) => !there.current.includes(n))];
-    return there.current.map((n) => <Fragment key={n}>{notices[n]}</Fragment>);
-}
-
 export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, clouds, awsSetUp, keys, onKeepKey: keep, onOpenSettings }: AccountsChipProps) {
     // Only the owner of a host that keeps keys is told so (Tynn #1452).
     const onKeepKey = keys ? keep : undefined;
-    const [open, setOpen] = useState(false), noticesThere = useRef<readonly string[]>([]);
+    const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
     // ADD ACCOUNT (Tynn #1181): its form is in the left pane, in place of the active account.
@@ -192,7 +183,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     /** Its answer is the button's to show. */
     const checkKey = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'check-key', id: a.id }) : undefined);
     const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} />;
-    const notices = asTheyCame(noticesThere, {
+    const notices = {
         news: news ? (
             // Whole here (Tynn #1428): beside the chip it may be cut short. Going back is a warning only when it failed, in all three places.
             <Callout color={wayBack && !wayBack.failed ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-news="" {...(wayBack ? { 'data-accounts-way-back': '' } : {})}>
@@ -242,7 +233,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                 </div></Acts>
             </Callout>
         ) : null,
-    });
+    };
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -297,7 +288,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={onAccountsAct} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
                     <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
-                    {notices}
+                    <NoticePlaces open={open} notices={notices} />
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
