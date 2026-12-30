@@ -155,16 +155,16 @@ describe('what else a proposal can touch', () => {
 
 describe('what is kept', () => {
     it('who was asked, why, and who was not, in the signed event; a replay with the files gone says the same', async () => {
-        const r = await rig(), { ref } = await r.propose(), event = r.store.events().find((e) => e.type === 'round.opened')!;
-        const seats = event.body.seats as { member: string; because: unknown }[];
-        expect(seats.find((s) => s.member === id('shop'))!.because).toEqual([{ kind: 'uses', package: '@kit/button', file: 'package-lock.json', through: '@kit/dialog' }]);
-        expect(event.body.not_asked).toHaveLength(9);
+        const r = await rig(), { ref } = await r.propose(), kept = r.store.askedFor(r.council.id, ref)!;
+        expect(kept.seats.find((s) => s.member === id('shop'))!.because).toEqual([{ kind: 'uses', package: '@kit/button', file: 'package-lock.json', through: '@kit/dialog' }]);
+        expect(kept.not_asked).toHaveLength(9);
         const before = await r.as('site', { action: 'get', ref });
         r.stop(); running.length = 0;
         rmSync(join(r.at('shop'), 'package.json'));
         const again = r.start();
         expect(again.councils.store().putTo(r.council.id, ref).must_vote).toEqual(ids('button', 'dialog', 'shop'));
         expect((await again.councils.store().verify()).ok).toBe(true);
+        expect(again.councils.store().askedFor(r.council.id, ref)).toEqual(kept);
         expect(before.proposal).toMatchObject({ packages: ['@kit/button'], not_asked: expect.arrayContaining(ids('site')) });
         expect(before.proposal.why.find((w: { member: string }) => w.member === id('shop')).because).toContain('through @kit/dialog');
     });
