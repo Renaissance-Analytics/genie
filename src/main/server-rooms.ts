@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readLocalAddress, type LocalServer } from '../core/local-models.js';
+import { changesUntried } from '../core/local-words.js';
 import { instructionsArrive, type Arrival } from './instructions-arrive.js';
 import { FarLmStudio, type FarCopy } from './lmstudio-far.js';
 import { askLocal } from './local-http.js';
@@ -26,7 +27,7 @@ type Refused = Exclude<Room | FarCopy, { readonly ok: true }>;
 export type ServerRefused = NoWay | (Exclude<Refused, { readonly why: 'server' }> & { readonly server: LocalServer });
 /** `asked`: what the person set. It is loaded with no more than the model itself holds (`maxContext`). */
 interface Given { readonly ok: true; readonly server: LocalServer; readonly name: string; readonly context: number; readonly asked: number; readonly maxContext: number | null }
-export type ServerChecked = (Given & Partial<Pick<RoomChecked, 'others'>> & { readonly sizeBytes?: number | null; readonly cardBytes?: number | null; readonly instructions: Arrival }) | ServerRefused;
+export type ServerChecked = (Given & Partial<Pick<RoomChecked, 'others'>> & { readonly sizeBytes?: number | null; readonly cardBytes?: number | null; readonly instructions: Arrival; /** For the person: what a model may do on this system. */ readonly changesUntried?: string }) | ServerRefused;
 /** `end`: the turn is over. Until then its name is not taken away. */
 export type ServerTurn = (Given & { readonly end: () => void }) | ServerRefused;
 /** `left`: names of Genie's that stay at a server that could not be reached. */
@@ -38,6 +39,8 @@ export interface ServerRoomsOptions {
     /** The certificates to trust. Tests name theirs. */
     readonly roots?: () => readonly string[];
     readonly log?: (line: string) => void;
+    /** Where the agents' commands run: this computer, not the server's. */
+    readonly system?: NodeJS.Platform;
 }
 interface At { readonly saved: SavedServer; readonly key: string | null }
 interface Model { readonly server: LocalServer; readonly max: number | null; readonly want: number }
@@ -58,8 +61,9 @@ export class ServerRooms {
             const room = m.server === 'ollama' ? await this.#ollama(at, signal).check(model, m.want) : await this.#lmStudio(at, signal).check(model, m.want, { second });
             if (!room.ok) return this.#refused(at, m, room);
             await this.#others(at, m, model, room.name);
-            const forwarder = await startForwarder({ to: at.saved.address, server: m.server, ...(at.key === null ? {} : { serverKey: at.key }), ...this.#roots });
-            try { return { ...room, ...this.#given(at, m), instructions: await instructionsArrive(forwarder, room.name, signal) }; } finally { await forwarder.close(); }
+            const system = this.o.system ?? process.platform, untried = changesUntried(system);
+            const forwarder = await startForwarder({ to: at.saved.address, server: m.server, system, ...(at.key === null ? {} : { serverKey: at.key }), ...this.#roots, ...(this.o.log === undefined ? {} : { log: this.o.log }) });
+            try { return { ...room, ...this.#given(at, m), instructions: await instructionsArrive(forwarder, room.name, signal), ...(untried === undefined ? {} : { changesUntried: untried }) }; } finally { await forwarder.close(); }
         });
     }
 

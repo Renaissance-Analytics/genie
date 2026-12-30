@@ -15,10 +15,14 @@ const NOW: Partial<Record<NodeJS.Platform, string>> = {
 };
 const NAME = 'apply_patch';
 
-/** `note`: Codex says it in other words by now, so its text went on unchanged. */
+/** For the person, where Genie has no measured words: beside the model, until it is known better. */
+export const changesUntried = (system: NodeJS.Platform): string | undefined => (NOW[system] === undefined ? 'A model may say here that it changed a file when it did not. Look at the file.' : undefined);
+
+/** `note`: its text went on unchanged, because Codex says it in other words by now, or no words were tried on this system. */
 export function trueWords(text: string, tools: ReadonlySet<string>, system: NodeJS.Platform): { readonly text: string; readonly note?: string } {
     const now = NOW[system];
-    if (now === undefined || tools.has(NAME) || !text.includes(NAME)) return { text };
+    if (tools.has(NAME) || !text.includes(NAME)) return { text };
+    if (now === undefined) return { text, note: `Codex tells a local model to use apply_patch and does not give it that tool. Genie has no tried words for ${system}, so its instructions went on unchanged. The model may change files wrongly.` };
     const lines = text.split('\n'), times = (line: string): number => lines.filter((l) => l === line).length;
     if (times(USE) !== 1 || times(ONCE) !== 1) return { text, note: 'Codex describes apply_patch to a local model in other words than Genie knows, so its instructions went on unchanged. The model may change files wrongly.' };
     return { text: lines.filter((l) => l !== ONCE).map((l) => (l === USE ? now : l)).join('\n') };
