@@ -6,7 +6,10 @@ import {
     type StorageCategory, type StorageView,
 } from '../../core/workspace-storage.js';
 import { STORAGE_ROUTE } from '../../core/kept-files.js';
+import { pressOfFeature } from '../../core/feature-press.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
+import { refusalReason } from '../site-actions.js';
+import { HostButton } from './HostButton.js';
 
 /**
  * THE WORKSPACE'S STORAGE TAB (Tynn #697): how much disk the workspace takes, by category; Move to .trash on what may be
@@ -21,10 +24,16 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
     // The host's refusal of an action itself (another Move still running, a workspace not open): drawn here, never only in
     // the console (Tynn #947).
     const [refusal, setRefusal] = useState<string | null>(null);
-    const onAction = (action: FeatureAction): void => {
+    const onAction = async (action: FeatureAction): Promise<'done' | 'refused'> => {
         setRefusal(null);
-        void Promise.resolve(send(action)).then((answer) => { if (answer && !answer.ok) setRefusal(answer.reason); }, (error: unknown) => setRefusal(error instanceof Error ? error.message : String(error)));
+        try {
+            const answer = await Promise.resolve(send(action));
+            if (answer && !answer.ok) { setRefusal(answer.reason); return 'refused'; }
+            return 'done';
+        } catch (error) { setRefusal(refusalReason(error)); return 'refused'; }
     };
+    /** Its question closes with the yes. */
+    const thenClose = async (action: FeatureAction, close: () => void) => { if (await onAction(action) === 'done') close(); };
     const progress = view?.progress ?? null;
     const busy = progress !== null;
     const failures = view?.failures ?? [];
@@ -35,7 +44,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
     useEffect(() => {
         if (looking || asked.current || view?.report || view?.measuring) return;
         asked.current = true;
-        onAction({ kind: 'storage.measure', workspaceId });
+        void onAction({ kind: 'storage.measure', workspaceId });
     }, [view, onAction, workspaceId, looking]);
 
     const report = view?.report ?? null;
@@ -54,7 +63,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                 <h2 className="text-sm font-semibold">Storage</h2>
                 {view?.measuring ? <span className="text-xs text-[var(--fg-3)]">Measuring…</span> : null}
                 {report ? <span className="text-xs text-[var(--fg-3)]">{`Measured ${new Date(report.measuredAt).toLocaleString()}${report.truncated ? ' (some folders were too large to finish: at least these sizes)' : ''}`}</span> : null}
-                <Acts><Button size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} disabled={view?.measuring === true} onClick={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</Button></Acts>
+                <Acts><HostButton {...pressOfFeature({ kind: 'storage.measure', workspaceId })} underWay={view?.measuring === true} size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} run={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</HostButton></Acts>
             </div>
             <OnlyLookLine />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-3)]"><span>What the agents’ helpers and long results take is in Settings, Storage.</span><Button size="xs" type="button" variant="ghost" icon="hard-drive" data-action="storage-settings" data-nav-target={STORAGE_ROUTE} onClick={() => { window.location.hash = `#${STORAGE_ROUTE}`; }}>Open Storage settings</Button></div>
@@ -108,7 +117,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                                 </div>
                             ))}
                             <div className="flex gap-2">
-                                <Button size="xs" type="button" icon="archive" data-action="storage-cleanup-confirm" disabled={busy} className={`${button} justify-start`} onClick={() => { setCleaning(false); onAction({ kind: 'storage.cleanUp', workspaceId, itemIds: suggested.map((i) => i.id) }); }}>Move to .trash</Button>
+                                <HostButton {...pressOfFeature({ kind: 'storage.cleanUp', workspaceId, itemIds: [] })} size="xs" type="button" icon="archive" data-action="storage-cleanup-confirm" disabled={busy} className={`${button} justify-start`} run={() => thenClose({ kind: 'storage.cleanUp', workspaceId, itemIds: suggested.map((i) => i.id) }, () => setCleaning(false))}>Move to .trash</HostButton>
                                 <Button size="xs" type="button" icon="x" data-action="storage-cleanup-cancel" className={`${button} justify-start`} onClick={() => setCleaning(false)}>Cancel</Button>
                             </div>
                         </div>
@@ -126,7 +135,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                                         <span className="font-mono text-xs text-[var(--fg-3)]">{`${formatBytes(i.bytes)}${i.truncated ? '+' : ''}`}</span>
                                         {i.state ? <span data-worktree-state={i.state} className="text-xs text-[var(--fg-2)]">{WORKTREE_STATE_LABEL[i.state]}{i.external ? ' · outside this workspace' : ''}</span> : null}
                                         {i.reclaimable ? looking ? null : (
-                                            <Button size="xs" type="button" icon="archive" data-action="storage-trash" disabled={busy} data-item={i.id} className={`${button} justify-start`} onClick={() => onAction({ kind: 'storage.trash', workspaceId, itemId: i.id })}>Move to .trash</Button>
+                                            <HostButton {...pressOfFeature({ kind: 'storage.trash', workspaceId, itemId: i.id })} size="xs" type="button" icon="archive" data-action="storage-trash" disabled={busy} data-item={i.id} className={`${button} justify-start`} run={() => onAction({ kind: 'storage.trash', workspaceId, itemId: i.id })}>Move to .trash</HostButton>
                                         ) : i.refusal ? <span className="text-xs text-[var(--warning)]">{i.refusal}</span> : null}
                                     </div>
                                 ))}
@@ -141,7 +150,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                                 <span className="min-w-0 truncate font-mono text-xs">{originLabel(t.origin)}</span>
                                 <span className="font-mono text-xs text-[var(--fg-3)]">{formatBytes(t.bytes)}</span>
                                 {t.origin.kind !== 'unknown' && !looking ? (
-                                    <Button size="xs" type="button" icon="rotate-ccw" data-action="storage-restore" disabled={busy} data-item={t.id} className={`${button} justify-start`} onClick={() => onAction({ kind: 'storage.restore', workspaceId, trashId: t.id })}>Restore</Button>
+                                    <HostButton {...pressOfFeature({ kind: 'storage.restore', workspaceId, trashId: t.id })} size="xs" type="button" icon="rotate-ccw" data-action="storage-restore" disabled={busy} data-item={t.id} className={`${button} justify-start`} run={() => onAction({ kind: 'storage.restore', workspaceId, trashId: t.id })}>Restore</HostButton>
                                 ) : null}
                             </div>
                         ))}
@@ -155,7 +164,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                                     {report.trash.map((t) => <li key={t.id}>{`${originLabel(t.origin)} · ${formatBytes(t.bytes)}`}</li>)}
                                 </ul>
                                 <div className="flex gap-2">
-                                    <Button size="xs" type="button" icon="trash-2" data-action="storage-empty-confirm" disabled={busy} className={`${button} justify-start border-[var(--danger)] text-[var(--danger)]`} onClick={() => { setConfirming(false); onAction({ kind: 'storage.emptyTrash', workspaceId, approval: approvalFor(report.trash) }); }}>Delete for good</Button>
+                                    <HostButton {...pressOfFeature({ kind: 'storage.emptyTrash', workspaceId, approval: approvalFor(report.trash) })} size="xs" type="button" icon="trash-2" data-action="storage-empty-confirm" disabled={busy} className={`${button} justify-start border-[var(--danger)] text-[var(--danger)]`} run={() => thenClose({ kind: 'storage.emptyTrash', workspaceId, approval: approvalFor(report.trash) }, () => setConfirming(false))}>Delete for good</HostButton>
                                     <Button size="xs" type="button" icon="x" data-action="storage-empty-cancel" className={`${button} justify-start`} onClick={() => setConfirming(false)}>Cancel</Button>
                                 </div>
                             </div>
