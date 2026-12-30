@@ -1,0 +1,186 @@
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+import { ModelServers, type SavedServer, type ServerFields } from '../src/main/model-servers.js';
+import { ownNameOf } from '../src/main/ollama-room.js';
+import { ServerRooms } from '../src/main/server-rooms.js';
+
+/* Tynn #1610: the room an agent gets on a server the person added, whichever of the two programs it is. */
+
+const MODEL = 'maker/one:4b', KEY = ['made', 'up', 'for', 'a', 'test', 'only'].join('-'), SET = 65_536;
+let folder: string, secrets: Map<string, string>, locked: boolean, servers: ModelServers, fakes: Fake[];
+const keychain = {
+    get: (name: SecretName): Promise<KeychainRead> => Promise.resolve(locked ? { kind: 'unavailable', reason: 'locked' } : secrets.has(name) ? { kind: 'value', value: secrets.get(name)! } : { kind: 'missing' }),
+    set: (name: SecretName, value: string): Promise<KeychainResult> => { secrets.set(name, value); return Promise.resolve({ ok: true }); },
+    delete: (name: SecretName): Promise<KeychainResult> => { secrets.delete(name); return Promise.resolve({ ok: true }); },
+};
+
+/** Both programs as far as they are asked here. A model answers with the secret word when it was told one. */
+class Fake {
+    names = new Map<string, { parent: string; context: number }>([[MODEL, { parent: '', context: 4_096 }]]);
+    loaded: { id: string; context: number }[] = [];
+    asked: { what: string; model: string; auth: string | undefined }[] = [];
+    max = 262_144; deaf = false;
+    server!: Server; address = '';
+    constructor(private readonly kind: 'ollama' | 'lmstudio') {}
+    async start(): Promise<this> {
+        this.server = createServer((req, res) => {
+            let body = '';
+            req.on('data', (c: Buffer) => { body += c.toString(); });
+            req.on('end', () => {
+                const b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx: number }; context_length?: number; input?: unknown };
+                const say = (it: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(it)); }, call = `${req.method} ${req.url}`;
+                this.asked.push({ what: call, model: b.model ?? '', auth: req.headers.authorization });
+                if (call === 'POST /v1/responses') { say({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: this.deaf ? 'I do not know.' : /heron-[0-9]+/.exec(JSON.stringify(b.input))?.[0] ?? '' }] }] }); return; }
+                if (this.kind === 'lmstudio') {
+                    if (call === 'GET /api/v1/models') say({ models: [{ key: MODEL, type: 'llm', size_bytes: 5_000, max_context_length: this.max, loaded_instances: this.loaded.map((c) => ({ id: c.id, config: { context_length: c.context } })) }] });
+                    else if (call === 'POST /api/v1/models/load') { this.loaded.push({ id: this.loaded.length === 0 ? MODEL : `${MODEL}:${this.loaded.length + 1}`, context: b.context_length! }); say({ status: 'loaded' }); }
+                    else say({ error: 'Unexpected endpoint' });
+                    return;
+                }
+                if (call === 'GET /api/tags') say({ models: [...this.names].map(([name, m]) => ({ name, digest: `d-${m.context}`, details: { parent_model: m.parent } })) });
+                else if (call === 'GET /api/version') say({ version: '0.40.26' });
+                else if (call === 'POST /api/show') say({ capabilities: ['tools'], model_info: { 'general.architecture': 'x', 'x.context_length': this.max } });
+                else if (call === 'GET /api/ps') say({ models: this.loaded.map((c) => ({ name: c.id, context_length: c.context })) });
+                else if (call === 'POST /api/create') { this.names.set(b.model!, { parent: b.from!, context: b.parameters!.num_ctx }); say({ status: 'success' }); }
+                else if (call === 'POST /api/generate') { this.loaded = [{ id: b.model!, context: Math.min(this.names.get(b.model!)!.context, this.max) }]; say({ done: true }); }
+                else if (call === 'DELETE /api/delete') say({}, this.names.delete(b.model!) ? 200 : 404);
+                else say({}, 404);
+            });
+        });
+        await new Promise<void>((done) => { this.server.listen(0, '127.0.0.1', done); });
+        this.address = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+        fakes.push(this);
+        return this;
+    }
+    stop(): Promise<void> { return new Promise((done) => { this.server.closeAllConnections(); this.server.close(() => { done(); }); }); }
+    did(what: string): string[] { return this.asked.filter((a) => a.what.includes(what)).map((a) => a.model); }
+}
+
+const rooms = (): ServerRooms => new ServerRooms({ servers, folder: join(folder, 'names') });
+const saved = async (fake: Fake, more: Partial<ServerFields> = {}): Promise<SavedServer> => { const r = await servers.add({ name: 'Studio machine', address: fake.address, ...more }); if (!r.ok) throw new Error(r.reason); return r.server; };
+const never = new AbortController().signal, check = (r: ServerRooms, id: string, second = false) => r.check(id, MODEL, { second, signal: never });
+beforeEach(() => { fakes = []; folder = mkdtempSync(join(tmpdir(), 'rooms-')); secrets = new Map(); locked = false; servers = new ModelServers({ file: join(folder, 'model-servers.json'), secrets: keychain, backend: 'os' }); });
+afterEach(async () => { await Promise.all(fakes.map((f) => f.stop())); rmSync(folder, { recursive: true, force: true }); });
+
+describe('"Load and check"', () => {
+    it('Ollama: loaded with the room that was set, under Genie\'s name for this server, and its instructions arrive', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), name = ownNameOf(MODEL, SET, one.id);
+        expect(await check(rooms(), one.id)).toMatchObject({ ok: true, server: 'ollama', name, context: SET, asked: SET, maxContext: 262_144, instructions: 'arrived' });
+        expect(new Set(fake.did('responses'))).toEqual(new Set([name]));
+    });
+
+    it('LM Studio: the same, under the name it is loaded with', async () => {
+        const fake = await new Fake('lmstudio').start(), one = await saved(fake);
+        fake.loaded = [{ id: 'theirs', context: 131_072 }];
+        expect(await check(rooms(), one.id)).toMatchObject({ ok: true, server: 'lmstudio', name: 'theirs', context: 131_072, asked: SET, maxContext: 262_144, instructions: 'arrived' });
+        expect(fake.did('responses')).toEqual(['theirs']);
+    });
+
+    it.each(['ollama', 'lmstudio'] as const)('%s: a model that holds less is loaded with what it holds, and both numbers are said', async (kind) => {
+        const fake = await new Fake(kind).start(), one = await saved(fake); fake.max = 32_768;
+        expect(await check(rooms(), one.id)).toMatchObject({ ok: true, context: 32_768, asked: SET, maxContext: 32_768 });
+    });
+
+    it('instructions that do not arrive are said', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake); fake.deaf = true;
+        expect(await check(rooms(), one.id)).toMatchObject({ ok: true, instructions: 'lost' });
+    });
+
+    it('a second copy only when the person pressed on', async () => {
+        const fake = await new Fake('lmstudio').start(), one = await saved(fake), r = rooms(); fake.loaded = [{ id: 'small', context: 8_192 }];
+        expect(await check(r, one.id)).toMatchObject({ ok: false, why: 'second', have: 8_192, want: SET });
+        expect(fake.did('load')).toEqual([]);
+        expect(await check(r, one.id, true)).toMatchObject({ ok: true, name: `${MODEL}:2` });
+    });
+
+    it('its key goes with every request; one that cannot be read stops it before the first', async () => {
+        for (const kind of ['ollama', 'lmstudio'] as const) {
+            const fake = await new Fake(kind).start(), one = await saved(fake, { name: kind, key: KEY }), r = rooms();
+            expect((await check(r, one.id)).ok).toBe(true);
+            expect(new Set(fake.asked.map((a) => a.auth)), kind).toEqual(new Set([`Bearer ${KEY}`]));
+            fake.asked = []; locked = true;
+            expect(await check(r, one.id)).toMatchObject({ ok: false, why: 'key', reason: expect.stringContaining('keychain') });
+            expect(fake.asked).toEqual([]);
+            locked = false;
+        }
+    });
+
+    it('a server that does not answer, and one that was removed', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms();
+        await fake.stop();
+        expect(await check(r, one.id)).toMatchObject({ ok: false, why: 'server', what: expect.stringContaining('nothing answers'), cure: expect.any(String) });
+        await r.remove(one.id);
+        expect(await check(r, one.id)).toEqual({ ok: false, why: 'removed' });
+    });
+});
+
+describe('before a turn', () => {
+    it.each(['ollama', 'lmstudio'] as const)('%s: the name to send to, and no question to the model', async (kind) => {
+        const fake = await new Fake(kind).start(), one = await saved(fake);
+        expect(await rooms().beforeTurn(one.id, MODEL)).toMatchObject({ ok: true, server: kind, context: SET });
+        expect(fake.did('responses')).toEqual([]);
+    });
+
+    it('another number was typed: a name with it, and the one of before goes once no turn runs on it', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms(), old = ownNameOf(MODEL, SET, one.id), now = ownNameOf(MODEL, 32_768, one.id);
+        const running = await r.beforeTurn(one.id, MODEL);
+        expect((await r.change(one.id, { context: 32_768 })).ok).toBe(true);
+        expect(await r.beforeTurn(one.id, MODEL)).toMatchObject({ ok: true, name: now, context: 32_768 });
+        expect([...fake.names.keys()]).toEqual([MODEL, old, now]);
+        if (running.ok) { running.end(); running.end(); }
+        await r.tidy();
+        expect([...fake.names.keys()]).toEqual([MODEL, now]);
+    });
+});
+
+describe('changing and removing a server', () => {
+    it('Genie\'s names go with it, and nothing of it is left here', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms();
+        await r.beforeTurn(one.id, MODEL);
+        expect(await r.remove(one.id)).toEqual({ ok: true, left: 0 });
+        expect([...fake.names.keys()]).toEqual([MODEL]);
+        expect(servers.all).toEqual([]);
+        expect(readdirSync(join(folder, 'names'))).toEqual([]);
+    });
+
+    it('not while a turn runs on it', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms(), there = await r.beforeTurn(one.id, MODEL);
+        if (!there.ok) throw new Error('no room');
+        for (const said of [await r.remove(one.id), await r.change(one.id, { address: 'http://192.168.1.21:11434' })]) expect(said).toMatchObject({ ok: false, reason: expect.stringMatching(/works on/) });
+        expect(servers.all).toEqual([one]);
+        expect((await r.change(one.id, { name: 'Other name' })).ok).toBe(true);
+        there.end();
+        expect(await r.remove(one.id)).toEqual({ ok: true, left: 0 });
+    });
+
+    it('it is not reached: it is removed all the same, and how many names stay there is said', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms();
+        await r.beforeTurn(one.id, MODEL); await fake.stop();
+        expect(await r.remove(one.id)).toEqual({ ok: true, left: 1 });
+        expect(servers.all).toEqual([]);
+    });
+
+    it('its key cannot be taken away: the server stays, with its names', async () => {
+        const fake = await new Fake('ollama').start(), one = await saved(fake, { key: KEY }), r = rooms();
+        await r.beforeTurn(one.id, MODEL); locked = true;
+        const refuse = keychain.delete; keychain.delete = () => Promise.resolve({ ok: false, reason: 'locked' });
+        try { expect(await r.remove(one.id)).toMatchObject({ ok: false }); } finally { keychain.delete = refuse; }
+        expect(servers.all).toEqual([one]);
+        expect(fake.names.size).toBe(2);
+    });
+
+    it('another address: the names at the one of before go, and the next turn makes one at the new', async () => {
+        const a = await new Fake('ollama').start(), b = await new Fake('ollama').start(), one = await saved(a), r = rooms();
+        await r.beforeTurn(one.id, MODEL);
+        expect((await r.change(one.id, { address: b.address })).ok).toBe(true);
+        expect([...a.names.keys()]).toEqual([MODEL]);
+        expect(await r.beforeTurn(one.id, MODEL)).toMatchObject({ ok: true });
+        expect(b.names.size).toBe(2);
+        expect(a.did('generate')).toHaveLength(1);
+    });
+});
