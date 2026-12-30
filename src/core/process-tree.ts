@@ -375,7 +375,7 @@ export function parseWin32Snapshot(out: string, selfPid: number): ProcessInfo[] 
  * Linux and macOS: one `ps` (no shell — the old scan ran a login shell per descendant, recursively, which cost seconds
  * per stop). `lstart` is the start time to the second, in the C locale. The `ps` itself is left out.
  */
-const PS_ARGS = ['-A', '-o', 'pid=,ppid=,lstart=,comm='];
+const PS_ARGS = ['-A', '-o', 'pid=,ppid=,stat=,lstart=,comm='];
 const psOptions = () => ({ encoding: 'utf8' as const, timeout: 20_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } });
 
 function posixSnapshot(): ProcessInfo[] {
@@ -388,11 +388,16 @@ async function posixSnapshotAsync(): Promise<ProcessInfo[]> {
     return parsePosixSnapshot(stdout, process.pid);
 }
 
-/** `ps -A -o pid=,ppid=,lstart=,comm=` parsed; the `ps` this process ran is left out. */
+/**
+ * `ps -A -o pid=,ppid=,stat=,lstart=,comm=` parsed; the `ps` this process ran is left out. So is a process that HAS ENDED
+ * and that its parent never collected (state Z, or X): it holds no program and no file, only its number, and no signal ends
+ * it. In a container whose first program collects nothing (measured 2026-12-29) it stayed for good, and an agent whose
+ * processes had all ended was never started again. `Zl` is not one: its main thread ended and its other threads still run.
+ */
 export function parsePosixSnapshot(out: string, selfPid: number): ProcessInfo[] {
     const rows: ProcessInfo[] = [];
     for (const line of out.split('\n')) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
+        const m = /^\s*(\d+)\s+(\d+)\s+(?!X|Z(?!\S*l))\S+\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
         if (!m) continue;
         const started = Date.parse(m[3]!);
         rows.push({ pid: Number(m[1]), ppid: Number(m[2]), started: Number.isFinite(started) ? started : 0, name: m[4]!.trim() });

@@ -20,8 +20,12 @@ export interface HostHolds {
 /** Ten minutes: how long a host that holds nothing, with no window, waits before it exits (GENIE_HOST_IDLE_MS unset). */
 export const DEFAULT_HOST_IDLE_MS = 10 * 60_000;
 
-/** `GENIE_HOST_IDLE_MS` as the host reads it: the wait in ms, or `null` for `0` — never idle-exit (P10.1c: genie-cloud's host). */
-export function hostIdleMs(raw: string | undefined): number | null {
+/**
+ * `GENIE_HOST_IDLE_MS` as the host reads it: the wait in ms, or `null` for `0` — never idle-exit (P10.1c: genie-cloud's host).
+ * `managed`: a cloud workstation (Tynn #1567) never does, whatever it says: it would leave the relay with nobody there to start it.
+ */
+export function hostIdleMs(raw: string | undefined, managed = false): number | null {
+    if (managed) return null;
     const ms = Number(raw ?? DEFAULT_HOST_IDLE_MS);
     return ms === 0 ? null : ms;
 }

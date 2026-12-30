@@ -2,6 +2,7 @@ import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { createContext, useContext, useEffect, useRef } from 'react';
 import type { TynnTooOld } from '../../core/tynn-too-old.js';
+import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { updateGenieButton, type TynnUpdateControls } from '../../core/tynn-update-notice.js';
 
 /** Genie too old for Tynn, as every surface that shows Tynn reads it, with Genie's own update controls (set by Shell). */
@@ -73,7 +74,7 @@ export function TynnTooOldNotice({ tooOld, updates, compact = false }: { tooOld:
                 ? `This window is Genie ${hostOlder.client}, but the host that runs your agents is still ${hostOlder.host}, and Tynn no longer answers a host that old. Your sign-in is kept. Update the host: your agents pause at a safe moment and come back after.`
                 : 'This Genie is too old for Tynn, so Tynn no longer answers it. Your sign-in is kept: update Genie and Tynn works again.'}</p>
             {tooOld.minGenie ? <p data-tynn-too-old-min="" className="text-[12px] text-[var(--fg-2)]">Tynn needs Genie {tooOld.minGenie} or newer.</p> : null}
-            {updates ? (
+            {updates?.onTynn ? <p data-updated-on-tynn="" className="text-[11px] text-[var(--fg-3)]">{UPDATED_ON_TYNN}</p> : updates ? (
                 <div className={`flex flex-col gap-2 ${compact ? 'items-start' : 'w-full items-center'}`}>
                     <HostButton
                         action={button.action === 'launcher' ? 'update.open-launcher' : button.action === 'download' || button.phase === 'downloading' ? 'update.download' : button.action === 'install' || button.phase === 'installing' ? 'update.install' : 'update.check'}
