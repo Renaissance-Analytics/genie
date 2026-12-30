@@ -95,7 +95,7 @@ export interface ComplianceFilePorts {
     readonly untrack: (root: string, path: string) => Promise<string | null>;
     readonly seen: (dir: string) => Promise<RepoSeen>;
     readonly held: ComplianceHeld;
-    readonly mail: Pick<HeldMail, 'waits' | 'isAbout' | 'ended'>;
+    readonly mail: Pick<HeldMail, 'waits' | 'isAbout' | 'saving' | 'ended'>;
 }
 
 /** GitHub's answer about one repo, on the sign-in there is; null when it gives none. */
@@ -288,6 +288,7 @@ export class ComplianceFiles {
             return this.#write(place, writing, true);
         }
         if (!planned.changed) return { ok: true, path, changed: false };
+        await this.#ports.mail.saving(writing.note);
         // Git was asked in between. Somebody who changed the file meanwhile (an agent, a pull) is not written over.
         if (!(await planned.still())) return { ok: false, reason: `${path} was changed by something else just now. Nothing was saved; try again.` };
         try {
