@@ -97,6 +97,8 @@ export type StreamEvent =
            * estimate. Shown as `~842 tok`; `null` (or absent, in older threads) when the provider gave none.
            */
           estimate?: number | null;
+          /** More of the thought before it, which a row arrived in the middle of (Tynn #1542): read as one, with no break in its words. */
+          joins?: true;
       }
     | {
           kind: 'tool';

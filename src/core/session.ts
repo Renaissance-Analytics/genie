@@ -1,6 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
+import { touchesBackground } from './background-count.js';
 import { keptCut, type CutWork } from './cut-work.js';
 import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
@@ -857,6 +858,8 @@ export class AgentSession {
      * provider's id nothing says whether the next words are this reply or the answer to that prompt.
      */
     #setAside: { event: Extract<StreamEvent, { kind: 'message' }>; messageId: string | null; answered: boolean } | null = null;
+    /** The same for a thought (Tynn #1542): its next words are a row of their own that `joins` it. */
+    #thoughtCut = false;
     /** A subagent's calls not yet answered, and the call that spawned each: a row of one is known as theirs even if it comes without the mark. */
     #subagentCalls = new Map<string, string>();
     /** The carry-over waiting for the next prompt, and the one sent with the turn now running (Tynn story #380). */
@@ -3103,6 +3106,7 @@ export class AgentSession {
      */
     #closeMessage(): void {
         this.#setAside = null;
+        this.#thoughtCut = false;
         const open = this.#openMessage;
         this.#openMessage = null;
         this.#enqueue(open);
@@ -3123,12 +3127,14 @@ export class AgentSession {
      */
     #interruptMessage(by: StreamEvent): void {
         const open = this.#openMessage;
+        const thought = open?.event.kind === 'think' || (open === null && this.#thoughtCut);
         const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent'
             ? { event: open.event, messageId: open.messageId ?? null, answered: false }
             : this.#setAside;
         this.#closeMessage();
         const reachedTheAgent = (by.kind === 'message' && by.pending === undefined) || (by.kind === 'prompt_delivery' && by.status === 'sent');
         this.#setAside = cut === null ? null : { ...cut, answered: cut.answered || reachedTheAgent };
+        this.#thoughtCut = thought && !reachedTheAgent;
     }
 
     /** Whether these words are more of the reply set aside: the provider's id says so; without one, only while no prompt came between. */
@@ -3694,6 +3700,9 @@ export class AgentSession {
         if (activity && this.#inTurn) { this.#begun = true; this.#handed.openingRead(); }
 
         if (this.#besideTheOpen(event)) {
+            // WHAT RUNS IN THE BACKGROUND IS KNOWN AT ONCE (Tynn #1542): held until the reply was written, a helper that had just started was
+            // unknown to whoever asked what a move would cut. Rare, unlike a helper's calls and its signs of life, so it lands as Genie's own rows do.
+            if (touchesBackground(event)) return this.#wireRow(event);
             this.#heldBeside.push(event);
             return;
         }
@@ -3706,9 +3715,10 @@ export class AgentSession {
                 this.#options.onEvent?.(open.event, { replacesLast: true });
                 return; // Written to the thread once, when it closes.
             }
+            const next = this.#thoughtCut ? { ...event, joins: true as const } : event;
             this.#closeMessage();
-            this.#openMessage = { event, began: Date.now(), persisted: false };
-            this.#options.onEvent?.(event, { replacesLast: false });
+            this.#openMessage = { event: next, began: Date.now(), persisted: false };
+            this.#options.onEvent?.(next, { replacesLast: false });
             return;
         }
 

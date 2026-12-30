@@ -42,7 +42,7 @@ export const outOfRoom = (windows: Iterable<LimitWindow>, nowMs: number, model: 
     [...windows].some((w) => w.resetsAtMs > nowMs && !ofAnotherModel(w.window, model) && (w.over || w.leftPct <= HOLD_LEFT_PCT));
 
 /** One task: whether it runs, since when, and its last sign of life. */
-interface Seen { running: boolean; from: number; step: number; owner: string | null }
+interface Seen { running: boolean; from: number; step: number; owner: string | null; /** Somebody waits for it: the provider's live set, the background's, never has it. */ waited?: boolean }
 
 const over = (status: string | null): boolean => status === 'completed' || status === 'failed' || status === 'stopped' || status === 'killed';
 
@@ -89,12 +89,13 @@ export function moveHold(rows: readonly TimedEvent[], switchedAt: number, now: n
                 }
                 stepped(t.taskId, at);
                 const s = tasks.get(t.taskId);
+                if (s && t.backgrounded !== undefined) s.waited = !t.backgrounded;
                 if (s && t.event !== 'progress' && over(t.status)) ended(t.taskId, s, at);
             }
             if (e.tasks) {
                 const live = new Set(e.tasks.map((t) => t.taskId));
-                for (const [id, s] of tasks) if (!live.has(id)) ended(id, s, at);
-                for (const t of e.tasks) { const s = runs(t.taskId, at); if (t.parentTaskId !== undefined) s.owner = t.parentTaskId; }
+                for (const [id, s] of tasks) if (!live.has(id) && s.waited !== true) ended(id, s, at);
+                for (const t of e.tasks) { const s = runs(t.taskId, at); s.waited = false; if (t.parentTaskId !== undefined) s.owner = t.parentTaskId; }
             }
         }
     }
@@ -130,7 +131,7 @@ export class HoldReading {
     #kept: ReturnType<typeof moveHold> = { hold: null, next: null };
 
     changed(e: StreamEvent): void {
-        if (e.kind === 'run' || e.kind === 'tool' || (e.kind === 'notice' && (e.task !== undefined || e.tasks !== undefined))) this.#stale = true;
+        if (e.kind === 'run' || e.kind === 'tool' || e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'notice' && (e.task !== undefined || e.tasks !== undefined))) this.#stale = true;
     }
 
     at(rows: readonly TimedEvent[], switchedAt: number, now: number): ReturnType<typeof moveHold> {
