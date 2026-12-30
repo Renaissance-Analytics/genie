@@ -29,6 +29,7 @@ describe('what was typed in a file with line ends of another kind', () => {
         ['a letter where there are two kinds', `a${CRLF}b\nc${CRLF}d\n`, 'a\nb\ncx\nd\n', `a${CRLF}b\ncx${CRLF}d\n`],
         ['all of it', `a${CRLF}b`, 'x\ny', `x${CRLF}y`],
         ['the line ends of an old Mac', `a${CR}b${CR}`, 'a\nbx\n', `a${CR}bx${CR}`],
+        ['the line ends of an old Mac beside those of Windows', `a${CR}b${CRLF}c${CR}`, 'a\nbx\nc\n', `a${CR}bx${CRLF}c${CR}`],
         ['lines with nothing in them', `${CRLF}${CRLF}\n`, '\n\nx\n', `${CRLF}${CRLF}x\n`],
         ['a file of one kind is as it was typed', 'a\nb\n', 'a\nbx\n', 'a\nbx\n'],
     ])('%s: every other byte is the same', (_what, before, now, after) => expect(typed(loaded(before), now).buffers.a).toBe(after));
