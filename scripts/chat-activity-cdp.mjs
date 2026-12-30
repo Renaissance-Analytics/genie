@@ -130,9 +130,9 @@ async function send(id, text) {
     if (!(await until(() => press(`${BOX(id)} [data-react-fancy-prompt-input-send]`), 10_000))) throw new Error(`not sent: ${text.slice(0, 40)}`);
 }
 /** Ten times a second, in the page: what the chat's end says, and whether the answer is there. Each change is kept with its time. */
-const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting) => {
+const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting, agent) => {
     clearInterval(window.__watch);
-    const seen = window.__seen = [];
+    const seen = window.__seen = [], silence = window.__silence = [];
     window.__watch = setInterval(() => {
         const c = document.querySelector(sel);
         const s = c?.querySelector('[data-chat-scroll]');
@@ -143,15 +143,24 @@ const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting) 
         const key = JSON.stringify(now), last = seen.at(-1);
         const reading = first ? { id: first.dataset.chatMessage, top: Math.round(first.getBoundingClientRect().top - box.top) } : null;
         if (window.__reading && reading && (reading.id !== window.__reading.id || Math.abs(reading.top - window.__reading.top) > 2)) window.__moved ??= { from: window.__reading, to: reading, while: key };
+        // Without words: what the host says of the agent then.
+        if (now.sent && !now.answered && !now.runs && now.line === null && last?.key === key && performance.now() - last.from > 400 && silence.length < 3 && !(silence.at(-1)?.at > last.from)) {
+            silence.push({ at: performance.now() });
+            const said = silence.at(-1);
+            void window.genieTest.agentDetail(agent).then((d) => { const { account, activeOut, running, starting, turnState, failure, limit, accountPaused, signedOut, keyRefused, overloadRetry, pendingApproval } = d?.session ?? {}; Object.assign(said, { none: !d?.session, account, activeOut, running, starting, turnState, failure, limit, accountPaused, signedOut, keyRefused, overloadRetry, pendingApproval, last: d?.rows?.slice(-4).map((x) => x.event) }); });
+        }
         if (last?.key === key) last.to = performance.now(); else seen.push({ key, ...now, from: performance.now(), to: performance.now() });
     }, 100);
     return true;
-}, CHAT(id), message, answer, COMPACTING);
+}, CHAT(id), message, answer, COMPACTING, id);
 const seen = () => p.evaluate(() => window.__seen.map(({ key: _key, from, to, ...now }) => ({ ...now, from: Math.round(from), ms: Math.round(to - from) })));
 const answered = async (what, ms = 90_000) => { if (!(await until(async () => (await seen()).at(-1)?.answered === true, ms))) check(false, `${what}-the-answer-came`, await seen()); };
 /** From the message to its answer: never without words (a third of a second for the first of them), and never two of them at once. */
 async function told(what, wants) {
-    const all = await seen(), open = all.filter((s) => s.sent && !s.answered);
+    const all = await seen(), silence = await p.evaluate(() => window.__silence);
+    if (silence.length > 0) console.log(`${what}: without words while ${JSON.stringify(silence)}`);
+    console.log(`${what}: ${all.map((s) => `${((s.from - all[0].from) / 1000).toFixed(1)} ${s.answered ? 'answered' : !s.sent ? 'not sent' : s.runs ? COMPACTING : s.line ?? 'NOTHING'}`).join(' > ')}`);
+    const open = all.filter((s) => s.sent && !s.answered);
     const silent = open.filter((s) => s.line === null && !s.runs), says = [...new Set(open.map((s) => (s.runs ? COMPACTING : s.line)).filter(Boolean))];
     check(open.length > 0 && silent.every((s) => s.ms <= 300), `${what}-always-says-what-it-does`, { says, silent: silent.map((s) => s.ms) });
     check(wants.every((w) => says.some((s) => w.test(s))), `${what}-each-step-has-its-words`, { says, wants: wants.map(String) });
@@ -277,7 +286,11 @@ try {
     await state((s) => s.runs);
     await p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
     const said = await until(() => p.evaluate(() => { const main = [...document.querySelectorAll('main, [data-surface="dashboard"]')].map((e) => e.textContent).join(' '); return main.includes('Compacting'); }), 10_000);
-    await pictures('5a-dashboard', [1440, 480]);
+    await pictures('5a-dashboard', [1440]);
+    // At 480 the open chat lies over the board: shut, as a person does who wants to see it.
+    await p.size(480, 900);
+    await p.evaluate((sel) => { document.querySelector(`${sel} [aria-label*="lose"], ${sel} [data-action*="close"]`)?.click(); return true; }, CHAT(wren.id));
+    await pictures('5a-dashboard-chat-shut', [480]);
     check(Boolean(said), '5a-the-dashboard-says-that-it-compacts');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
