@@ -1,7 +1,8 @@
 import { LOCAL_ADDRESS, lmStudioModels, ollamaModels, type LocalModel, type LocalServer } from '../core/local-models.js';
 
 /**
- * LOOKING FOR OLLAMA AND LM STUDIO (Tynn #1610). It only reads: no request here loads, downloads or changes anything.
+ * LOOKING FOR OLLAMA AND LM STUDIO (Tynn #1610). It asks for the list of models and for nothing else: no request here loads,
+ * downloads or changes anything. Its callers ask only once the person switched local models on, or pressed "Look there".
  *
  * - `running`: it is that server, with its models.
  * - `absent`: nobody listens there. On this computer that is "not started" or "not installed".
@@ -10,7 +11,7 @@ import { LOCAL_ADDRESS, lmStudioModels, ollamaModels, type LocalModel, type Loca
  * - `other`: something else answers.
  */
 export type FoundServer =
-    | { readonly kind: 'running'; readonly server: LocalServer; readonly address: string; readonly version: string | null; readonly models: readonly LocalModel[] }
+    | { readonly kind: 'running'; readonly server: LocalServer; readonly address: string; readonly models: readonly LocalModel[] }
     | { readonly kind: 'absent' | 'silent' | 'locked' | 'other'; readonly address: string };
 
 export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: number }
@@ -33,32 +34,25 @@ async function read(url: string, { timeoutMs = 5_000, maxBytes = 8 * 1_048_576 }
     }
 }
 
-async function asOllama(address: string, limits: LookLimits): Promise<FoundServer> {
-    const [said, tags] = await Promise.all([read(`${address}/api/version`, limits), read(`${address}/api/tags`, limits)]);
+const LIST: Readonly<Record<LocalServer, { readonly path: string; readonly models: (body: unknown) => LocalModel[] | null }>> = {
+    ollama: { path: '/api/tags', models: ollamaModels },
+    lmstudio: { path: '/api/v1/models', models: lmStudioModels },
+};
+
+async function ask(server: LocalServer, address: string, limits: LookLimits): Promise<FoundServer> {
+    const said = await read(`${address}${LIST[server].path}`, limits);
     if (said.kind !== 'json') return { kind: said.kind, address };
-    if (tags.kind !== 'json') return { kind: tags.kind, address };
-    const version = (said.body as { version?: unknown } | null)?.version;
-    if (typeof version !== 'string' || ollamaModels(tags.body) === null) return { kind: 'other', address };
-    const ps = await read(`${address}/api/ps`, limits);
-    return { kind: 'running', server: 'ollama', address, version, models: ollamaModels(tags.body, ps.kind === 'json' ? ps.body : undefined) ?? [] };
+    const models = LIST[server].models(said.body);
+    return models === null ? { kind: 'other', address } : { kind: 'running', server, address, models };
 }
 
-async function asLmStudio(address: string, limits: LookLimits): Promise<FoundServer> {
-    const said = await read(`${address}/api/v1/models`, limits);
-    if (said.kind !== 'json') return { kind: said.kind, address };
-    const models = lmStudioModels(said.body);
-    return models === null ? { kind: 'other', address } : { kind: 'running', server: 'lmstudio', address, version: null, models };
-}
-
-const AS: Readonly<Record<LocalServer, typeof asOllama>> = { ollama: asOllama, lmstudio: asLmStudio };
-
-/** Which of the two is at an address. LM Studio is asked second: it answers Ollama's addresses too, with a message. */
+/** Which of the two is at an address. LM Studio is asked second: it answers Ollama's address too, with a message and no list. */
 export async function lookForServer(address: string, limits: LookLimits = {}): Promise<FoundServer> {
-    const first = await asOllama(address, limits);
-    return first.kind === 'other' ? asLmStudio(address, limits) : first;
+    const first = await ask('ollama', address, limits);
+    return first.kind === 'other' ? ask('lmstudio', address, limits) : first;
 }
 
 /** Both on this computer, each at its own port and only as itself. */
 export function findLocalServers({ ports = LOCAL_ADDRESS, ...limits }: LookLimits & { readonly ports?: Readonly<Record<LocalServer, string>> } = {}): Promise<Array<{ readonly server: LocalServer; readonly found: FoundServer }>> {
-    return Promise.all((['ollama', 'lmstudio'] as const).map(async (server) => ({ server, found: await AS[server](ports[server], limits) })));
+    return Promise.all((['ollama', 'lmstudio'] as const).map(async (server) => ({ server, found: await ask(server, ports[server], limits) })));
 }

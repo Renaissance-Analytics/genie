@@ -16,8 +16,8 @@ export interface LocalModel {
     readonly maxContext: number | null;
     /** Ollama's: another one means another model under the same name. LM Studio has none. */
     readonly digest: string | null;
-    /** Each copy in memory: the name that reaches it, and the context it was loaded with. */
-    readonly loaded: readonly { readonly id: string; readonly context: number | null }[];
+    /** Each copy in memory: the name that reaches it, and the context it was loaded with. `null`: the list does not say (Ollama's). */
+    readonly loaded: readonly { readonly id: string; readonly context: number | null }[] | null;
 }
 
 const field = (from: unknown, name: string): unknown => (typeof from === 'object' && from !== null ? (from as Record<string, unknown>)[name] : undefined);
@@ -28,15 +28,14 @@ const listed = (body: unknown): readonly unknown[] | null => { const list = fiel
 /** One of Ollama's that runs on somebody's servers and not here: said by the entry itself, or by its name. */
 const elsewhere = (entry: unknown, name: string): boolean => words(field(entry, 'remote_host')) !== null || words(field(entry, 'remote_model')) !== null || /[:-]cloud$/i.test(name);
 
-/** Ollama's `/api/tags`, with what `/api/ps` says is loaded. `null`: this is no list of models. */
-export function ollamaModels(tags: unknown, ps?: unknown): LocalModel[] | null {
+/** Ollama's `/api/tags`. `null`: this is no list of models. */
+export function ollamaModels(tags: unknown): LocalModel[] | null {
     const list = listed(tags);
     if (list === null) return null;
-    const loaded = (listed(ps) ?? []).flatMap((entry) => { const id = words(field(entry, 'name')); return id === null ? [] : [{ id, context: count(field(entry, 'context_length')) }]; });
     return list.flatMap((entry) => {
         const name = words(field(entry, 'name'));
         if (name === null || elsewhere(entry, name)) return [];
-        return [{ name, sizeBytes: count(field(entry, 'size')), maxContext: null, digest: words(field(entry, 'digest')), loaded: loaded.filter((l) => l.id === name) }];
+        return [{ name, sizeBytes: count(field(entry, 'size')), maxContext: null, digest: words(field(entry, 'digest')), loaded: null }];
     });
 }
 
