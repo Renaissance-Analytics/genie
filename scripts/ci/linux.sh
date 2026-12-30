@@ -42,7 +42,7 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
@@ -631,6 +631,8 @@ row_claude-accounts() { need_build && need_display && on_display timeout 240 nod
 row_codex-accounts() { need_build && need_display && on_display timeout 480 node scripts/codex-accounts-cdp.mjs; }
 # An account whose sign-in is no longer accepted says so on its badge and its button, Claude and Codex (Tynn #1325).
 row_signed-out-says-so() { need_build && need_display && on_display timeout 840 node scripts/signed-out-says-so-cdp.mjs; }
+# Nothing on the Accounts page moves when something is said of an account (Tynn #1591).
+row_account-cards-stay() { need_build && need_display && on_display timeout 840 node scripts/account-cards-stay-cdp.mjs; }
 row_sound-picker() { need_build && need_display && on_display timeout 240 node scripts/sound-picker-cdp.mjs; }
 # EVERY SOUND HAS A SIGHT (Tynn #1057): the sidebar's rows, the Dashboard's activity and a workspace dashboard's, photographed.
 row_sound-cues() { need_build && need_display && on_display timeout 420 node scripts/sound-cues-cdp.mjs; }
@@ -1049,7 +1051,7 @@ ceiling() {
         compliance-page) echo 480 ;;
         claude-accounts) echo 300 ;;
         codex-accounts) echo 540 ;;
-        signed-out-says-so) echo 900 ;;
+        signed-out-says-so|account-cards-stay) echo 900 ;;
         sound-picker|question-maximize) echo 300 ;;
         sound-cues) echo 480 ;;
         question-visuals|question-window-fills|file-at-line|question-note-images|question-draft-kept) echo 480 ;;
@@ -1287,7 +1289,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access contacts only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
