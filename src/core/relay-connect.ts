@@ -49,6 +49,10 @@ export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 /** Dialling again by itself cannot help: said at once. As the machine says it, and as Tynn answers a removed device. */
 export const overForGood = (reason: string): boolean => notLetIn(reason) !== null || /^This device was removed\b/.test(reason);
 
+/** Whether a window that says why it is not connected dials again when its person signs in to Tynn on this device (Tynn #1587). */
+export const dialsOnSignIn = (w: { readonly failed: boolean; readonly connected: boolean; /** It dials by itself already. */ readonly dialling: boolean; readonly left: boolean; readonly takeOver: boolean }): boolean =>
+    w.failed && !w.connected && !w.dialling && !w.left && !w.takeOver;
+
 /** A machine with no name we know is "your workstation" — never its id. */
 const shown = (name: string | null): string => (name && name.trim() !== '' ? name.trim() : 'your workstation');
 

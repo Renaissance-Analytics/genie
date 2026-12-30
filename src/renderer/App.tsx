@@ -104,7 +104,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { overForGood, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { dialsOnSignIn, overForGood, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -496,13 +496,14 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         };
         net.workstations().then(settle, (error: unknown) => settle({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
     };
+    const onSignedIn = useRef<() => void>(() => {});
     // Read again whenever this Genie's Tynn sign-in changes (Tynn #850): read once at open, signing in afterwards left it
     // saying "sign in to Tynn".
     useEffect(() => {
         const features = ownWindowBridge()?.features;
         if (!net || !features) return;
         const read = () => { void net.workstations().then(showTynnList, (error: unknown) => setTynnWorkstations({ ok: false, reason: error instanceof Error ? error.message : String(error) })); };
-        return watchTynnSignIn(features, read);
+        return watchTynnSignIn(features, (signedIn) => { read(); if (signedIn) onSignedIn.current(); });
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
@@ -755,6 +756,11 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         onHold: (hold) => { hostHoldNow.current = hold; setHostHold(hold); },
     }));
     useEffect(() => () => hostRedial.stop(), [hostRedial]);
+    // Signed in to Tynn again on this device: a window that was cut off connects without a restart (Tynn #1587).
+    onSignedIn.current = () => {
+        if (bound === null || relayWorkstationOf(bound) === null) return;
+        if (dialsOnSignIn({ failed: relayConnect.kind === 'failed', connected: state?.connected === true, dialling: hostHoldNow.current !== null, left: leaving.current, takeOver: companionTicket.current !== null })) hostRedial.retryNow();
+    };
     const hostSkewed = (build: string | null, reason: string): void => {
         const view: RelayConnect = { kind: 'failed', step: 'host', reason, skew: { host: build, client: clientBuild.current } };
         setRelayConnect(view);
