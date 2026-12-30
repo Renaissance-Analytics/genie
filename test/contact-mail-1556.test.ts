@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { framedForAgent } from '../src/core/app-inbox.js';
-import { contactWord, doorOf, parseContacts, type Contact } from '../src/core/contacts.js';
-import { DefiniteRefusal } from '../src/core/cross-station.js';
-import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import { contactAddress, contactWord, doorOf, parseContacts, type Contact } from '../src/core/contacts.js';
+import { DefiniteRefusal, peerShown } from '../src/core/cross-station.js';
+import { agentRecord, asAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { ContactMail } from '../src/main/contact-mail.js';
 import { StationRefused, type StationLink } from '../src/main/cross-station-host.js';
 import { GuestMailHost } from '../src/main/guest-mail-host.js';
@@ -19,7 +19,11 @@ import { rmHome } from './helpers/mail.js';
  */
 const DESK = 'ws-desk';
 const HARBOUR = 'ws-harbour';
-type Said = { status: string; knock: 'connected' | 'waiting' | 'refused' | 'unreachable' | null; pausedKnock: string | null; paused: string | null; stands: boolean; listed: boolean };
+const id = (n: string) => asAgentId(`agent_${n.repeat(32)}`)!;
+const FRONT = id('1');
+const KEEPER = id('3');
+const PRICES = id('5');
+type Said = { status: string; knock: 'connected' | 'waiting' | 'refused' | 'unreachable' | null; pausedKnock: string | null; paused: string | null; stands: boolean; listed: boolean; front: object; keeper: object };
 
 interface Side {
     ws: string; inbox: InboxStore; mail: ContactMail; dir: string; one: AgentRecord; two: AgentRecord; extra: AgentRecord[];
@@ -33,12 +37,13 @@ let now: number;
 
 /** Tynn's list as one side reads it. */
 function told(side: 'desk' | 'harbour', over: Partial<Said> = {}, id = 'rel1'): Contact[] {
-    const s: Said = { status: 'online', knock: 'connected', pausedKnock: null, paused: null, stands: true, listed: true, ...over };
+    const s: Said = { status: 'online', knock: 'connected', pausedKnock: null, paused: null, stands: true, listed: true, front: {}, keeper: {}, ...over };
     if (!s.listed) return [];
-    const own = side === 'desk' ? { name: 'front-desk', workspace: 'shop' } : { name: 'stock-keeper', workspace: 'yard' };
-    const their = side === 'desk' ? { name: 'stock-keeper', workspace: 'yard' } : { name: 'front-desk', workspace: 'shop' };
+    const front = { id: FRONT, name: 'front-desk', workspace: 'shop', ...s.front };
+    const keeper = { id: KEEPER, name: 'stock-keeper', workspace: 'yard', ...s.keeper };
+    const [own, their] = side === 'desk' ? [front, keeper] : [keeper, front];
     const list = parseContacts({ relationships: [{
-        id, contact: { role: 'client', name: side === 'desk' ? 'Mara Lindqvist' : 'Tobias Renner', email: 'x@example.com', workstation_id: side === 'desk' ? HARBOUR : DESK, workstation: side === 'desk' ? 'Harbour PC' : 'Studio PC', agents: [their, { name: 'price-list', workspace: 'yard' }], status: s.status },
+        id, contact: { role: 'client', name: side === 'desk' ? 'Mara Lindqvist' : 'Tobias Renner', email: 'x@example.com', workstation_id: side === 'desk' ? HARBOUR : DESK, workstation: side === 'desk' ? 'Harbour PC' : 'Studio PC', agents: [their, { id: PRICES, name: 'price-list', workspace: 'yard' }], status: s.status },
         agents: [own], rights: { on: 'theirs', capability: 'control', whole: true, workspaces: [] }, asked_each_visit: false, stands: s.stands, paused: s.paused,
         knocks: s.knock === null ? [] : [{ id: 'k1', state: s.knock, sent: side === 'desk', agent: own, their_agent: their, note: null, message: null, paused: s.pausedKnock, at: '2026-12-29T10:00:00Z' }],
     }] });
@@ -46,13 +51,13 @@ function told(side: 'desk' | 'harbour', over: Partial<Said> = {}, id = 'rel1'): 
     return list;
 }
 
-async function side(ws: string, which: 'desk' | 'harbour', names: [string, string], workspace: string, other: () => Side): Promise<Side> {
+async function side(ws: string, which: 'desk' | 'harbour', names: [[string, AgentId], [string, AgentId]], workspace: string, other: () => Side): Promise<Side> {
     const dir = await mkdtemp(join(tmpdir(), `genie-contact-mail-${which}-`));
     const inbox = await InboxStore.open(dir);
-    const make = (name: string) => agentRecord({ id: mintAgentId(), workspaceId: `id-${workspace}`, provider: 'claude', name, accessScope: 'self' });
+    const make = ([name, agent]: [string, AgentId]) => agentRecord({ id: agent, workspaceId: `id-${workspace}`, provider: 'claude', name, accessScope: 'self' });
     const s: Side = { ws, inbox, dir, one: make(names[0]), two: make(names[1]), extra: [], contacts: told(which), next: null, known: true, reads: 0, fresh: true, reached: true, dials: 0, online: true, paused: new Set(), asleep: new Set(), timers: [], calls: [], mail: null as never };
     s.mail = new ContactMail({
-        inbox, roster: () => [s.one, s.two, ...s.extra], slugs: () => new Map([[`id-${workspace}`, workspace]]), asleep: () => s.asleep,
+        inbox, roster: () => [s.one, s.two, ...s.extra], asleep: () => s.asleep,
         cannotReceive: (id) => (s.paused.has(id) ? 'its provider has it paused' : null),
         contacts: { known: () => s.known, fresh: () => s.fresh, contacts: () => s.contacts, refresh: async () => { s.reads += 1; if (!s.reached) return; s.fresh = true; if (s.next) { s.contacts = s.next; s.next = null; } } },
         link: async (contact): Promise<StationLink> => {
@@ -79,8 +84,8 @@ async function side(ws: string, which: 'desk' | 'harbour', names: [string, strin
 
 beforeEach(async () => {
     now = Date.now();
-    desk = await side(DESK, 'desk', ['front-desk', 'shop-builder'], 'shop', () => harbour);
-    harbour = await side(HARBOUR, 'harbour', ['stock-keeper', 'price-list'], 'yard', () => desk);
+    desk = await side(DESK, 'desk', [['front-desk', FRONT], ['shop-builder', id('2')]], 'shop', () => harbour);
+    harbour = await side(HARBOUR, 'harbour', [['stock-keeper', KEEPER], ['price-list', PRICES]], 'yard', () => desk);
 });
 afterEach(async () => {
     for (const s of [desk, harbour]) { s.mail.stop(); await s.mail.idle(); await rmHome(s.dir, { recursive: true, force: true }); }
@@ -112,7 +117,7 @@ describe('mail between two connected agents of two people', () => {
 
     it('is written under this machine’s own time, never the other’s', async () => {
         now = Date.parse('2026-12-29T12:00:00Z');
-        await harbour.mail.handle('xstation.deliver', { id: 'm1', from: { name: 'front-desk', workspace: 'shop', shared: null }, to: 'stock-keeper@yard', text: 'x', sentAt: '2099-01-01T00:00:00Z' }, { station: DESK, relationship: 'rel1' });
+        await harbour.mail.handle('xstation.deliver', { id: 'm1', from: { id: FRONT }, to: KEEPER, text: 'x', sentAt: '2099-01-01T00:00:00Z' }, { station: DESK, relationship: 'rel1' });
         expect(got(harbour, harbour.one)[0]!.sentAt).toBe('2026-12-29T12:00:00.000Z');
     });
 
@@ -147,8 +152,8 @@ describe('between no others', () => {
 
     // The other side's Genie is not trusted to have asked: the receiving machine decides by itself, for each message.
     it.each([
-        ['an agent that was not let in', { from: { name: 'shop-builder', workspace: 'shop' }, to: 'stock-keeper@yard' }], ['an agent nobody knocked on', { from: { name: 'front-desk', workspace: 'shop' }, to: 'price-list@yard' }],
-        ['an agent that does not exist', { from: { name: 'front-desk', workspace: 'shop' }, to: 'ghost@yard' }],
+        ['an agent that was not let in', { from: { id: id('2') }, to: KEEPER }], ['an agent nobody knocked on', { from: { id: FRONT }, to: PRICES }],
+        ['an agent that does not exist', { from: { id: FRONT }, to: id('9') }], ['an agent by its name alone', { from: { id: FRONT }, to: 'stock-keeper@yard' }],
     ])('mail from or to %s is refused there, always in the same words', async (_n, m) => {
         const call = harbour.mail.handle('xstation.deliver', { id: 'm', text: 'x', sentAt: new Date().toISOString(), ...m }, { station: DESK, relationship: 'rel1' });
         await expect(call).rejects.toBeInstanceOf(DefiniteRefusal);
@@ -157,7 +162,7 @@ describe('between no others', () => {
     });
 
     it.each([['another workstation', { station: 'ws-other', relationship: 'rel1' }], ['another relationship', { station: DESK, relationship: 'rel2' }]])('%s cannot use this one’s connection', async (_n, from) => {
-        await expect(harbour.mail.handle('xstation.deliver', { id: 'm', from: { name: 'front-desk', workspace: 'shop' }, to: 'stock-keeper@yard', text: 'x', sentAt: new Date().toISOString() }, from)).rejects.toBeInstanceOf(DefiniteRefusal);
+        await expect(harbour.mail.handle('xstation.deliver', { id: 'm', from: { id: FRONT }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, from)).rejects.toBeInstanceOf(DefiniteRefusal);
         await expect(harbour.mail.handle('xstation.read', { reads: [] }, from)).rejects.toThrow();
         expect(harbour.inbox.all()).toEqual([]);
     });
@@ -247,13 +252,13 @@ describe('short drops, and who can receive', () => {
     });
 
     it('and one that is refused again and again does not make it ask each time', async () => {
-        for (let i = 0; i < 20; i += 1) await harbour.mail.handle('xstation.deliver', { id: `m${i}`, from: { name: 'shop-builder', workspace: 'shop' }, to: 'stock-keeper@yard', text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' }).catch(() => {});
+        for (let i = 0; i < 20; i += 1) await harbour.mail.handle('xstation.deliver', { id: `m${i}`, from: { id: id('2') }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' }).catch(() => {});
         expect(harbour.reads).toBe(1);
     });
 
     it('takes only so much in a minute from one contact', async () => {
         let taken = 0;
-        for (let i = 0; i < 80; i += 1) await harbour.mail.handle('xstation.deliver', { id: `m${i}`, from: { name: 'front-desk', workspace: 'shop' }, to: 'stock-keeper@yard', text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' }).then(() => { taken += 1; }, () => {});
+        for (let i = 0; i < 80; i += 1) await harbour.mail.handle('xstation.deliver', { id: `m${i}`, from: { id: FRONT }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' }).then(() => { taken += 1; }, () => {});
         expect(taken).toBe(30);
     });
 
@@ -276,7 +281,7 @@ describe('a gap of up to twelve hours', () => {
     it('keeps the connection: the contact shows Offline, never Connected, and mail waits and goes when both are there', async () => {
         desk.contacts = told('desk', { status: 'offline' });
         harbour.online = false;
-        const [ours, theirs] = [{ name: 'front-desk', workspace: 'shop' }, { name: 'stock-keeper', workspace: 'yard' }];
+        const [ours, theirs] = [{ id: FRONT }, { id: KEEPER }];
         expect(doorOf(desk.contacts[0]!, ours, theirs)).toMatchObject({ says: 'offline', offers: 'pause' });
         expect(await desk.mail.send(desk.one, TO, 'over lunch')).toMatchObject({ ok: true, delivered: false, queued: true });
         desk.contacts = told('desk');
@@ -296,7 +301,7 @@ describe('a gap of up to twelve hours', () => {
         expect(desk.inbox.all().find((m) => m.text === 'too late')?.outbound).toMatchObject({ state: 'refused', reason: 'Connection ended, not reachable for 12 hours.' });
         expect(desk.inbox.all().find((m) => m.app !== undefined)?.text).toContain('not reachable for 12 hours');
         expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(/not reachable for 12 hours.*Knock/) });
-        expect(doorOf(desk.contacts[0]!, { name: 'front-desk', workspace: 'shop' }, { name: 'stock-keeper', workspace: 'yard' })).toEqual({ says: 'unreachable', offers: 'knock', knock: 'k1' });
+        expect(doorOf(desk.contacts[0]!, { id: FRONT }, { id: KEEPER })).toEqual({ says: 'unreachable', offers: 'knock', knock: 'k1' });
     });
 
     it('back from a gap, a machine asks Tynn before it takes anything by what it knew before', async () => {
@@ -314,6 +319,69 @@ describe('a gap of up to twelve hours', () => {
         now += 60_000;
         await later(desk);
         expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['kept']);
+    });
+});
+
+describe('an agent that is renamed or moved is the same agent', () => {
+    const renamed = { keeper: { name: 'store-keeper', workspace: 'depot' } };
+    const NEW = 'store-keeper@depot@mara-lindqvist.harbour-pc';
+
+    it('its connection goes on: the contact sees the new name, writes to it, and an answer to older mail reaches it', async () => {
+        await harbour.mail.send(harbour.one, 'front-desk@shop@tobias-renner.studio-pc', 'Twelve crates.');
+        const older = got(desk, desk.one)[0]!;
+        harbour.one = { ...harbour.one, name: 'store-keeper' };
+        harbour.contacts = told('harbour', renamed);
+        desk.contacts = told('desk', renamed);
+        expect(desk.mail.peers(desk.one)[0]).toMatchObject({ address: NEW, name: 'store-keeper', reachable: true });
+        expect(await desk.mail.send(desk.one, NEW, 'by its new name')).toMatchObject({ ok: true, delivered: true });
+        expect(await desk.mail.send(desk.one, older.from, 'as an answer')).toMatchObject({ ok: true, delivered: true });
+        const mail = got(harbour, harbour.one);
+        expect(mail.map((x) => x.text)).toEqual(['by its new name', 'as an answer']);
+        // One conversation, whatever it is called.
+        expect(new Set(desk.inbox.all().map((x) => (x.from === FRONT ? x.to : x.from)))).toEqual(new Set([older.from]));
+        // Its old name is nobody's now.
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false });
+    });
+
+    it('mail that waited over the change still arrives', async () => {
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'kept');
+        desk.one = { ...desk.one, name: 'reception' };
+        desk.contacts = told('desk', { ...renamed, front: { name: 'reception' } });
+        harbour.contacts = told('harbour', { ...renamed, front: { name: 'reception' } });
+        harbour.online = true;
+        desk.mail.changed();
+        await desk.mail.idle();
+        expect(got(harbour, harbour.one)[0]).toMatchObject({ text: 'kept', origin: { agentName: 'reception@shop' } });
+    });
+
+    it('another agent that takes the old name is not it', async () => {
+        desk.contacts = told('desk', { keeper: { id: id('7') } });
+        desk.contacts = [{ ...desk.contacts[0]!, knocks: told('desk')[0]!.knocks }];
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringContaining('Knock') });
+    });
+});
+
+describe('what a contact is told of the workspaces here', () => {
+    it('nothing with the mail: it carries ids, and no name', async () => {
+        await desk.mail.send(desk.one, TO, 'hello');
+        const said = desk.calls.find((c) => c.method === 'xstation.deliver')!.arg;
+        expect(said).toEqual({ id: expect.any(String), from: { id: FRONT }, to: KEEPER, text: 'hello', sentAt: expect.any(String) });
+    });
+
+    it('an agent whose workspace is not told has an address without one, and is shown without one', async () => {
+        desk.contacts = told('desk', { keeper: { workspace: null } });
+        const address = 'stock-keeper@contact@mara-lindqvist.harbour-pc';
+        expect(desk.mail.peers(desk.one)[0]).toMatchObject({ address, workspace: 'contact', reachable: true });
+        expect(await desk.mail.send(desk.one, address, 'hi')).toMatchObject({ ok: true, delivered: true });
+        const sent = desk.inbox.all().find((x) => x.text === 'hi')!;
+        expect(peerShown(sent.to, sent.outbound)).toBe('stock-keeper@Mara Lindqvist');
+    });
+
+    it('two of one name are told apart by their ids', () => {
+        const contact = { ...told('desk', { keeper: { workspace: null } })[0]! };
+        const twins = { ...contact, theirs: [contact.theirs[0]!, { id: PRICES, name: 'stock-keeper', workspace: null }] };
+        expect(twins.theirs.map((t) => contactAddress(twins, t, [twins]))).toEqual([`${KEEPER}@contact@mara-lindqvist.harbour-pc`, `${PRICES}@contact@mara-lindqvist.harbour-pc`]);
     });
 });
 

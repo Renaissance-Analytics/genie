@@ -244,8 +244,8 @@ describe('the contacts of a running host', () => {
     });
 
     // WHICH AGENTS HERE A CONTACT SEES (Tynn #1555): Tynn ends the connection of one that leaves the list, so nothing leaves it by a guess.
-    const mine = (name: string, workspace: string, ids: string[] = [workspace]): OwnAgent => ({ name, workspace, ids });
-    const plain = (...of: Array<[string, string]>) => of.map(([name, workspace]) => ({ name, workspace }));
+    const mine = (name: string, workspace: string, ids: string[] = [workspace]): OwnAgent => ({ id: `agent-${name}`, name, workspace, ids });
+    const plain = (...of: Array<[string, string | null]>) => of.map(([name, workspace]) => ({ id: `agent-${name}`, name, workspace }));
     const rights = (whole: boolean, ...ids: string[]) => ({ on: 'yours', capability: 'control', whole, workspaces: ids.map((id) => ({ id, name: id })) });
 
     it('tells Tynn the agents of the workspaces it gave, by either id of a workspace, and only when that changed', async () => {
@@ -277,7 +277,7 @@ describe('the contacts of a running host', () => {
     it('shows no agent by itself where nothing here was given, and takes away one that is gone', async () => {
         const h = await host();
         h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
-        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop'], ['gone', 'shop']) }, { ...row('r3'), agents: [] }];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null], ['gone', null]) }, { ...row('r3'), agents: [] }];
         await h.contacts.look();
         await settle();
         // Not at the first look: that would end its connection for a folder that cannot be read for a moment.
@@ -285,7 +285,45 @@ describe('the contacts of a running host', () => {
         h.world.now += CONTACTS_RECHECK_MS;
         await h.contacts.book.refresh();
         await settle();
-        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', 'shop']) }]);
+        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', null]) }]);
+    });
+
+    it('a renamed agent is told with its new name at once, and its workspace only to who was given it', async () => {
+        const h = await host();
+        h.here.agents = [{ ...mine('reception', 'front'), id: 'agent-front-desk' }];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null]) }, { ...row('r2'), agents: plain(['front-desk', 'shop']), rights: rights(false, 'front') }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told.map((t) => t.agents)).toEqual([[{ id: 'agent-front-desk', name: 'reception', workspace: null }], [{ id: 'agent-front-desk', name: 'reception', workspace: 'front' }]]);
+    });
+
+    it('an agent moved out of what was given stays while it is connected, and where it went is not told', async () => {
+        const h = await host();
+        const [desk] = plain(['front-desk', 'shop']);
+        const their = { id: 'agent-their', name: 'stock-keeper', workspace: null };
+        const knock = (state: string) => ({ id: 'k1', state, sent: true, agent: desk, their_agent: their, note: null, message: null, paused: null, at: '2026-12-29T10:00:00Z' });
+        h.here.agents = [mine('front-desk', 'another-client')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: [desk], rights: rights(false, 'shop'), knocks: [knock('connected')] }, { ...row('r2'), agents: [desk], rights: rights(false, 'shop') }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', null]) }]);
+        h.world.now += CONTACTS_RECHECK_MS;
+        await h.contacts.book.refresh();
+        await settle();
+        expect(h.told.at(-1)).toEqual({ path: 'ws-1/relationships/r2/agents', agents: [] });
+    });
+
+    it('the person picks which of their agents a contact sees where they are the one who visits', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: [] }, { ...row('r2'), rights: rights(true), agents: plain(['front-desk', 'shop'], ['writer', 'atlas']) }];
+        await h.contacts.look();
+        await settle();
+        expect(await h.contacts.show('r1', ['agent-writer', 'agent-nobody'])).toEqual({ ok: true });
+        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['writer', null]) }]);
+        // Where the contact visits, what was given says it.
+        expect(await h.contacts.show('r2', [])).toMatchObject({ ok: false });
+        expect(h.told).toHaveLength(1);
     });
 
     it('one that was away for a moment keeps its place', async () => {
@@ -314,7 +352,7 @@ describe('the contacts of a running host', () => {
 
     it('keeps one whose folder is away: what its workspace is called cannot be read now', async () => {
         const h = await host();
-        h.here.agents = [{ name: 'front-desk', workspace: null, ids: ['w1'] }];
+        h.here.agents = [{ id: 'agent-front-desk', name: 'front-desk', workspace: null, ids: ['w1'] }];
         h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop']), rights: rights(false, 'w1') }];
         await h.contacts.look();
         await settle();
@@ -369,9 +407,9 @@ describe('the agents of this workstation by their addresses, as contacts are sho
         expect(r.ownAgents()).toBeNull();
         await r.refresh();
         expect(r.ownAgents()).toEqual([
-            { name: 'front-desk', workspace: 'shop-front', ids: ['w1'] },
-            { name: 'writer', workspace: 'atlas-docs', ids: ['w2'] },
-            { name: 'till', workspace: null, ids: ['w3'] },
+            { id: 'w1-front-desk', name: 'front-desk', workspace: 'shop-front', ids: ['w1'] },
+            { id: 'w2-writer', name: 'writer', workspace: 'atlas-docs', ids: ['w2'] },
+            { id: 'w3-till', name: 'till', workspace: null, ids: ['w3'] },
         ]);
         await rmHome(home, { recursive: true, force: true });
     });

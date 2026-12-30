@@ -12,8 +12,8 @@ import { rmHome } from './helpers/mail.js';
  * CONTACTS WITHOUT THEIR PAGE (Tynn #1555, #1556, #1558): what Tynn says about a contact and what may be done with it, the store
  * that keeps it, and this workstation's own channel. The pages are decided by pictures and are not here.
  */
-const DESK = { name: 'front-desk', workspace: 'design' };
-const KEEPER = { name: 'stock-keeper', workspace: 'docs' };
+const DESK = { id: 'agent_1', name: 'front-desk', workspace: 'design' };
+const KEEPER = { id: 'agent_3', name: 'stock-keeper', workspace: 'docs' };
 const knock = (over: Record<string, unknown> = {}) => ({ id: 'k1', state: 'waiting', sent: true, agent: DESK, their_agent: KEEPER, note: null, message: null, paused: null, at: '2026-12-29T10:00:00+00:00', ...over });
 const row = (over: Record<string, unknown> = {}, contact: Record<string, unknown> = {}) => ({
     id: 'r1',
@@ -105,8 +105,8 @@ describe('what may be done between two agents', () => {
             expect(write({ ...yes, paused })).toBe(false);
         }
         expect(write({ ...yes, stands: false })).toBe(false);
-        expect(mayWrite(one(yes), { name: 'shop-builder', workspace: 'design' }, KEEPER)).toBe(false);
-        expect(mayWrite(one(yes), DESK, { name: 'stock-keeper', workspace: 'design' })).toBe(false);
+        expect(mayWrite(one(yes), { ...DESK, id: 'agent_2' }, KEEPER)).toBe(false);
+        expect(mayWrite(one(yes), DESK, { ...KEEPER, id: 'agent_4' })).toBe(false);
     });
 });
 
@@ -187,7 +187,7 @@ describe('the contact store', () => {
         await b.store.pause('r1', null, false);
         await b.store.close('r1', 'k1');
         expect(b.asked.filter((a) => !a.startsWith('GET'))).toEqual([
-            'POST /r1/knocks {"agent":{"name":"front-desk","workspace":"design"},"to":{"name":"stock-keeper","workspace":"docs"},"note":"Prices changed."}',
+            'POST /r1/knocks {"agent":"agent_1","to":"agent_3","note":"Prices changed."}',
             'POST /r1/knocks/k1/answer {"yes":false,"message":"Not now."}',
             'PUT /r1/knocks/k1/pause {"paused":true}',
             'PUT /r1/pause {"paused":false}',
