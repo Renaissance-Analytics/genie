@@ -8,9 +8,9 @@ import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import { asReached, repositoryAt } from './deploy-branch.js';
-import { keptInBook } from './deploy-connect.js';
+import { handleOf } from './deploy-connect.js';
 import { approvalClass, canonicalJson, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
-import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Wish } from './deploy-provider.js';
+import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Want } from './deploy-provider.js';
 import type { KeyLook } from './deploy-keys.js';
 import type { AccountHandle, ProviderSessions } from './deploy-session.js';
 import type { RuleBook } from './deploy-rule-book.js';
@@ -20,7 +20,7 @@ import type { KeptTarget, TargetBook } from './deploy-targets.js';
  * FROM A WISH TO WHAT IS CHANGED (Tynn #874; spec part 4). The only caller of `ProviderSessions.apply`, and so the only way anything is
  * changed at a cloud provider.
  *
- * - A wish becomes a plan, from reads only. `approvalClass` alone decides, by the person's rules, whether it waits for the person.
+ * - A want becomes a plan, from reads only. `approvalClass` alone decides, by the person's rules, whether it waits for the person.
  * - ONLY A PERSON APPROVES. `approve` and `reject` are for the Deck's answer; no agent's tool may reach them.
  * - EXACTLY WHAT WAS APPROVED IS DONE. Before the first step everything is read and planned again. Another plan is not carried out: it is
  *   put before the person as a new item. An item's plan never changes under its id.
@@ -42,7 +42,7 @@ export interface DeployItem {
     readonly by: AuditActor;
     readonly workspaceId: string;
     readonly targetId: string;
-    readonly wish: Wish;
+    readonly want: Want;
     readonly plan: Plan<ProviderStep>;
     /** Why it waits for the person, in words. */
     readonly why: string;
@@ -63,7 +63,7 @@ export interface DeployItem {
 }
 
 /** `values`: the env vars' values by name. They go to the provider and nowhere else. */
-export interface DeployAsk { readonly workspaceId: string; readonly targetId: string; readonly wish: Wish; readonly by: AuditActor; readonly values?: Readonly<Record<string, string>> }
+export interface DeployAsk { readonly workspaceId: string; readonly targetId: string; readonly want: Want; readonly by: AuditActor; readonly values?: Readonly<Record<string, string>> }
 export type Proposed = { readonly kind: 'nothing' } | { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'waiting' | 'running'; readonly itemId: string };
 export type Answered = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
@@ -87,7 +87,7 @@ export interface RunnerPorts {
     wait?(ms: number, signal: AbortSignal): Promise<void>;
 }
 
-interface Reading { readonly ok: true; readonly plan: Plan<ProviderStep>; readonly trial: string | null; readonly first: readonly PersonFirst[]; readonly wish: Wish; readonly target: KeptTarget; readonly adapter: ProviderAdapter; readonly account: AccountHandle; /** Whose account it is, at the provider. */ readonly whose: string }
+interface Reading { readonly ok: true; readonly plan: Plan<ProviderStep>; readonly trial: string | null; readonly first: readonly PersonFirst[]; readonly want: Want; readonly target: KeptTarget; readonly adapter: ProviderAdapter; readonly account: AccountHandle; /** Whose account it is, at the provider. */ readonly whose: string }
 type Values = Readonly<Record<string, string>>;
 type No = { readonly ok: false; readonly reason: string };
 
@@ -120,8 +120,8 @@ function ownKeyFirst(keys: KeysRead | undefined, adapter: ProviderAdapter, how: 
 }
 
 /** The values that are secret, long enough to look for. */
-const secretsIn = (wish: Wish, values: Values, from: number): string[] =>
-    wish.kind === 'be' ? wish.spec.env.filter((e) => e.secret).map((e) => values[e.name] ?? '').filter((v) => v.length >= from) : [];
+const secretsIn = (want: Want, values: Values, from: number): string[] =>
+    want.kind === 'be' ? want.spec.env.filter((e) => e.secret).map((e) => values[e.name] ?? '').filter((v) => v.length >= from) : [];
 
 export class DeployRunner {
     readonly #ports: RunnerPorts;
@@ -176,9 +176,9 @@ export class DeployRunner {
         return { ok: true };
     }
 
-    /* ---------- from a wish to a plan ---------- */
+    /* ---------- from a want to a plan ---------- */
 
-    async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'wish'>, values: Values): Promise<Reading | No> {
+    async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want'>, values: Values): Promise<Reading | No> {
         const { sessions, accounts, targets } = this.#ports, target = targets.get(ask.targetId);
         if (!target || target.workspaceId !== ask.workspaceId) return no('There is no such place to deploy to in this workspace.');
         const account = accounts.forWorkspace(ask.workspaceId).find((a) => a.id === target.accountId && a.provider === target.provider);
@@ -187,29 +187,29 @@ export class DeployRunner {
         const adapter = this.#ports.adapter(target.provider);
         if (!adapter) return no('Genie does not deploy to this provider.');
 
-        const wish = this.#marked(await this.#atCommit(ask.wish), account.id, values), hidden = secretsIn(wish, values, HIDE_FROM);
-        const handle: AccountHandle = { accountId: account.id, how: account.how, kept: keptInBook(accounts, account) };
+        const want = this.#marked(await this.#atCommit(ask.want), account.id, values), hidden = secretsIn(want, values, HIDE_FROM);
+        const handle = handleOf(accounts, account);
         const failed = (reply: { readonly why: string; readonly reason: string }): No => {
             if (reply.why === 'sign-in-again') accounts.markSignInAgain(account.id);
             return no(String(redactSecrets(reply.reason, hidden)));
         };
         const same = await this.#sameAccount(adapter, handle, account.identity.id);
         if (same !== null) return no(same);
-        const live = await sessions.call(adapter, handle, (s) => adapter.live(s, target.service, wish), this.#stop.signal);
+        const live = await sessions.call(adapter, handle, (s) => adapter.live(s, target.service, want), this.#stop.signal);
         if (!live.ok) return failed(live);
-        const read = await sessions.call(adapter, handle, (s) => adapter.plan(s, wish, live.live), this.#stop.signal);
+        const read = await sessions.call(adapter, handle, (s) => adapter.plan(s, want, live.live), this.#stop.signal);
         if (!read.ok) return failed(read);
-        const keys = read.plan.steps.length === 0 ? undefined : await this.#keysIn(wish, target, handle);
+        const keys = read.plan.steps.length === 0 ? undefined : await this.#keysIn(want, target, handle);
         const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price)), keys });
         const text = canonicalJson(plan);
-        if (secretsIn(wish, values, REFUSE_FROM).some((v) => text.includes(JSON.stringify(v).slice(1, -1)))) return no('This plan would show a secret value, so Genie did not make it.');
-        return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: [...read.plan.first, ...ownKeyFirst(plan.keys, adapter, account.how)], wish, target, adapter, account: handle, whose: account.identity.id };
+        if (secretsIn(want, values, REFUSE_FROM).some((v) => text.includes(JSON.stringify(v).slice(1, -1)))) return no('This plan would show a secret value, so Genie did not make it.');
+        return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: [...read.plan.first, ...ownKeyFirst(plan.keys, adapter, account.how)], want, target, adapter, account: handle, whose: account.identity.id };
     }
 
     /** What is built is looked through; an older version that is live again and a deletion send nothing new. */
-    async #keysIn(wish: Wish, target: KeptTarget, account: AccountHandle): Promise<KeysRead | undefined> {
-        if (wish.kind !== 'be' && wish.kind !== 'deploy') return undefined;
-        const { keys, sessions } = this.#ports, commit = wish.kind === 'deploy' ? wish.commit : wish.spec.repo.commit ?? '', url = wish.kind === 'be' ? wish.spec.repo.url : repositoryAt(target.repo?.url ?? '') ?? '';
+    async #keysIn(want: Want, target: KeptTarget, account: AccountHandle): Promise<KeysRead | undefined> {
+        if (want.kind !== 'be' && want.kind !== 'deploy') return undefined;
+        const { keys, sessions } = this.#ports, commit = want.kind === 'deploy' ? want.commit : want.spec.repo.commit ?? '', url = want.kind === 'be' ? want.spec.repo.url : repositoryAt(target.repo?.url ?? '') ?? '';
         return keys.look({ workspaceId: target.workspaceId, url, commit, own: await sessions.ownTexts(account) });
     }
 
@@ -224,19 +224,19 @@ export class DeployRunner {
     }
 
     /** Some providers build the newest commit when they make a service, so its plan says which that is. */
-    async #atCommit(wish: Wish): Promise<Wish> {
-        if (wish.kind !== 'be') return wish;
-        const { branch, folder } = wish.spec.repo, url = repositoryAt(wish.spec.repo.url);
+    async #atCommit(want: Want): Promise<Want> {
+        if (want.kind !== 'be') return want;
+        const { branch, folder } = want.spec.repo, url = repositoryAt(want.spec.repo.url);
         // A remote may hold a sign-in, and the plan is shown and written down.
-        if (url === null) return { kind: 'be', spec: { ...wish.spec, repo: { url: '', branch, folder, commit: null } } };
+        if (url === null) return { kind: 'be', spec: { ...want.spec, repo: { url: '', branch, folder, commit: null } } };
         const now = await this.#ports.newestCommit({ url, branch });
-        return { kind: 'be', spec: { ...wish.spec, repo: { url, branch, folder, commit: now.ok ? now.commit : null } } };
+        return { kind: 'be', spec: { ...want.spec, repo: { url, branch, folder, commit: now.ok ? now.commit : null } } };
     }
 
     /** The mark of each value that was given is made here, so it is never the asker's word. */
-    #marked(wish: Wish, accountId: string, values: Values): Wish {
-        if (wish.kind !== 'be') return wish;
-        return { kind: 'be', spec: { ...wish.spec, env: wish.spec.env.map((e) => (Object.hasOwn(values, e.name) ? { ...e, mark: this.#ports.sessions.mark(accountId, e.name, values[e.name]!) } : e)) } };
+    #marked(want: Want, accountId: string, values: Values): Want {
+        if (want.kind !== 'be') return want;
+        return { kind: 'be', spec: { ...want.spec, env: want.spec.env.map((e) => (Object.hasOwn(values, e.name) ? { ...e, mark: this.#ports.sessions.mark(accountId, e.name, values[e.name]!) } : e)) } };
     }
 
     async #post(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'by'>, read: Reading, values: Values, said: string | null, { cleans, own }: Pick<DeployItem, 'cleans' | 'own'> = { cleans: null, own: [] }): Promise<Proposed> {
@@ -244,7 +244,7 @@ export class DeployRunner {
         if (cls === 'free') return { kind: 'nothing' };
         if (cls === 'refused') return { kind: 'refused', reason: why };
         const item: DeployItem = {
-            id: randomUUID(), at: this.#now(), by: ask.by, workspaceId: ask.workspaceId, targetId: ask.targetId, wish: read.wish,
+            id: randomUUID(), at: this.#now(), by: ask.by, workspaceId: ask.workspaceId, targetId: ask.targetId, want: read.want,
             plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said, steps: read.plan.steps.map(() => UNSTARTED), cleans, own, endedAt: null,
         };
         if (!await this.#record(item, ask.by, 'plan', cls)) return { kind: 'refused', reason: NO_RECORD };
@@ -301,9 +301,9 @@ export class DeployRunner {
         const { sessions } = this.#ports, { id } = item, { steps } = item.plan, made = new Map<number, ProviderRef>(), leftovers: ProviderRef[] = [], own: string[] = [];
         const before = canonicalJson([read.plan.live, read.target.service]);
         const newestCommit: ApplyPorts['newestCommit'] = (repo) => this.#ports.newestCommit({ url: asReached(repo.url, read.target.repo?.url), branch: repo.branch });
-        const hidden = secretsIn(item.wish, values, HIDE_FROM);
+        const hidden = secretsIn(item.want, values, HIDE_FROM);
         const secret: ApplyPorts['secret'] = async (name) => {
-            const value = Object.hasOwn(values, name) ? values[name]! : null, wanted = item.wish.kind === 'be' ? item.wish.spec.env.find((e) => e.name === name) : undefined;
+            const value = Object.hasOwn(values, name) ? values[name]! : null, wanted = item.want.kind === 'be' ? item.want.spec.env.find((e) => e.name === name) : undefined;
             if (value === null || !wanted || sessions.mark(read.account.accountId, name, value) !== wanted.mark) throw new ProviderProblem({ ok: false, why: 'refused', reason: `Genie does not have the value of ${name} any more. Give it again.` }, false);
             return value;
         };
@@ -363,7 +363,7 @@ export class DeployRunner {
     async #failed(item: DeployItem, leftovers: readonly ProviderRef[], own: readonly string[], reason: string | null, state: 'failed' | 'unknown' = 'failed'): Promise<void> {
         let left = '';
         if (leftovers.length > 0 && !this.#stop.signal.aborted) {
-            const ask = { workspaceId: item.workspaceId, targetId: item.targetId, by: { kind: 'genie' } as const, wish: { kind: 'destroy', refs: [...leftovers].reverse() } as const };
+            const ask = { workspaceId: item.workspaceId, targetId: item.targetId, by: { kind: 'genie' } as const, want: { kind: 'destroy', refs: [...leftovers].reverse() } as const };
             const read = await this.#read(ask, {}), posted = read.ok ? await this.#post(ask, read, {}, null, { cleans: item.id, own }) : { kind: 'refused', reason: read.reason } as const;
             if (posted.kind === 'refused') left = ` What it made is still there (${leftovers.map((r) => r.name).join(', ')}), and Genie could not plan to remove it: ${posted.reason}`;
         }

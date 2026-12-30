@@ -83,7 +83,7 @@ describe('connecting in the browser', () => {
         const late = world(usual, (_p, _t, end) => end('late'));
         expect(await late.go()).toMatchObject({ ok: false, reason: 'The sign-in took too long. Try again.' });
         const stopped = world(usual, () => stopped.stop.abort());
-        expect(await stopped.go()).toMatchObject({ ok: false, reason: 'The sign-in was stopped.' });
+        expect(await stopped.go()).toMatchObject({ ok: false, reason: 'The sign-in was stopped. Nothing was connected.' });
         expect([late.book.list(), stopped.book.list(), stopped.listeners()]).toEqual([[], [], 0]);
     });
 
@@ -145,7 +145,7 @@ describe('disconnecting', () => {
 
     it.each<[string, End]>([['refused', async () => ({ ok: false })], ['a fault', async () => { throw new Error('the-kept-sign-in'); }]])('%s there: it is forgotten here all the same, and what stays is said', async (_what, end) => {
         const w = await connected(end), said = await w.out();
-        expect(said).toEqual({ ok: true, stays: { reason: 'Genie forgot this sign-in, but could not end it at the provider.', pageUrl: 'https://login.example/apps' } });
+        expect(said).toEqual({ ok: true, stays: { reason: 'Genie forgot this sign-in, but could not end it at the provider. End it there.', pageUrl: 'https://login.example/apps' } });
         expect([w.book.list(), w.store.size]).toEqual([[], 0]);
     });
 
@@ -158,7 +158,7 @@ describe('disconnecting', () => {
 
 describe('the rights the provider named with the sign-in', () => {
     it('are given to the adapter; none named is "not known"', async () => {
-        const w = world(), handle = { accountId: 'a', how: 'browser' as const, kept: { read: async () => ({ ok: true, kept: 'x' }) as const, write: async () => ({ ok: true }) as const } };
+        const w = world(), handle = { accountId: 'a', how: 'browser' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: 'x' }) as const, write: async () => ({ ok: true }) as const } };
         const ask = async (id: string, granted?: readonly string[]) => {
             const [way] = w.adapter.ways, adapter = { ...w.adapter, ways: [{ ...way, open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}), ...(granted ? { granted } : {}) }) }] } as unknown as ProviderAdapter;
             return w.sessions.call(adapter, { ...handle, accountId: id }, async (s) => ({ ok: true, granted: await s.granted() }));

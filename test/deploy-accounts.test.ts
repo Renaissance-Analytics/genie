@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,6 +35,7 @@ const account = (over: Partial<CloudAccountInput> = {}): CloudAccountInput => ({
     label: 'Throwaway DO',
     identity: { id: 'team-123', name: 'Test team' },
     how: 'key',
+    signIn: 'sign-in-1',
     capabilities: [{ capability: 'read', access: 'allowed', needs: ['app:read'] }, { capability: 'costs', access: 'denied', needs: ['billing:read'] }],
     tooWide: null,
     tooWideKnown: true,
@@ -52,7 +53,7 @@ describe('connecting a cloud account', () => {
         const dir = freshDir();
         const { keychain, store } = fakeKeychain();
         const book = cloudAccountBook(join(dir, 'cloud-accounts.json'), keychain);
-        expect(await book.connect(account(), TOKEN)).toEqual({ ok: true });
+        expect(await book.connect(account(), TOKEN)).toMatchObject({ ok: true, was: null });
         expect(store.get('deploy/acc-do-1')).toBe(TOKEN);
         const text = allFileText(dir);
         expect(text).toContain('acc-do-1'); // positive control: the file was written and is what we searched
@@ -83,7 +84,7 @@ describe('connecting a cloud account', () => {
         const { keychain, store } = fakeKeychain();
         const book = cloudAccountBook(join(dir, 'cloud-accounts.json'), keychain);
         await book.connect(account(), TOKEN);
-        await book.connect(account({ id: 'acc-do-2', label: 'Client DO' }), `${TOKEN}2`);
+        await book.connect(account({ id: 'acc-do-2', label: 'Client DO', identity: { id: 'team-456', name: 'Client' } }), `${TOKEN}2`);
         expect(book.list().map((a) => a.id).sort()).toEqual(['acc-do-1', 'acc-do-2']);
         expect(store.get('deploy/acc-do-2')).toBe(`${TOKEN}2`);
     });
@@ -92,7 +93,7 @@ describe('connecting a cloud account', () => {
         const dir = freshDir();
         const { keychain, store } = fakeKeychain();
         const book = cloudAccountBook(join(dir, 'cloud-accounts.json'), keychain);
-        expect(await book.connect(account({ id: 'acc-aws-1', provider: 'aws', how: 'tool' }), null)).toEqual({ ok: true });
+        expect(await book.connect(account({ id: 'acc-aws-1', provider: 'aws', how: 'tool' }), null)).toMatchObject({ ok: true });
         expect(store.size).toBe(0);
         expect(book.list()[0]?.how).toBe('tool');
     });
@@ -112,7 +113,7 @@ describe('which workspaces may use it', () => {
     it('a workspace gets those the person gave it, and no other', async () => {
         const book = cloudAccountBook(join(freshDir(), 'cloud-accounts.json'), fakeKeychain().keychain);
         await book.connect(account(), TOKEN);
-        await book.connect(account({ id: 'acc-do-2', workspaces: ['ws-2'] }), TOKEN);
+        await book.connect(account({ id: 'acc-do-2', identity: { id: 'team-456', name: 'Client' }, workspaces: ['ws-2'] }), TOKEN);
         expect(book.forWorkspace('ws-1').map((a) => a.id)).toEqual(['acc-do-1']);
         expect(book.forWorkspace('ws-3')).toEqual([]);
         expect(book.update('acc-do-2', { workspaces: ['ws-1', 'ws-2'] })?.workspaces).toEqual(['ws-1', 'ws-2']);
@@ -155,7 +156,7 @@ describe('a renewed sign-in', () => {
         const { keychain, store } = fakeKeychain();
         const book = cloudAccountBook(join(freshDir(), 'cloud-accounts.json'), keychain);
         await book.connect(account(), TOKEN);
-        expect(await book.connect(account({ how: 'tool' }), null)).toEqual({ ok: true });
+        expect(await book.connect(account({ how: 'tool' }), null)).toMatchObject({ ok: true });
         expect(store.size).toBe(0);
         expect(book.list()).toHaveLength(1);
     });
@@ -168,7 +169,7 @@ describe('removing and re-signing', () => {
         const book = cloudAccountBook(join(dir, 'cloud-accounts.json'), keychain);
         await book.connect(account(), TOKEN);
         expect(store.has('deploy/acc-do-1')).toBe(true);
-        expect(await book.remove('acc-do-1')).toEqual({ ok: true });
+        expect(await book.remove('acc-do-1')).toMatchObject({ ok: true, was: { id: 'acc-do-1' } });
         expect(store.has('deploy/acc-do-1')).toBe(false);
         expect(book.list()).toEqual([]);
     });
@@ -186,7 +187,65 @@ describe('removing and re-signing', () => {
         const dir = freshDir();
         const book = cloudAccountBook(join(dir, 'cloud-accounts.json'), fakeKeychain().keychain);
         await book.connect(account(), TOKEN);
-        book.markSignInAgain('acc-do-1');
+        book.markSignInAgain('acc-do-1', 'an-older-sign-in');
+        expect(book.list()[0]!.status, 'only the one that was refused').toBe('ok');
+        book.markSignInAgain('acc-do-1', 'sign-in-1');
         expect(book.list()).toEqual([expect.objectContaining({ id: 'acc-do-1', status: 'sign-in-again' })]);
     });
+});
+
+describe('a list that cannot be read is not an empty list', () => {
+    it.each([['half a file', (file: string) => writeFileSync(file, '{"accounts": [{"id": "acc-do-1"')], ['another shape', (file: string) => writeFileSync(file, '{"accounts": 3}')], ['a file that cannot be opened', (file: string) => mkdirSync(file)]])('%s: nothing is written over it, and no key is kept', async (_what, spoil) => {
+        const dir = freshDir(), file = join(dir, 'cloud-accounts.json'), { keychain, store } = fakeKeychain();
+        spoil(file);
+        const text = () => { try { return readFileSync(file, 'utf8'); } catch { return 'not readable'; } }, before = text();
+        const book = cloudAccountBook(file, keychain), said = { ok: false, reason: expect.stringContaining('could not read its list') as string };
+        expect(await book.connect(account(), TOKEN)).toMatchObject(said);
+        expect(await book.remove('acc-do-1')).toMatchObject(said);
+        expect(book.update('acc-do-1', { workspaces: [] })).toBeNull();
+        expect([text(), store.size, book.list()]).toEqual([before, 0, []]);
+        expect(book.problem()).toContain(file);
+    });
+
+    it('CONTROL: no file is an empty list, and there is no problem', async () => {
+        const book = cloudAccountBook(join(freshDir(), 'cloud-accounts.json'), fakeKeychain().keychain);
+        expect([book.list(), book.problem()]).toEqual([[], null]);
+        expect((await book.connect(account(), TOKEN)).ok).toBe(true);
+    });
+
+    it('a row of a newer Genie stays in the file when another account changes', async () => {
+        const file = join(freshDir(), 'cloud-accounts.json'), newer = { id: 'of-tomorrow', how: 'by-eye' };
+        writeFileSync(file, JSON.stringify({ accounts: [newer] }));
+        const book = cloudAccountBook(file, fakeKeychain().keychain);
+        await book.connect(account(), TOKEN);
+        expect(book.list().map((a) => a.id)).toEqual(['acc-do-1']);
+        expect((JSON.parse(readFileSync(file, 'utf8')) as { accounts: unknown[] }).accounts).toContainEqual(newer);
+    });
+});
+
+describe('Genie is stopped between the keychain and the row', () => {
+    it('the key that has no row is taken away at the next start, and the others stay', async () => {
+        const file = join(freshDir(), 'cloud-accounts.json'), { keychain, store } = fakeKeychain();
+        await cloudAccountBook(file, keychain).connect(account(), TOKEN);
+        // Its key is kept, and then nothing comes any more.
+        const stopped = { ...keychain, set: async (name: SecretName, value: string): Promise<KeychainResult> => { await keychain.set(name, value); return new Promise(() => undefined); } };
+        void cloudAccountBook(file, stopped).connect(account({ id: 'acc-do-2', identity: { id: 'team-456', name: 'Client' } }), `${TOKEN}2`);
+        await new Promise((done) => { setTimeout(done, 20); });
+        expect([...store.keys()], 'CONTROL: it was kept').toEqual(['deploy/acc-do-1', 'deploy/acc-do-2']);
+        const next = cloudAccountBook(file, keychain);
+        await next.remove('nothing');
+        expect([...store.keys()]).toEqual(['deploy/acc-do-1']);
+        expect(next.list().map((a) => a.id)).toEqual(['acc-do-1']);
+        expect(readFileSync(file, 'utf8')).not.toContain('acc-do-2');
+    });
+});
+
+it('a workspace that is given while the account is being connected again is not lost', async () => {
+    const { keychain } = fakeKeychain(), file = join(freshDir(), 'cloud-accounts.json');
+    let during: (() => void) | null = null;
+    const book = cloudAccountBook(file, { ...keychain, set: async (name, value) => { during?.(); return keychain.set(name, value); } });
+    await book.connect(account(), TOKEN);
+    during = () => { book.update('acc-do-1', { workspaces: ['ws-1', 'ws-9'] }); };
+    await book.connect(account({ id: 'another', workspaces: ['ws-2'] }), `${TOKEN}2`);
+    expect(book.list().map((a) => [a.id, a.workspaces])).toEqual([['acc-do-1', ['ws-1', 'ws-9', 'ws-2']]]);
 });

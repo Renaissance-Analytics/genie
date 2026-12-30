@@ -20,7 +20,7 @@ export interface BrowserAt {
 }
 
 const no = (why: Failure['why'], reason: string): Failure => ({ ok: false, why, reason });
-const STOPPED = no('refused', 'The sign-in was stopped.');
+const STOPPED = no('refused', 'The sign-in was stopped. Nothing was connected.');
 
 /** Why this is not the page of this sign-in, or null. */
 function wrongPage(pageUrl: string, pageHost: string, mine: Pick<BrowserSignIn, 'redirectUri' | 'state' | 'challenge'>): string | null {
@@ -35,7 +35,7 @@ export async function connectInBrowser(
     sessions: ProviderSessions, book: CloudAccountBook, adapter: ProviderAdapter, workspaces: readonly string[], at: BrowserAt, signal: AbortSignal,
 ): Promise<Reply<{ readonly account: CloudAccount }>> {
     const way = adapter.ways.find((w) => w.how === 'browser');
-    if (!way) return no('refused', 'This provider is not connected that way.');
+    if (!way) return no('refused', 'Genie cannot connect this provider that way. Pick one of the ways it shows.');
     const mine = newSignIn(), right = answersOnce(mine.state), over = new AbortController(), known: string[] = [mine.state, mine.verifier, mine.challenge];
     const until = AbortSignal.any([signal, over.signal]);
     let came!: (answer: Reply<{ readonly code: string }>) => void;
@@ -67,7 +67,7 @@ export async function connectInBrowser(
         };
         let done: Reply<{ readonly kept: string }>;
         try { done = await way.signIn({ http: sessions.withoutSignIn(adapter, until), now: sessions.now, signal: until, page }); } catch (error) {
-            done = signal.aborted ? STOPPED : error instanceof ProviderProblem ? error.failure : no('not-understood', 'The answer was not understood.');
+            done = signal.aborted ? STOPPED : error instanceof ProviderProblem ? error.failure : no('not-understood', 'The provider answered in a way Genie does not know. Try again later. If it stays so, update Genie.');
         }
         if (!done.ok) return { ...done, reason: String(redactSecrets(done.reason, known)) };
         if (signal.aborted) return STOPPED;

@@ -12,7 +12,7 @@ function world(answer: string) {
     });
     const key: ConnectWay = { how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({}) }) };
     const adapter = { provider: 'digitalocean', hosts: ['api.example'], reads: [], ways: [key], apply: async (s: ProviderSession) => { await s.http({ method: 'GET', url: 'https://api.example/logs' }); await s.logFile(LOG); return { ok: true, state: 'done', made: null, requestId: null }; } } as unknown as ProviderAdapter;
-    const account = { accountId: 'a', how: 'key', kept: { read: async () => ({ ok: true, kept: 'the-key' }) as const, write: async () => ({ ok: true }) as const } } as const;
+    const account = { accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: 'the-key' }) as const, write: async () => ({ ok: true }) as const } } as const;
     const ask = (address: string, look = true) => sessions.call(adapter, account, async (s): Promise<Reply<{ text: string }>> => {
         if (look) await s.http({ method: 'GET', url: 'https://api.example/logs' });
         const file = await s.logFile(address);
