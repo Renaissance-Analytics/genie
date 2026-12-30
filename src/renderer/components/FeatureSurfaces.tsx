@@ -1525,7 +1525,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                 // ONE LAYOUT AT EVERY WIDTH (Tynn #1062): measured on the space the page really has (a container query, not
                 // the window's width, which the chat and the Settings menu share). With room, the chosen tool's panel sits
                 // beside the cards; without it, the panel takes the cards' place and "All tools" brings them back.
-                <div data-toolchain-body="" className="@container relative flex min-h-0 flex-1">
+                <div data-toolchain-body="" className="@container flex min-h-0 flex-1">
                     <div data-toolchain-main="" className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-4 ${selectedCard ? 'hidden @min-[860px]:block' : ''}`}>
                         {tc.warning ? <ToolchainUpdateWarning warning={tc.warning} busy={running} onAction={onAction} /> : null}
                         {rowless.map((r) => (
@@ -1572,9 +1572,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             {machinePath ? <div data-toolchain-aside-path="" className="pb-4 @min-[860px]:hidden">{machinePath}</div> : null}
                         </aside>
                     ) : null}
-                    <VersionRefusals tc={tc} working={working} busy={busy !== null} onAction={onAction} putAway={putAway} onPutAway={(key) => setPutAway((away) => [...away, key])} />
                 </div>
             )}
+            {tc !== null ? <VersionRefusals tc={tc} working={working} busy={busy !== null} onAction={onAction} putAway={putAway} onPutAway={(key) => setPutAway((away) => [...away, key])} /> : null}
         </div>
     );
 }
@@ -2147,8 +2147,8 @@ function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: 
 const removalOf = (what: string): string => `remove:${what}`;
 
 /**
- * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT, over the page as the Dashboard says its own (Tynn #1285, #1525): it names the
- * version, stays until it is put away, and pushes no row down.
+ * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT (Tynn #1285): it names the version, stays until it is put away, and pushes no
+ * row down. At the bottom right, under the part that scrolls and never on it: a button it lay on could not be pressed until it was put away.
  */
 function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { tc: ToolchainData; working: Working; busy: boolean; onAction: SurfaceProps['onAction']; putAway: readonly string[]; onPutAway: (key: string) => void }) {
     const told = (tc.refusals ?? []).filter((r) => liesOverPage(r, tc) && !putAway.includes(refusalKey(r))).map((r) => {
@@ -2164,9 +2164,9 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
     const all = [...told, ...unheard];
     if (all.length === 0) return null;
     return (
-        <div data-version-refusals="" className="absolute right-3 top-2 z-20 flex max-h-[calc(100%-1rem)] max-w-[min(28rem,calc(100%-1.5rem))] flex-col gap-2 overflow-y-auto">
+        <div data-version-refusals="" className="flex max-h-[40%] shrink-0 flex-col items-end gap-2 overflow-y-auto px-3 py-2">
             {all.map(({ key, names, reason, attrs, end }) => (
-                <div key={key} role="alert" className="flex shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
+                <div key={key} role="alert" className="flex max-w-[min(28rem,100%)] shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
                     <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                         <p className="font-semibold">{names}</p>
                         <RefusalLine reason={reason} attrs={attrs} busy={busy} onAction={onAction} />
