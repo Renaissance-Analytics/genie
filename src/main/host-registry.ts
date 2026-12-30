@@ -1,15 +1,20 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AwakeSlugs, slugsFor } from '../core/address.js';
 import { couldBe, type DamagedRow, type Doubt, type LookedFor } from '../core/agent-whereabouts.js';
+import type { OwnAgent } from '../core/contacts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
+import { isOsAgent } from '../core/os-agent.js';
 import { workspaceNameFor } from './workspace-names.js';
 import { folderName } from '../core/workspace-name.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 import type { Store, WorkspaceRecord } from './store.js';
 
 type RegistryFiles = Pick<Store, 'readWorkspaces' | 'readAgents'> & Partial<Pick<Store, 'unreadAgents' | 'damagedAgents'>>;
+
+/** `record` is null when this Genie cannot say who it is. */
+export interface MailStanding { readonly at: 'here' | 'away' | 'gone'; readonly record: AgentRecord | null }
 
 /**
  * GENIE-HOST'S OWN VIEW OF THE REGISTRY (the host split, P3.2). The host is the one writer of workspaces.json and
@@ -103,6 +108,21 @@ export class HostRegistry {
     /** Every agent there is, those in a hibernated workspace too (Tynn #1286). */
     everyAgent(): readonly AgentRecord[] { return this.#agents; }
 
+    /**
+     * The agents another person's workstation may be shown, by their addresses, those in a hibernated workspace too (Tynn
+     * #1555). Never Genie's own, nor one that takes mail from nobody. Null until the list was read whole.
+     */
+    ownAgents(): readonly OwnAgent[] | null {
+        if (this.#unreadList !== null || this.#damaged.length > 0 || this.#unread.size > 0) return null;
+        const slugs = slugsFor(this.#named());
+        return this.#workspaces.flatMap((w) => {
+            const project = this.#tynnProjectOf(w.id);
+            const named = w.asleep === true || this.#names.has(w.id) || existsSync(w.path);
+            return this.#agents.filter((a) => a.workspaceId === w.id && a.accessScope !== 'none' && !isOsAgent(a))
+                .map((a) => ({ id: a.id, name: a.name, workspace: named ? slugs.get(w.id) ?? null : null, ids: project === undefined ? [w.id] : [w.id, project] }));
+        });
+    }
+
     /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
     anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
 
@@ -116,6 +136,18 @@ export class HostRegistry {
     /** Off this computer's list for good: its id comes back to no agent. Said only of a list that was read whole; one asleep is on it. */
     goneForGood(id: string): boolean {
         return this.#unreadList === null && this.#damaged.length === 0 && this.#unread.size === 0 && !this.#agents.some((a) => a.id === id);
+    }
+
+    /**
+     * Whether mail between this agent and another person's can go now (Tynn #1556). `away`: it is still an agent here and
+     * cannot be reached for now: its workspace is hibernated, or its entry or the list cannot be read. `gone` is for good: it
+     * has left a list that was read whole, or takes mail from nobody.
+     */
+    mailStanding(id: string): MailStanding {
+        const record = this.anyAgent(id);
+        if (record === null) return { at: this.goneForGood(id) ? 'gone' : 'away', record };
+        if (record.accessScope === 'none') return { at: 'gone', record };
+        return { at: this.#unreadList !== null || this.#unread.has(id) || this.workspace(record.workspaceId)?.asleep === true ? 'away' : 'here', record };
     }
 
     listWorkspaces(): readonly WorkspaceRecord[] {

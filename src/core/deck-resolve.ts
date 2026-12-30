@@ -1,6 +1,7 @@
 import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
+import { KEPT_DISK_DECK_ID } from './kept-files.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
 import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
 import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
@@ -10,6 +11,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
 import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
+import { NOT_STARTED_DECK_ID } from './not-started.js';
 import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
@@ -50,6 +52,8 @@ export type DeckCommand =
     | { kind: 'sync-hosts' }
     /** The hosts-file ask's Not now (core/hosts-approval.ts): put away until the names change. */
     | { kind: 'defer-hosts' }
+    /** The disk of the agents' chats is nearly full (core/kept-files.ts, Tynn #1526): said, and not again for a day. */
+    | { kind: 'defer-disk-notice' }
     /** "Open <name> in your browser" (core/site-reach.ts, Tynn #743): everything due in one prompt, then the normal browser opens `url`. */
     | { kind: 'open-site'; url: string }
     /** Its Not now: the certificate and the hosts write are both put away. */
@@ -64,6 +68,7 @@ export type DeckCommand =
     | { kind: 'playwright-install'; id: string; retry: boolean }
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
     | { kind: 'dismiss-php-patch'; id: string }
+    | { kind: 'dismiss-not-started'; id: string }
     /** One that waits for a newer Visual C++ runtime (Tynn #1437): install it, then the release. */
     | { kind: 'php-patch-runtime'; id: string }
     /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
@@ -223,6 +228,8 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         case 'genie':
             // Genie's own asks, by id; one it does not know is refused, never guessed.
             if (item.id === TRUST_DECK_ID) return optionId === 'trust' ? { kind: 'trust-certificate' } : { kind: 'defer-trust-certificate' };
+            // Open Storage is this too: the window that was pressed in opens the page.
+            if (item.id === KEPT_DISK_DECK_ID) return { kind: 'defer-disk-notice' };
             if (item.id === ELEVATION_WAITING_DECK_ID) return { kind: 'sync-hosts' };
             // THE HOSTS FILE ASKS FIRST (Tynn #753): Approve is the person's click, and only it raises the OS prompt.
             if (item.id === HOSTS_APPROVAL_DECK_ID) {
@@ -256,6 +263,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
+            if (item.id === NOT_STARTED_DECK_ID) return { kind: 'dismiss-not-started', id: item.id };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: optionId === PHP_PATCH_RUNTIME_OPTION ? 'php-patch-runtime' : 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');

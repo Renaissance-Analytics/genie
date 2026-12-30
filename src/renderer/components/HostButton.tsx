@@ -1,7 +1,7 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
-import type { AtWork } from '../../core/at-work.js';
+import { waitsWords, type AtWork } from '../../core/at-work.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { useReadHere, useShownComputer } from '../shown-computer.js';
@@ -166,7 +166,7 @@ export function HeldUp({ held }: { held: AtWork }) {
     const end = held.stops === true ? 'work.end' : held.back === true ? 'work.takeBack' : null;
     return (
         <>
-            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]" title={held.waits !== undefined ? `Waits for ${held.waits}` : undefined}>{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span> : null}
+            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]" title={held.waits !== undefined ? waitsWords(held.waits) : undefined}>{held.waits !== undefined ? waitsWords(held.waits) : 'It has not answered yet'}</span> : null}
             {end !== null && letGo !== null ? <Button size="xs" type="button" className="shrink-0" data-work-let-go={end} loading={asked} disabled={asked} onClick={(event) => {
                 event.stopPropagation(); setAsked(true);
                 void Promise.resolve(letGo?.(end, held)).then(() => { setAsked(false); }, () => { setAsked(false); });
@@ -196,7 +196,7 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || (waits && asked.held === null)} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
-                <Button {...button} {...(asked.waits !== undefined ? { title: `Waits for ${asked.waits}` } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+                <Button {...button} {...(asked.waits !== undefined ? { title: waitsWords(asked.waits) } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>

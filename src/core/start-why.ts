@@ -13,6 +13,7 @@
  * - `account-back` — a paused account is back (Try again);
  * - `trust` — its workspace's trust verdict changed while it ran;
  * - `boot-restore` — Genie started and restored what was running at quit (or before an upgrade);
+ * - `called-off` — it was stopped for an update or a quit that was called off, and Genie ran on (Tynn #1535);
  * - `provider-reload` / `overload-reload` — the provider ended its run (an unconfirmed interrupt, an overload), so Genie
  *   loads the same conversation again;
  * - `new-driver` — its provider changed, so a message to it starts a new driver;
@@ -24,12 +25,12 @@
  */
 export type StartWhy =
     | 'start' | 'restart' | 'fresh' | 'settings' | 'mcp-recovery' | 'keepalive' | 'account-move' | 'account-move-back'
-    | 'signed-in' | 'account-back' | 'trust' | 'boot-restore' | 'provider-reload' | 'overload-reload' | 'new-driver'
+    | 'signed-in' | 'account-back' | 'trust' | 'boot-restore' | 'called-off' | 'provider-reload' | 'overload-reload' | 'new-driver'
     | 'tynn-recovery' | 'cli-update' | 'workspace-move';
 
 export const START_WHYS: readonly StartWhy[] = [
     'start', 'restart', 'fresh', 'settings', 'mcp-recovery', 'keepalive', 'account-move', 'account-move-back', 'signed-in',
-    'account-back', 'trust', 'boot-restore', 'provider-reload', 'overload-reload', 'new-driver', 'tynn-recovery',
+    'account-back', 'trust', 'boot-restore', 'called-off', 'provider-reload', 'overload-reload', 'new-driver', 'tynn-recovery',
     'cli-update', 'workspace-move',
 ];
 

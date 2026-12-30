@@ -105,6 +105,16 @@ describe('from a message until its answer no state of an agent is without words'
         expect(thread(OPEN['its turn begun']!, off).activity).toEqual({ words: 'Stopped before it answered', since: null, still: true });
     });
 
+    it('while Genie waits to update: the message is kept until Genie is back; an agent that still works says that it works (Tynn #1535)', () => {
+        const wait = (over: Partial<Session>): Session => session({ waitsForUpdate: true, ...over });
+        for (const over of [{ running: false, turnState: 'stopped' }, { running: true, turnState: 'idle' }] as const) {
+            expect(thread(OPEN['kept for the next run']!, wait(over)).activity).toEqual({ words: 'Waiting until Genie is back', since: null, still: true });
+        }
+        expect(thread(OPEN['waiting its turn']!, wait({ turnState: 'working' })).activity?.words).toBe('Working');
+        // CONTROL: no message waits, so nothing does.
+        expect(thread(at(...before), wait({ running: false, turnState: 'stopped' })).activity).toBeNull();
+    });
+
     it('CONTROL: with the answer there and nothing going on, nothing is said', () => {
         expect(says(at(...before), session({}))).toBeNull();
         expect(says(at(...before, asked, { kind: 'turn', n: 2, by: 'you' }, ...before.slice(1)), session({}))).toBeNull();

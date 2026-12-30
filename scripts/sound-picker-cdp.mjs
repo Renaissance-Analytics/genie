@@ -20,10 +20,11 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, forceWhatsNewOpenForProbe, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { filesUnder } from './files-under.mjs';
 
 // Every alert kind has a row (V14). The count is read from ALERT_KINDS itself (src/core/alerts.ts), so a new kind never
 // leaves this row pinned to the old number (beta.68 gate, after Tynn #1068 added genieneeds).
@@ -281,7 +282,7 @@ async function dragRange(cdp, selector, from, to) {
  * setting today, and is the control that the right file was read.
  */
 function hostSettings() {
-    const files = readdirSync(home, { recursive: true }).map(String).filter((f) => f.replace(/[\\]/g, '/').endsWith('runtime/settings.json'));
+    const files = [...filesUnder(home)].map((f) => f.name).filter((f) => f.endsWith('runtime/settings.json'));
     return files.map((f) => { try { return { file: f, text: readFileSync(join(home, f), 'utf8') }; } catch { return { file: f, text: '' }; } });
 }
 const CLIENT_KEPT = `JSON.parse(localStorage.getItem('genie.client.sound-volume') ?? '{}')`;
