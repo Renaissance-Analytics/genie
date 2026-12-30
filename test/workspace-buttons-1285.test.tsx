@@ -147,6 +147,11 @@ describe('its settings', () => {
         await h.answer(NO);
         expect([saving(), refusal(), document.querySelector<HTMLSelectElement>(CAP)?.value]).toEqual([0, NO.reason, '2']);
     });
+    it('a switch that was not saved says why, and shows what is so', async () => {
+        const h = held(); await page(settings({ app_inbox: false, agent_cap: '2' }, h.ask));
+        await click(SWITCH); await h.answer(NO);
+        expect([saving(), refusal(), state(SWITCH), find(SWITCH)?.getAttribute('aria-checked')]).toEqual([0, NO.reason, FREE, 'false']);
+    });
     it('reset works until its answer', async () => {
         const h = held(); await page(settings({ agent_cap: '2' }, noop, { overridden: ['agent_cap'], onReset: h.ask }));
         await click(RESET);
@@ -269,6 +274,11 @@ describe('a stopped agent on its dashboard', () => {
         expect([state(START('one')), state(START('two')), h.asked]).toEqual([WORKS, FREE, [['one']]]);
         await h.answer(NO); await click('[data-action-refused] span');
         expect([state(START('one')), refusal(), opened]).toEqual([FREE, NO.reason, []]);
+        // Beside the button, still in Start's own place; then the lane itself, which does open it.
+        await click('[data-dash-lane="two"] [data-lane-own]');
+        expect(opened).toEqual([]);
+        await click('[data-dash-lane="two"]');
+        expect(opened).toEqual(['two']);
     });
 });
 
