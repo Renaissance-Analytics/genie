@@ -427,10 +427,12 @@ export class Store {
         });
     }
 
-    /** Both lists as they stand, for the record of a stop (Tynn #1602). */
-    async readAtQuit(): Promise<{ running: readonly string[]; interrupted: readonly string[] }> {
-        const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
-        return { running, interrupted };
+    /** Both lists after every change asked for so far, for the record of a stop (Tynn #1602): an agent just put on them, or taken off, counts. */
+    readAtQuit(): Promise<{ running: readonly string[]; interrupted: readonly string[] }> {
+        return this.#atQuit(async () => {
+            const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
+            return { running, interrupted };
+        });
     }
 
     /** The shutdown was called off, and it runs again. */
