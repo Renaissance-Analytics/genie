@@ -33,6 +33,34 @@ const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const blocks = () => [...$('[data-surface="dashboard"]')!.children].map((el) => el.className);
 const mail = () => $('[data-signal="mail"]');
 
+describe('the chosen tab is whole in view where the tabs are wider than their bar (Tynn #1555)', () => {
+    /** The bar shows 100 px; `at` is where the chosen tab starts and ends in it before any scroll. */
+    const laidOut = (at: readonly [number, number]) => {
+        const bar = $('[data-dashboard-tabs]')!.parentElement!, box = (left: number, right: number) => ({ left, right }) as DOMRect;
+        bar.getBoundingClientRect = () => box(0, 100);
+        $('[data-dashboard-tab="activity"]')!.getBoundingClientRect = () => box(at[0] - bar.scrollLeft, at[1] - bar.scrollLeft);
+        return bar;
+    };
+    it('when it is chosen, after a press elsewhere, and after a jump; a press in the bar leaves the bar to the person', () => {
+        draw({ uncollectedMail: 1 });
+        const bar = laidOut([80, 160]);
+        pressOn($('[data-dashboard-tab="activity"]'));
+        expect($('[data-dashboard-tab="activity"]')!.dataset.selected).toBe('true');
+        expect(bar.scrollLeft).toBe(60);
+        const away = () => { bar.scrollLeft = 0; };
+        const press = (el: Element) => el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        away(); press($('[data-dashboard-tab="agents"]')!);
+        expect(bar.scrollLeft).toBe(0);
+        press($('[data-dashboard-table]') ?? document.body);
+        expect(bar.scrollLeft).toBe(60);
+        away(); window.dispatchEvent(new Event('hashchange'));
+        expect(bar.scrollLeft).toBe(60);
+        // Past it on the other side: back to its beginning.
+        bar.scrollLeft = 120; press(document.body);
+        expect(bar.scrollLeft).toBe(80);
+    });
+});
+
 describe('the "not read yet" line keeps its room', () => {
     it('coming and going, it puts no block over the table and takes none away', () => {
         draw({});

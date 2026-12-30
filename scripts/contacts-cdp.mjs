@@ -333,14 +333,46 @@ try {
             return { name: e.dataset.dashboardTab, left: Math.round(b.left), right: Math.round(b.right), whole: b.left >= box.left && b.right <= (strip?.left ?? box.right) + 1 && hit(b.left + 3) && hit(b.right - 3) };
         });
         const count = (s) => { const e = top.querySelector(s); return e ? { n: e.textContent.trim(), w: Math.round(e.getBoundingClientRect().width) } : null; };
-        return { bar: [Math.round(box.left), Math.round(box.right)], strip: strip ? Math.round(strip.left) : null, tabs, fresh: count('[data-activity-new]'), needs: count('[data-activity-needs]'), pins: count('[data-pins-count]') };
+        const need = top.querySelector('[data-activity-needs]'), nb = need?.getBoundingClientRect();
+        const needSeen = !!nb && need.contains(document.elementFromPoint((nb.left + nb.right) / 2, (nb.top + nb.bottom) / 2));
+        return { needSeen, bar: [Math.round(box.left), Math.round(box.right)], strip: strip ? Math.round(strip.left) : null, tabs, fresh: count('[data-activity-new]'), needs: count('[data-activity-needs]'), pins: count('[data-pins-count]') };
     });
     for (const width of [1440, 1100, 900, 760, 620, 480]) {
         await p.size(width, 900); await sleep(400);
         const at = await bar();
-        check(at.tabs.length === 4 && at.tabs.every((t) => t.whole) && Number.parseInt(at.fresh?.n) >= 10 && Number.parseInt(at.needs?.n) >= 2 && at.pins?.n === '12', `5d2-four-tabs-with-every-count-are-whole-at-${width}`, JSON.stringify(at));
+        check(at.needSeen && at.tabs.length === 4 && at.tabs.every((t) => t.whole) && Number.parseInt(at.fresh?.n) >= 10 && Number.parseInt(at.needs?.n) >= 2 && at.pins?.n === '12', `5d2-four-tabs-with-every-count-are-whole-at-${width}`, JSON.stringify(at));
     }
     await pictures(p, '5d-four-tabs');
+    await click(p, '[data-dashboard-tab="contacts"]');
+    await has(p, PERSON('mara'), 60_000);
+    await p.size(480, 900); await sleep(400);
+    const full = await bar();
+    check(full.needSeen && full.tabs.every((t) => t.whole), '5d3-the-same-with-contacts-chosen-at-480', JSON.stringify(full));
+    await pictures(p, '5d-four-tabs-contacts');
+    // A BAR TOO NARROW FOR THEM: it scrolls, and the chosen tab is whole in it, whatever was scrolled by hand before.
+    await p.size(1100, 900);
+    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').parentElement.style.maxWidth = '200px'; return true; });
+    const chosen = () => p.evaluate(() => {
+        const strip = document.querySelector('[data-dashboard-tabs]').parentElement, box = strip.getBoundingClientRect(), e = strip.querySelector('[data-selected="true"]'), b = e.getBoundingClientRect();
+        return { tab: e.dataset.dashboardTab, whole: b.left >= box.left - 1 && b.right <= box.right + 1, scrolls: strip.scrollWidth > strip.clientWidth + 20, at: Math.round(strip.scrollLeft), max: strip.scrollWidth - strip.clientWidth };
+    });
+    const byHand = (end) => p.evaluate((x) => { const strip = document.querySelector('[data-dashboard-tabs]').parentElement; strip.scrollLeft = x ? strip.scrollWidth : 0; return true; }, end);
+    for (const name of ['agents', 'contacts', 'pinned', 'activity', 'contacts']) {
+        await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).click(); return true; }, name);
+        const ok = await until(async () => { const c = await chosen(); return c.tab === name && c.whole; }, 5_000);
+        const c = await chosen();
+        check(ok && c.scrolls, `5d4-the-chosen-tab-is-whole-in-a-bar-too-narrow-${name}`, JSON.stringify(c));
+    }
+    await byHand(false);
+    const off = await chosen();
+    check(!off.whole, '5d5-CONTROL-scrolled-by-hand-it-is-not', JSON.stringify(off));
+    await click(p, '[data-nav="genie://dashboard"]');
+    check(await until(async () => (await chosen()).whole, 5_000) && (await chosen()).tab === 'contacts', '5d6-a-press-on-dashboard-brings-it-back', JSON.stringify(await chosen()));
+    await byHand(false);
+    await go(p, 'genie://dashboard?item=question%3Anone');
+    check(await until(async () => (await chosen()).whole, 5_000) && (await chosen()).tab === 'contacts', '5d7-and-so-does-a-jump-to-a-notice', JSON.stringify(await chosen()));
+    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').parentElement.style.maxWidth = ''; return true; });
+    await go(p, 'genie://dashboard');
     await wide(p);
     await click(p, '[data-dashboard-tab="contacts"]');
     await has(p, PERSON('mara'), 60_000);
