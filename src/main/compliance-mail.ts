@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { reasonForAgent } from '../core/compliance/claims.js';
+import type { AgentId } from '../core/identity.js';
+import { HUMAN } from '../core/inbox.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -19,9 +21,14 @@ export type Awaited = 'write' | 'run';
 export interface HeldMailPorts {
     /** Where the promises are kept; null keeps them for this run only. */
     readonly file: string | null;
-    readonly send: (agentId: string, text: string) => Promise<void>;
+    /** `key` names this one mail: the inbox keeps it once, however often it is sent. */
+    readonly send: (agentId: string, text: string, key?: string) => Promise<void>;
     readonly log?: (line: string) => void;
 }
+
+/** Told as a mail in the agent's inbox; an agent that is no longer here is told nothing. */
+export const toInbox = (inbox: { send(input: { from: typeof HUMAN; to: AgentId; text: string; key?: string }): Promise<unknown> }, registered: (agentId: string) => unknown): HeldMailPorts['send'] =>
+    async (agentId, text) => { if (registered(agentId)) await inbox.send({ from: HUMAN, to: agentId as AgentId, text }); };
 
 interface Promised {
     readonly agentId: string;

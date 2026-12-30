@@ -6,7 +6,7 @@ import type { BuiltinFlowsDeps } from '../../src/main/builtin-flows.js';
 import { ComplianceFiles, type ComplianceFilePorts } from '../../src/main/compliance-files.js';
 import { ComplianceHeld } from '../../src/main/compliance-held.js';
 import { ComplianceHost } from '../../src/main/compliance-host.js';
-import { HeldMail } from '../../src/main/compliance-mail.js';
+import { HeldMail, type HeldMailPorts } from '../../src/main/compliance-mail.js';
 import { ComplianceRuns } from '../../src/main/compliance-runs.js';
 import { FlowStore } from '../../src/main/flow-store.js';
 import { startFlowsEngine } from '../../src/main/flows-engine.js';
@@ -32,6 +32,8 @@ export interface ReviewsOver {
     readonly trust?: UnarmedVerdict;
     /** Who a person's review goes to. */
     readonly agent?: string | null;
+    /** Where the mails go; into `mails`, when a test says nothing. */
+    readonly send?: HeldMailPorts['send'];
     readonly today?: () => string;
     /** In place of the look at the files. */
     readonly look?: BuiltinFlowsDeps['look'];
@@ -50,7 +52,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     for (const d of ['shop', 'other', 'home']) await mkdir(join(dir, d), { recursive: true });
     const today = over.today ?? (() => TODAY);
     const mails: { to: string; text: string }[] = [], prompts: { to: string; text: string }[] = [], logs: string[] = [];
-    const mail = new HeldMail({ file: join(dir, 'home', 'compliance-waiting.json'), send: async (to, text) => { mails.push({ to, text }); } });
+    const mail = new HeldMail({ file: join(dir, 'home', 'compliance-waiting.json'), send: over.send ?? (async (to, text) => { mails.push({ to, text }); }) });
     const held = new ComplianceHeld({ file: null, workspaceName: (id) => id });
     const door = new ComplianceFiles({ held, mail, gitIgnored: async () => 'ignored', ...over.files });
     const runs = new ComplianceRuns({ file: join(dir, 'home', 'compliance-runs.json'), log: (line) => { logs.push(line); }, now: () => Date.parse(`${today()}T10:00:00.000Z`) });
