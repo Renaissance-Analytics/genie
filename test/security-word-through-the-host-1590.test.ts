@@ -106,7 +106,7 @@ describe('what the host hands over for the tools', () => {
         expect(built.length).toBeGreaterThan(0);
         const { handed, read, deps } = built[0]!, genie = Object.keys(deps.genie), declared = partsOf('genie-tool-deps.ts', 'GenieToolParts'), wanted = partsOf('mcp-tools.ts', 'GenieToolsDeps');
         // These two are read when a tool runs, not before.
-        deps.genie.dnd(); await deps.more.approve(caller, 'x' as never, '', undefined);
+        deps.genie.dnd?.(); await deps.more.approve(caller, 'x' as never, '', undefined);
         expect(declared.length).toBeGreaterThan(30);
         expect(declared.filter((name) => !handed.includes(name)), 'this host has everything, so nothing is left out of the check').toEqual([]);
         expect(handed.filter((name) => !read.has(name)), 'handed over and dropped').toEqual([]);
