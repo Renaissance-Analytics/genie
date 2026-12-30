@@ -65,7 +65,8 @@ export const FEATURE_PRESSES = {
     'mail.file': { ...quiet, lanes: NONE },
     'mail.setUp': { long: true, lanes: on('genie-mail') },
     'mail.whose': { ...quiet, lanes: NONE },
-    'mail.delete': { lanes: on('genie-mail') },
+    // In whatever order they were picked.
+    'mail.delete': { ids: (a) => [...a.ids].sort(), lanes: on('genie-mail') },
     'mail.readAll': { lanes: on('genie-mail') },
     'issueWatch.refresh': { ...workspace, lanes: (a) => [`issues ${a.workspaceId}`] },
     'storage.measure': { ...workspace, lanes: (a) => [`storage ${a.workspaceId}`] },
@@ -193,7 +194,7 @@ export const FEATURE_PRESSES = {
     'browser.back': { ...quiet, lanes: own('browser') },
     'browser.forward': { ...quiet, lanes: own('browser') },
     'browser.reload': { ...quiet, lanes: own('browser') },
-    'remote.issuePin': { ...once, lanes: on('remote') },
+    'remote.issuePin': { ...once, ids: (a) => [a.replaces], lanes: on('remote') },
     'remote.answerPair': { ids: (a) => [a.id], lanes: (a) => [`pairing ${a.id}`] },
     'remote.revokeDevice': { ids: (a) => [a.deviceId], lanes: on('remote') },
     'remote.lock': { now: true, lanes: on('remote') },

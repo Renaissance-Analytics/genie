@@ -15,6 +15,8 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     action: HostActionName;
     /** Which one of several alike: an agent, a flow. The same action on the same one is one piece of work, wherever its button is. */
     of?: string | undefined;
+    /** Where its refusal stays, when `of` changes with what is picked: said until it is closed or a new press begins (Tynn #1547). */
+    refusedOf?: string | undefined;
     /** Which turn or run of it the press is about: the next one's button starts afresh. */
     during?: string | number | null | undefined;
     /** Ask it. Its answer is the button's to show, so it is returned, never dropped. */
@@ -59,23 +61,24 @@ export const refusalWords = (reason: string): string => (reason === CLOSED ? 'Th
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
 
 /** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
-export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null) {
+export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null, refusedOf?: string) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     // Before it is counted as on screen: that may make it the one that says why.
     useLayoutEffect(() => work.subscribe(draw), []);
-    const at = useShownComputer(), key = keyOf(at, { action, of, during }), me = useId();
+    const at = useShownComputer(), key = keyOf(at, { action, of, during }), refusedAs = keyOf(at, { action, of: refusedOf ?? of, during }), me = useId();
     useLayoutEffect(() => work.draw(key, me, () => heldUp(work.listed(action, of ?? '', at)) !== null), [key, me]);
+    useLayoutEffect(() => (refusedAs === key ? undefined : work.draw(refusedAs, me)), [refusedAs, key, me]);
     return {
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
         theirs: work.theirs(action, of ?? '', at),
         /** Held up, and this is the button that says so. */
         held: work.speaks(key) === me ? heldUp(work.listed(action, of ?? '', at)) : null,
-        refused: work.says(key) === me ? work.failed(key) : null,
-        clear: () => work.clear(key),
+        refused: work.says(refusedAs) === me ? work.failed(refusedAs) : null,
+        clear: () => work.clear(refusedAs),
         heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
-        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, at, by: me, work: { action, of: of ?? '' }, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, refusedAs, at, by: me, work: { action, of: of ?? '' }, over: (before, now) => pressOver(action, of ?? '', before, now) }),
     };
 }
 
@@ -148,9 +151,9 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
-    const asked = useHostWork(action, of, during), { me, refused } = asked;
+    const asked = useHostWork(action, of, during, refusedOf), { me, refused } = asked;
     const underWay = said || asked.theirs;
     const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];

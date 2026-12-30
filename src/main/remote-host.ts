@@ -425,7 +425,7 @@ export class RemoteHost {
     readonly #now: () => number;
     /** Bytes a connection sent ahead of the call that uses them (genie#1346). */
     readonly #staging: UploadStaging;
-    #pin: { code: string; expiresAt: number } | null = null;
+    #pin: { code: string; expiresAt: number; replaces?: string | undefined } | null = null;
     /** Locked at Tynn (Tynn #1351): no paired device is let in, and nobody pairs. Not `#locked`, which refuses changes and lets people look. */
     #machineLock: MachineLockView | null = null;
     #lockAsk: (() => Promise<boolean>) | null = null;
@@ -610,9 +610,10 @@ export class RemoteHost {
      * The six digits shown on THIS screen for a device to type. `replaces`: a Re-pair — the device that pairs with this PIN
      * (and is allowed) takes the place of that one.
      */
-    issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
+    issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number; replaces?: string | undefined } {
         if (this.#machineLock) throw new Error(noPairingWords(this.#hostName, this.#machineLock.tynn));
-        const pin = this.#pins.issue();
+        // Said with the PIN, so a window never shows it beside another device (Tynn #1547).
+        const pin = { ...this.#pins.issue(), ...(options.replaces !== undefined ? { replaces: options.replaces } : {}) };
         this.#pin = pin;
         this.#pinReplaces = options.replaces ?? null;
         this.#pinEnded = null;
@@ -663,7 +664,7 @@ export class RemoteHost {
     }
 
     /** The PIN on this screen, while it is still good. */
-    activePin(): { code: string; expiresAt: number } | null {
+    activePin(): { code: string; expiresAt: number; replaces?: string | undefined } | null {
         // Read after its time, before its clock ran (a busy event loop): the same ending, said on this read.
         if (this.#pin && this.#now() > this.#pin.expiresAt) this.#endPin('expired', false);
         return this.#pin;
