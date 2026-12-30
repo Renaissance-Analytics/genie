@@ -26,10 +26,11 @@ describe('no raw activation anywhere in src/main', () => {
         expect(found).toEqual(['doctor.ts: win.show()']);
     });
 
-    it('the question window still opens inactive, and is the only always-on-top window', () => {
+    it('the question window still opens inactive; it is always on top, and Genie’s own window only while a question with a limit is on it', () => {
         const q = code('../src/main/question-window-electron.ts');
         expect(q).toMatch(/onceShowable\(win, process\.platform, \(\) => win\.showInactive\(\)\)/);
-        expect(sources.filter(({ text }) => /setAlwaysOnTop\(/.test(text)).map(({ file }) => file)).toEqual(['question-window-electron.ts']);
+        expect(sources.filter(({ text }) => /setAlwaysOnTop\(/.test(text)).map(({ file }) => file)).toEqual(['question-in-front.ts', 'question-window-electron.ts']);
+        expect(main.match(/\binFront\(/g)).toHaveLength(1);
     });
 });
 
