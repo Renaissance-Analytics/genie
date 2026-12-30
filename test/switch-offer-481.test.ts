@@ -174,6 +174,14 @@ describe('S8: the host service (what a window is offered)', () => {
         s.check();
         expect(s.offers()).toEqual([]);
     });
+    it('goes when a reading has more room again, is back when the same window is near again, and never after Not now (Tynn #1591)', () => {
+        const near = [reading(A, [live('5h', 5, T0 + HOUR)])], room = [reading(A, [live('5h', 40, T0 + HOUR)])];
+        const state = { readings: near, active: { claude: A }, choice: 'both', now: T0 };
+        const s = service(state), look = (readings: AccountHeadroom[]) => { state.readings = readings; s.check(); return s.offers().map((o) => o.leftPct); };
+        expect([look(near), look(room), look(near)]).toEqual([[5], [], [5]]);
+        s.dismiss(s.offers()[0]!.id);
+        expect([look(near), look(room), look(near)]).toEqual([[], [], []]);
+    });
     it('an offer whose account is no longer the active one, or whose window has reset, is no longer offered', () => {
         const state = { readings: [reading(A, [live('5h', 5, T0 + HOUR)])], active: { claude: A } as Record<string, string>, choice: '5h', now: T0 };
         const s = service(state);

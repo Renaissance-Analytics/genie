@@ -28,6 +28,8 @@ describe('usageFailureWords', () => {
         expect(w.words).not.toMatch(/[{}"_]/);
         expect(w.words).not.toContain(code);
         if (w.next !== null) expect(w.next).toMatch(/^[A-Z].*\.$/);
+        // The one line a card keeps for it (Tynn #1591): a few words, no sentence.
+        for (const provider of ['claude', 'codex']) expect(usageFailureWords(code, provider).short).toMatch(/^[A-Z][^{}"_]{8,35}[^.]$/);
     });
 
     it('an account that is signed out, or refused its sign-in, says to sign in again', () => {
