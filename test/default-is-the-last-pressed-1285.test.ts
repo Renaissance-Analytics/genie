@@ -49,7 +49,7 @@ describe('two versions pressed', () => {
         expect(sets).toEqual([]); await meanwhile(); gate.resolve(); await hold; await Promise.all(asked); await f.settle();
     };
     /** The default on the page of each window, and where the link on disk points. */
-    const now = async () => [...await Promise.all([CALLER_A, CALLER_B].map(async (caller) => (await f.snapshot(caller)).toolchain?.defaults?.node ?? null)), f.defaultTarget('node')?.split('/').at(-1) ?? null];
+    const now = async () => [...await Promise.all([CALLER_A, CALLER_B].map(async (caller) => (await f.snapshot(caller)).toolchain?.defaults?.node ?? null)), f.defaultTarget('node')?.split(/[\\/]/).at(-1) ?? null];
     const name = (which: 'one' | 'other' | 'system') => (which === 'one' ? A : which === 'other' ? B : null);
 
     it.each([['one', 'other'], ['other', 'one'], ['one', 'system'], ['system', 'one']] as const)('%s, then %s: in that order, and the last one is the default', async (first, last) => {
