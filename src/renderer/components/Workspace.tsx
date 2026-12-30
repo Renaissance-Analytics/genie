@@ -51,7 +51,6 @@ import { LAYOUT_MODES, dragSplit, gridTemplate, layoutModeFrom, serializeSplits,
 import type { TerminalPaneProps } from './TerminalPane.js';
 import { workspaceFileOf } from '../../core/terminal-links.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
-import { HostButton } from './HostButton.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { reattachWithState, type ReattachState } from '../reattach.js';
 import { ReattachBanner } from './ReattachBanner.js';

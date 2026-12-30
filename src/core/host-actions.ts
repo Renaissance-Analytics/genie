@@ -142,8 +142,6 @@ export const HOST_ACTIONS = {
     'workspace.read-source': check,
     // A second one would ask every agent there for a handoff again.
     'workspace.hibernate': answer,
-    // Where its folder is now. Told again, it is there already.
-    'workspace.locate': check,
     // The host refuses a second move while one runs, and a second cancel changes nothing.
     'workspace.move': check,
     'workspace.move-cancel': check,

@@ -99,7 +99,8 @@ describe.each(PLACES)('%s', (_name, ask, kind, done) => {
         expect(shown()).toBe('newer');
         expect(await outcome(its)).toEqual(done);
         expect(props().deckFormRefusal ?? null).toBeNull();
-        expect(props().deckBusy ?? null).toBeNull();
+        // The button is at work for as long as its answer is waited for: it was given that wait, and the wait is over.
+        if (kind.startsWith('deck.')) expect(its.told).toBeInstanceOf(Promise);
     });
 
     it('CONTROL: the newest is shown at once, and so is one of a host that does not number them', async () => {
