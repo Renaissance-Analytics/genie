@@ -40,7 +40,7 @@ export interface KeptFilesOptions {
     /** Every folder of settings Claude Code may run with here: the main one and each account's. */
     readonly homes: () => readonly string[];
     /** Every agent there is, those of a hibernated workspace too. */
-    readonly agents: () => readonly Pick<AgentRecord, 'id' | 'name' | 'workspace' | 'provider' | 'threadId' | 'threadIds'>[];
+    readonly agents: () => readonly Pick<AgentRecord, 'id' | 'name' | 'workspaceId' | 'provider' | 'threadId' | 'threadIds'>[];
     readonly workspaceName: (workspaceId: string) => string;
     /** Whether this agent has a run (one that is ending, or left processes, too) or a Take Over's window. */
     readonly isOpen: (agentId: string) => boolean;
@@ -191,7 +191,7 @@ export class KeptFiles {
             const look = this.#looks.get(chat), agent = agents[0]!;
             if (look === undefined || look.files.length === 0) return [];
             const due = this.#rule === null ? [] : dueFiles(look.files, this.#rule, this.#now(), undefined, this.#o.gb);
-            return [{ look, row: { id: agent.id, name: agent.name, workspace: this.#o.workspaceName(agent.workspace), bytes: look.files.reduce((n, f) => n + f.bytes, 0), files: look.files.length, waits: due.reduce((n, f) => n + f.bytes, 0), open: this.#open(agents) } }];
+            return [{ look, row: { id: agent.id, name: agent.name, workspace: this.#o.workspaceName(agent.workspaceId), bytes: look.files.reduce((n, f) => n + f.bytes, 0), files: look.files.length, waits: due.reduce((n, f) => n + f.bytes, 0), open: this.#open(agents) } }];
         }).sort((a, b) => b.row.bytes - a.row.bytes || (a.row.name < b.row.name ? -1 : 1));
     }
 

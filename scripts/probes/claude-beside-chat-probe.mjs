@@ -11,7 +11,7 @@
 //
 // Six runs, all with the same words: the files are kept (the control), gone, or half gone, and the process stays open or is started
 // again. `FACT` is something seen; `PASS`/`FAIL` is what the design hangs on. A run is judged against its control.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -212,16 +212,24 @@ async function run(name, { files, restart }) {
     await turn('started again', 'GO_ON_THREE');
     await end();
     check(`${name}: once it has ended, no process that lives names the chat`, !openIn(config, session).some((o) => o.alive));
-    // Somebody's own terminal, with the same chat: `script` gives it one, so this is Linux's.
-    if (process.platform === 'linux' && files === 'kept') {
-        const tui = spawn('script', ['-qec', `${JSON.stringify(claude)} --resume ${session}`, '/dev/null'], { cwd: work, env: { ...env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+    // Somebody's own terminal, with the same chat: on Linux `script` gives it one, on Windows `start` a console window of its own.
+    if (files === 'kept') {
+        const windows = process.platform === 'win32', opener = join(dir, 'open.cmd');
+        if (windows) writeFileSync(opener, `@"${claude}" --resume ${session}\r\n@exit\r\n`);
+        const tui = windows
+            ? spawn('cmd.exe', ['/d', '/s', '/c', `"start "chat" /wait "${opener}""`], { cwd: work, env, stdio: ['ignore', 'pipe', 'ignore'], windowsVerbatimArguments: true })
+            : spawn('script', ['-qec', `${JSON.stringify(claude)} --resume ${session}`, '/dev/null'], { cwd: work, env: { ...env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+        children.add(tui);
         let drawn = '';
         tui.stdout.on('data', (d) => { drawn += d; appendFileSync(join(out, `${name}.terminal.txt`), d); });
         await until(() => openIn(config, session).some((o) => o.alive), 30_000);
+        // Still there a while later, as one that somebody left open.
+        await sleep(10_000);
         const own = openIn(config, session);
-        fact(`${name}: open in a terminal`, own.map((o) => `${o.alive ? 'alive' : 'GONE'} ${o.keys}`).join(' | ') || `NOTHING, ${drawn.length} characters drawn`);
+        fact(`${name}: open in a terminal`, own.map((o) => `${o.alive ? 'alive' : 'GONE'} ${o.keys}`).join(' | ') || `NOTHING, ${drawn.length} characters drawn, ${tui.exitCode === null ? 'the window is open' : `the window ended with ${tui.exitCode}`}`);
+        if (windows) fact(`${name}: the processes of that window`, spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'claude.exe' -and $_.CommandLine -like '*--resume ${session}*' } | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine.Contains(' -p ') }`], { encoding: 'utf8' }).stdout.trim().split(/[\r\n]+/).join(', '));
         check(`${name}: a chat open in a terminal is seen`, own.some((o) => o.alive));
-        try { process.kill(-tui.pid, 'SIGKILL'); } catch { /* ended */ }
+        if (!windows) try { process.kill(-tui.pid, 'SIGKILL'); } catch { /* ended */ }
         for (const o of own) try { process.kill(o.pid, 'SIGKILL'); } catch { /* ended */ }
         await sleep(1_000);
         check(`${name}: killed, its file may stay, and no process that lives is in it`, !openIn(config, session).some((o) => o.alive));

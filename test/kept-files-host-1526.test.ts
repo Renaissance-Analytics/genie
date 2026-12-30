@@ -1,8 +1,9 @@
-import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DAY_MS, FIRST_RULE } from '../src/core/kept-files.js';
+import type { AgentId } from '../src/core/identity.js';
 import { chatsOpenElsewhere, KeptFiles, lastTime, type KeptFilesOptions } from '../src/main/kept-files.js';
 
 /** THE FILES BESIDE THE AGENTS' CHATS, on a real disk (Tynn #1526). A GB is 1,000 bytes here, and it is a month later than the files were made. */
@@ -29,11 +30,11 @@ function result(chat: string, name: string, bytes: number): string {
     writeFileSync(join(dir, name), 'y'.repeat(bytes));
     return join(dir, name);
 }
-const agent = (id: string, chat: string) => ({ id, name: id, workspace: 'orbit', provider: 'claude', threadId: chat }) as unknown as ReturnType<KeptFilesOptions['agents']>[number];
+const agent = (id: string, chat: string): ReturnType<KeptFilesOptions['agents']>[number] => ({ id: id as AgentId, name: id, workspaceId: 'orbit', provider: 'claude', threadId: chat });
 
 async function kept(over: Partial<KeptFilesOptions> = {}) {
     const openAgents = new Set<string>(), held = new Map<string, Set<string> | null>(), log: string[] = [];
-    const k = await KeptFiles.open({ file, store: () => store, homes: () => [home], agents: () => [agent('atlas', A), agent('nova', B)], workspaceName: () => 'Orbit', isOpen: (id) => openAgents.has(id), held: async (id) => (held.has(id) ? held.get(id)! : new Set()), retention: () => [], changed: () => {}, log: (l) => { log.push(l); }, now: () => NOW, gb: 1_000, ...over });
+    const k = await KeptFiles.open({ file, store: () => store, homes: () => [home], agents: () => [agent('atlas', A), agent('nova', B)], workspaceName: (id) => (id === 'orbit' ? 'Orbit' : 'none'), isOpen: (id) => openAgents.has(id), held: async (id) => (held.has(id) ? held.get(id)! : new Set()), retention: () => [], changed: () => {}, log: (l) => { log.push(l); }, now: () => NOW, gb: 1_000, ...over });
     return { k, openAgents, held, log, on: async (rule: unknown = FIRST_RULE) => { await k.plan(rule); await k.confirm(k.view().plan!.id); await k.idle(); } };
 }
 
@@ -169,13 +170,17 @@ describe('what never goes', () => {
         expect([existsSync(cut), existsSync(done)]).toEqual([true, false]);
     });
     it('WHAT WAS USED AGAIN SINCE IT WAS COUNTED, though its file has a wrong date', async () => {
-        const again = helper(A, 'a1', 3_000, 25), changed = helper(A, 'a2', 3_000, 24), { k } = await kept();
+        const again = helper(A, 'a1', 3_000, 25), changed = helper(A, 'a2', 3_000, 24), same = helper(A, 'a3', 3_000, 23), { k } = await kept();
         await k.plan(FIRST_RULE);
         appendFileSync(again, line(0));
         // Another one in its place, of the same size.
         rmSync(changed); const put = helper(A, 'a2', 3_000, 2);
+        // The same file, as long as it was: only its last time says it.
+        const text = readFileSync(same, 'utf8'), fd = openSync(same, 'r+');
+        writeSync(fd, line(1), text.length - line(1).length); closeSync(fd);
+        expect(readFileSync(same).length).toBe(3_000);
         await k.confirm(k.view().plan!.id); await k.idle();
-        expect([existsSync(again), existsSync(put)]).toEqual([true, true]);
+        expect([existsSync(again), existsSync(put), existsSync(same)]).toEqual([true, true, true]);
     });
     it('a helper whose age cannot be read: no time, a half last line, an empty file', async () => {
         const { on } = await kept(), dir = join(folder(A), 'subagents');
