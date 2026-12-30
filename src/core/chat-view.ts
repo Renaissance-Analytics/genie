@@ -25,6 +25,7 @@ import { outsideSender } from './outside-comms.js';
 import { continuesReply } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
 import type { HelperEnd } from './helpers.js';
+import { isDeployCall, readRefusal, refusalLines, type DeployRefusal } from './deploy-refusal.js';
 
 /**
  * THE CHAT FLYOUT'S THREAD, derived — no React in sight.
@@ -120,6 +121,8 @@ export interface ChatMessage {
     switchedOff?: string;
     /** A helper finished or failed (Tynn #1426): which one, and the start of its report. */
     helper?: HelperEnd;
+    /** The person's own rules kept a deployment from the agent (Tynn #883): a card with the way to it. */
+    refusal?: DeployRefusal;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -389,6 +392,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     let previous: StreamEvent | undefined;
     // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
     let reply = -1;
+    // The calls of the `deploy` tool that have no answer yet: only what one of them answers is read (Tynn #883).
+    const deploys = new Set<string>();
     // What Genie asked of the agent in the turn that runs (Tynn #1119): the answer to it is Genie's, and goes into the same closed line.
     let asked: { readonly at: number; readonly parts: string[]; reply: string | null } | null = null;
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
@@ -462,6 +467,12 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             continue;
         }
         lastWasThink = false;
+        if (e.kind === 'tool') {
+            if (isDeployCall(e)) deploys.add(e.toolCallId);
+            const refusal = deploys.has(e.toolCallId) ? readRefusal(e.output) : null;
+            if (refusal !== null) { deploys.delete(e.toolCallId); out.push({ id: row.id, who: 'system', from: '', text: refusalLines(refusal).why, delivered: true, at: row.at, refusal }); }
+            continue;
+        }
         if (e.kind === 'turn') reply = -1;
         if (e.kind !== 'message' || nothing.has(row.id)) continue;
         if (reply >= 0 && continuesReply(e, out[reply]!.text)) {

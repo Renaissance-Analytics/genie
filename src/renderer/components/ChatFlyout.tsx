@@ -9,6 +9,7 @@ import { ProviderProgramChoice, type ProviderProgramChosen } from './ProviderPro
 import { ChatQueueBar } from './ChatQueueBar.js';
 import { ChatPlanLine } from './ChatPlanLine.js';
 import { ChatHelperEnd, ChatHelpers } from './ChatHelpers.js';
+import { DeployRefusalCard } from './DeployRefusalCard.js';
 import type { HelperView } from '../../core/helpers.js';
 import { Button, Icon, PromptInput, Toast, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { ComposerFileLimit } from './ComposerFileLimit.js';
@@ -89,7 +90,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince' | 'refusal'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -331,6 +332,8 @@ export interface ChatFlyoutProps {
     helpers?: readonly HelperView[] | undefined;
     /** Open one helper's report and steps in the Agent view. Absent = its line is words. */
     onOpenHelper?: ((agentId: string, helperId: string) => void) | undefined;
+    /** Open a service in its workspace's Deployment tab (Tynn #883). Absent = the card of a refused deployment is words. */
+    onOpenDeployment?: ((placeId: string) => void) | undefined;
     /** The agent's own commands and skills (core/provider-commands.ts), offered in the composer's `/` menu. */
     commands?: readonly ProviderCommand[] | null | undefined;
     /** The option id in flight for THIS chat's parked approval (core/approval-answering.ts); `null` = none. */
@@ -1048,6 +1051,7 @@ function ChatFlyoutBody({
                     entriesOff={entriesOff}
                     onPutBackEntry={onPutBackEntry}
                     onOpenHelper={openHelper}
+                    onOpenDeployment={onOpenDeployment}
                     loadAttachment={threadAttachment}
                     readProblem={readProblem}
                 />
@@ -1321,6 +1325,10 @@ export interface ChatMessagesProps {
     readonly onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
     /** Open the report of a helper that finished or failed (Tynn #1426). Absent = its row is words. */
     readonly onOpenHelper?: ((helperId: string) => void) | undefined;
+    /** As the chat's own (ChatFlyoutProps). */
+    readonly onOpenDeployment?: ((placeId: string) => void) | undefined;
+    /** Its buttons are for a thumb. */
+    readonly touch?: boolean | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
 }
@@ -1374,7 +1382,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper, onOpenDeployment, touch }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1422,6 +1430,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 if (who === 'mail') return <ChatMailRow key={m.id} m={m} agentId={thread?.agentId} onOpenMail={onOpenMail} />;
                 if (who === 'delivery') return <ChatDeliveryRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'system' && m.helper !== undefined) return <ChatHelperEnd key={m.id} id={m.id} end={m.helper} stamp={stamp} onOpen={onOpenHelper} />;
+                if (who === 'system' && m.refusal !== undefined) return <DeployRefusalCard key={m.id} id={m.id} refusal={m.refusal} onOpen={onOpenDeployment} touch={touch} />;
                 if (who === 'system' && m.carried !== undefined) return <ChatCarriedRow key={m.id} m={m} />;
                 if (who === 'system' && m.switchedOff !== undefined && onPutBackEntry && thread && entriesOff?.split(' ').includes(m.switchedOff)) {
                     return (

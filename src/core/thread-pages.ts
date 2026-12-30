@@ -7,6 +7,7 @@ import type { TimedEvent } from './stream-view.js';
 import { historyRow, linesFromEndOf, ThreadStore, type HistoryRow } from './thread-store.js';
 import { utf8Bytes } from './tool-row-bound.js';
 import { TOO_LONG as CUT } from './whole-replies.js';
+import { ofRefusal } from './deploy-refusal.js';
 
 /**
  * THE CONVERSATION BEFORE THE LEDGER (Tynn #1252). A ledger opens on the newest rows of an agent's log, bounded in rows and
@@ -31,7 +32,9 @@ const JOINS = new Set(['think', 'divider']);
 
 /** What a stored notice the chat shows has in its line: only a reason to parse it, {@link shownInChat} decides (Tynn #1427). */
 const NOTICE_SIGNS = ['"carried"', '"helper"', '"chat":true', '"ran":'];
-const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined || event.chat === true || event.ran !== undefined));
+/** The one tool whose answer the chat may show, and its call: the same (Tynn #883). */
+const mayBeRefusal = (line: Buffer): boolean => line.includes('deploy"') || (line.includes('refused') && line.includes('rules'));
+const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || ofRefusal(event) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined || event.chat === true || event.ran !== undefined));
 
 /** `{"position":<n>,"message":{"kind":"<kind>"`: how the store writes an entry. */
 const HEAD = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/;
@@ -50,7 +53,7 @@ type Entry = { readonly position: number; readonly debug: boolean; readonly row:
 /** What a stored line is, parsed only when the chat may show it. `null` = not an entry (a line a fault left): skipped. */
 function entryOf(line: Buffer, run: string | undefined): Entry | null {
     const head = HEAD.exec(line.toString('latin1', 0, HEAD_BYTES));
-    if (head !== null && !SHOWN.has(head[2]!) && !(head[2] === 'notice' && NOTICE_SIGNS.some((sign) => line.includes(sign)))) {
+    if (head !== null && !SHOWN.has(head[2]!) && !(head[2] === 'notice' && NOTICE_SIGNS.some((sign) => line.includes(sign))) && !(head[2] === 'tool' && mayBeRefusal(line))) {
         return { position: Number(head[1]), debug: head[2] === 'notice' && line.includes('"level":"debug"'), row: null };
     }
     let entry: Record<string, unknown>;
