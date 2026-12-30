@@ -70,7 +70,7 @@ export interface IssueWatchSecurity {
     unheld(): ReadonlySet<string>;
     /** What Tynn lists as open now for a project: whose each is, and one that was closed is read from GitHub again. */
     listed(projectId: string, keys: readonly string[]): void;
-    /** The project has an awake workspace here: only then is an alert of it said here (Tynn #1662). */
+    /** The project has an awake workspace here: only then is anything of it said here (Tynn #1662). */
     here(projectId: string): boolean;
     /** Projects whose workspace woke. */
     onWoke(listener: (projectIds: readonly string[]) => void): () => void;
@@ -171,11 +171,12 @@ export class IssueWatchService {
         this.#sayAlerts(projectId, events);
         this.#delivery.onEvents(projectId, events);
         this.#changed();
+        // Of a project with no awake workspace here nothing is heard; it stands in the list when that workspace wakes (Tynn #1662).
+        if (!(this.#ports.security?.here(projectId) ?? true)) return;
         // The person's GitHub sound rows (core/alerts.ts): one per kind per batch, for a window open NOW to play.
         // A security sound carries the alerts it is for (Tynn #1118), so they are a notice to act on, not only a sound.
         const alerts = issueWatchSecurityAlerts(events).map((item) => securityAlertOf(item, this.#now()));
-        const here = this.#ports.security?.here(projectId) ?? true;
-        for (const sound of issueWatchSoundKinds(events)) if (here || sound !== 'ghsecurity') this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
+        for (const sound of issueWatchSoundKinds(events)) this.#emit(sound === 'ghsecurity' && alerts.length > 0 ? { kind: 'sound', sound, alerts } : { kind: 'sound', sound });
     }
 
     /** The delivery queue the host's push reads (host-mail-wake.ts). */

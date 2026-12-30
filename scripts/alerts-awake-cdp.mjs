@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * SECURITY ALERTS ARE SAID ONLY FOR WORKSPACES THAT ARE AWAKE HERE (Tynn #1662), in the real window on a TEST MACHINE only.
+ * SECURITY ALERTS, ISSUES AND PRS ARE SAID ONLY FOR WORKSPACES THAT ARE AWAKE HERE (Tynn #1662), in the real window on a TEST MACHINE only.
  *
  *   node scripts/alerts-awake-cdp.mjs <out>
  *
@@ -35,14 +35,16 @@ const over = async () => {
     console.log(`### alerts-awake=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
     process.exit(failures.length ? 1 : 0);
 };
-setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).unref();
+setTimeout(() => { check(false, 'the-14-min-cap'); void over(); }, 14 * 60_000).unref();
 
 // ── WHAT IS OPEN ON GITHUB, by the project Tynn lists it for ──
 const alert = (n, kind, title) => ({ kind, key: `acme/storefront:${kind}:${n}`, number: n, title, url: `https://github.com/acme/storefront/security/${kind}/${n}`, updatedAt: new Date().toISOString(), createdAt: new Date().toISOString(), owner: 'acme', repo: 'storefront', severity: 'high' });
 const HERE_OLD = alert(1, 'secret-scanning', 'Token of the awake shop'), HERE_NEW = alert(6, 'dependabot', 'Parser of the awake shop');
 const ASLEEP_OLD = alert(2, 'dependabot', 'Parser of the sleeping blog'), ASLEEP_SECRET = alert(3, 'secret-scanning', 'Token of the sleeping blog'), ASLEEP_NEW = alert(4, 'code-scanning', 'Path of the sleeping blog');
 const ABSENT_OLD = alert(5, 'secret-scanning', 'Token of the project that is not here');
-const OTHERS = [ASLEEP_OLD, ASLEEP_SECRET, ASLEEP_NEW, ABSENT_OLD];
+// What is no alert: a new issue and a new PR, whose sounds the row turns on.
+const HERE_ISSUE = alert(11, 'issue', 'Issue of the awake shop'), ASLEEP_ISSUE = alert(12, 'issue', 'Issue of the sleeping blog'), ASLEEP_PR = alert(13, 'pr', 'Change of the sleeping blog'), ABSENT_ISSUE = alert(14, 'issue', 'Issue of the project that is not here');
+const OTHERS = [ASLEEP_OLD, ASLEEP_SECRET, ASLEEP_NEW, ABSENT_OLD, ASLEEP_ISSUE, ASLEEP_PR, ABSENT_ISSUE];
 const open = { [SAMPLE]: [HERE_OLD], [BLOG]: [ASLEEP_OLD], [NOWHERE]: [ABSENT_OLD] };
 const kept = (a, at) => ({ key: a.key, ref: `acme/storefront#${a.number}`, title: a.title, repo: 'acme/storefront', severity: a.severity, url: a.url, at, handled: null, github: { state: 'open', reason: null } });
 let lists = 0;
@@ -63,6 +65,8 @@ const LOOK = () => {
     };
 };
 const items = (p) => p.evaluate(() => (window.genieTest ?? window.genie).snapshot().then((d) => (d?.deckItems ?? []).filter((i) => String(i.id).startsWith('genie:security:')).map((i) => ({ id: i.id, why: i.why ?? '', handled: i.handled ?? '' }))));
+/** What sounded, by kind, as the Activity tab lists it: how often. */
+const heard = (p) => p.evaluate(() => { const n = {}; for (const e of document.querySelectorAll('[data-activity] [data-activity-row]')) { const k = e.getAttribute('data-cue-kind'); if (k?.startsWith('gh')) n[k] = (n[k] ?? 0) + Number(e.getAttribute('data-cue-count') ?? 1); } return n; });
 const goTo = (p, where) => p.evaluate((w) => { window.location.hash = `#genie://${w}`; return true; }, where);
 const PLACE = (s) => {
     const b = document.querySelector(s);
@@ -130,7 +134,9 @@ try {
     check(lists > 0, '2b-CONTROL-tynn-was-asked', String(lists));
 
     // NEW ONES, in all three; then longer than the minute after which the person is asked.
-    open[SAMPLE] = [HERE_NEW, HERE_OLD]; open[BLOG] = [ASLEEP_NEW, ASLEEP_SECRET, ASLEEP_OLD];
+    for (const kind of ['ghissue', 'ghpr', 'ghsecurity']) await p.evaluate((key) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key, value: 'synth' }).then(() => true, String), `sound_${kind}`);
+    check(await until(() => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((f) => ['ghissue', 'ghpr', 'ghsecurity'].every((k) => f.settings?.values?.[`sound_${k}`] === 'synth'))), 15_000) === true, '2c-the-three-sounds-are-on');
+    open[SAMPLE] = [HERE_NEW, HERE_OLD]; open[BLOG] = [ASLEEP_NEW, ASLEEP_SECRET, ASLEEP_OLD, ASLEEP_ISSUE, ASLEEP_PR]; open[NOWHERE] = [ABSENT_OLD, ABSENT_ISSUE];
     await p.evaluate(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; });
     check(await until(async () => (keptOf(HERE_NEW)?.hands ?? []).some((h) => h.name === 'atlas' && h.stage === 'has') && keptOf(ASLEEP_SECRET) !== undefined, 120_000) === true, '3-CONTROL-the-new-ones-came-and-the-awake-one-s-agent-has-its-own', file().map((a) => [a.title, a.away ?? false, a.hands?.map((h) => `${h.name} ${h.stage}`) ?? []]));
     check(await until(async () => (await p.evaluate(LOOK)).page.includes(HERE_NEW.title), 20_000) === true, '3b-CONTROL-its-row-is-in-activity');
@@ -138,6 +144,10 @@ try {
     check(later.looks > 30 && later.seen.length === 0 && later.most <= 1, '4-longer-than-a-minute-nothing-of-the-others-and-one-counted', later);
     check((await items(p)).length === 2, '4b-two-alerts-in-all-are-listed', await items(p));
     check([ASLEEP_OLD, ASLEEP_SECRET, ASLEEP_NEW].every((a) => { const k = keptOf(a); return k?.handled === null && k.github?.state !== 'closed' && !(k.hands?.length > 0); }), '4c-they-are-kept-open-and-with-nobody', file().map((a) => [a.title, a.away ?? false]));
+    const quiet = await heard(p);
+    check(quiet.ghsecurity === 1 && !quiet.ghissue && !quiet.ghpr, '4d-only-the-awake-one-s-alert-sounded', quiet);
+    open[SAMPLE] = [HERE_ISSUE, HERE_NEW, HERE_OLD];
+    check(await until(async () => (await heard(p)).ghissue === 1, 130_000) === true, '4e-CONTROL-the-awake-one-s-new-issue-sounds', await heard(p));
     await pictures(p, '1-blog-sleeps');
 
     // WOKEN BY ITS BUTTON: its agent is given them; only the leaked secret asks.
@@ -147,7 +157,14 @@ try {
     await goTo(p, 'dashboard');
     const both = await until(async () => { const s = await p.evaluate(LOOK); return s.toasts.includes('2 security alerts need you') ? s : null; }, 60_000);
     check(both !== null && !both.toasts.includes(ASLEEP_OLD.title) && !both.toasts.includes(ASLEEP_NEW.title), '6-the-two-leaked-secrets-ask-the-three-day-old-one-does-not', (await p.evaluate(LOOK)).toasts);
-    check((await watch(p, 5_000, [ABSENT_OLD])).seen.length === 0, '6b-the-absent-one-is-still-not-there');
+    const list = () => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((f) => JSON.stringify(f.issueWatch ?? null)));
+    await until(async () => (await list()).includes(ASLEEP_ISSUE.title), 20_000);
+    const stands = await list();
+    check(stands.includes(ASLEEP_ISSUE.title) && stands.includes(ASLEEP_PR.title) && !stands.includes(ABSENT_ISSUE.title), '6a-awake-its-issue-and-its-PR-stand-in-its-list', stands.slice(0, 600));
+    await p.evaluate(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; });
+    const woken = await heard(p);
+    check(woken.ghissue === 1 && !woken.ghpr, '6c-and-made-no-sound-as-it-woke', woken);
+    check((await watch(p, 5_000, [ABSENT_OLD, ABSENT_ISSUE])).seen.length === 0, '6b-the-absent-one-is-still-not-there');
     await pictures(p, '2-blog-is-awake');
 
     // HIBERNATED BY ITS BUTTON: they go.

@@ -10,7 +10,7 @@ import { IssueWatchService, type HostTynn } from '../src/main/issue-watch-host.j
 import { SECURITY_RECHECK_MS, SECURITY_TICK_MS, SecurityAlertsHost } from '../src/main/security-alerts-host.js';
 
 /**
- * A SECURITY ALERT IS SAID ONLY FOR A WORKSPACE THAT IS AWAKE HERE (Tynn #1662). Tynn sends IssueWatch for every project of the
+ * GITHUB'S NEWS, SECURITY ALERTS FIRST, IS SAID ONLY FOR A WORKSPACE THAT IS AWAKE HERE (Tynn #1662). Tynn sends IssueWatch for every project of the
  * person. The rig is genie-host's: Tynn's pushes, the delivery, the kept alerts and GitHub, with two projects, one workspace each.
  * Fixture repo and names only.
  */
@@ -63,6 +63,7 @@ async function rig(opts: Opts = {}) {
     return {
         book, alerts, service, clock, disk, github, reads, sounds, settle,
         push: (projectId: string, items: unknown[]) => emit({ event: 'issuewatch.delta', channel: 'private-App.Models.User.42', data: JSON.stringify(entry(projectId, items)) }),
+        failedCi: (projectId: string) => emit({ event: 'issuewatch.activity', channel: 'private-App.Models.User.42', data: JSON.stringify({ projectId, events: [{ kind: 'ci', state: 'failure', repo: 'acme/app', number: 8, title: 'Build', url: 'https://github.com/acme/app/actions/runs/1' }] }) }),
         sleep: (p: string) => { awake.delete(p); alerts.look(); },
         wake: async (p: string) => { awake.add(p); alerts.look(); await settle(); },
         run: (ms: number) => { timers.find((t) => t.ms === ms)!.run(); return settle(); },
@@ -100,10 +101,23 @@ describe('an alert of a project with no awake workspace here', () => {
         r.service.stop();
     });
 
-    it('its other news sounds as before: only the alert is held back', async () => {
-        const r = await rig();
-        await r.push(BLOG, [alert(1), { ...alert(9), kind: 'issue', key: 'acme/app:issue:9' }]);
-        expect(r.sounds).toEqual(['ghissue']);
+    it.each([['asleep', BLOG], ['with no workspace here', NOWHERE]])('%s: its new issue, its PR and its failed CI are not heard and wake no agent; woken, they stand in its list', async (_what, project) => {
+        const r = await rig({ agents: [agent('atlas', 'shop'), agent('wren', 'blog')] });
+        const issue = { ...alert(9), kind: 'issue', key: 'acme/app:issue:9' }, pr = { ...alert(8), kind: 'pr', key: 'acme/app:pr:8' };
+        await r.push(project, [issue, pr]);
+        await r.failedCi(project);
+        expect(r.sounds).toEqual([]);
+        expect(r.given()).toEqual([]);
+        if (project === BLOG) await r.wake(BLOG);
+        expect([r.sounds, r.given()]).toEqual([[], []]);
+        const held = r.service.dump().projects[project];
+        expect(held?.entry?.items.map((i) => i.number)).toEqual([9, 8]);
+        expect(held?.recent.map((e) => e.kind).sort()).toEqual(['ci.failed', 'issue.new', 'pr.new']);
+        // CONTROL: in the awake one each is heard, and its agent is told of what it chose.
+        await r.push(SHOP, [issue, pr]);
+        await r.failedCi(SHOP);
+        expect([...r.sounds].sort()).toEqual(['ghci', 'ghissue', 'ghpr']);
+        expect(r.given()).toEqual(['atlas']);
         r.service.stop();
     });
 
