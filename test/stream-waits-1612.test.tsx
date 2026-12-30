@@ -10,7 +10,7 @@ import type { LiveSession } from '../src/core/roster.js';
 import type { DriverEvents } from '../src/core/session.js';
 import { StreamPrep, prepareStream } from '../src/core/stream-prep.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
-import { comingBack, ledgerRow, type TimedEvent } from '../src/core/stream-view.js';
+import { LedgerRowCache, comingBack, ledgerRow, type TimedEvent } from '../src/core/stream-view.js';
 import { openDurableStore, readPromptRows } from '../src/core/thread-store.js';
 import { sessionsDir } from '../src/main/paths.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
@@ -108,9 +108,10 @@ describe('what it waits for is said where it is known', () => {
     });
 
     it('the row is drawn again when what is known changes, though the ledger did not', () => {
-        const rows = prepareStream(kept).rows, one = rows[0]!;
-        expect(ledgerRow(one, { waits: 'Account 2' }).main).toBe(SWITCH);
-        expect(ledgerRow(one, {}).main).toBe(WAITS);
+        const cache = new LedgerRowCache(), one = prepareStream(kept).rows[0]!, named = cache.row(one, { waits: 'Account 2' });
+        expect(named.main).toBe(SWITCH);
+        expect(cache.row(one, { waits: 'Account 2' })).toBe(named);
+        expect(cache.row(one, {}).main).toBe(WAITS);
     });
 });
 
