@@ -43,10 +43,11 @@ export function tynnIntegration(state: FeatureState, account: TynnAccountPort | 
     // Out of reach through a proxy reads as that: the sign-in stands, whatever the status says for now.
     const through = account?.unreachableThrough?.() ?? null;
     const tooOld = !status.signedIn ? status.tooOld ?? null : null;
+    const ended = status.signedIn || tooOld ? null : account?.ended?.() ?? null;
     return {
         tynnSignedIn: status.signedIn,
         // Too old for Tynn (Tynn #1106): the notice says it, so no second line repeats it or says "unreachable".
-        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld },
+        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld, ...(ended !== null ? { ended } : {}) },
         gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn, tooOld: tooOld !== null }),
     };
 }

@@ -46,8 +46,11 @@ export function notLetIn(reason: string): string | null {
 export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
 export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 
-/** Dialling again by itself cannot help: said at once. As the machine says it, and as Tynn answers a removed device. */
-export const overForGood = (reason: string): boolean => notLetIn(reason) !== null || /^This device was removed\b/.test(reason);
+/**
+ * Not dialled again by itself: said at once, with Retry. As the machine says it, and as Tynn answers a removed device. Any clear no
+ * of Tynn is one: it may give a new way in the next moment (a changed role), but nothing restarted, and the person decides.
+ */
+export const overForGood = (reason: string): boolean => reason === NOT_ALLOWED || notLetIn(reason) !== null || /^This device was removed\b/.test(reason);
 
 /** Whether a window that says why it is not connected dials again when its person signs in to Tynn on this device (Tynn #1587). */
 export const dialsOnSignIn = (w: { readonly failed: boolean; readonly connected: boolean; /** It dials by itself already. */ readonly dialling: boolean; readonly left: boolean; readonly takeOver: boolean }): boolean =>
