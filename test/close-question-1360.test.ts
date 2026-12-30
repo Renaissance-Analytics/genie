@@ -17,18 +17,20 @@ const file = (path: string, text: string) => ({ path, text, read: { text: 'one',
 
 type Page = (asked: AskedOfWindow) => unknown;
 const HANGS = new Promise<never>(() => {});
+/** Esc, or the question's own X: Electron answers both with the number it was given for them. */
+const ESC = -99;
 function genie() {
     const { shelf, onDisk, refuses } = shelfRig();
     const on = new Map<string, (event: never, ...args: unknown[]) => unknown>();
     const ipc = { on: (c: string, l: never) => { on.set(c, l); }, handle: (c: string, l: never) => { on.set(c, l); } };
     const windows: AskWindows = new AskWindows(() => live());
     const live = registerUnsavedFiles(ipc as never, shelf, () => {}, (from, id, value) => { windows.answered(from, id, value); });
-    const asked: CloseQuestionWords[] = [], told: string[] = [], log: string[] = [];
+    const asked: CloseQuestionWords[] = [], told: string[] = [], log: string[] = [], lost: string[][] = [];
     let press: (words: CloseQuestionWords, gone: AbortSignal) => Promise<number> = () => Promise.resolve(2);
     const question = new CloseQuestion(closePorts({
-        windows, shelf, notSaved: (words) => told.push(words), goneWithout: () => {}, log: (line) => log.push(line),
+        windows, shelf, notSaved: (words) => told.push(words), goneWithout: (paths) => { lost.push([...paths]); }, log: (line) => log.push(line),
         // As Electron's: taken away, it answers with its cancel button.
-        show: (o) => { asked.push(o); return Promise.race([press(o, o.signal), new Promise<number>((r) => { o.signal.addEventListener('abort', () => r(o.cancelId)); })]).then((response) => ({ response })); },
+        show: (o) => { asked.push(o); return Promise.race([press(o, o.signal).then((b) => (b === ESC ? o.cancelId : b)), new Promise<number>((r) => { o.signal.addEventListener('abort', () => r(o.cancelId)); })]).then((response) => ({ response })); },
     }));
     /** A window with a page. `page`: what it does when it is asked. */
     const window = (id: number, page: Page = () => true) => {
@@ -47,11 +49,11 @@ function genie() {
             ends: (how: string) => heard.get(how)!(),
         };
     };
-    return { shelf, onDisk, refuses, question, asked, told, log, window, answers: (...list: (CloseAnswer | 'nobody' | (() => Promise<CloseAnswer>))[]) => {
+    return { shelf, onDisk, refuses, question, asked, told, log, lost, window, answers: (...list: (CloseAnswer | 'nobody' | 'esc' | (() => Promise<CloseAnswer>))[]) => {
         press = async () => {
             // Asked more often than the test says: Cancel, which each of them sees.
             const next = list.shift() ?? 'cancel', a = typeof next === 'function' ? await next() : next;
-            return a === 'nobody' ? HANGS : ['save', 'close', 'cancel'].indexOf(a);
+            return a === 'nobody' ? HANGS : a === 'esc' ? ESC : ['save', 'close', 'cancel'].indexOf(a);
         };
     } };
 }
@@ -137,6 +139,20 @@ describe('a window that does not answer', () => {
         await pass(3_000 + 20_000);
         expect(may).toBe(false);
         expect(g.told).toEqual(['a.docx was not saved: its window did not answer.\nGenie stays open.']);
+    });
+
+    it('after that Save the next close asks again, and Close without saving lets Genie go', async () => {
+        const g = genie(); g.window(1, () => HANGS).has({ 'a.docx': 'late' }); g.answers('save', 'close');
+        const first = g.question.mayClose(WHEN_THE_PERSON_CLOSES); await pass(3_000 + 20_000);
+        expect(await first).toBe(false);
+        let may: boolean | null = null;
+        void g.question.mayClose(WHEN_THE_PERSON_CLOSES).then((m) => { may = m; });
+        await pass(3_000); expect(g.asked).toHaveLength(2);
+        // Once more it is given its time: something may have been typed while the question was there.
+        await pass(3_000); expect(may).toBe(true);
+        expect(g.asked).toHaveLength(2);
+        // The person chose it: nothing is said at the next start.
+        expect(g.lost).toEqual([]);
     });
 
     it('only the window that was asked answers', async () => {
@@ -248,6 +264,25 @@ describe('nothing waits for ever', () => {
         // No Cancel, which it could not keep; and it says how long there is.
         expect(g.asked[0]!.buttons).toEqual(['Save', 'Close without saving']);
         expect(g.asked[0]!.detail).toContain(`Genie closes in ${limit / 1_000} seconds.`);
+    });
+
+    it.each([['an update', WHEN_AN_UPDATE_CLOSES], ['the launcher', WHEN_THE_LAUNCHER_CLOSES]] as const)('Esc or the X while %s waits is no answer: it closes, and the names are written down', async (_who, times: CloseTimes) => {
+        const g = await waiting(); g.answers('esc');
+        expect(await g.question.mayClose(times)).toBe(true);
+        expect(g.lost).toEqual([['.env']]);
+        expect(g.log).toEqual(['closing without an answer: .env not saved']);
+    });
+
+    it('Close without saving pressed there is the person’s choice: no name is written down', async () => {
+        const g = await waiting(); g.answers('close');
+        expect(await g.question.mayClose(WHEN_AN_UPDATE_CLOSES)).toBe(true);
+        expect([g.lost, g.log]).toEqual([[], []]);
+    });
+
+    it('Esc where Genie can stay: it stays, and no name is written down', async () => {
+        const g = await waiting(); g.answers('esc');
+        expect(await g.question.mayClose(WHEN_THE_PERSON_CLOSES)).toBe(false);
+        expect([g.lost, g.asked.length]).toEqual([[], 1]);
     });
 
     it.each([['launcher', WHEN_THE_LAUNCHER_CLOSES, 15_000], ['update', WHEN_AN_UPDATE_CLOSES, 20_000]] as const)('all of it, with a window that hangs, is over before the %s gives up on the window', async (_who, times: CloseTimes, end) => {
