@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ASSIGNED_RECHECK_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
+import { ASSIGNED_RECHECK_MS, BUSY_RETRY_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
 import { openAssignedWorkspaces } from '../src/main/assigned-workspaces-host.js';
 import { gitCloneAlone, gitSubmodules, gitSubmoduleUrls, gitRun, type GitAuth } from '../src/main/git-ports.js';
 import { setupReport } from '../src/main/managed-machine.js';
@@ -27,6 +27,8 @@ function machine() {
         assigned: [HARBOUR] as unknown[],
         list: null as null | { status: number; body: unknown },
         credentials: [{ owner: 'quay', token: TOKEN }] as unknown[],
+        /** What it says when asked for access; 0 = no answer. */
+        access: 200,
         takes: () => 200,
         ticks: [] as Array<{ workspaceId: string; step: string; status: string; seq: number; message?: string }>,
         lists: 0,
@@ -57,7 +59,10 @@ function machine() {
                 home: join(dir, 'genie'), tynnHost: HOST, parent: m.dir,
                 call: async (method, path, body) => {
                     if (method === 'GET' && path === '/workspaces') { tynn.lists += 1; return tynn.list ?? { status: 200, body: { workspaces: tynn.assigned } }; }
-                    if (method === 'GET' && path === '/git-credential') return { status: 200, body: { credentials: tynn.credentials } };
+                    if (method === 'GET' && path === '/git-credential') {
+                        if (tynn.access === 0) throw new Error('no answer');
+                        return tynn.access === 200 ? { status: 200, body: { credentials: tynn.credentials } } : { status: tynn.access, body: null };
+                    }
                     if (method === 'POST' && path === '/provision-progress') {
                         const status = tynn.takes();
                         if (status === 0) throw new Error('no answer');
@@ -286,6 +291,46 @@ describe('one that cannot be cloned', () => {
         await m.start();
         await m.look();
         expect(m.tynn.ticks.at(-1)!.message).toMatch(/could not read Username.*GitHub repositories of Pier:/s);
+    });
+
+    it.each([429, 503, 0])('while Tynn is too busy to give the access (%s): waits a minute and is not called a failure', async (status) => {
+        const m = machine();
+        m.tynn.access = status;
+        await m.start();
+        await m.look();
+        expect(m.git.cloned).toEqual([]);
+        expect(m.tynn.ticks.filter((t) => t.status === 'error')).toEqual([]);
+        expect(m.timers()).toEqual([BUSY_RETRY_MS]);
+
+        m.tynn.access = 200;
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+        expect(m.git.cloned[0]!.auth.config).not.toEqual([]);
+        expect(m.timers()).toEqual([ASSIGNED_RECHECK_MS]);
+    });
+
+    it('assigned again while Tynn is too busy: still comes back', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.listed.length = 0;
+        await rm(join(m.dir, 'harbour.agi'), { recursive: true, force: true });
+        m.tynn.access = 429;
+        await m.ring('workspace.assigned', { projectId: 'p-harbour' });
+        expect(m.listed).toEqual([]);
+        m.tynn.access = 200;
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+    });
+
+    it('that Tynn refuses the access to: tried without, and the reason said', async () => {
+        const m = machine();
+        m.tynn.access = 403;
+        m.git.fails = { at: 'clone', error: new Error('fatal: could not read Username') };
+        await m.start();
+        await m.look();
+        expect(m.git.cloned).toHaveLength(1);
+        expect(m.tynn.ticks.at(-1)!.message).toMatch(/GitHub repositories of Quay:/);
     });
 });
 
