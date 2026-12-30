@@ -13,6 +13,7 @@
  *   R  before that: Genie is started anew, and the first readings after it move nothing either. Only an account's very first reading does
  *      (its limits come into its card); what moved then is written down as NOTE
  *   C  a usage read of Codex's Studio, which has a folder of its own, puts a wrong badge right, both ways
+ *   L  a long name with a long address (Codex's Studio), in both widths
  * From the first state on, every frame is measured: where each card stands, and each button of it. A button that comes later has to come back
  * to the same place each time. Each state is photographed, light and dark.
  */
@@ -129,9 +130,11 @@ try {
 
     // CODEX: the same, per home.
     const codexHolds = (home, entry) => writeFileSync(join(codexStub, 'homes', `${createHash('sha256').update(home).digest('hex').slice(0, 16)}.json`), JSON.stringify({ home, ...entry }));
+    /** Codex's Studio has a long name and a long address. */
+    const LONG = { name: 'Studio of the research and development department', email: 'studio-of-the-research-department@example.invalid' };
     const codexAccount = (email) => ({ type: 'chatgpt', email, planType: 'plus' });
     codexHolds(join(root, '.codex'), { account: codexAccount('main@example.invalid'), limits: limits(22, 12) });
-    codexHolds(studioCodex, { account: codexAccount('studio@example.invalid'), limits: limits(9, 33) });
+    codexHolds(studioCodex, { account: codexAccount(LONG.email), limits: limits(9, 33) });
 
     const browser = join(root, 'browser-recorder.sh');
     writeFileSync(browser, '#!/bin/sh\nexit 0\n'); chmodSync(browser, 0o755);
@@ -144,7 +147,7 @@ try {
     writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude: CLAUDE.main, codex: CODEX.main }, accounts: [
         account(CLAUDE.main, 'claude', 'Main', 'main@example.invalid'), account(CODEX.main, 'codex', 'Main', 'main@example.invalid'),
         account(CLAUDE.studio, 'claude', 'Studio', 'studio@example.invalid', studioClaude), account(CLAUDE.lab, 'claude', 'Lab', 'lab@example.invalid', labClaude),
-        account(CODEX.studio, 'codex', 'Studio', 'studio@example.invalid', studioCodex),
+        account(CODEX.studio, 'codex', LONG.name, LONG.email, studioCodex),
     ] }, null, 2));
 
     const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
@@ -337,7 +340,7 @@ try {
         const set = async (id, ok) => ((await click(`${inSettings(id)} [data-row-menu]`)) && (await click('[data-row-item]', 'Check usage now')) ? a.when(`${id} in Settings at ${w}`, inSettings(id), ok, 60_000) : null);
         const there = async (id) => page.call((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); }, inSettings(id));
         const names = await page.call(() => [...document.querySelectorAll('[data-settings-account] [data-account-name]')].map((el) => ({ name: el.textContent, whole: el.scrollWidth <= el.clientWidth })));
-        check(`${S}0`, names.length >= 3 && names.every((n) => n.whole), 'Settings: each name is whole, and its address gives way', names);
+        check(`${S}0`, names.length >= 3 && names.every((n) => n.whole || n.name === LONG.name), 'Settings: each name is whole, and its address gives way', names);
         await there(CLAUDE.studio); await shots(`${w}-settings-1-signed-in`);
         await stay('body', '[data-settings-account]');
         studio(0.33, { fail: 'oauth_org_not_allowed' });
@@ -379,11 +382,27 @@ try {
     const out = await b.when('signed out', b.inPanel, (x) => x.live === 'Not signed in' && !x.reading, 12_000);
     check('C1', c !== null && pressed && out !== null, 'nobody is signed in to it any more: the read says so on the badge', { ms: Date.now() - from, card: out ?? await b.read(b.inPanel) });
     await shots('codex-1-signed-out');
-    codexHolds(studioCodex, { account: codexAccount('studio@example.invalid'), limits: limits(9, 44) });
+    codexHolds(studioCodex, { account: codexAccount(LONG.email), limits: limits(9, 44) });
     from = Date.now(); pressed = await click(`${b.inPanel} [data-action="check-usage"]`);
     c = await b.when('signed in again', b.inPanel, (x) => x.live === 'Signed in' && !x.reading && x.text.includes('44%'), 12_000);
     check('C2', pressed && c !== null, 'signed in again, not through Genie: the read that works says that too', { ms: Date.now() - from, card: c ?? await b.read(b.inPanel) });
     await shots('codex-2-signed-in');
+
+    // A long name with a long address: whole in the window, nothing under anything else, and all of the name to be read when the mouse is on it.
+    const fits = (sel) => page.call((s) => {
+        const card = document.querySelector(s), of = card.getBoundingClientRect(), name = card.querySelector('[data-account-name]') ?? [...card.querySelectorAll('*')].find((el) => el.children.length === 0 && /^Studio of/.test(el.textContent));
+        const boxes = [...card.querySelectorAll('button')].map((b) => b.getBoundingClientRect()).filter((b) => b.width > 0), n = name.getBoundingClientRect();
+        return { name: name.textContent, title: name.closest('[title]')?.getAttribute('title') ?? null, outside: boxes.filter((b) => b.right > of.right + 1 || b.left < of.left - 1).length, under: boxes.filter((b) => b.left < n.right - 1 && n.left < b.right - 1 && b.top < n.bottom - 1 && n.top < b.bottom - 1).length, inWindow: of.left >= 0 && of.right <= document.documentElement.clientWidth };
+    }, sel);
+    const good = (f) => f.outside === 0 && f.under === 0 && f.inWindow && (f.title ?? '').includes(LONG.name);
+    for (const [width, height] of WIDTHS) {
+        await size(width, height); await b.open();
+        let f = await fits(b.inPanel);
+        check(`L${width}-panel`, good(f), 'a long name in the panel', f); await shots(`${width}-panel-8-long-name`);
+        await settings(b); f = await fits(b.inSettings);
+        check(`L${width}-settings`, good(f), 'a long name in Settings', f); await shots(`${width}-settings-5-long-name`);
+        await page.evaluate("window.location.hash = '#/'; true"); await sleep(500);
+    }
     code = checks.every((x) => x.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

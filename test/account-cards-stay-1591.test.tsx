@@ -75,6 +75,14 @@ describe('the order of the other accounts', () => {
     });
 });
 
+describe('a long name with a long address', () => {
+    it('is cut in a narrow card, and all of both is there when the mouse is on it', () => {
+        draw(view({}, { accounts: KNOWN })); press();
+        const said = (id: string, words: string) => [...card(id).querySelectorAll('[title]')].some((el) => el.textContent!.includes(words) && el.getAttribute('title')!.includes(words));
+        expect([said(STUDIO, 'Studio'), said(MAIN, 'Main'), said(MAIN, 'main@example.invalid')]).toEqual([true, true, true]);
+    });
+});
+
 describe('the one line of a card', () => {
     const states: ReadonlyArray<readonly [string, UsageProbeState | undefined]> = [
         ['nothing', undefined], ['reading', { state: 'reading' } as UsageProbeState], ['again', { state: 'again', at: NOW } as unknown as UsageProbeState],
