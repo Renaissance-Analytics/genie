@@ -441,8 +441,9 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         // The pins (Tynn #1611), the same way.
         if (isPinsMethod(method)) return pinsOwnAnswers(() => null)[method]!(args, context);
         // So is who has access to this machine (Tynn #1292).
-        if (isContactsMethod(method)) return contactsOwnAnswers(() => null)[method]!(args, context);
         if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
+        // And whom it is in contact with (Tynn #1555).
+        if (isContactsMethod(method)) return contactsOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {

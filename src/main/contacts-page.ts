@@ -20,7 +20,7 @@ export interface ContactsPagePorts {
     readonly account: () => { readonly host: () => string; readonly signedIn: () => boolean; readonly tooOld: () => string | null; readonly request: (path: string, init: { method: Method; body?: unknown }) => Promise<Response> } | null;
     readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined } | null;
     readonly machine: () => string;
-    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'contacts' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[]): Promise<ContactResult> } | null;
+    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'contacts' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents: () => readonly OwnAgent[] | null;
     /** Something the page shows has changed. */
@@ -171,8 +171,8 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             return token === null ? no(NO_LINK) : settle(ask('POST', '/decline', { token }));
         },
         change: (id, change) => settle(ask('PATCH', `/${encodeURIComponent(id)}`, 'askEachVisit' in change ? { ask_each_visit: change.askEachVisit } : { capability: change.control ? 'control' : 'readonly' })),
-        show: async (id, agents) => {
-            const said = await (ports.contacts()?.show(id, agents) ?? no(STARTING));
+        show: async (id, agents, off) => {
+            const said = await (ports.contacts()?.show(id, agents, off) ?? no(STARTING));
             return said.ok ? { ok: true } : no(said.reason);
         },
         cut: async (id) => (await ports.contacts()?.book.cut(id)) ?? no(STARTING),
@@ -217,7 +217,7 @@ export function contactsOwnAnswers(port: () => ContactsApi | null): Partial<Reco
         'contacts.accept': here(async (api, [arg]) => { const input = acceptOf(arg); return input ? api.accept(input) : UNREAD; }),
         'contacts.decline': withText((api, link) => api.decline(link)),
         'contacts.change': withText(async (api, id, arg) => { const change = changeOf(arg); return change ? api.change(id, change) : UNREAD; }),
-        'contacts.show': withText(async (api, id, agents) => (strings(agents) ? api.show(id, agents) : UNREAD)),
+        'contacts.show': here(async (api, [id, agents, off]) => (typeof id === 'string' && id !== '' && strings(agents) && strings(off) ? api.show(id, agents, off) : UNREAD)),
         'contacts.cut': withText((api, id) => api.cut(id)),
     };
 }

@@ -100,7 +100,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'access.lockMachine': [], 'access.letIn': ['000000'], 'access.remove': [], 'access.addAgain': [],
     'contacts.read': [true], 'contacts.invite': [{ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] }], 'contacts.withdraw': ['rel_1'], 'contacts.open': ['a link'],
     'contacts.accept': [{ link: 'a link', on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] }], 'contacts.decline': ['a link'], 'contacts.change': ['rel_1', { askEachVisit: true }],
-    'contacts.show': ['rel_1', []], 'contacts.cut': ['rel_1'],
+    'contacts.show': ['rel_1', [], []], 'contacts.cut': ['rel_1'],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],

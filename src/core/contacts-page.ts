@@ -74,7 +74,8 @@ export interface ContactsApi {
     accept(input: AcceptInput): Promise<ContactsAnswer>;
     decline(link: string): Promise<ContactsAnswer>;
     change(id: string, change: ContactChange): Promise<ContactsAnswer>;
-    show(id: string, agents: readonly string[]): Promise<ContactsAnswer>;
+    /** `agents` are ticked, `off` the person just took off. One that is neither was not listed, and stays for now. */
+    show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactsAnswer>;
     cut(id: string): Promise<CutAnswer>;
 }
 export interface ContactsBridge extends ContactsApi { subscribe(onChange: () => void): () => void }

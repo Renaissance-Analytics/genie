@@ -56,7 +56,7 @@ it('every call of the page reaches the host as it was made, and its answer comes
     expect(Object.keys(got).map((name) => `contacts.${name}`).sort()).toEqual([...CONTACTS_METHODS].sort());
     expect(asked).toEqual([
         ['read', true], ['invite', expect.objectContaining({ role: 'client', agents: ['agent_1'] })], ['withdraw', 'rel_9'], ['open', TOKEN], ['accept', expect.objectContaining({ on: 'yours', whole: true })],
-        ['decline', TOKEN], ['change', 'rel_1', { askEachVisit: true }], ['show', 'rel_1', ['agent_1']], ['cut', 'rel_1'],
+        ['decline', TOKEN], ['change', 'rel_1', { askEachVisit: true }], ['show', 'rel_1', ['agent_1'], ['agent_2']], ['cut', 'rel_1'],
     ]);
     const heard = vi.fn(), off = mine.subscribe(heard);
     await vi.waitFor(() => expect(heard).toHaveBeenCalled());

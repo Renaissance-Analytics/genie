@@ -269,7 +269,7 @@ const calledHere = (a: { readonly id: string; readonly name: string }, agents: r
 const FEW = 8;
 
 /** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
-function AgentPick({ agents: known, picked, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[] | null; picked: readonly string[]; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
+function AgentPick({ agents: known, picked, unlisted = false, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[] | null; picked: readonly string[]; /** They see one that cannot be found here right now. */ unlisted?: boolean; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
     // What was picked when it opened stands first, so that it is seen; ticking one moves none.
     const [first] = useState(picked);
     const agents = [...known ?? []].sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)));
@@ -280,7 +280,7 @@ function AgentPick({ agents: known, picked, workspaces, add, off = false, onPick
             {agents.length > 0 ? <div data-agents-list="" className={many ? 'grid max-h-52 grid-cols-1 gap-x-4 gap-y-2 overflow-y-auto rounded-md border border-[var(--border-1)] p-2.5 sm:grid-cols-2' : 'flex flex-wrap gap-x-4 gap-y-2'}>
                 {agents.map((a) => <Checkbox key={a.id} size="xs" className={`min-w-0 ${LINED}`} label={calledHere(a, agents, workspaces)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
             </div> : null}
-            {agents.length === 0 ? <NoAgents unread={known === null} workspaces={workspaces} add={add} /> : on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
+            {agents.length === 0 ? <NoAgents unread={known === null} workspaces={workspaces} add={add} /> : on.length === 0 && !unlisted ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
         </div>
     );
 }
@@ -471,8 +471,8 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                     <ul>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex min-h-[38px] items-center gap-2 text-[13px] ${RULE} last:border-b-0`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={`min-w-0 ${WHOLE}`}>{calledHere(a, view.agents ?? [], workspaces)}</span></li>)}</ul>
                     {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
                 </> : (
-                    <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids)}>
-                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} workspaces={workspaces} add={state.addWorkspace} off={busy} onPick={change} />}
+                    <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids, mine.filter((id) => !ids.includes(id)))}>
+                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} unlisted={contact.ours.length > mine.length} workspaces={workspaces} add={state.addWorkspace} off={busy} onPick={change} />}
                     </HostChoice>
                 )}
             </section>

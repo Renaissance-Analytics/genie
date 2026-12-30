@@ -22,7 +22,7 @@ const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceI
     'contacts.read': true, 'contacts.invite': { role: 'client' }, 'contacts.withdraw': 'rel_9', 'contacts.open': 'a link', 'contacts.accept': { link: 'a link', on: 'yours', whole: true }, 'contacts.decline': 'a link',
     'contacts.change': 'rel_1', 'contacts.show': 'rel_1', 'contacts.cut': 'rel_1' };
 /** What follows the first argument, for the calls that take a second one. */
-const MORE: Readonly<Record<string, readonly unknown[]>> = { 'contacts.change': [{ askEachVisit: true }], 'contacts.show': [['agent_1']] };
+const MORE: Readonly<Record<string, readonly unknown[]>> = { 'contacts.change': [{ askEachVisit: true }], 'contacts.show': [['agent_1'], ['agent_2']] };
 const argsOf = (m: string): unknown[] => [ARGS[m], ...(MORE[m] ?? [])];
 const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
     lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };

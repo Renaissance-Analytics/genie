@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { SHOWN_MAX, sameAgent, sameList, shownAgents, type Contact, type ContactKnock, type OwnAgent } from '../core/contacts.js';
+import { SHOWN_MAX, sameAgent, sameList, shownAgents, type Contact, type ContactAgent, type ContactKnock, type OwnAgent } from '../core/contacts.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { ContactBook, type ContactResult, type TynnAnswer } from './contact-book.js';
@@ -186,14 +186,32 @@ export class HostContacts {
         this.#telling = this.#telling.then(() => this.#tellAgents()).catch((error: unknown) => this.#ports.log?.(`contacts: the agents here could not be told: ${error instanceof Error ? error.message : String(error)}`));
     }
 
-    /** The person picks which agents here a contact sees, where they are the one who visits. */
-    async show(id: string, agents: readonly string[]): Promise<ContactResult> {
+    /**
+     * The person picks which agents here a contact sees, where they are the one who visits: `agents` are ticked, `off` were just
+     * taken off. One of the contact's that is neither and is not found here now was never asked about: it waits like any other.
+     */
+    async show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> {
         const contact = this.book.contacts().find((c) => c.id === id);
         const own = this.#ports.agents?.() ?? null;
         if (contact === undefined) return { ok: false, reason: 'This contact is no longer there.' };
         if (contact.rights.on === 'yours') return { ok: false, reason: 'They see the agents of the workspaces you gave them.' };
         if (own === null) return { ok: false, reason: 'Genie cannot read your agents right now. Nothing was changed.' };
-        return this.book.show(id, shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id)) }, own));
+        const picked = shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id)) }, own);
+        const waits = this.#waits(contact, contact.ours.filter((a) => !off.includes(a.id) && !own.some((o) => sameAgent(a, o))), this.#gone);
+        return this.book.show(id, [...waits, ...picked].slice(0, SHOWN_MAX));
+    }
+
+    /**
+     * Leaving the list ends its connection, so an agent leaves when it is still gone a while later, not at the first look: a
+     * folder or a project.json can be unreadable for a moment. Which of the `missing` still wait; `gone` keeps since when.
+     */
+    #waits(contact: Contact, missing: readonly ContactAgent[], gone: Map<string, number>): ContactAgent[] {
+        return missing.filter((a) => {
+            const key = `${contact.id} ${a.id}`;
+            const since = this.#gone.get(key) ?? this.#now();
+            gone.set(key, since);
+            return this.#now() - since < CONTACTS_RECHECK_MS;
+        });
     }
 
     async #tellAgents(): Promise<void> {
@@ -203,21 +221,16 @@ export class HostContacts {
         const gone = new Map<string, number>();
         const lists = this.book.contacts().map((contact) => {
             const agents = shownAgents(contact, own);
-            // Leaving the list ends its connection, so it leaves when it is still gone a while later, not at the first look:
-            // a folder or a project.json can be unreadable for a moment.
-            const waits = contact.ours.filter((a) => {
-                if (agents.some((b) => sameAgent(a, b))) return false;
-                const key = `${contact.id} ${a.id}`;
-                const since = this.#gone.get(key) ?? this.#now();
-                gone.set(key, since);
-                return this.#now() - since < CONTACTS_RECHECK_MS;
-            });
+            const waits = this.#waits(contact, contact.ours.filter((a) => !agents.some((b) => sameAgent(a, b))), gone);
             return { contact, agents: [...waits, ...agents].slice(0, SHOWN_MAX) };
         });
         this.#gone = gone;
         for (const { contact, agents } of lists) {
             if (this.#stopped || this.#workstation !== workstation) return;
             if (!contact.stands || sameList(agents, contact.ours)) continue;
+            // Changed while another contact was told, maybe by the person: this list is from before it. The change itself looks again.
+            const now = this.book.contacts().find((c) => c.id === contact.id);
+            if (now === undefined || !sameList(now.ours, contact.ours)) continue;
             const list = JSON.stringify(agents);
             const last = this.#told.get(contact.id);
             if (last?.list === list && this.#now() - last.at < CONTACTS_RECHECK_MS) continue;

@@ -356,7 +356,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             accept: (input) => requestBridge((bridge) => bridge.contacts!.accept(input)),
             decline: (link) => requestBridge((bridge) => bridge.contacts!.decline(link)),
             change: (id, change) => requestBridge((bridge) => bridge.contacts!.change(id, change)),
-            show: (id, agents) => requestBridge((bridge) => bridge.contacts!.show(id, agents)),
+            show: (id, agents, off) => requestBridge((bridge) => bridge.contacts!.show(id, agents, off)),
             cut: (id) => requestBridge((bridge) => bridge.contacts!.cut(id)),
             subscribe: (listener) => subscribe((bridge) => bridge.contacts!.subscribe(listener)),
         },

@@ -667,7 +667,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             accept: (input) => answer('contacts.accept', input),
             decline: (link) => answer('contacts.decline', link),
             change: (id, change) => answer('contacts.change', id, change),
-            show: (id, agents) => answer('contacts.show', id, agents),
+            show: (id, agents, off) => answer('contacts.show', id, agents, off),
             cut: (id) => answer('contacts.cut', id),
             subscribe: (onChange) => {
                 let live = true;
