@@ -81,13 +81,28 @@ export function estimateOf(prices: readonly StepPrice[], now: number): Estimate 
 }
 
 /**
- * Whether the bill changes, for the approval: only `none` lets an agent go on alone. So an amount of 0 counts as none only when it is
- * exact: a rounded or worked out 0 may be some cents, and what costs by use is not known before.
+ * WHAT A PLAN DOES TO THE BILL, for the rules (core/deploy-rules.ts). More and less are added up without their sign: what makes 0 together
+ * changes the bill all the same. `notKnown`: a price nobody knows, what costs by use, or a 0 that is rounded or worked out and may be cents.
  */
-export function costChange(prices: readonly StepPrice[]): 'none' | 'changes' | 'not-known' {
-    if (!prices.every(isPrice)) return 'not-known';
-    if (prices.some((p) => p.known && (!isZero(p.monthly) || !isZero(p.once)))) return 'changes';
-    return prices.some((p) => p.known && (p.usage || p.how !== 'exact')) ? 'not-known' : 'none';
+export interface BillChange { readonly notKnown: boolean; readonly monthly: readonly Money[]; readonly once: readonly Money[] }
+
+const size = (money: Money | null): Money | null => (money === null || isZero(money) ? null : { ...money, amount: money.amount.replace('-', '') });
+
+export function billChange(prices: readonly StepPrice[]): BillChange {
+    const known = prices.filter(isPrice);
+    return {
+        notKnown: known.length < prices.length || known.some((p) => p.usage || (p.how !== 'exact' && isZero(p.monthly) && isZero(p.once))),
+        monthly: sums(known.map((p) => size(p.monthly))),
+        once: sums(known.map((p) => size(p.once))),
+    };
+}
+
+/** Whether it is more than `most`, a month or once. Another currency cannot be compared, so it is more. */
+export function exceeds(bill: BillChange, most: Money): boolean {
+    return [...bill.monthly, ...bill.once].some(({ amount, currency }) => {
+        const places = Math.max(placesOf(amount), placesOf(most.amount)), limit = units(most.amount, places);
+        return currency !== most.currency || limit === null || units(amount, places)! > limit;
+    });
 }
 
 /** An amount that is not 0 is never shown as 0. */

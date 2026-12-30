@@ -39,6 +39,8 @@ export interface ProviderSession {
     mark(name: string, value: string): string;
     /** What `OpenSignIn.granted` said, for a provider that says it nowhere else. Null: not known. */
     granted(): Promise<readonly string[] | null>;
+    /** A log file at an address that the provider gave in an answer, at a host it does not publish. No sign-in and nothing of Genie goes along. Null: it could not be read. */
+    logFile(address: string): Promise<{ readonly text: string; readonly cut: boolean } | null>;
     readonly signal: AbortSignal;
     now(): number;
 }

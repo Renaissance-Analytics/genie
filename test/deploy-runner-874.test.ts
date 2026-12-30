@@ -1,0 +1,442 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { rulesFrom, USUAL, type OwnRules } from '../src/core/deploy-rules.js';
+import { cloudAccountBook } from '../src/main/deploy-accounts.js';
+import { APPROVAL_TTL_MS } from '../src/main/deploy-approval.js';
+import { DeployAudit, type AuditActor } from '../src/main/deploy-audit.js';
+import type { ConnectHow, ConnectWay, ProviderAdapter, ProviderRef, ProviderStep, StepPrice, TargetSpec, Wish } from '../src/main/deploy-provider.js';
+import { DeployRunner, type DeployItem, type RunnerPorts } from '../src/main/deploy-runner.js';
+import { ProviderSessions } from '../src/main/deploy-session.js';
+import { targetBook, type KeptTarget } from '../src/main/deploy-targets.js';
+import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+
+/**
+ * DEPLOYMENT: THE PLAN THAT WAITS, THE APPROVAL, AND THE RUN (Tynn #874). The provider is a stand-in that keeps its things in memory and
+ * counts what it is sent; nothing here proves a real one.
+ */
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+const NOW = Date.UTC(2026, 11, 30), SECRET = 'postgres://shop:hunter-two@db';
+const person = { kind: 'person' } as const, atlas: AuditActor = { kind: 'agent', name: 'atlas', workspace: 'ws-1' };
+const free: StepPrice = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'the provider', asOf: '2026-12-30' };
+const APP: ProviderRef = { id: 'app-1', kind: 'app', name: 'shop' };
+const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
+const again = (commit: string): Wish => ({ kind: 'deploy', commit });
+const spec = (env: TargetSpec['env'] = []): Wish => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
+
+interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (wish: Wish) => ProviderStep[]; ports?: Partial<RunnerPorts>; dir?: string }
+
+function world(setup: Setup = {}) {
+    const dir = setup.dir ?? mkdtempSync(join(tmpdir(), 'deploy-runner-'));
+    if (setup.dir === undefined) dirs.push(dir);
+    const clock = { now: NOW };
+    /** What is there, and what was sent. `answer`: the status of a change, by its path. */
+    const cloud = { live: { commit: 'c-1' } as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed')[], begun: false, down: false };
+    const held = new Map<string, string>();
+    const keychain = {
+        get: async (n: SecretName): Promise<KeychainRead> => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
+        set: async (n: SecretName, v: string): Promise<KeychainResult> => { held.set(n, v); return { ok: true }; },
+        delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
+    };
+    const sessions = new ProviderSessions({
+        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: '' }),
+        fetch: (async (url: string, init: RequestInit) => {
+            const path = new URL(url).pathname;
+            if (init.method === 'GET') return new Response(JSON.stringify(path === '/me' ? { id: cloud.who } : cloud.live), { status: cloud.down ? 503 : 200 });
+            cloud.sent.push(path);
+            cloud.bodies.push(String(init.body ?? ''));
+            const status = cloud.answer(path);
+            if (status === 0) throw new Error('no answer');
+            return new Response(JSON.stringify({ said: `refused ${String(init.body)}` }), { status });
+        }) as unknown as typeof fetch,
+    });
+    const sign: ConnectWay['open'] = async (kept) => ({ ok: true, kept, until: null, sign: async () => ({ authorization: 'Bearer x' }) });
+    const adapter = {
+        provider: 'laravel-cloud', hosts: ['api.cloud.example'], reads: [],
+        ways: [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: sign }, { how: 'tool', allows: 'x', tool: 'cloud', login: [], open: sign }],
+        identity: async (s) => { const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/me' }); return { ok: true, identity: { id: (JSON.parse(a.text) as { id: string }).id, name: 'Main team' } }; },
+        live: async (s, service) => {
+            const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
+            return a.status === 200 ? { ok: true, live: { service, state: JSON.parse(a.text) as Record<string, string> } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
+        },
+        plan: async (_s, wish) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: wish.kind === 'destroy' ? wish.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: wish.kind === 'deploy' ? wish.commit : 'c-2' } })]))(wish) } }),
+        apply: async (s, one, ports) => {
+            const value = one.kind === 'set-env' ? await ports.secret(one.resource.name) : '';
+            const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
+            if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
+            return { ok: true, state: cloud.begun && one.kind === 'deploy' ? 'begun' : 'done', made: one.kind === 'create' ? { id: `new-${one.resource.name}`, kind: one.resource.kind, name: one.resource.name } : null, requestId: 'req-1', ...(one.kind === 'destroy' ? { stays: ['Its backups'] } : {}) };
+        },
+        follow: async () => { const state = cloud.follow.shift() ?? 'done'; return { ok: true, followed: state === 'failed' ? { state, reason: 'The build stopped.' } : { state } }; },
+    } as Partial<ProviderAdapter> as ProviderAdapter;
+
+    const accounts = cloudAccountBook(join(dir, 'accounts.json'), keychain), targets = targetBook(join(dir, 'targets.json')), auditFile = join(dir, 'audit.jsonl');
+    const target: KeptTarget = { id: 'tgt-1', workspaceId: 'ws-1', accountId: 'acc-1', provider: 'laravel-cloud', name: 'shop', environment: 'Production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, service: APP, deployedBefore: true, adopted: false, managed: true, ...setup.target };
+    const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
+    const ended: [string, DeployItem][] = [], log: string[] = [];
+    const ports: RunnerPorts = {
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), rules: { rulesFor: () => rulesFrom([setup.rules]) },
+        file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
+        wait: async (ms) => { clock.now += ms; }, ...setup.ports,
+    };
+    const start = async () => {
+        if (setup.dir === undefined) {
+            await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: setup.how ?? 'key', capabilities: [], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, setup.how === 'tool' ? null : 'the-key-of-the-team');
+            targets.put(target);
+        }
+        return new DeployRunner(ports);
+    };
+    const records = () => readFileSync(auditFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string; actor: { kind: string }; approvalId?: string });
+    return { dir, clock, cloud, sessions, accounts, targets, audit, ended, log, start, records };
+}
+const ask = (wish: Wish, by: AuditActor = atlas, values?: Record<string, string>) => ({ workspaceId: 'ws-1', targetId: 'tgt-1', wish, by, ...(values ? { values } : {}) });
+const make = (name: string, kind: ProviderStep['resource']['kind'] = 'database') => step('create', { kind, name });
+
+/** Proposed, and it waits. */
+async function waiting(w: ReturnType<typeof world>, wish: Wish = spec(), values?: Record<string, string>) {
+    const runner = await w.start(), done = await runner.propose(ask(wish, atlas, values));
+    if (done.kind !== 'waiting') throw new Error(`not waiting: ${JSON.stringify(done)}`);
+    return { runner, id: done.itemId, item: () => runner.items().find((i) => i.id === done.itemId) };
+}
+
+describe('from a wish to what waits', () => {
+    it('CONTROL: an agent deploys again at no cost: it goes alone, and is written down as the agent\'s', async () => {
+        const w = world(), runner = await w.start();
+        expect((await runner.propose(ask(again('c-2')))).kind).toBe('running');
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/deploy/shop']);
+        expect(runner.items()[0]).toMatchObject({ state: 'done', said: null, steps: [{ state: 'done' }] });
+        expect(w.records().map((r) => [r.actor.kind, r.action, r.result])).toEqual([['agent', 'plan', 'alone'], ['agent', 'alone', 'begun'], ['agent', '1 of 1: deploy app shop', 'sending'], ['agent', '1 of 1: deploy app shop', 'done']]);
+        expect((await w.audit.verify()).ok).toBe(true);
+    });
+
+    it('what the rules want asked waits, and nothing is sent', async () => {
+        const w = world({ steps: () => [make('orders')] }), { item } = await waiting(w);
+        expect(item()).toMatchObject({ state: 'waiting', why: 'The rules here: ask before making services.', by: atlas, steps: [{ state: 'not-started' }] });
+        expect(w.cloud.sent).toEqual([]);
+    });
+
+    it('what the rules say never is refused to an agent, and waits for the person who asks for it', async () => {
+        const w = world({ rules: { deeds: { again: 'never' } } }), runner = await w.start();
+        expect(await runner.propose(ask(again('c-2')))).toMatchObject({ kind: 'refused', reason: expect.stringContaining('do not let an agent') as string });
+        expect(runner.items()).toEqual([]);
+        expect((await runner.propose(ask(again('c-2'), person))).kind).toBe('waiting');
+    });
+
+    it('it is so already: nothing waits', async () => {
+        const w = world({ steps: () => [] }), runner = await w.start();
+        expect(await runner.propose(ask(spec()))).toEqual({ kind: 'nothing' });
+    });
+
+    it.each([
+        ['a target of another workspace', { target: { workspaceId: 'ws-2' } }], ['a target of another account', { target: { accountId: 'acc-9' } }],
+        ['an account of another provider', { target: { provider: 'vercel' as const } }], ['a target Genie may not manage', { target: { adopted: true, managed: false } }],
+    ])('%s is refused, and nothing is sent', async (_what, setup) => {
+        const w = world(setup), runner = await w.start();
+        expect((await runner.propose(ask(again('c-2')))).kind).toBe('refused');
+        expect([w.cloud.sent, runner.items()]).toEqual([[], []]);
+    });
+
+    it('an account that this workspace may not use is refused', async () => {
+        const w = world(), runner = await w.start();
+        w.accounts.update('acc-1', { workspaces: ['ws-2'] });
+        expect(await runner.propose(ask(again('c-2')))).toEqual({ kind: 'refused', reason: 'This workspace may not use the cloud account of this service.' });
+    });
+
+    it('two targets of one account: each has its own plan, and one does not wait for the other', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+        w.targets.put({ ...w.targets.get('tgt-1')!, id: 'tgt-2', name: 'pricing', service: null });
+        const other = await runner.propose({ ...ask(spec()), targetId: 'tgt-2' });
+        expect(other.kind).toBe('waiting');
+        expect(runner.items().map((i) => [i.targetId, i.state])).toEqual([['tgt-1', 'waiting'], ['tgt-2', 'waiting']]);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(runner.items().map((i) => i.state).sort()).toEqual(['done', 'waiting']);
+    });
+
+    it('the same asker\'s newer plan stands for its older one; another asker\'s stays', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+        await runner.propose(ask(spec(), person));
+        await runner.propose(ask(spec()));
+        expect(runner.items().map((i) => i.by.kind)).toEqual(['person', 'agent']);
+        expect(runner.approve(id, person)).toEqual({ ok: false, reason: 'This is not waiting any more.' });
+    });
+});
+
+describe('the approval', () => {
+    it('CONTROL: approved, it does each step in order, once, and says so', async () => {
+        const w = world({ steps: () => [make('orders'), step('deploy', { kind: 'app', name: 'shop' })] }), { runner, id, item } = await waiting(w);
+        expect(runner.approve(id, person)).toEqual({ ok: true });
+        expect(item()!.state).toBe('running');
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders', '/deploy/shop']);
+        expect(item()).toMatchObject({ state: 'done', steps: [{ state: 'done', made: { id: 'new-orders' } }, { state: 'done' }] });
+        expect(w.records().slice(1).every((r) => r.actor.kind === 'person' && typeof r.approvalId === 'string')).toBe(true);
+    });
+
+    it('no agent approves or rejects', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id, item } = await waiting(w), agent = { kind: 'agent', name: 'atlas', workspace: 'ws-1' } as const;
+        expect(runner.approve(id, agent).ok).toBe(false);
+        expect((await runner.reject(id, agent)).ok).toBe(false);
+        expect([item()!.state, w.cloud.sent]).toEqual(['waiting', []]);
+    });
+
+    it('two presses do it once', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+        expect([runner.approve(id, person).ok, runner.approve(id, person).ok]).toEqual([true, false]);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+    });
+
+    it('a database is destroyed only with its name typed', async () => {
+        const w = world({ steps: () => [step('destroy', { kind: 'database', name: 'orders-old', providerId: 'db-9' })] }), { runner, id, item } = await waiting(w);
+        expect(runner.approve(id, person)).toMatchObject({ ok: false, reason: expect.stringContaining('orders-old') as string });
+        expect(runner.approve(id, person, ['orders']).ok).toBe(false);
+        expect([item()!.state, w.cloud.sent]).toEqual(['waiting', []]);
+        expect(runner.approve(id, person, ['orders-old']).ok).toBe(true);
+        await runner.quiet('tgt-1');
+        expect(item()).toMatchObject({ state: 'done', steps: [{ state: 'done', stays: ['Its backups'] }] });
+    });
+
+    it('what changed at the provider after the plan was shown is not done: a new item waits', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id, item } = await waiting(w);
+        w.cloud.live = { commit: 'c-7' };
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual([]);
+        expect(item()).toBeUndefined();
+        const [fresh] = runner.items();
+        expect(fresh).toMatchObject({ state: 'waiting', by: atlas, said: 'It changed since you approved it, and nothing was done. Look at it again.' });
+        runner.approve(fresh!.id, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+    });
+
+    it('an approval older than an hour, waiting behind another run, is not used', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w), second = await runner.propose(ask(spec(), person)), first = w.cloud.answer;
+        w.cloud.answer = (path) => { w.clock.now += APPROVAL_TTL_MS + 1; return first(path); };
+        runner.approve(id, person);
+        if (second.kind === 'waiting') runner.approve(second.itemId, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+        expect(runner.items().filter((i) => i.state === 'waiting')).toHaveLength(1);
+    });
+
+    it('something only the person can do comes first: it is not begun, and waits again', async () => {
+        const w = world({ steps: () => [make('orders')] });
+        w.cloud.first = [{ what: 'Accept the terms', pageUrl: 'https://cloud.example/terms' }];
+        const { runner, id, item } = await waiting(w);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([item()!.state, item()!.first.length, w.cloud.sent]).toEqual(['waiting', 1, []]);
+        w.cloud.first = [];
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(item()!.state).toBe('done');
+    });
+
+    it('the provider does not answer when it is read again: nothing is sent, and it still waits', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id, item } = await waiting(w);
+        w.cloud.down = true;
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([item()!.state, item()!.said, w.cloud.sent]).toEqual(['waiting', 'The provider did not answer.', []]);
+    });
+
+    it('rejected: it is gone, written down, and its asker hears of it', async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+        expect(await runner.reject(id, person)).toEqual({ ok: true });
+        expect([runner.items(), w.ended.map(([how]) => how), w.records().at(-1)!.action]).toEqual([[], ['rejected'], 'reject']);
+    });
+
+    it('a rule made stricter before the run holds for what goes alone', async () => {
+        let rules = USUAL;
+        const w = world({ ports: { rules: { rulesFor: () => rules } } }), runner = await w.start(), done = runner.propose(ask(again('c-2')));
+        void done.then(() => { rules = rulesFrom([{ deeds: { again: 'ask' } }]); });
+        await done;
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual([]);
+        expect(runner.items()).toMatchObject([{ state: 'waiting' }]);
+    });
+});
+
+describe('when a step fails', () => {
+    const steps = () => [make('orders'), make('cache', 'cache'), step('deploy', { kind: 'app', name: 'shop' })];
+
+    it('it stops there, destroys nothing by itself, and a plan to destroy what was made waits', async () => {
+        const w = world({ steps, rules: { deeds: { destroy: 'alone' } } }), { runner, id, item } = await waiting(w);
+        w.cloud.answer = (path) => (path === '/create/cache' ? 422 : 200);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders', '/create/cache']);
+        expect(item()).toMatchObject({ state: 'failed', steps: [{ state: 'done' }, { state: 'failed' }, { state: 'not-started' }] });
+        const cleanup = runner.items().find((i) => i.cleans === id)!;
+        expect(cleanup).toMatchObject({ state: 'waiting', by: { kind: 'genie' }, wish: { kind: 'destroy', refs: [{ id: 'new-orders' }] } });
+        expect(runner.approve(cleanup.id, person).ok).toBe(false);
+        expect(runner.approve(cleanup.id, person, ['orders']).ok).toBe(true);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent.filter((p) => p.startsWith('/destroy'))).toEqual(['/destroy/orders']);
+    });
+
+    it('nothing was made: there is nothing to destroy', async () => {
+        const w = world({ steps }), { runner, id } = await waiting(w);
+        w.cloud.answer = () => 422;
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(runner.items().map((i) => i.state)).toEqual(['failed']);
+    });
+
+    it('no answer to a change: it is not known, and is not sent again', async () => {
+        const w = world({ steps }), { runner, id, item } = await waiting(w);
+        w.cloud.answer = () => 0;
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(item()).toMatchObject({ state: 'unknown', steps: [{ state: 'unknown' }, { state: 'not-started' }, { state: 'not-started' }] });
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+    });
+
+    it('a cleanup is not taken away by a later failure\'s', async () => {
+        const w = world({ steps }), { runner, id } = await waiting(w);
+        w.cloud.answer = (path) => (path === '/create/cache' ? 422 : 200);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        const next = await runner.propose(ask(spec()));
+        if (next.kind === 'waiting') runner.approve(next.itemId, person);
+        await runner.quiet('tgt-1');
+        expect(runner.items().filter((i) => i.cleans !== null)).toHaveLength(2);
+    });
+
+    it('a step that cannot be written down is not sent', async () => {
+        let left = 2;
+        const w = world({ steps: () => [make('orders')], ports: { audit: { append: async () => { if (left-- <= 0) throw new Error('the disk is full'); } } } }), { runner, id, item } = await waiting(w);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([item()!.state, item()!.said, w.cloud.sent]).toEqual(['failed', 'Genie could not write its record, so nothing was sent.', []]);
+    });
+});
+
+describe('what the provider works on', () => {
+    it('it is looked at until it has ended', async () => {
+        const w = world(), runner = await w.start();
+        Object.assign(w.cloud, { begun: true, follow: ['working', 'working', 'done'] });
+        await runner.propose(ask(again('c-2')));
+        await runner.quiet('tgt-1');
+        expect([runner.items()[0]!.state, w.cloud.follow, w.cloud.sent.length]).toEqual(['done', [], 1]);
+    });
+
+    it('a build that stopped has failed, with the provider\'s reason', async () => {
+        const w = world(), runner = await w.start();
+        Object.assign(w.cloud, { begun: true, follow: ['working', 'failed'] });
+        await runner.propose(ask(again('c-2')));
+        await runner.quiet('tgt-1');
+        expect(runner.items()[0]).toMatchObject({ state: 'failed', said: 'The build stopped.' });
+    });
+
+    it('no end is seen: it is not known, and is not called failed; nothing is said of destroying it', async () => {
+        const w = world({ steps: () => [make('orders'), step('deploy', { kind: 'app', name: 'shop' })] }), { runner, id, item } = await waiting(w);
+        Object.assign(w.cloud, { begun: true, follow: Array.from({ length: 2000 }, () => 'working') });
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(item()!.state).toBe('unknown');
+        expect(runner.items()).toHaveLength(1);
+    });
+});
+
+describe('secret values', () => {
+    const env = [{ name: 'DATABASE_URL', mark: 'what the agent says', secret: true }], steps = () => [step('set-env', { kind: 'app', name: 'DATABASE_URL' })];
+
+    it('CONTROL: the value reaches the provider, and is in no item, record or reason', async () => {
+        const w = world({ steps }), { runner, id, item } = await waiting(w, spec(env), { DATABASE_URL: SECRET });
+        w.cloud.answer = () => 422;
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.bodies).toEqual([SECRET]);
+        expect(item()).toMatchObject({ state: 'failed', said: 'refused [redacted]' });
+        for (const text of [JSON.stringify(runner.items()), JSON.stringify(w.ended), readFileSync(join(w.dir, 'items.json'), 'utf8'), readFileSync(join(w.dir, 'audit.jsonl'), 'utf8'), w.log.join('\n')]) expect(text).not.toContain('hunter-two');
+    });
+
+    it('the mark is made by Genie, never the asker\'s word', async () => {
+        const w = world({ steps }), { item } = await waiting(w, spec(env), { DATABASE_URL: SECRET }), { wish } = item()!;
+        expect(wish.kind === 'be' && wish.spec.env[0]!.mark).toBe(w.sessions.mark('acc-1', 'DATABASE_URL', SECRET));
+    });
+
+    it('a plan that would show a value is not made', async () => {
+        const w = world({ steps: () => [step('set-env', { kind: 'app', name: 'DATABASE_URL' }, { with: { value: SECRET } })] }), runner = await w.start();
+        const done = await runner.propose(ask(spec(env), atlas, { DATABASE_URL: SECRET }));
+        expect(done).toEqual({ kind: 'refused', reason: 'This plan would show a secret value, so Genie did not make it.' });
+        expect(runner.items()).toEqual([]);
+    });
+
+    it('after a restart the plan still waits; without its value nothing is sent', async () => {
+        const w = world({ steps }), { id } = await waiting(w, spec(env), { DATABASE_URL: SECRET }), next = world({ steps, dir: w.dir });
+        await next.accounts.connect({ ...w.accounts.list()[0]! }, 'the-key-of-the-team');
+        const runner = await next.start();
+        expect(runner.items()).toMatchObject([{ id, state: 'waiting' }]);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([runner.items()[0]!.said, next.cloud.sent]).toEqual(['Genie does not have the value of DATABASE_URL any more. Give it again.', []]);
+    });
+});
+
+describe('the right account', () => {
+    it('the provider\'s own program is signed in to another account now: nothing is planned, and the account asks to sign in', async () => {
+        const w = world({ how: 'tool' }), runner = await w.start();
+        w.cloud.who = 'team-9';
+        expect(await runner.propose(ask(again('c-2')))).toEqual({ kind: 'refused', reason: 'The program of the provider is signed in to another account now.' });
+        expect([w.cloud.sent, w.accounts.list()[0]!.status]).toEqual([[], 'sign-in-again']);
+    });
+
+    it('it changes between two steps: the second is not sent', async () => {
+        const w = world({ how: 'tool', steps: () => [make('orders'), make('more')] }), { runner, id, item } = await waiting(w);
+        w.cloud.answer = () => { w.cloud.who = 'team-9'; return 200; };
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+        expect(item()).toMatchObject({ state: 'failed', said: expect.stringContaining('What it made is still there (orders)') as string });
+    });
+
+    it('CONTROL: signed in to this one, it goes', async () => {
+        const w = world({ how: 'tool' }), runner = await w.start();
+        await runner.propose(ask(again('c-2')));
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/deploy/shop']);
+    });
+});
+
+describe('what is known of the target', () => {
+    it('a first deploy that went through is not the first any more, and its service is known', async () => {
+        const w = world({ target: { service: null, deployedBefore: false }, steps: () => [make('shop', 'app'), step('deploy', { kind: 'app', name: 'shop' })] }), { runner, id } = await waiting(w);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.targets.get('tgt-1')).toMatchObject({ deployedBefore: true, service: { id: 'new-shop' } });
+    });
+
+    it('one that failed is still the first', async () => {
+        const w = world({ target: { service: null, deployedBefore: false }, steps: () => [make('shop', 'app'), step('deploy', { kind: 'app', name: 'shop' })] }), { runner, id } = await waiting(w);
+        w.cloud.answer = (path) => (path.startsWith('/deploy') ? 422 : 200);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.targets.get('tgt-1')!.deployedBefore).toBe(false);
+    });
+
+    it('its service destroyed: the next deploy is a first one again', async () => {
+        const w = world({ steps: () => [step('destroy', { kind: 'app', name: 'shop', providerId: 'app-1' })] }), { runner, id } = await waiting(w);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect(w.targets.get('tgt-1')).toMatchObject({ deployedBefore: false, service: null });
+    });
+});
+
+it('Genie ended while it ran: its end is not known, and it is not begun again', async () => {
+    const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+    let kept = '';
+    w.cloud.answer = () => { kept = readFileSync(join(w.dir, 'items.json'), 'utf8'); return 200; };
+    runner.approve(id, person);
+    await runner.quiet('tgt-1');
+    writeFileSync(join(w.dir, 'items.json'), kept);
+    const next = world({ dir: w.dir }), after = await next.start();
+    expect(after.items()).toMatchObject([{ id, state: 'unknown', steps: [{ state: 'unknown' }] }]);
+    expect([next.cloud.sent, after.approve(id, person).ok]).toEqual([[], false]);
+});

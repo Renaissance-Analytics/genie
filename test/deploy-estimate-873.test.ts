@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costChange, estimateOf, estimateWords, isStale, moneyWords, sourceWords, type StepPrice } from '../src/core/deploy-estimate.js';
+import { billChange, estimateOf, estimateWords, exceeds, isStale, moneyWords, sourceWords, type StepPrice } from '../src/core/deploy-estimate.js';
 
 /** DEPLOYMENT: WHAT A PLAN COSTS (Tynn #873). The amounts are made up; nothing here says what a provider asks. */
 const NOW = Date.UTC(2026, 11, 30, 12), DAY = 86_400_000;
@@ -31,7 +31,7 @@ describe('the line a person reads', () => {
 
     it.each([['an amount that is no number', price('about 5')], ['an amount with a comma', price('1,000')], ['no currency', price('5', { monthly: { amount: '5', currency: '' } })], ['no amount at all', price(null)]])('%s is not known either', (_what, odd) => {
         expect(words(odd)).toBe('Price not known');
-        expect(costChange([odd])).toBe('not-known');
+        expect(billChange([odd]).notKnown).toBe(true);
     });
 
     it('what costs by use is said, and adds nothing to the number', () => {
@@ -69,21 +69,29 @@ describe('where a price is from', () => {
     });
 });
 
-describe('whether the bill changes', () => {
+describe('what a plan does to the bill', () => {
+    const nothing = { notKnown: false, monthly: [], once: [] };
     it('CONTROL: only an exact 0 is no change', () => {
-        expect(costChange([price('0'), price('0.00')])).toBe('none');
-        expect(costChange([])).toBe('none');
+        expect(billChange([price('0'), price('0.00')])).toEqual(nothing);
+        expect(billChange([])).toEqual(nothing);
     });
     it.each([['more', price('5')], ['less', price('-5')], ['part of a cent', price('0.0001')], ['something once', price('0', { once: usd('5') })]])('%s changes it', (_what, one) => {
-        expect(costChange([price('0'), one])).toBe('changes');
+        expect(exceeds(billChange([price('0'), one]), usd('0'))).toBe(true);
+        expect(billChange([price('0'), one]).notKnown).toBe(false);
     });
-    it.each([['a price that is not known', notKnown], ['a rounded 0', price('0', { how: 'rounded' })], ['a 0 that was worked out', price('0', { how: 'estimate' })], ['what costs by use', price('0', { usage: true })]])('%s is not known, so it waits for the person', (_what, one) => {
-        expect(costChange([price('0'), one])).toBe('not-known');
+    it.each([['a price that is not known', notKnown], ['a rounded 0', price('0', { how: 'rounded' })], ['a 0 that was worked out', price('0', { how: 'estimate' })], ['what costs by use', price('0', { usage: true })]])('%s is not known', (_what, one) => {
+        expect(billChange([price('0'), one]).notKnown).toBe(true);
     });
-    it('more and less that make 0 together are changes all the same', () => {
-        expect(costChange([price('5'), price('-5')])).toBe('changes');
+    it('more and less that make 0 together are a change all the same', () => {
+        expect(billChange([price('5'), price('-5')]).monthly).toEqual([usd('10')]);
     });
     it('one that is not known is not covered by another that changes', () => {
-        expect(costChange([price('5'), notKnown])).toBe('not-known');
+        expect(billChange([price('5'), notKnown])).toEqual({ notKnown: true, monthly: [usd('5')], once: [] });
+    });
+    it('more than an amount: a month or once, to the last cent, and never compared across currencies', () => {
+        const over = (most: string, ...prices: StepPrice[]) => exceeds(billChange(prices), usd(most));
+        expect([over('20', price('20')), over('20', price('12'), price('8.00'))]).toEqual([false, false]);
+        expect([over('20', price('20.0001')), over('20', price('12'), price('9')), over('20', price('0', { once: usd('21') }))]).toEqual([true, true, true]);
+        expect(over('20', price('1', { monthly: { amount: '1', currency: 'EUR' } }))).toBe(true);
     });
 });

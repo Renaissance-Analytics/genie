@@ -14,6 +14,7 @@ import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type F
  * - WHAT COMES OUT: the texts of the sign-in are taken out of a failure's words. One that the provider spells in another way is not known.
  * - A DEPLOY HOOK'S LINK is a credential too. Only the approved step that deploys its target gets to see it, and only the host's own check
  *   lets it out: that link, with the approved commit, once.
+ * - A LOG FILE'S ADDRESS is one as well, at a host nobody publishes. It is read only when the provider gave exactly it in this same call.
  */
 
 /** Where an account's sign-in is kept: the OS keychain, or memory while it is being connected. */
@@ -27,6 +28,8 @@ export interface SessionPorts {
     /** This machine's own key for `mark`; it never leaves the host. */
     readonly markKey: string;
     readonly timeoutMs?: number;
+    /** Reads a log file at a public address, without a sign-in. */
+    readonly logFile?: (address: string, signal: AbortSignal) => Promise<{ readonly text: string; readonly cut: boolean } | null>;
 }
 
 /** So much of an answer is read, and no more: an API's answer, not a download. */
@@ -82,7 +85,13 @@ async function textOf(answer: Response): Promise<string> {
     return Buffer.concat(parts).toString('utf8');
 }
 
-/** What one call has seen. `branchAt`: the newest commit of the approved branch, once it was asked. */
+/** Whether this text stands as a whole in an answer. */
+function isIn(answer: string, text: string): boolean {
+    const has = (value: unknown): boolean => value === text || (value !== null && typeof value === 'object' && Object.values(value).some(has));
+    try { return has(JSON.parse(answer)); } catch { return false; }
+}
+
+/** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
 interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
 
 /** The repository and branch of an approved deploy at a provider that takes no commit. */
@@ -116,8 +125,11 @@ function hookFits(request: HttpRequest, link: string, commitIn: string, commit: 
     return !given.searchParams.has(commitIn) && asked.origin === given.origin && asked.pathname === given.pathname && asked.hash === '' && JSON.stringify([...asked.searchParams]) === JSON.stringify(want);
 }
 
+/** All of them, the longest first. */
+const hiddenOf = (seen: Seen, id: string | undefined): string[] => [...seen.links].flatMap((link) => linkTexts(link, id)).sort((a, b) => b.length - a.length);
+
 /** The link, and the parts of it that a provider could quote alone. */
-function hookTexts(link: string, id: string | undefined): string[] {
+function linkTexts(link: string, id: string | undefined): string[] {
     let url: URL;
     try { url = new URL(link); } catch { return [link]; }
     return [link, `${url.pathname}${url.search}`, ...[...url.pathname.split('/'), ...url.searchParams.values()].filter((part) => part.length >= 16 && part !== id)];
@@ -162,12 +174,18 @@ export class ProviderSessions {
     /** For one call. `step`: the person approved exactly this one; null: nothing may be changed. */
     #session(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep | null, signal: AbortSignal, seen: Seen): ProviderSession {
         const id = step?.resource.providerId, wanted = step?.with, commit = step?.kind === 'deploy' && wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined;
+        const answers: string[] = [];
         let hookSent = false;
         const isOwn = (request: HttpRequest): boolean => id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
         return {
             accountId: account.accountId, signal, now: this.#now,
             mark: (name, value) => this.mark(account.accountId, name, value),
             granted: async () => (await this.#signedIn(adapter, account)).granted ?? null,
+            logFile: async (address) => {
+                if (step !== null || !answers.some((text) => isIn(text, address))) return stop('refused', 'Genie did not read this: the provider did not give this address.');
+                seen.links.add(address);
+                return await this.#ports.logFile?.(address, signal).catch(() => null) ?? null;
+            },
             http: async (request) => {
                 const refusal = refusalOf(adapter, request, step !== null);
                 if (refusal !== null) return stop('refused', `Genie did not send this: ${refusal}.`);
@@ -181,6 +199,7 @@ export class ProviderSessions {
                 const signed = request.ownRight ? {} : await (await this.#signedIn(adapter, account)).sign(request);
                 if (!reads && request.read === undefined) seen.wrote = true;
                 const answer = await this.#send(request, signed, signal);
+                if (step === null) answers.push(answer.text);
                 if (!adapter.hook) return answer;
                 const { answer: clean, links } = withoutHook(answer, adapter.hook.field);
                 if (!isOwn(request)) return clean;
@@ -197,11 +216,12 @@ export class ProviderSessions {
      * words may quote anything, so they are not passed on.
      */
     async call<T extends object>(adapter: ProviderAdapter, account: AccountHandle, ask: (session: ProviderSession) => Promise<Reply<T>>, signal?: AbortSignal): Promise<Reply<T>> {
+        const seen: Seen = { links: new Set(), wrote: false, branchAt: null };
         let reply: Reply<T>;
-        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, { links: new Set(), wrote: false, branchAt: null })); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.'); }
+        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, seen)); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.'); }
         if (reply.ok) return reply;
         if (reply.why === 'sign-in-again') this.forget(account.accountId);
-        return { ...reply, reason: String(redactSecrets(reply.reason, await this.#secrets(account))) };
+        return { ...reply, reason: String(redactSecrets(reply.reason, [...hiddenOf(seen, undefined), ...await this.#secrets(account)])) };
     }
 
     /**
@@ -222,8 +242,7 @@ export class ProviderSessions {
             done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.')), made: seen.wrote ? 'unknown' : 'nothing' };
         }
         if (!done.ok && done.why === 'sign-in-again') this.forget(account.accountId);
-        const hidden = [...seen.links].flatMap((link) => hookTexts(link, step.resource.providerId)).sort((a, b) => b.length - a.length);
-        return redactSecrets(done, [...hidden, ...await this.#secrets(account)]) as Applied;
+        return redactSecrets(done, [...hiddenOf(seen, step.resource.providerId), ...await this.#secrets(account)]) as Applied;
     }
 
     /** Every text of the sign-in that could turn up in a reason: the whole, and each text in it. */

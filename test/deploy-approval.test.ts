@@ -9,10 +9,10 @@ import { makePlan, type PlanInput } from '../src/main/deploy-plan.js';
  */
 
 const input = (over: Partial<PlanInput> = {}): PlanInput => ({
-    target: { id: 'tgt-1', accountId: 'acc-1', provider: 'laravel-cloud', firstDeployApproved: false, alwaysAsk: false, adopted: false, managed: true },
+    target: { id: 'tgt-1', accountId: 'acc-1', provider: 'laravel-cloud', deployedBefore: false, adopted: false, managed: true },
     steps: [{ kind: 'create', resource: { kind: 'app', name: 'shop' } }],
     live: {},
-    monthlyDeltaCents: 2000,
+    bill: { notKnown: false, monthly: [{ amount: '20', currency: 'USD' }], once: [] },
     ...over,
 });
 const person = { kind: 'person' } as const;
@@ -88,7 +88,7 @@ describe('who may approve, and what must be typed', () => {
     });
 
     it('destroying a database without its typed name is refused; with it, accepted', () => {
-        const destroy = makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name: 'shop-db' } }], monthlyDeltaCents: -1500 }));
+        const destroy = makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name: 'shop-db' } }] }));
         const { b } = book();
         const without = b.grant(destroy, person);
         expect(without.ok).toBe(false);
