@@ -8,8 +8,6 @@
 
 import { performance } from 'node:perf_hooks';
 
-import { performance } from 'node:perf_hooks';
-
 /**
  * A caller has gone because its own patience ended, so this is the shortest patience of the clients Genie knows, each measured with its
  * own defaults on Linux and Windows against a server that never answers (2026-12-30):
