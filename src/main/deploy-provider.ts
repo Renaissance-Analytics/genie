@@ -76,15 +76,23 @@ export class ProviderProblem extends Error {
  * THE ONE PLACE THAT SEES A SIGN-IN. `kept` is what the keychain holds for the account: one text in the provider's own shape (a key, or a
  * pair with its registration). The host calls `open` for one account at a time, and writes a new `kept` to the keychain and reads it back
  * BEFORE anything is sent with it: a refresh token that works once is lost otherwise. `kept: null`: Genie keeps nothing, and the provider's
- * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell.
+ * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell. Each sign-in has a
+ * folder of its own for it, which is its home (main/deploy-program.ts): the person's own sign-in with the same program is neither read nor
+ * changed, and two accounts never meet. An adapter reads no variable and no home itself.
  */
-export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[]): Promise<Reply<{ readonly text: string }>>; now(): number }
+/** A program that ran to its end. `ok` says only that it ran: `exit` other than 0 is its refusal, and `errors` is where it says why. */
+export interface Ran { readonly text: string; readonly errors: string; readonly exit: number }
+/** `run`, `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */
+export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[], input?: string): Promise<Reply<Ran>>; now(): number }
 export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
+
+/** Pure: it is told the folder, and touches nothing. */
+export type ProgramPlace = (folder: string) => { readonly env: Readonly<Record<string, string>>; readonly args: readonly string[] };
 
 /** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
     | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[] }
-    | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[] }
+    | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[]; /** Where the program has a setting of its own for its folder: the variables, and the arguments that stand first. */ readonly place?: ProgramPlace }
     | { readonly how: 'key'; readonly pageUrl: string; readonly scopes: readonly string[] });
 
 /* ---------- what is there ---------- */
