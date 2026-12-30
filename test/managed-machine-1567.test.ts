@@ -366,7 +366,7 @@ describe('genie-host is wired to it', () => {
         const at = (text: string) => { const i = host.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
         expect(at('managedMachineFrom(process.env')).toBeLessThan(at('await listenOnce(server, endpoint)'));
         at('delete process.env[name]');
-        at("...(managed ? { machine: true } : {})");
+        at("...(managed ? { machine: true as const } : {})");
         at('managedIdentityStore(managed, TYNN_HOST)');
         at('enabled: () => remoteOn()');
         at('new MachineSignIn({');

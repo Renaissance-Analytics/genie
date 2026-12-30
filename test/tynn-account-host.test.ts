@@ -86,7 +86,7 @@ const disk = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unkn
 
 describe('a machine that signs in by itself (Tynn #1567)', () => {
     it('what genie-host says of it reaches the account: its own sign-in is taken, and a code is not', async () => {
-        const ports = (machine?: true) => ({ ...hostTynnPorts({ file, host: () => HOST, secrets: keychainFake(), fetch: (async () => new Response('{}', { status: 200 })) as never, ...(machine ? { machine } : {}) }), credentials: plainStore });
+        const ports = (machine?: true) => ({ ...hostTynnPorts({ file, host: () => HOST, secrets: keychainFake(), fetch: ((url: string, init: never) => tynnFake().fetch(url, init)) as never, ...(machine ? { machine } : {}) }), credentials: plainStore });
         const issued = { token: TOKEN, scopes: [MACHINE_SCOPE], userId: USER.id };
         const account = await TynnAccount.open(ports(true));
         expect(await account.machineSignedIn(issued)).toEqual({ ok: true });
