@@ -51,7 +51,7 @@ ROWS=(
     installer-over-faults
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
-    actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
+    actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned
     toolchain
     client-only-update
     host-update
@@ -816,6 +816,7 @@ phone_row() {
 }
 row_phone-pages() { phone_row pages; }
 row_phone-start() { phone_row start; }
+row_phone-pinned() { phone_row pinned; }
 
 # THE TOOLCHAIN AS A PERSON GETS IT (Tynn #967): scripts/toolchain-real-cdp.mjs drives the real app and genie-host
 # through Settings → Toolchain with real pacman installs and updates, Docker, and the in-client password prompt, under
@@ -1080,7 +1081,7 @@ ceiling() {
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key) echo 1080 ;;
         full-control|only-look|long-install) echo 1200 ;;
         machine-lock) echo 1320 ;;
-        phone-pages|phone-start) echo 960 ;;
+        phone-pages|phone-start|phone-pinned) echo 960 ;;
         links) echo 1500 ;;
         installer-over|installer-over-faults) echo 3300 ;;
         *) echo 600 ;;
@@ -1277,7 +1278,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

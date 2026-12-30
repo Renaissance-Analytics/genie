@@ -15,7 +15,7 @@ import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { localSession } from '../src/renderer/local-session.js';
-import { connectRemote } from '../src/renderer/remote-bridge.js';
+import { AgentWindows, connectRemote, type RemoteOptions } from '../src/renderer/remote-bridge.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 import { protocolContractDeps } from './support/protocol-contract-deps.js';
 
@@ -302,10 +302,10 @@ describe('who may, over the one protocol', () => {
         let accept!: (connection: ServerConnection) => void;
         const host = new RemoteHost({ api, hostName: 'pin-host', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now }), confirm: allowEveryPairing, transport: { onConnection: (listener) => { accept = listener; return () => {}; } } });
         const LOCAL: PreAuth = { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false };
-        const window = async (paired: boolean, drive = true) => {
+        const window = async (paired: boolean, drive = true, over: RemoteOptions = {}) => {
             const pair = inMemoryPair();
             accept(paired ? pair.server : { ...pair.server, preAuth: LOCAL });
-            const client = connectRemote(pair.client, paired ? { kind: 'pin', code: host.issuePin().code } : { kind: 'local' }, 'a window', paired && drive ? { drive: true } : {}); closes.push(() => client.close());
+            const client = connectRemote(pair.client, paired ? { kind: 'pin', code: host.issuePin().code } : { kind: 'local' }, 'a window', { ...(paired && drive ? { drive: true } : {}), ...over }); closes.push(() => client.close());
             expect(await client.ready).toEqual({ ok: true });
             await settle();
             return client.bridge.pins!;
@@ -362,6 +362,22 @@ describe('who may, over the one protocol', () => {
         expect(store.list()).toEqual(was);
         await store.act(message());
         await vi.waitFor(() => expect(pat.told()).toBe(1));
+    });
+    it('THE OWNER’S PHONE reads them, ticks one off, puts it back and hears each change; one that does not drive changes nothing', async () => {
+        const { store, id, window } = await served();
+        const phone = await window(true, true, { profile: 'mobile', windows: new AgentWindows() }), looks = await window(true, false, { profile: 'mobile', windows: new AgentWindows() });
+        let heard = 0;
+        phone.subscribe(() => { heard += 1; });
+        await settle();
+        expect((await phone.list())!.pins).toMatchObject([{ id, ...INFO }]);
+        await store.act(message());
+        await vi.waitFor(() => expect(heard).toBe(2));
+        expect((await looks.list())!.pins).toHaveLength(2);
+        expect(await looks.act({ kind: 'off', id })).toMatchObject({ ok: false });
+        expect(await phone.act({ kind: 'off', id })).toEqual({ ok: true, id });
+        expect(store.list().pins.some((p) => p.id === id)).toBe(false);
+        expect(await phone.act({ kind: 'back', id })).toEqual({ ok: true, id });
+        expect(store.list().pins.some((p) => p.id === id)).toBe(true);
     });
     it('A LINK TO ONE WORKSPACE is shown none, not even of that workspace, and hears nothing of them', async () => {
         const { store, id, guest } = await served();

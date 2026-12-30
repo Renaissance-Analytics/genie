@@ -44,7 +44,8 @@ function Mark({ mark }: { mark: PinMark | null }) {
     );
 }
 
-export function PinnedTab({ hibernated }: { hibernated: ReadonlySet<string> }) {
+/** `onPhone`: its chat has no pin beside a message, so the empty tab names none. */
+export function PinnedTab({ hibernated, onPhone = false }: { hibernated: ReadonlySet<string>; onPhone?: boolean }) {
     const { pins, problem, act } = usePinned();
     const looking = useOnlyLook() !== null;
     const awake = (pin: PinView): boolean => !hibernated.has(pin.workspaceId);
@@ -79,7 +80,7 @@ export function PinnedTab({ hibernated }: { hibernated: ReadonlySet<string> }) {
             <div data-pinned="empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center text-[13px] text-[var(--fg-3)]">
                 <Icon name="pin" size="lg" />
                 <p>Nothing pinned.</p>
-                <p className="flex flex-wrap items-center justify-center gap-x-1.5">A click on <Icon name="pin" size="xs" /> beside a chat message pins it here.</p>
+                {onPhone ? null : <p className="flex flex-wrap items-center justify-center gap-x-1.5">A click on <Icon name="pin" size="xs" /> beside a chat message pins it here.</p>}
             </div>
         );
     }

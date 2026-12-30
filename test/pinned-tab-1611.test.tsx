@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { personFull, type PinAction, type PinAnswer, type PinView, type PinsView } from '../src/core/pins.js';
 import type { PinsBridge } from '../src/renderer/bridge.js';
 import { ChatMessages, type ChatThreadMessage } from '../src/renderer/components/ChatFlyout.js';
+import { mobileHash, mobileView } from '../src/core/mobile.js';
+import { MobilePinned, MobileShell } from '../src/renderer/components/MobileShell.js';
 import { Dashboard, type DashboardTab } from '../src/renderer/components/Dashboard.js';
 import { Sidebar } from '../src/renderer/components/Sidebar.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -233,9 +235,79 @@ describe('the pin on a chat message', () => {
         await click(q('[data-action="refusal-dismiss"]'));
         expect(q('[data-action-refused]')).toBeNull();
     });
-    it('the phone has no Pinned tab, so its messages have no pin', async () => {
+    it('where nobody gave the chat the pins, as on the phone, its messages have no pin', async () => {
         await draw({ bridge: hosted([]).bridge, messages: SAID, phone: true });
         expect(all('[data-chat-message]').length).toBeGreaterThan(3);
         expect(all('[data-pin-message]')).toEqual([]);
+    });
+});
+
+/** The phone's two screens as App.tsx draws them: what needs the person, with the way to the pins, and the pins. */
+function Phone({ bridge, page, looking = null, asleep = [], opened = () => {}, back = () => {}, reconnecting = false }: { bridge: PinsBridge | undefined; page: 'home' | 'pinned'; looking?: string | null; asleep?: readonly string[]; opened?: () => void; back?: () => void; reconnecting?: boolean }) {
+    const pinned = usePins(bridge), workspaces = WORKSPACES.map((w) => ({ ...w, asleep: asleep.includes(w.id) }));
+    return (
+        <OnlyLookProvider reason={looking}><PinsContext.Provider value={pinned}>
+            {page === 'pinned' ? <MobilePinned workspaces={workspaces as never} onBack={back} reconnecting={reconnecting} />
+                : <MobileShell host="studio" locked={false} refusal={null} items={[]} answering={null} onAnswer={() => {}} onDisconnect={() => {}} workspaces={workspaces as never} onOpenPinned={opened} />}
+        </PinsContext.Provider></OnlyLookProvider>
+    );
+}
+describe('the pins on the phone', () => {
+    const show = (props: Parameters<typeof Phone>[0]) => act(async () => { root.render(<Phone {...props} />); await flush(); });
+    const open = () => q('[data-action="open-pinned"]');
+
+    it('HAVE AN ADDRESS OF THEIR OWN, so the phone’s back button leaves them', () => {
+        expect(mobileHash({ kind: 'pinned' })).toBe('#pinned');
+        expect(mobileView('#pinned')).toEqual({ kind: 'pinned' });
+    });
+
+    it('ITS FIRST SCREEN SAYS HOW MANY, apart from what needs the person, and leads there; no pins from the host, no button', async () => {
+        const h = hosted(THREE), opened = vi.fn();
+        await show({ bridge: h.bridge, page: 'home', opened });
+        expect(open()!.querySelector('[data-pins-count]')!.getAttribute('data-pins-count')).toBe('3');
+        expect(open()!.querySelector('[data-pins-count]')!.hasAttribute('data-pins-fresh')).toBe(true);
+        expect(q('[data-mobile-items]')!.textContent).toBe('Nothing needs you.');
+        await click(open());
+        expect(opened).toHaveBeenCalledTimes(1);
+        await show({ bridge: h.bridge, page: 'home', asleep: ['billing'] });
+        expect(open()!.querySelector('[data-pins-count]')!.textContent).toBe('2');
+        await h.set([]);
+        expect([open() !== null, q('[data-pins-count]')]).toEqual([true, null]);
+        await show({ bridge: undefined, page: 'home' });
+        expect(open()).toBeNull();
+    });
+
+    it('ARE READ, DONE, TAKEN OFF AND PUT BACK THERE, by the same list as in the window, with a thumb', async () => {
+        const h = hosted(THREE), back = vi.fn();
+        await show({ bridge: h.bridge, page: 'pinned', back });
+        expect(ids()).toEqual(['answers', 'payments', 'staging']);
+        expect(reader()!.getAttribute('data-pin-reader')).toBe('answers');
+        await click(q('[data-pin="payments"]'));
+        await click(q('[data-action="pin-off"]'));
+        expect(q('[data-pin-gone]')!.textContent).toBe('Done');
+        await click(q('[data-action="pin-back"]'));
+        await click(q('[data-pin="staging"]'));
+        await click(q('[data-action="pin-off"]'));
+        expect(h.sent.filter((a) => a.kind !== 'see')).toEqual([{ kind: 'off', id: 'payments' }, { kind: 'back', id: 'payments' }, { kind: 'off', id: 'staging' }]);
+        expect(q('[data-mobile="pinned"] [data-pinned]')!.closest('[class*="[&_button]:min-h-11"]')).not.toBeNull();
+        await click(q('[data-mobile="pinned"] [data-action="back"]'));
+        expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it('A PHONE THAT MAY ONLY LOOK reads them and has nothing to press but the list; one that dials again says so', async () => {
+        const h = hosted(THREE);
+        await show({ bridge: h.bridge, page: 'pinned', looking: 'You can only look.', reconnecting: true });
+        expect(ids()).toHaveLength(3);
+        expect([q('[data-action="pin-off"]'), h.sent, q('[data-mobile-reconnecting]') !== null]).toEqual([null, [], true]);
+    });
+
+    it('nothing pinned is said, without a button in the chat that the phone does not have', async () => {
+        await show({ bridge: hosted([]).bridge, page: 'pinned' });
+        expect(q('[data-pinned="empty"]')!.textContent).toBe('Nothing pinned.');
+    });
+
+    it('before the host has answered it does not say that nothing is pinned', async () => {
+        await show({ bridge: { ...hosted([]).bridge, list: () => new Promise(() => {}) }, page: 'pinned' });
+        expect([q('[data-pinned="empty"]'), q('[data-mobile="pinned"] [aria-busy]') !== null]).toEqual([null, true]);
     });
 });
