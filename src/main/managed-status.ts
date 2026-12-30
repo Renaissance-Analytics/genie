@@ -21,7 +21,7 @@ export interface MachineStatusNow {
 }
 
 export function startMachineStatus(p: {
-    readonly file: string; readonly pid: number; readonly version: string; readonly read: () => MachineStatusNow;
+    readonly file: string; readonly pid: number; readonly version: string | null; readonly read: () => MachineStatusNow;
     readonly schedule: Schedule; readonly log: (line: string) => void; readonly now?: () => number; readonly write?: (file: string, text: string) => Promise<void>;
 }): () => void {
     let stopped = false, failed = false, cancel: () => void = () => {};
