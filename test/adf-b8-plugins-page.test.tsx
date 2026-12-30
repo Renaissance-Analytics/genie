@@ -110,9 +110,12 @@ describe('enable and disable show what happened', () => {
         draw(plugins([signed]));
         await click(switchOf(signed.id));
         expect(actions).toEqual([{ kind: 'plugins.setEnabled', id: signed.id, enabled: false }]);
-        expect(card(signed.id).querySelector('[data-package-progress]')).not.toBeNull();
+        expect(card(signed.id).querySelector('[data-choice-saving]')).not.toBeNull();
         await act(async () => { finish({ ok: true }); await Promise.resolve(); });
-        expect(card(signed.id).querySelector('[data-package-progress]')).toBeNull();
+        // It works until the host shows it off (Tynn #1285).
+        draw(plugins([{ ...signed, state: 'disabled' }]));
+        await act(async () => { await Promise.resolve(); });
+        expect(card(signed.id).querySelector('[data-choice-saving]')).toBeNull();
         expect(card(signed.id).querySelector('[data-package-done]')).not.toBeNull();
     });
 

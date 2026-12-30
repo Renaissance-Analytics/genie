@@ -9,6 +9,7 @@ import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -998,13 +999,6 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </div>
             ) : null}
             </div>
-            {/* Over the page, where it is seen at once and moves nothing (Tynn #1525). */}
-            {refusal !== null ? <div className="relative z-20 h-0 shrink-0">
-                <div role="alert" className="absolute right-5 top-2 flex max-w-[min(28rem,calc(100%-2.5rem))] items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
-                    <span data-deck-refusal={refusal.itemId} className="min-w-0 break-words">{refusal.reason}</span>
-                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="deck-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={() => setPutAway(refusal)} />
-                </div>
-            </div> : null}
             {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
             {/*
              * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
@@ -1054,6 +1048,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
             </>}
+            {refusal !== null ? <PageRefusals><PageRefusal action="deck-refusal-dismiss" onPutAway={() => setPutAway(refusal)}><p data-deck-refusal={refusal.itemId}>{refusal.reason}</p></PageRefusal></PageRefusals> : null}
         </div>
     );
 }
