@@ -40,6 +40,7 @@ if (!s.leaves) process.stdin.on('data', (chunk) => {
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
         else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, web_search: search, ...s.more } });
+        else if (method === 'experimentalFeature/list' && 'list' in s) answer(s.list);
         else if (method === 'experimentalFeature/list') answer({ data: [...Object.entries({ shell_tool: true, ...Object.fromEntries(args.map((a) => /^features[.](.*)=false$/.exec(a)).filter(Boolean).map((m) => [m[1], false])), ...s.listed })].filter(([, enabled]) => enabled !== null).map(([name, enabled]) => ({ name, enabled })), nextCursor: null });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
@@ -277,6 +278,10 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         }
         // CONTROL: off, and what is on beside them.
         for (const features of [{ apps: false, multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
+    });
+
+    it('a Codex that lists nothing, or answers without a list: no start (Tynn #1586)', async () => {
+        for (const list of [{ data: [], nextCursor: null }, {}, { data: 'all off' }]) expect(await refused({ version: 'codex-cli 0.199.0', list }), JSON.stringify(list)).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
     });
 
     it('what Codex lists as on counts too: no start; nor where it does not list one (Tynn #1586)', async () => {
