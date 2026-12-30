@@ -22,7 +22,8 @@ const s = JSON.parse(readFileSync(at('scenario.json'), 'utf8')), args = process.
 const keep = (what) => appendFileSync(at('seen.jsonl'), JSON.stringify({ pid: process.pid, ...what }) + '\\n');
 keep({ args, env: process.env });
 if (args.includes('--version')) { console.log(s.version); process.exit(0); }
-if (s.leaves) { if (s.says) console.error(s.says); process.exitCode = 1; }
+if (s.says) console.error(s.says);
+if (s.leaves) process.exitCode = 1;
 const own = args.map((a) => /^default_permissions="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
 let text = '';
 if (!s.leaves) process.stdin.on('end', () => process.exit(0));
@@ -232,6 +233,25 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         expect(await refused({ version: 'codex-cli 0.199.0', leaves: true, says: 'Error: something else' })).toBe(`${NOT_HELD}${WHO}`);
     });
 
+    it('that is said only when Codex ended by itself, not when it gave no answer or another one (Tynn #1586)', async () => {
+        const says = 'warning: unknown feature `goals` in config.toml', log: string[] = [];
+        expect(await refused({ says, fails: 'something else' })).toBe(`${NOT_HELD}${WHO}`);
+        await is({ says, silent: true });
+        const { codexReviewLaunch, codexReviewReady } = await import('../src/main/codex-review.js');
+        await expect(codexReviewReady(codexReviewLaunch(ID), shop, ID, 6_000, (line) => { log.push(line); })).rejects.toThrow(NOT_HELD);
+        expect(log).toEqual(['A review with Codex did not start: no answer in time']);
+        // CONTROL: words beside its answers stop nothing.
+        expect(await refused({ says })).toBe('it started');
+    }, 40_000);
+
+    it('settings over the launch have a tool on that a review does not need: no start (Tynn #1586)', async () => {
+        for (const name of ['multi_agent', 'multi_agent_v2', 'goals']) for (const on of [true, { enabled: true }]) {
+            expect(await refused({ more: { features: { [name]: on } } }), name).toBe(`${REPLACED}${WHO}`);
+        }
+        // CONTROL: off, and what is on beside them.
+        for (const features of [{ multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
+    });
+
     describe('a provider of the person that needs a variable a review does not pass (Tynn #1586)', () => {
         const mine = (provider: Record<string, unknown>) => ({ more: { model_provider: 'mine', model_providers: { mine: { name: 'Mine', ...provider }, other: { env_key: 'OTHER_KEY' } } } });
         const needs = (name: string): string => `Codex takes a value from the variable ${name} here, and a review does not get it, so it did not start.${WHO}`;
@@ -290,6 +310,7 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         ['own folder empty', { home: 'EMPTY' }],
         ['the sandbox does not run', { exec: { exitCode: 1, stdout: '' } }],
         ['the profile in the settings', { config: ':workspace' }],
+        ['the tools in the settings', { more: { features: { goals: true } } }],
         ['the profile of the conversation', { thread: { activePermissionProfile: null } }],
         ['the sandbox of the conversation', { thread: { sandbox: { type: 'workspaceWrite', networkAccess: false } } }],
         ['the network of the conversation', { thread: { sandbox: { type: 'readOnly', networkAccess: true } } }],
