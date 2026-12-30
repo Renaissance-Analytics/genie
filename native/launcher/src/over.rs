@@ -10,11 +10,15 @@
 //!   whole and newer, it checks again itself, as after a download.
 //! - **With Genie not running** the launcher's program is put in place whole (written beside, then renamed over), and one
 //!   change of `state.json` names the new builds. Nothing is started.
+//! - **Which of the two** is asked again once all is unpacked (`turn`), right before anything is changed: the person may have
+//!   started Genie meanwhile, or shut it down. For the change itself the launcher's place is held, so none starts in the middle of it.
+//! - **That Genie is updated** is said once the launcher and the host that run are the new ones by their own word (`what_runs`):
+//!   `state.json` names the new builds before they run.
 //!
 //! On Windows the installer runs this program from its own temporary folder and the two talk through files in it (`Hand`): the
 //! installer unpacks its packages only once they are wanted, and it alone can write its uninstaller and Windows' app entry.
 
-use crate::control::{call_running, HANDING_OVER};
+use crate::control::{call_running, take_place, Place, HANDING_OVER};
 use crate::folder::{verify_build, HashScope};
 use crate::install::{self, Progress};
 use crate::layout::{Roots, Track};
@@ -49,6 +53,11 @@ const REST_WAIT: Duration = Duration::from_secs(30 * 60);
 const IDLE: Duration = Duration::from_secs(10);
 /// How long the launcher may be away in the middle of it.
 const SILENCE: Duration = Duration::from_secs(120);
+/// How long a launcher that is starting has to answer, and a host that was changed to be there again.
+const START_WAIT: Duration = Duration::from_secs(60);
+/// How long a Genie.exe that found the place taken has to end.
+#[cfg(windows)]
+const LEAVE_WAIT: Duration = Duration::from_secs(10);
 
 /// What is here against what this installer brings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,12 +197,12 @@ pub fn open_genie(roots: &Roots, folder: Option<&Path>) -> Result<(), String> {
 
 /// THE UPDATE, from the packages in `from`. `Err` says why it did not end as asked, and what is known of what is here now.
 pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(), Failed> {
-    let (running, new) = ready(roots, from, keys, folder, say).map_err(Failed::NotChanged)?;
+    let (turn, new) = ready(roots, from, keys, folder, say).map_err(Failed::NotChanged)?;
     let before = state::read(&roots.state_file()).map_err(Failed::NotChanged)?;
     let mut launcher_is_new = false;
-    let result = match running {
-        Some(build) => by_the_running_launcher(roots, &new, &build, &mut launcher_is_new, say),
-        None => at_rest(roots, &new, keys, folder, &mut launcher_is_new, say),
+    let result = match turn {
+        Turn::Running(build) => by_the_running_launcher(roots, &new, keys, &build, &mut launcher_is_new, say),
+        Turn::Ours(_place) => at_rest(roots, &new, folder, &mut launcher_is_new, say),
     };
     result.map_err(|stop| {
         let now = state::read(&roots.state_file()).ok();
@@ -208,15 +217,58 @@ pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<
     })
 }
 
-/// All that comes before Genie is changed: the launcher that runs, by its build, and the packages in their build folders.
-fn ready(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(Option<String>, Vec<(Track, String)>), String> {
+/// Who changes Genie: the launcher that runs, by its build, or this program, with the launcher's place held until it is done.
+enum Turn {
+    Running(String),
+    Ours(Place),
+}
+
+/// All that comes before Genie is changed: the packages in their build folders, each file checked, and whose turn it then is.
+fn ready(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(Turn, Vec<(Track, String)>), String> {
     let running = match answering(roots)? {
         Some(b) => Some(b),
         // A host without its launcher (one that was ended): the launcher that is here is started again, to do the update.
         None if host_runs(roots) => Some(started_again(roots, folder)?),
         None => None,
     };
-    Ok((running, unpack_all(roots, from, keys, say)?))
+    // A launcher that runs checks them itself, as after a download.
+    let unpacked = if running.is_none() { unpack_and_check(roots, from, keys, say) } else { unpack_all(roots, from, keys, say) };
+    match turn(roots, folder)? {
+        // A launcher clears, as it starts, what was not whole yet: that is unpacked again. It has started, so it clears no more.
+        Turn::Running(build) if running.is_none() => Ok((Turn::Running(build), unpack_all(roots, from, keys, say)?)),
+        // It may have gone again since. While its place is held none clears anything, so what fails now is wrong with the files.
+        Turn::Ours(place) if unpacked.is_err() => Ok((Turn::Ours(place), unpack_and_check(roots, from, keys, say)?)),
+        turn => Ok((turn, unpacked?)),
+    }
+}
+
+fn unpack_and_check(roots: &Roots, from: &Path, keys: &[VerifyingKey], say: &mut dyn FnMut(Step)) -> Result<Vec<(Track, String)>, String> {
+    let new = unpack_all(roots, from, keys, say)?;
+    for (track, build) in &new {
+        verify_build(roots, *track, build, keys, HashScope::All).map_err(|why| not_whole(roots, &why))?;
+    }
+    Ok(new)
+}
+
+/// Whose turn it is now. A launcher that is starting has the place before it answers, so then it is waited for.
+fn turn(roots: &Roots, folder: Option<&Path>) -> Result<Turn, String> {
+    let t = Instant::now();
+    loop {
+        if let Ok(Some(build)) = answering(roots) {
+            return Ok(Turn::Running(build));
+        }
+        if let Some(place) = take_place(roots)? {
+            if !host_runs(roots) {
+                return Ok(Turn::Ours(place));
+            }
+            drop(place);
+            return started_again(roots, folder).map(Turn::Running);
+        }
+        if t.elapsed() >= START_WAIT {
+            return Err("Genie was started meanwhile and did not answer. Nothing was changed.".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 fn started_again(roots: &Roots, folder: Option<&Path>) -> Result<String, String> {
@@ -274,9 +326,36 @@ fn failed_since(before: &Value, now: &Value, track: Track) -> Option<String> {
     (f.is_object() && *f != row(before, track)["applyFailed"]).then(|| f["why"].as_str().unwrap_or("it stopped").to_string())
 }
 
-fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
+/// WHAT RUNS NOW, by its own word (Tynn #1584): the launcher and the host that answer are the new ones. A host that ran while
+/// Genie was updated (`ran`) has to be there again. One that never did was stopped by the person, and stays so.
+fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool) -> Result<(), String> {
+    let t = Instant::now();
+    loop {
+        let (l, h) = (answering(roots).ok().flatten(), host::answering(roots));
+        ran |= h.is_some() || host_runs(roots);
+        let is_new = |has: &Option<String>, to: &str| has.as_ref().map_or(false, |b| compare_track_builds(b, to) != Ordering::Less);
+        let launcher_is = is_new(&l, launcher);
+        let host_is = host.map_or(true, |to| if ran { is_new(&h, to) } else { t.elapsed() >= IDLE });
+        if launcher_is && host_is {
+            return Ok(());
+        }
+        if t.elapsed() >= START_WAIT {
+            let what = match (launcher_is, l, h) {
+                (false, Some(build), _) => format!("the launcher that runs is still {build}."),
+                (false, None, _) => "Genie's launcher does not answer.".to_string(),
+                (true, _, Some(build)) => format!("the host that runs is still {build}."),
+                (true, _, None) => "Genie's host did not start.".to_string(),
+            };
+            return Err(format!("The new version is installed, but {what}"));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], running: &str, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
     let of = |t: Track| new.iter().find(|(track, _)| *track == t).map(|(_, b)| b.as_str());
     let to = of(Track::Launcher).ok_or_else(|| known("this installer brings no launcher"))?;
+    let mut ran = host_runs(roots);
     if compare_track_builds(to, running) == Ordering::Greater {
         say(Step::Launcher);
         let answer = call_running(roots, "launcher.apply", json!([{"track": "launcher"}]))?.ok_or_else(|| "Genie's launcher closed before it could update.".to_string())?;
@@ -306,7 +385,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
     let st = state::read(&roots.state_file())?;
     let due: Vec<(Track, &str)> = new.iter().filter(|(t, b)| *t != Track::Launcher && st.installed(t.as_str()).as_deref() != Some(b.as_str())).map(|(t, b)| (*t, b.as_str())).collect();
     if due.is_empty() {
-        return Ok(());
+        return Ok(what_runs(roots, to, of(Track::Host), ran)?);
     }
     let asked = ask_for_the_rest(roots, of(Track::Host))?;
     let t = Instant::now();
@@ -314,6 +393,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
     let mut busy = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        ran |= host_runs(roots);
         let st = state::read(&roots.state_file())?;
         let view = call_running(roots, "launcher.updates", json!([])).ok().flatten();
         if view.is_some() {
@@ -339,7 +419,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
         let left: Vec<&(Track, &str)> = due.iter().filter(|(t, b)| st.installed(t.as_str()).as_deref() != Some(*b)).collect();
         // The host is pointed at before it has come up, and goes back when it does not.
         if left.is_empty() && view.is_object() && !under_way {
-            return Ok(());
+            return Ok(what_runs(roots, to, of(Track::Host), ran)?);
         }
         if !at_rest_now || under_way {
             busy = Instant::now();
@@ -351,7 +431,8 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
                 return Err(known(if asked.iter().any(|a| a == name) {
                     format!("Genie's launcher ended the update without the {name} {build}. Its log is in {}.", roots.logs_dir().display())
                 } else {
-                    not_as_signed(roots, &format!("the launcher that runs did not accept the {name} {build}: its files are not the ones its signed manifest names"))
+                    let why = verify_build(roots, *track, build, keys, HashScope::All).err();
+                    not_whole(roots, &format!("the launcher that runs did not accept the {name} {build}: {}", why.unwrap_or_else(|| "its files are not the ones its signed manifest names".to_string())))
                 }));
             }
         }
@@ -377,12 +458,10 @@ fn ask_for_the_rest(roots: &Roots, host: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// Nothing of Genie runs: its launcher first, since a launcher runs older builds and an older one may not run newer ones.
-fn at_rest(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], folder: Option<&Path>, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
+/// Nothing of Genie runs, and nothing can start: its launcher first, since a launcher runs older builds and an older one may
+/// not run newer ones.
+fn at_rest(roots: &Roots, new: &[(Track, String)], folder: Option<&Path>, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
     say(Step::Programs);
-    for (track, build) in new {
-        verify_build(roots, *track, build, keys, HashScope::All).map_err(|why| known(not_as_signed(roots, &why)))?;
-    }
     let launcher = new.iter().find(|(t, _)| *t == Track::Launcher).map(|(_, b)| b.clone()).ok_or_else(|| known("this installer brings no launcher"))?;
     place_launcher(roots, &launcher, folder)?;
     *launcher_is_new = true;
@@ -397,7 +476,11 @@ fn at_rest(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], folder
         }
         Ok(())
     })?;
-    Ok(())
+    // No launcher runs, since its place is held. A host that does came from before.
+    match host::read_record(roots).filter(|r| pid_alive(r.pid)) {
+        Some(r) => Err(format!("The new version is installed, but the host that runs is still {}.", r.build).into()),
+        None => Ok(()),
+    }
 }
 
 /// The rename is the last thing that can fail: until then Genie.exe is the one of before.
@@ -407,7 +490,16 @@ fn place_launcher(roots: &Roots, build: &str, folder: Option<&Path>) -> Result<(
     let new = roots.program(Track::Launcher, build).ok_or_else(|| known("not a track build"))?;
     let exe = folder.join(crate::layout::launcher_executable_name());
     let part = folder.join("Genie.exe.new");
-    let put = std::fs::copy(new.path(), &part).and_then(|_| std::fs::OpenOptions::new().write(true).open(&part)?.sync_all()).and_then(|_| std::fs::rename(&part, &exe));
+    let put = std::fs::copy(new.path(), &part).and_then(|_| std::fs::OpenOptions::new().write(true).open(&part)?.sync_all()).and_then(|_| {
+        let t = Instant::now();
+        loop {
+            match std::fs::rename(&part, &exe) {
+                // One the person started just now has found the place taken, and is ending.
+                Err(_) if t.elapsed() < LEAVE_WAIT => std::thread::sleep(Duration::from_millis(100)),
+                done => return done,
+            }
+        }
+    });
     if let Err(e) = put {
         let _ = std::fs::remove_file(&part);
         return Err(known(format!("{} could not be replaced: {e}. Nothing was changed.", exe.display())));
@@ -533,6 +625,15 @@ fn not_as_signed(roots: &Roots, why: &str) -> String {
     "The files of the new version are not the ones Genie signed. Download Genie again from its own page.".to_string()
 }
 
+/// The same for a build in its folder, of which a file may also just be gone.
+fn not_whole(roots: &Roots, why: &str) -> String {
+    if why.contains(" is missing") || why.contains(crate::folder::COMPLETE) {
+        log(roots, why);
+        return "Files of the new version were removed while it was being unpacked. Start this installer again.".to_string();
+    }
+    not_as_signed(roots, why)
+}
+
 fn older_words(have: &Version, brings: &Version) -> String {
     format!("The Genie on this computer ({}) is newer than the one in this installer ({}). Genie never goes back to an older version.", have.beside(brings), brings.beside(have))
 }
@@ -550,6 +651,11 @@ pub fn screen_of(found: &Found, running: bool) -> Value {
         Found::Refused(why) => json!({"screen": "failed", "title": "Genie can’t be updated with this installer", "lead": why, "note": "Nothing was changed."}),
         Found::NotHere => Value::Null,
     }
+}
+
+/// Whether agents are to be restarted, as far as is known by now: also those of a Genie started since the question.
+pub fn agents_now(roots: &Roots, before: bool, step: Step) -> bool {
+    before || step == Step::Agents || host_runs(roots)
 }
 
 pub fn working(step: Step, running: bool) -> Value {
@@ -589,7 +695,7 @@ fn where_it_is(new: &[Track]) -> String {
 
 pub fn ended(result: &Result<(), Failed>, to: &str, running: bool) -> Value {
     match result {
-        Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": if running { "Your agents were restarted and go on." } else { "" }}),
+        Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": if running { "Your agents were restarted and go on." } else { "No agent was running, so none was restarted." }}),
         Err(Failed::NotChanged(why)) => json!({"screen": "failed", "title": "Genie was not updated", "lead": why, "note": "The Genie on this computer still works."}),
         Err(Failed::Unfinished { why, new }) => json!({"screen": "unfinished", "title": "The update did not finish", "lead": why, "note": where_it_is(new)}),
     }

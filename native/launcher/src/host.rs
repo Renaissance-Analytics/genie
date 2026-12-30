@@ -117,6 +117,13 @@ pub fn hello(record: &HostRecord, token: &str, timeout: Duration) -> Result<Valu
     Ok(welcome)
 }
 
+/// The build the host that runs says it is; `None` when none answers.
+pub fn answering(roots: &Roots) -> Option<String> {
+    let rec = read_record(roots).filter(|r| pid_alive(r.pid))?;
+    let welcome = hello(&rec, &read_token(roots).ok()?, Duration::from_secs(5)).ok()?;
+    Some(welcome["build"].as_str().unwrap_or(&rec.build).to_string())
+}
+
 pub fn host_log(roots: &Roots) -> std::path::PathBuf {
     roots.logs_dir().join("genie-host.log")
 }
