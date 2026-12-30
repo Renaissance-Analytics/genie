@@ -20,7 +20,7 @@ const relationship = (over: object = {}) => ({
 const invitation = (over: object = {}) => ({ id: 'rel_9', role: 'team', agents: [], rights: { on: 'yours', capability: 'readonly', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], asked_each_visit: false }, expires_at: '2027-01-05T10:00:00Z', created_at: '2026-12-29T10:00:00Z', ...over });
 
 type Said = { status: number; body?: unknown } | 'no-answer';
-function page(answers: Record<string, Said> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
+function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
     const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
     const list = parseContacts({ relationships: [relationship()] })!;
     const book = { known: () => over.known ?? true, contacts: () => (over.known === false ? [] : list), refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
@@ -29,7 +29,7 @@ function page(answers: Record<string, Said> = {}, over: { signedIn?: boolean; re
         ready: async () => {},
         account: () => ({ host: () => HOST, signedIn: () => over.signedIn ?? true, tooOld: () => null, request: async (path, init) => {
             asked.push([`${init.method} ${path}`, init.body]);
-            const said = answers[`${init.method} ${path}`] ?? { status: 404 };
+            const said = (await answers[`${init.method} ${path}`]) ?? { status: 404 };
             if (said === 'no-answer') throw new Error('the network is not there');
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
@@ -66,6 +66,35 @@ describe('what is read', () => {
         api.changed();
         await api.read(false);
         expect([asked.length, refreshed.mock.calls.length]).toEqual([2, 1]);
+    });
+    it('read twice at once after one was taken back: neither shows it any more, whichever answers first', async () => {
+        const answers: Record<string, Said | Promise<Said>> = { [INDEX]: list(invitation()), [`DELETE ${AT}/rel_9`]: { status: 200, body: { ok: true } } };
+        const { api, asked } = page(answers);
+        expect((await api.read(true)).invitations).toHaveLength(1);
+        let tynn!: (said: Said) => void;
+        answers[INDEX] = new Promise<Said>((answer) => { tynn = answer; });
+        expect(await api.withdraw('rel_9')).toEqual({ ok: true });
+        // The window hears of the change and reads; the button that was pressed reads too.
+        const both = [api.read(false), api.read(false)].map(async (read) => (await read).invitations);
+        tynn(list());
+        expect(await Promise.all(both)).toEqual([[], []]);
+        expect(asked.filter(([call]) => call === INDEX)).toHaveLength(2);
+    });
+    it('an answer from before a change never replaces the one from after it', async () => {
+        const answers: Record<string, Said | Promise<Said>> = {};
+        const { api } = page(answers);
+        let before!: (said: Said) => void;
+        answers[INDEX] = new Promise<Said>((answer) => { before = answer; });
+        const first = api.read(true);
+        await new Promise((done) => setTimeout(done, 0));
+        answers[INDEX] = list();
+        api.changed();
+        const second = api.read(false);
+        await new Promise((done) => setTimeout(done, 0));
+        before(list(invitation()));
+        await first;
+        expect((await second).invitations).toEqual([]);
+        expect((await api.read(false)).invitations).toEqual([]);
     });
     it('signed out: the contacts stay, they need nobody signed in, and it says what does', async () => {
         const { api, asked } = page({}, { signedIn: false });
