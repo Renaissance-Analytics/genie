@@ -1,5 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AtWork } from '../../core/at-work.js';
+import { HostButton } from './HostButton.js';
 import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js';
 
 /** What the window offers a live panel: main's view placed over the box, hidden, reloaded, or the site in the browser. */
@@ -13,10 +15,11 @@ export interface SitePanelLive {
     readonly onForward: (panelKey: string) => void;
     /** What the page can do, as it changes. Answers the leaving function. */
     readonly onState: (panelKey: string, listener: (state: SiteState) => void) => () => void;
-    readonly onOpenInWindow: (host: string) => void;
+    /** Out into its own window: answered, or refused with why. */
+    readonly onOpenInWindow: (host: string) => unknown;
     /** Its site is out in its own window. */
     readonly popped?: boolean;
-    readonly onPopBack?: (panelKey: string) => void;
+    readonly onPopBack?: (panelKey: string) => unknown;
     /** Why this panel shows no page. */
     readonly refused?: { readonly error: string; readonly locked?: boolean };
     readonly onRefused?: (panelKey: string, listener: (why: { readonly error: string; readonly locked?: boolean } | null) => void) => () => void;
@@ -25,6 +28,8 @@ export interface SitePanelLive {
     readonly onPopped?: (panelKey: string, listener: (out: boolean) => void) => () => void;
     /** Tynn #1103: the site in the person's normal browser (the host's setup first when due); answers why when it could not. */
     readonly onOpenInYourBrowser?: (host: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
+    /** The same, as the host lists it: one piece of work with the site's row in Hosting (Tynn #1285). */
+    readonly yours?: AtWork;
 }
 
 /**
@@ -34,16 +39,19 @@ export interface SitePanelLive {
  * screen hides the page, which is kept. With no site chosen the panel asks for one. A window with no live panels (one
  * driving another machine) says where the site opens instead.
  */
-export function SitePanel({ host, onPick, live }: { host: string | null; onPick: (host: string) => void; live?: SitePanelLive | undefined }) {
+export function SitePanel({ host, onPick, live }: { host: string | null; onPick: (host: string) => unknown; live?: SitePanelLive | undefined }) {
     const [typed, setTyped] = useState('');
+    const [saving, setSaving] = useState(false);
+    // Whether it was kept is said by the workspace, over its tabs.
+    const pick = (chosen: string): void => { const over = () => { setSaving(false); }; setSaving(true); void (async () => onPick(chosen))().then(over, over); };
     if (!host) {
         const valid = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.gen$/i.test(typed.trim());
         return (
-            <form data-site-pick="" onSubmit={(e) => { e.preventDefault(); if (valid) onPick(typed.trim().toLowerCase()); }} className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-[var(--fg-3)]">
+            <form data-site-pick="" onSubmit={(e) => { e.preventDefault(); if (valid && !saving) pick(typed.trim().toLowerCase()); }} className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-[var(--fg-3)]">
                 <label htmlFor="site-host">Which site? A .gen address this workstation serves.</label>
                 <div className="flex gap-1.5">
                     <input id="site-host" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="moic.gen" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-1 text-[var(--fg-1)]" />
-                    <Button size="xs" type="submit" disabled={!valid} className="rounded-md border border-[var(--border-1)] px-2 py-1 disabled:opacity-50">Show</Button>
+                    <Button size="xs" type="submit" loading={saving} disabled={!valid || saving} className="rounded-md border border-[var(--border-1)] px-2 py-1 disabled:opacity-50">Show</Button>
                 </div>
             </form>
         );
@@ -64,7 +72,7 @@ function PanelSite({ host, live }: { host: string; live: SitePanelLive }) {
     return (
         <div data-site-popped={panelKey} className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-[var(--fg-3)]">
             <p>{host} is in its own window.</p>
-            <Button size="xs" type="button" data-site-action="pop-back" title="Back to the panel: the page reloads here" onClick={() => live.onPopBack?.(panelKey)}>Back to the panel (reloads)</Button>
+            <HostButton action="site.pop-back" of={panelKey} size="xs" type="button" data-site-action="pop-back" title="Back to the panel: the page reloads here" run={() => live.onPopBack?.(panelKey)}>Back to the panel (reloads)</HostButton>
         </div>
     );
 }
@@ -98,6 +106,8 @@ function LiveSite({ host, live }: { host: string; live: SitePanelLive }) {
                 host={host}
                 state={state}
                 where="panel"
+                panelKey={panelKey}
+                {...(live.yours ? { yours: live.yours } : {})}
                 onBack={() => live.onBack(panelKey)}
                 onForward={() => live.onForward(panelKey)}
                 onReload={() => live.onReload(panelKey)}

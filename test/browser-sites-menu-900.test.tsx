@@ -107,7 +107,7 @@ describe('the wiring (Electron-only, read from source)', () => {
     });
     it('the preload, the window and the chrome pass it through to the row', () => {
         expect(preload).toMatch(/sitesMenu: \(hosts: readonly string\[\], at: \{ x: number; y: number \}\) => ipcRenderer\.invoke\('browser-window:sites-menu', hosts, at\)/);
-        expect(page).toMatch(/onSitesMenu=\{\(hosts, at\) => bridge\.sitesMenu\(hosts, at\)\}/);
+        expect(page).toMatch(/onSitesMenu=\{\(hosts, at\) => bridge\.sitesMenu\(hosts, at\)\.catch\(/);
         expect(chrome).toMatch(/<BrowserSitesRow [^>]*onMore=\{p\.onSitesMenu\}/);
     });
     it('the row no longer draws a DOM dropdown', () => {

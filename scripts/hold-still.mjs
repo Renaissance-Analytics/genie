@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+/**
+ * A process this run started stands still, and goes on: so a picture can be taken before its answer comes. TEST MACHINE only, and
+ * only ever by the pid of a process the caller started itself. Windows has no signal for it; its debuggers use this call.
+ *   node scripts/hold-still.mjs --check     tries it on a child of its own: `### hold-still <check>=PASS|FAIL`, then `### hold-still=`
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const WIN = process.platform === 'win32';
+
+export function hold(pid, stop) {
+    if (!WIN) { process.kill(pid, stop ? 'SIGSTOP' : 'SIGCONT'); return; }
+    const call = stop ? 'NtSuspendProcess' : 'NtResumeProcess';
+    const script = `$ErrorActionPreference = 'Stop'; Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; $p = Get-Process -Id ${Number(pid)}; if ([W.N]::${call}($p.Handle) -ne 0) { exit 1 }`;
+    const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    if (r.status !== 0) throw new Error(`${call}: ${(r.stderr || String(r.error)).trim().slice(0, 300)}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    if (process.argv[2] !== '--check') { console.error('usage: node scripts/hold-still.mjs --check'); process.exit(2); }
+    if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
+    let ticks = 0, failed = false;
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => process.stdout.write("."), 100)'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    child.stdout.on('data', (d) => { ticks += d.length; });
+    const during = async (ms) => { const was = ticks; await new Promise((r) => setTimeout(r, ms)); return ticks - was; };
+    const check = (ok, name, detail) => { console.log(`### hold-still ${name}=${ok ? 'PASS' : 'FAIL'}  ${detail}`); if (!ok) failed = true; };
+    try {
+        await during(1_500);
+        const before = await during(3_000); check(before >= 10, '0-CONTROL-it-ticks', `${before} ticks in 3 s`);
+        hold(child.pid, true); await during(500);
+        const still = await during(3_000); check(still === 0, '1-held-it-does-not', `${still} ticks in 3 s`);
+        hold(child.pid, false); await during(500);
+        const after = await during(3_000); check(after >= 10, '2-let-go-it-goes-on', `${after} ticks in 3 s`);
+        check(child.exitCode === null && child.signalCode === null, '3-it-is-the-same-process', `exit ${child.exitCode} ${child.signalCode}`);
+    } catch (error) { check(false, 'it-ran-to-its-end', error.message); } finally { child.kill('SIGKILL'); }
+    console.log(`### hold-still=${failed ? 'FAIL' : 'PASS'}`);
+    process.exit(failed ? 1 : 0);
+}
