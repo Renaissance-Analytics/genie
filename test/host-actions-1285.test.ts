@@ -18,18 +18,10 @@ const NOT_YET = new Map<string, number>([
     ['DoctorApp.tsx', 1],
     ['Shell.tsx', 1],
     ['components/AddForms.tsx', 3],
-    ['components/AddWorkspaceModal.tsx', 1],
-    ['components/AddWorkspaceWizard.tsx', 3],
-    ['components/AgentFilesCard.tsx', 1],
-    ['components/ApprovalToasts.tsx', 2],
     ['components/BrowserQuestionModal.tsx', 1],
     ['components/BrowserSitesRow.tsx', 2],
     ['components/CommandWindow.tsx', 1],
-    ['components/CompliancePage.tsx', 1],
     ['components/ComplianceReviews.tsx', 4],
-    ['components/Dashboard.tsx', 7],
-    ['components/DeckRow.tsx', 5],
-    ['components/DesignedTab.tsx', 4],
     ['components/ElevationPrompt.tsx', 2],
     ['components/FeatureSurfaces.tsx', 1],
     ['components/FileOpModal.tsx', 1],
@@ -43,33 +35,47 @@ const NOT_YET = new Map<string, number>([
     ['components/Inspector.tsx', 1],
     ['components/IssueWatchPanel.tsx', 3],
     ['components/MobileShell.tsx', 3],
-    ['components/MoveWorkspaceCard.tsx', 4],
-    ['components/NoticeToasts.tsx', 2],
     ['components/OffersDialog.tsx', 1],
-    ['components/Onboarding.tsx', 2],
     ['components/PluginEditorBody.tsx', 1],
     ['components/QuestionApp.tsx', 5],
-    ['components/QuestionForm.tsx', 7],
+    ['components/QuestionForm.tsx', 6],
     ['components/RendererNoticeBar.tsx', 1],
     ['components/RowMenu.tsx', 2],
     ['components/SafeModeBanner.tsx', 4],
     ['components/SaveToRepoDialog.tsx', 1],
-    ['components/Sidebar.tsx', 3],
     ['components/SilentCall.tsx', 1],
     ['components/SingleSiteBar.tsx', 5],
     ['components/SitePanel.tsx', 3],
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
     ['components/TynnProjectLink.tsx', 1],
-    ['components/Workspace.tsx', 18],
-    ['components/WorkspaceColorPicker.tsx', 2],
-    ['components/WorkspaceDashboard.tsx', 2],
-    ['components/WorkspaceRuntimeModal.tsx', 1],
-    ['components/WorkspaceTabs.tsx', 3],
+]);
+
+/**
+ * LOOKED AT, AND RIGHT AS THEY ARE: the press shows something in this window at once, and it is that which says what goes on. By file
+ * and name, with why; one that is gone, or shows its own work since, leaves this list.
+ */
+const OPENS_HERE = new Map<string, string>([
+    ['components/Dashboard.tsx "add-from-git"', 'its form opens, and shows the list of repositories loading'],
+    ['components/Dashboard.tsx "add-from-tynn"', 'its picker opens, and shows the projects loading'],
+    ['components/Onboarding.tsx "add-from-git"', 'the same form'],
+    ['components/Onboarding.tsx "add-from-tynn"', 'the same picker'],
+    ['components/DeckRow.tsx data-deck-agent', 'the agent’s chat opens'],
+    ['components/DeckRow.tsx "deck-open"', 'the agent’s chat opens, or the council’s page'],
+    ['components/DeckRow.tsx data-deck-expand', 'the same: its questions are answered there, nothing unfolds here'],
+    ['components/AddWorkspaceWizard.tsx "cancel-add"', 'the dialog closes; what is thrown away is Genie’s own copy of a clone, and never while a build may read it'],
+    ['components/Workspace.tsx "remove-workspace"', 'asks first, in this window'],
+    ['components/Workspace.tsx "cancel-remove"', 'closes that question'],
+    ['components/Workspace.tsx "open-repo"', 'the workspace’s files open'],
+    ['components/WorkspaceTabs.tsx "share-workspace"', 'its dialog opens, and shows the links loading'],
+    ['components/NoticeToasts.tsx data-notice-more', 'unfolds the notices this window has already'],
+    ['components/NoticeToasts.tsx data-notice-fewer', 'folds them again'],
 ]);
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
-const found = scanAsking(SOURCES);
+const all = scanAsking(SOURCES);
+const named = (a: { file: string; label: string }) => `${a.file} ${a.label}`;
+const found = all.filter((a) => a.how !== 'not-yet' || !OPENS_HERE.has(named(a)));
 const count = (file: string) => found.filter((a) => a.file === file && a.how === 'not-yet').length;
 
 describe('the whole renderer', () => {
@@ -81,11 +87,14 @@ describe('the whole renderer', () => {
     it('the numbers go down with the work: a file that has fewer is lowered here', () => {
         expect([...NOT_YET].filter(([f, n]) => count(f) < n).map(([f, n]) => `${f}: ${n}, now ${count(f)}`)).toEqual([]);
     });
+    it('what was looked at is still there, and still draws nothing of its own', () => {
+        expect([...OPENS_HERE.keys()].filter((name) => !all.some((a) => a.how === 'not-yet' && named(a) === name))).toEqual([]);
+    });
     it('every action on the list has a button', () => {
         // An account's button, and a feature's, take their names from the action they send (pressOf, pressOfFeature).
-        const all = [...SOURCES.values(), ...['account-settings.ts', 'feature-press.ts'].map((file) => readFileSync(join(__dirname, '..', 'src', 'core', file), 'utf8'))].join(' ');
+        const text = [...SOURCES.values(), ...['account-settings.ts', 'feature-press.ts'].map((file) => readFileSync(join(__dirname, '..', 'src', 'core', file), 'utf8'))].join(' ');
         // An update's step is named through updateAction, which gives one of these for each.
-        const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !all.includes(`'${name}'`) && !all.includes(`"${name}"`));
+        const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !text.includes(`'${name}'`) && !text.includes(`"${name}"`));
         expect(unused).toEqual([]);
         expect(found.filter((a) => a.how === 'shown').length).toBeGreaterThan(20);
     });
@@ -116,6 +125,10 @@ describe('what the scan finds', () => {
         ])).map((a) => a.file);
         expect(app('./a/Row.js')).toEqual(['a/Row.tsx']);
         expect(app('./b/Row.js')).toEqual([]);
+    });
+    it('CONTROL: what tells the host that something is looked at is not what a press asks for', () => {
+        const press = (then: string) => kinds(`function Row({ onPick }) { return <Button onClick={() => onPick(1)} />; } function App() { return <Row onPick={(id) => { bridge.openAgent(id); bridge.activityLog.see({ id }); ${then} }} />; }`);
+        expect([press(''), press('void bridge.stopAgent(id);')]).toEqual([[], ['not-yet']]);
     });
     it('a menu item and a sidebar item too', () => {
         expect(kinds('function App() { return <Dropdown.Item onClick={() => bridge.stopAgent(1)} />; }')).toEqual(['not-yet']);

@@ -134,9 +134,9 @@ describe('who comes back after the restart', () => {
 });
 
 describe('the stream of an agent whose message was kept', () => {
-    it('says that it is kept for the next run, not that it is an unsent draft', () => {
+    it('says that it waits and is sent, not that it is an unsent draft', () => {
         const says = (status: 'carried' | 'undelivered') => ledgerRow({ id: 'r', at: 0, event: { kind: 'prompt_delivery', id: 'p', status } }).main;
-        expect(says('carried')).toBe('Queued input kept for the next run');
+        expect(says('carried')).toBe('Queued input waits · sent when the agent can take it');
         expect(says('undelivered'), 'CONTROL: one that was not delivered is a draft').toBe('Queued input kept as an unsent draft');
     });
 });

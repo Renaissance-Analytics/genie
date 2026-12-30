@@ -1,6 +1,8 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { pressOfFeature } from '../../core/feature-press.js';
+import { HostButton, useAtWork, useHostWork } from './HostButton.js';
 import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
@@ -47,20 +49,19 @@ import { previewFullClass } from '../../core/preview-full.js';
 export interface RowProps {
     answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
-    onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
+    onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     onOpenItem: (item: DeckItem) => void;
-    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). Absent = only to copy. */
-    onTell?: ((item: DeckItem, text: string) => void) | undefined;
+    onTell?: ((item: DeckItem, text: string) => unknown) | undefined;
     formRefusal: { itemId: string; reason: string } | null;
     /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
     refusedAnswer?: RefusedAnswer | null | undefined;
     focusId: string | null;
     focusRef: RefObject<HTMLDivElement | null>;
-    onDismiss?: ((item: DeckItem, notes: string[]) => void) | undefined;
+    onDismiss?: ((item: DeckItem, notes: string[]) => unknown) | undefined;
     now: number;
     initiallyExpanded?: readonly string[] | undefined;
-    busy?: { itemId: string; optionId: string } | null | undefined;
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     /**
      * The approvals a toast carries (Tynn #730, core/approval-toasts.ts): the toast is where they are answered, so this row
@@ -79,7 +80,7 @@ const TITLE_ROOM = 'min-w-[min(100%,10rem)] flex-1';
 /** Open, Answer and Dismiss stand side by side: one height, one shape. */
 const HEAD_BUTTON = 'shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 
-export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
+export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
     const [opened, setOpened] = useState(false);
     // A long to-do or message shows its first line; a click opens the whole text (the owner, 2026-10-18).
@@ -101,6 +102,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     // This row's own flight: by its request, or by its agent when the host gives none (core/approval-answering.ts).
     // Any other row stays live — one answer used to grey every row in the window for good.
     const answeringHere = answeringFor(answering, item.agentId ?? '', deckApproval(item));
+    // ITS ANSWER AND ITS DISMISS ARE ONE AT A TIME (Tynn #1285), here and in every other window of the host.
+    const dismissing = pressOfFeature({ kind: 'deck.dismiss', item }), sent = pressOfFeature({ kind: 'deck.answerForm', item, selections: [], notes: [], note: '' });
+    const atWork = useAtWork(), form = useHostWork(sent.action, sent.of);
+    const formGoing = form.theirs || (form.on && !form.late);
     // The title as the person reads it (Tynn #696): no internal id. An approval's own card still shows its command whole.
     const title = personText(read.title);
     // Its card says what an approval asks, so the row does not say it above as well (Tynn #1332).
@@ -190,7 +195,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* Done (a to-do's answer, a message's) ends the row, beside Open (Tynn #602): not a row of its own. */}
                 {item.answer.kind === 'inline' && item.source !== 'agent-question' && !stacked ? (
-                    <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
+                    <InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
                 ) : null}
                 {/* A stale question's form is folded: opened from here, answered all the same. */}
                 {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
@@ -200,9 +205,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
-                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} onClick={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
+                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
                         Dismiss
-                    </Button>
+                    </HostButton>
                 ) : null}
             </div>
 
@@ -210,7 +215,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {stacked ? <div data-deck-words="" className="min-h-0 overflow-y-auto">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
             {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
-                <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />
+                <InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} />
             ) : null}
 
             {stacked ? null : whole}
@@ -248,12 +253,14 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     <QuestionForm
                         key={item.id}
                         item={item}
-                        answering={answeringHere}
+                        answering={formGoing ? item.id : answeringHere}
+                        late={form.late}
+                        off={atWork(dismissing)}
                         refusal={formRefusal?.itemId === item.id ? formRefusal.reason : null}
                         {...(draft ? { initial: draft } : {})}
                         // Being written in, it is open: emptying the note must not fold the form away under the person.
                         onDraft={(d) => { setOpened(true); keepAnswer(item.id, d); }}
-                        onSubmit={(selections, notes, images, older) => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))}
+                        onSubmit={(selections, notes, images, older) => { form.start(() => (images ? onAnswerForm?.(older ?? item, selections, notes, images) : onAnswerForm?.(older ?? item, selections, notes))); }}
                         onDismiss={dismissable ? (notes, older) => onDismiss?.(older ?? item, notes) : undefined}
                         onTell={onTell && item.agentId !== null ? (text) => onTell(item, text) : undefined}
                         onLetGo={() => letAnswerGo(item.id)}
@@ -275,7 +282,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                         {item.answer.fields === 1 ? 'Answer 1 question' : `Answer ${item.answer.fields} questions`}
                     </Button>
                     {dismissable && !stale ? (
-                        <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} onClick={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</Button>
+                        <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Dismiss</HostButton>
                     ) : null}
                 </div>
             ) : null}
@@ -329,23 +336,28 @@ function linked(text: string): ReactNode[] {
     )));
 }
 
-function InlineOptions({ options, answering, busy = null, onAnswer, inRow = false }: { options: readonly { id: string; label: string }[]; answering: string | null; busy?: string | null; onAnswer: (optionId: string) => void; inRow?: boolean }) {
-    if (useOnlyLook() !== null) return null;
+/** Its buttons, one at a time: the pressed one works, and all of them where another window pressed one. Why not is said on the row. */
+function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean }) {
+    const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of);
+    const busy = work.theirs || (work.on && !work.late), [pressed, setPressed] = useState<string | null>(null);
+    useEffect(() => { if (!busy) setPressed(null); }, [busy]);
+    if (looking) return null;
     return (
-        <div {...(busy ? { 'data-deck-busy': busy } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap gap-1' : 'mt-2 flex flex-wrap gap-2'}>
+        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
             {options.map((option) => (
                 <Button size="xs"
                     key={option.id}
                     type="button"
                     data-approval-option={option.id}
-                    loading={busy === option.id}
-                    disabled={answering !== null || busy !== null}
-                    onClick={() => (busy !== null ? undefined : onAnswer(option.id))}
+                    loading={busy && (pressed === null || pressed === option.id)}
+                    disabled={answering !== null || busy}
+                    onClick={() => { setPressed(option.id); work.start(() => onAnswer(option.id)); }}
                     className="rounded-md border border-[var(--border-2)] px-2.5 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-50"
                 >
                     {option.label}
                 </Button>
             ))}
+            {work.late && !busy ? <span data-deck-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
         </div>
     );
 }

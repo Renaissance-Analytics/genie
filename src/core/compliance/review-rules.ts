@@ -39,6 +39,9 @@ export const CODEX_REVIEW = {
 /** The one of them that is mended in Toolchain. */
 export class CodexTooOld extends Error {}
 
+/** Only Codex can on one system and not on another. */
+const onSystem = (provider: string, platform: string): string => (provider === 'codex' ? ` on ${SYSTEMS[platform] ?? platform}` : '');
+
 type Other = { readonly name: string; readonly provider: string };
 /** Who in the workspace gets a review everywhere. */
 export function whoCanReview(others: readonly Other[]): string {
@@ -53,7 +56,24 @@ export function whoCanReview(others: readonly Other[]): string {
  */
 export function reviewRefusal(provider: string, platform: string, others: readonly Other[]): string | null {
     if (provider === 'claude' || (provider === 'codex' && platform === 'linux')) return null;
-    return `A review runs in a session that can only read, and ${NAMES[provider] ?? provider} cannot be held to that${provider === 'codex' ? ` on ${SYSTEMS[platform] ?? platform}` : ''}. ${whoCanReview(others)}`;
+    return `A review runs in a session that can only read, and ${NAMES[provider] ?? provider} cannot be held to that${onSystem(provider, platform)}. ${whoCanReview(others)}`;
+}
+
+/** Who does a review that a person starts. `instead`: said once, when it is not the default agent; `cannot`: why nobody here can. */
+export interface Reviewer { readonly id: string; readonly name: string; readonly instead: string | null; readonly cannot: string | null }
+
+/**
+ * The workspace's default agent (`asked`) if it gets a review on this system, else the first of its agents that does, so a person never has
+ * to go and ask another one (Tynn #1551). Null: the workspace has no agent.
+ */
+export function reviewerOf(asked: string | null, agents: readonly (Other & { readonly id: string })[], platform: string): Reviewer | null {
+    const wanted = agents.find((a) => a.id === asked), first = wanted ?? agents[0];
+    if (first === undefined) return null;
+    const refused = (a: Other): string | null => reviewRefusal(a.provider, platform, agents.filter((b) => b !== a));
+    const does = [first, ...agents].find((a) => refused(a) === null);
+    if (does === undefined) return { id: first.id, name: first.name, instead: null, cannot: refused(first) };
+    const instead = wanted === undefined || does === wanted ? null : `${does.name} does the reviews here: ${NAMES[wanted.provider] ?? wanted.provider} cannot${onSystem(wanted.provider, platform)}.`;
+    return { id: does.id, name: does.name, instead, cannot: null };
 }
 
 /** The names in an inline table, from after its `{` to its `}`; not those of the tables in it. */
