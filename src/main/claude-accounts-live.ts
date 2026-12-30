@@ -6,7 +6,7 @@ import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../c
 import { StillThere } from '../core/cli-readings.js';
 import { signedOutLive } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
-import { homeOtherAccount, USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
+import { homeOtherAccount, nobodySignedIn, USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -79,14 +79,13 @@ async function whoseSignIn<S extends SaysWho>(account: AccountRecord, ports: Who
  */
 export async function usageReadRefusal<S extends SaysWho>(account: AccountRecord, ports: WhoIsSignedIn<S>): Promise<UsageFailure | null> {
     const cli = account.provider === 'codex' ? 'Codex' : 'Claude Code';
-    // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
-    if (account.provider === 'codex' && account.configDir !== undefined) return null;
     const whose = await whoseSignIn(account, ports);
-    if (whose === 'its') return null;
+    // Codex in an account's own folder says itself what is wrong (Tynn #1190): it is asked first for the badge, which a read that works puts right (Tynn #1591).
+    if (whose === 'its' || (whose === null && account.provider === 'codex' && account.configDir !== undefined)) return null;
     if (whose === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
     return whose === 'other'
         ? homeOtherAccount(account.provider)
-        : { code: USAGE_FAILURE.signedOut, detail: `${cli} says nobody is signed in here` };
+        : nobodySignedIn(account.provider);
 }
 
 /**
@@ -332,6 +331,8 @@ export interface CodexAccountsLivePorts {
     readonly accounts: () => readonly AccountRecord[];
     /** Codex asked who is signed in, in that folder; `null` is the main one. */
     readonly describe: (configDir: string | null) => Promise<CodexStatus>;
+    /** The main home, as a usage read names it. */
+    readonly defaultDir: () => string | null;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly changed: () => void;
     readonly signedOut?: SignedOutBook;
@@ -350,11 +351,19 @@ function codexHomeStates(home: readonly AccountRecord[], status: CodexStatus): R
     return owner === 'unknown' ? {} : Object.fromEntries(home.map((a) => [a.id, a.id === owner?.id ? codexLive(status) : signedOutLive(undefined, status.signedIn)]));
 }
 
+/** The one account of a folder of its own; who it is is written down where Codex says more or other than was known. */
+async function codexOwnState(account: AccountRecord, status: CodexStatus, ports: Pick<CodexAccountsLivePorts, 'recordIdentity'>): Promise<ClaudeAccountLive> {
+    if (status.email && (!sameEmail(status.email, account.identity.email) || (status.subscriptionType ?? null) !== account.identity.plan)) {
+        await ports.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
+    }
+    return codexLive(status);
+}
+
 /**
  * EACH CODEX ACCOUNT'S STATE (Tynn #1190), asked of Codex in its own folder, and once in the main home. That one holds ONE sign-in, so
  * every other account listed there from an earlier switch IS signed out and says so, with Sign in as its one action.
  */
-export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed' | 'signedOut'>): Promise<Record<string, ClaudeAccountLive>> {
+export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed' | 'signedOut' | 'defaultDir'>): Promise<Record<string, ClaudeAccountLive>> {
     const codex = ports.accounts().filter((a) => a.provider === 'codex');
     const next: Record<string, ClaudeAccountLive> = {};
     const home = codex.filter((a) => a.configDir === undefined);
@@ -362,10 +371,7 @@ export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'ch
         ...codex.filter((a) => a.configDir !== undefined).map(async (account) => {
             try {
                 const status = await ports.describe(account.configDir!);
-                next[account.id] = codexLive(status);
-                if (status.email && (!sameEmail(status.email, account.identity.email) || (status.subscriptionType ?? null) !== account.identity.plan)) {
-                    await ports.recordIdentity(account.id, { name: null, email: status.email, plan: status.subscriptionType ?? null }).catch(() => undefined);
-                }
+                next[account.id] = await codexOwnState(account, status, ports);
             } catch { /* says nothing */ }
         }),
         (async () => {
@@ -384,8 +390,10 @@ export class CodexAccountsLive extends AccountsLive {
     protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'codex').map((a) => a.id); }
     protected read(): Promise<Record<string, ClaudeAccountLive>> { return codexAccountStates(this.#p); }
 
-    /** What Codex answered of the main home, to a usage read: only that one is asked first. */
-    async heard(_home: string | null, status: CodexStatus): Promise<void> {
-        this.take(codexHomeStates(this.#p.accounts().filter((a) => a.provider === 'codex' && a.configDir === undefined), status), this.#p.signedOut?.mark() ?? 0);
+    /** What Codex answered of that folder, to a usage read; of one that is nobody's here any more it says nothing. */
+    async heard(dir: string | null, status: CodexStatus): Promise<void> {
+        const since = this.#p.signedOut?.mark() ?? 0, codex = this.#p.accounts().filter((a) => a.provider === 'codex'), own = codex.find((a) => a.configDir !== undefined && a.configDir === dir);
+        if (own) this.take({ [own.id]: await codexOwnState(own, status, this.#p) }, since);
+        else if (dir === this.#p.defaultDir()) this.take(codexHomeStates(codex.filter((a) => a.configDir === undefined), status), since);
     }
 }
