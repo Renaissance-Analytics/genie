@@ -108,9 +108,9 @@ const times = (text: string, all: string) => all.split(text).length - 1;
 async function goesOnThere(g: Genie, sent: string): Promise<void> {
     await expect.poll(() => times(HELPER, g.last().prompts.join('\n')), { timeout: 10_000 }).toBeGreaterThan(0);
     expect(times(sent, g.last().prompts.join('\n'))).toBe(0);
-    g.last().events.onUpdate?.(begins); g.last().events.onUpdate?.(says('It runs again.')); g.last().events.onTurnEnd?.(END);
     // Told to go on in a turn of its own, when what was sent is not there yet: it answers that one too.
     let answered = g.last().prompts.length;
+    g.last().events.onUpdate?.(begins); g.last().events.onUpdate?.(says('It runs again.')); g.last().events.onTurnEnd?.(END);
     await expect.poll(() => {
         const { prompts, events } = g.last();
         if (prompts.length > answered && times(sent, g.all()) === 0) { answered = prompts.length; events.onUpdate?.(says('I go on.')); events.onTurnEnd?.(END); }
