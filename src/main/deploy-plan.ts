@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { KeysRead } from '../core/deploy-keys.js';
 import { costsMore, moneyWords, type BillChange, type StepPrice } from '../core/deploy-estimate.js';
-import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
+import { leaveFor, type Deed, type DeployRules, type RuleName } from '../core/deploy-rules.js';
 
 /**
  * DEPLOYMENT: THE PLAN (Tynn #871; spec .ai/plans/specs/deployment.md §4).
@@ -120,7 +120,7 @@ const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying a
 const FOUND = 'This service was there already, and Genie does not manage it.';
 
 /** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
-export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string } {
+export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string; /** The rule that refused it to an agent. */ readonly rule?: RuleName } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     const found = plan.target.adopted && !plan.target.managed;
     if (by === 'genie') {
@@ -136,5 +136,5 @@ export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'ag
     if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: plan.keys.looked ? 'It holds what looks like a key.' : 'Genie could not look for keys in it.' };
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
     const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];
-    return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.` } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };
+    return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.`, ...(rule === null ? {} : { rule }) } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };
 }

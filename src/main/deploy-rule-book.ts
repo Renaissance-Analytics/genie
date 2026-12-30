@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
-import { ASK_ALWAYS, readOwnRules, rulesFrom, type DeployRules, type OwnRules } from '../core/deploy-rules.js';
+import { ASK_ALWAYS, readOwnRules, rulesFrom, type DeployRules, type OwnRules, type RuleName } from '../core/deploy-rules.js';
 import type { Approver } from './deploy-approval.js';
 import type { DeployAudit } from './deploy-audit.js';
 import { repositoryKey } from './deploy-branch.js';
@@ -18,6 +18,8 @@ interface Kept { readonly place: RulePlace; readonly own: OwnRules }
 export interface RuleBook {
     /** What holds for one service. */
     rulesFor(target: { readonly workspaceId: string; readonly id: string; readonly repo: { readonly url: string } | null }): DeployRules;
+    /** Where this one rule was set for a service: at the closest place that has it. Null: nowhere, or the rules cannot be read. */
+    setAt(target: Parameters<RuleBook['rulesFor']>[0], rule: RuleName): RulePlace | null;
     /** What was set at this place itself; null: the rules cannot be read. */
     own(place: RulePlace): OwnRules | null;
     /** `own` with nothing in it: this place is as the wider one again. */
@@ -56,6 +58,11 @@ export function deployRuleBook(file: string, audit: Pick<DeployAudit, 'append'>)
         rulesFor: ({ workspaceId, id, repo }) => {
             const all = read();
             return all === null ? ASK_ALWAYS : rulesFrom([at(all, { workspaceId, of: 'workspace' }), repo === null ? undefined : at(all, { workspaceId, of: 'repo', repo: repo.url }), at(all, { workspaceId, of: 'target', targetId: id })]);
+        },
+        setAt: ({ workspaceId, id, repo }, rule) => {
+            const all = read() ?? [], has = (own: OwnRules | undefined): boolean => (rule === 'notKnown' || rule === 'over' ? own?.[rule] : own?.deeds?.[rule]) !== undefined;
+            const places: RulePlace[] = [{ workspaceId, of: 'target', targetId: id }, ...(repo === null ? [] : [{ workspaceId, of: 'repo' as const, repo: repo.url }]), { workspaceId, of: 'workspace' }];
+            return places.find((place) => has(at(all, place))) ?? null;
         },
         own: (place) => { const all = read(); return all === null ? null : at(all, place) ?? {}; },
         set: (place, own, by) => {

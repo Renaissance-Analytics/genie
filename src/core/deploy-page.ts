@@ -76,7 +76,7 @@ export interface DeployPage {
     /** The accounts cannot be read just now: why. */
     readonly problem: string | null;
 }
-export type PageReply = Said<{ readonly page: DeployPage; /** This window is at the host's own computer: a sign-in in the browser opens where the person sits. */ readonly here: boolean }>;
+export type PageReply = Said<{ readonly page: DeployPage; /** This window is at the host's own computer: a sign-in in the browser opens where the person sits. */ readonly here: boolean; /** Shared with this one workspace alone: it sees how its places are, and no more. */ readonly guest: boolean }>;
 
 export type Light = 'green' | 'amber' | 'red' | 'grey';
 export interface SeenDeploy { readonly id: string; readonly commit: string | null; readonly state: 'waiting' | 'building' | 'live' | 'failed' | 'cancelled' | 'replaced' | 'unknown'; readonly at: number | null; readonly why: string | null; readonly goBack: boolean }

@@ -85,7 +85,7 @@ export async function answerDeploy(port: DeployPort | undefined, method: DeployM
     if (!isText(workspaceId)) return no('Name a workspace.');
     const guest = context.workspaceId !== null, open = context.origin === 'local-window' ? opener(context) : null;
     if (guest && context.workspaceId !== workspaceId) return no('That is not the workspace this link shares.');
-    if (method === 'deploy.page') { const read = await port.page(workspaceId); return read.ok ? { ...read, page: guest ? guestsPage(read.page) : read.page, here: open !== null } : read; }
+    if (method === 'deploy.page') { const read = await port.page(workspaceId); return read.ok ? { ...read, page: guest ? guestsPage(read.page) : read.page, here: open !== null, guest } : read; }
     if (method === 'deploy.place') return isText(first) ? port.place(workspaceId, first) : NOT_KNOWN;
     if (guest) return no('This is for who may see all of this Genie.');
     switch (method) {

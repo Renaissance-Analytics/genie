@@ -1,5 +1,5 @@
 import type { JsonObject, McpToolResult } from '@particle-academy/prism-mcp';
-import { DEEDS, type DeployRules } from '../core/deploy-rules.js';
+import { DEEDS, type DeployRules, type RuleName } from '../core/deploy-rules.js';
 import { sumMoney } from '../core/deploy-estimate.js';
 import { CLOUD_NAMES, deployPlanView } from '../core/deploy-view.js';
 import { secretIn } from '../core/secret-scan.js';
@@ -8,6 +8,7 @@ import type { AuditActor, DeployAudit } from './deploy-audit.js';
 import type { DeployDesk, Said } from './deploy-desk.js';
 import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
+import type { RulePlace } from './deploy-rule-book.js';
 import type { KeptTarget } from './deploy-targets.js';
 import { callerFrom } from './mcp-callers.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
@@ -28,6 +29,8 @@ export interface DeployForAgents {
     readonly desk: Pick<DeployDesk, 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
+    /** Where a rule was set that holds for it. */
+    setAt(target: KeptTarget, rule: RuleName): RulePlace | null;
 }
 export interface DeployToolDeps {
     readonly resolveCaller: (terminalId: string) => Caller | null;
@@ -122,7 +125,16 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
 
     async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<object>> {
         const ws = caller.workspaceId;
-        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<object>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
+        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<object>> => {
+            const done = await desk.propose(ws, target, want, by, values, hash);
+            return { ok: true, ...ended(done), ...(done.kind === 'refused' && done.rule !== undefined ? refusedBy(target, done.rule) : {}) };
+        };
+        /** For the chat, where the person reads which of their rules it was and opens the place themselves (Tynn #883). */
+        const refusedBy = (targetId: string, rule: RuleName): object => {
+            const target = desk.target(ws, targetId), at = target === null ? null : deps.deploy.setAt(target, rule);
+            if (target === null || at === null) return {};
+            return { by: 'rules', deed: rule, place: { id: target.id, name: target.name, environment: target.environment, provider: target.provider }, from: at.of === 'repo' ? { of: 'repo', repo: at.repo } : at.of === 'target' ? { of: 'place', placeId: at.targetId } : { of: 'workspace' } };
+        };
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {

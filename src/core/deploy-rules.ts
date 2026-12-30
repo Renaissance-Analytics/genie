@@ -17,6 +17,8 @@ export type Leave = 'alone' | 'ask' | 'never';
  * person gets that plan in any case. Alone it takes only what that very deploy made and wrote down, never anything older.
  */
 export type Deed = 'again' | 'back' | 'first' | 'make' | 'change' | 'set' | 'destroy' | 'tidy';
+/** Each rule there is, by what it is about. */
+export type RuleName = Deed | 'notKnown' | 'over';
 export interface DeployRules {
     readonly deeds: Readonly<Record<Deed, Leave>>;
     /** Whatever it is, when a price is not known. */

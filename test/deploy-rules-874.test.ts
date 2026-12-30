@@ -46,6 +46,17 @@ describe('which rule holds', () => {
         expect(book.rulesFor(place('t-2', 'git@git.example:other/engines.git')).notKnown).toBe('ask');
     });
 
+    it('says where a rule was set: the closest place that has it', async () => {
+        const { book } = world(), t = place('t-live', ENGINES);
+        expect(book.setAt(t, 'first')).toBeNull();
+        await book.set(WS, { deeds: { first: 'never' }, notKnown: 'never' }, person);
+        expect(book.setAt(t, 'first')).toMatchObject({ of: 'workspace' });
+        await book.set({ workspaceId: 'ws-1', of: 'repo', repo: ENGINES }, { deeds: { first: 'ask' } }, person);
+        expect([book.setAt(t, 'first'), book.setAt(t, 'notKnown'), book.setAt(place('t-2', SHOP), 'first')]).toMatchObject([{ of: 'repo', repo: ENGINES }, { of: 'workspace' }, { of: 'workspace' }]);
+        await book.set({ workspaceId: 'ws-1', of: 'target', targetId: 't-live' }, { deeds: { first: 'never' } }, person);
+        expect(book.setAt(t, 'first')).toMatchObject({ of: 'target', targetId: 't-live' });
+    });
+
     it('put back: the place is as the wider one again', async () => {
         const { book } = world(), repo = { workspaceId: 'ws-1', of: 'repo', repo: ENGINES } as const;
         await book.set(repo, { deeds: { destroy: 'never' } }, person);

@@ -52,7 +52,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter: adapterOf, newestCommit, now: () => clock.now });
     const callers: Record<string, Caller> = { atlas: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir }, birch: { agentId: 'a-2' as AgentId, agentName: 'birch', workspaceId: 'ws-2', workspacePath: dir }, app: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir, kind: 'app' } };
     let auditBroken = false;
-    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
+    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, setAt: () => ({ workspaceId: 'ws-1', of: 'repo', repo: 'https://git.example/team/shop.git' }), audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
     const start = async (): Promise<void> => {
         await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, CANARY);
         targets.put({ id: 'tgt-1', workspaceId: 'ws-1', accountId: 'acc-1', provider: 'laravel-cloud', name: 'shop', environment: 'Production', repo: { url: 'https://git.example/team/shop.git', branch: 'main', folder: null }, service: shop.ref, deployedBefore: true, adopted: false, managed: true, ...setup.target });
@@ -103,6 +103,7 @@ describe('what an agent asks for', () => {
         const { plan } = (await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web' } })).answer;
         w.clock.now += 1_000;
         expect((await w.ask({ action: 'apply', plan })).answer).toMatchObject({ state: 'refused', says: expect.stringContaining('Plan it again') as string });
+        expect(w.said.at(-1)).not.toContain('"by"');
         expect(w.runner.items()).toEqual([]);
     });
 
@@ -110,7 +111,8 @@ describe('what an agent asks for', () => {
         const w = world({ rules: { deeds: { destroy: 'never' } } }); await w.start();
         const plan = (await w.ask({ action: 'plan', target: 'tgt-1', want: { destroy: ['db-1'] } })).answer;
         expect(plan).toMatchObject({ decides: 'nobody: refused to agents', why: expect.stringContaining('do not let an agent') as string });
-        expect((await w.ask({ action: 'apply', plan: plan.plan })).answer).toMatchObject({ state: 'refused' });
+        // With what the chat shows the person of it: the rule, the place, and where they set it (Tynn #883).
+        expect((await w.ask({ action: 'apply', plan: plan.plan })).answer).toMatchObject({ state: 'refused', by: 'rules', deed: 'destroy', place: { id: 'tgt-1', name: 'shop', environment: 'Production', provider: 'laravel-cloud' }, from: { of: 'repo', repo: 'https://git.example/team/shop.git' } });
         expect([w.runner.items(), w.did.applied]).toEqual([[], []]);
     });
 

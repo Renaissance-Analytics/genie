@@ -13,6 +13,7 @@ import { approvalClass, canonicalJson, type ApprovalClass, makePlan, type CloudP
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Want } from './deploy-provider.js';
 import type { KeyLook } from './deploy-keys.js';
 import type { AccountHandle, ProviderSessions } from './deploy-session.js';
+import type { RuleName } from '../core/deploy-rules.js';
 import type { RuleBook } from './deploy-rule-book.js';
 import type { KeptTarget, TargetBook } from './deploy-targets.js';
 
@@ -64,7 +65,7 @@ export interface DeployItem {
 
 /** `values`: the env vars' values by name. They go to the provider and nowhere else. */
 export interface DeployAsk { readonly workspaceId: string; readonly targetId: string; readonly want: Want; readonly by: AuditActor; readonly values?: Readonly<Record<string, string>> }
-export type Proposed = { readonly kind: 'nothing' } | { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'waiting' | 'running'; readonly itemId: string };
+export type Proposed = { readonly kind: 'nothing' } | { readonly kind: 'refused'; readonly reason: string; /** The person's rule that refused it to an agent; absent: something else did. */ readonly rule?: RuleName } | { readonly kind: 'waiting' | 'running'; readonly itemId: string };
 /** A plan that was only looked at: nothing waits, and nothing was written down of it. */
 export type Looked = { readonly ok: true; readonly plan: Plan<ProviderStep>; readonly cls: ApprovalClass; readonly why: string; readonly first: readonly PersonFirst[]; readonly trial: string | null } | { readonly ok: false; readonly reason: string };
 export type Answered = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -261,9 +262,9 @@ export class DeployRunner {
     }
 
     async #post(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'by'>, read: Reading, values: Values, said: string | null, { cleans, own }: Pick<DeployItem, 'cleans' | 'own'> = { cleans: null, own: [] }): Promise<Proposed> {
-        const { cls, why } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own));
+        const { cls, why, rule } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own));
         if (cls === 'free') return { kind: 'nothing' };
-        if (cls === 'refused') return { kind: 'refused', reason: why };
+        if (cls === 'refused') return { kind: 'refused', reason: why, ...(rule === undefined ? {} : { rule }) };
         const item: DeployItem = {
             id: randomUUID(), at: this.#now(), by: ask.by, workspaceId: ask.workspaceId, targetId: ask.targetId, want: read.want,
             plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said, steps: read.plan.steps.map(() => UNSTARTED), cleans, own, endedAt: null,
