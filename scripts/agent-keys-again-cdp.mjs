@@ -39,7 +39,7 @@ setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).
 
 // ── THE STAND-IN TYNN: it makes a key slowly once `slow` is set, and none for the names in `refuse` ──
 const tynn = { agents: [], minted: 0, slow: 0, refuse: new Set() };
-const KEY = (n) => `rpk_01ARZ3NDEKTSV4RRFFQ69G5F0${n}.${String(n).repeat(64)}`;
+const KEY = (n) => `rpk_01ARZ3NDEKTSV4RRFFQ69G5F${String(n).padStart(2, '0')}.${n.toString(16).repeat(64)}`;
 async function answers(method, path, body) {
     const base = `/api/v1/projects/${PROJECT}/agents`;
     if (path === base && method === 'GET') return [200, { project_id: PROJECT, agents: tynn.agents }];
