@@ -214,11 +214,15 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
-    it('a process that does not answer is asked anyway, and so is one that never goes quiet', async () => {
+    it('a process that does not answer is asked anyway', async () => {
         const silent = busy(true);
         await silent.restart();
         silent.last().answer(false);
         expect(await asked(silent)).toContain(H1);
+    });
+
+    // In a chat of its own: a run that is ended before it has read its chat leaves the next one to judge by the lines of whoever wrote there before.
+    it('and so is one that never goes quiet', async () => {
         const loud = busy(true);
         await loud.restart();
         loud.last().answer(true);
