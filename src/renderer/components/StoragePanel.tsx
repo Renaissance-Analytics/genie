@@ -5,6 +5,7 @@ import {
     CATEGORY_LABEL, CLEANUP_GROUPS, STORAGE_CATEGORIES, WORKTREE_STATE_LABEL, approvalFor, cleanupGroup, formatBytes, itemKind, originLabel, suggestedCleanup, uniqueItems,
     type StorageCategory, type StorageView,
 } from '../../core/workspace-storage.js';
+import { STORAGE_ROUTE } from '../../core/kept-files.js';
 import { pressOfFeature } from '../../core/feature-press.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
 import { refusalReason } from '../site-actions.js';
@@ -65,6 +66,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                 <Acts><HostButton {...pressOfFeature({ kind: 'storage.measure', workspaceId })} underWay={view?.measuring === true} size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} run={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</HostButton></Acts>
             </div>
             <OnlyLookLine />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-3)]"><span>What the agents’ helpers and long results take is in Settings, Storage.</span><Button size="xs" type="button" icon="hard-drive" data-action="storage-settings" data-nav-target={STORAGE_ROUTE} className={`${button} justify-start`} onClick={() => { window.location.hash = `#${STORAGE_ROUTE}`; }}>Open Storage settings</Button></div>
             {/* What the host is doing and what it did, kept in view above a list that can be hundreds of rows (Tynn #947). */}
             {view?.error || refusal || progress || view?.outcome || failures.length > 0 ? (
                 <div data-storage-status="" aria-live="polite" className="sticky top-0 z-10 flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
