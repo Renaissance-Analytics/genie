@@ -188,10 +188,10 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
         // What a company puts over everything holds over the launch too.
         if (toolOn(config)) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
-        // Codex's own list has to say the same.
+        // Codex's own list has to say the same. A version that has no word for one of them is one Genie does not know yet.
         const { on, missing } = toolsListed(table(await peer.request('experimentalFeature/list', { limit: 1_000 }))['data']);
         if (on) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools Codex has on'] };
-        if (missing.length > 0) return { why: CODEX_REVIEW.notHeld, servers, limits: missing.map((name) => `${name} is not in the list of Codex`) };
+        if (missing.length > 0) return { why: CODEX_REVIEW.notYet(version), servers, limits: missing.map((name) => `${name} is not in the list of Codex`) };
         const variable = variableMissing(config, launch);
         if (variable !== null) return { why: CODEX_REVIEW.needs(variable), servers, limits: [] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.
