@@ -127,6 +127,18 @@ export function sectionOf(key: string): SectionId | null {
     return PLACE[key] ?? null;
 }
 
+/**
+ * NO EFFECT ON A CLOUD WORKSTATION (Tynn #1635), so not shown for one, each with why. Every other setting does something there: the
+ * sounds, the theme and the keys are the window's own, and the rest is read by its genie-host as on a desktop.
+ */
+export const NO_EFFECT_ON_CLOUD: Readonly<Record<string, string>> = {
+    update_channel: 'Its Genie comes with the workstation and is updated on Tynn, so no channel is followed there.',
+    start_minimized: 'It has no window and no tray: Genie there is started by what keeps the workstation.',
+    launch_at_login: 'Nobody signs in to it as to a computer; Genie there runs as long as the workstation does.',
+};
+/** Whether a setting does anything on the machine a window shows. */
+export const hasEffect = (key: string, cloud: boolean): boolean => !cloud || !(key in NO_EFFECT_ON_CLOUD);
+
 /** Where an older link lands: the four tab groups and the sub-routes lines and signals point at. */
 const ALIASES: Readonly<Record<string, SectionId>> = {
     agents: 'workspace-defaults',
