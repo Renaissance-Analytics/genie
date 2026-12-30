@@ -30,7 +30,7 @@ export class FarLmStudio {
     #last: Promise<unknown> = Promise.resolve();
 
     /** `key`: the one saved for this very address. */
-    constructor(private readonly o: { readonly address: string; readonly key?: string }) {}
+    constructor(private readonly o: { readonly address: string; readonly key?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }) {}
 
     /** The name to send to, with what is really loaded under it. Asked before each turn. */
     beforeTurn(model: string, want: number): Promise<FarCopy> { return this.#alone(() => this.#ready(model, want, false)); }
@@ -70,14 +70,14 @@ export class FarLmStudio {
     }
 
     async #look(model: string): Promise<LocalModel | FarCopy> {
-        const read = async (): Promise<readonly LocalModel[] | null> => { const found = await lookForServer(this.o.address, { headers: this.#headers }); return found.kind === 'running' && found.server === 'lmstudio' ? found.models : null; };
+        const read = async (): Promise<readonly LocalModel[] | null> => { const found = await lookForServer(this.o.address, { headers: this.#headers, ...this.#roots }); return found.kind === 'running' && found.server === 'lmstudio' ? found.models : null; };
         // A connection that was cut is not an answer: once more, before it is said.
         const models = await read() ?? await read();
         return models === null ? { ok: false, why: 'server' } : models.find((m) => m.name === model) ?? { ok: false, why: 'gone' };
     }
 
     async #load(model: string, context: number): Promise<Loaded> {
-        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, headers: this.#headers, body: JSON.stringify({ model, context_length: context }) });
+        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, headers: this.#headers, ...this.#roots, body: JSON.stringify({ model, context_length: context }) });
         if (said.kind !== 'answer') return 'failed';
         if (said.status === 200) return 'loaded';
         if (said.status === 404) return 'gone';
@@ -86,6 +86,7 @@ export class FarLmStudio {
         return /insufficient system resources/i.test(text) ? { needsBytes: Number.isFinite(needs) && needs > 0 ? needs * 1_000 ** 3 : null } : 'failed';
     }
 
+    get #roots(): { readonly roots?: () => readonly string[] } { return this.o.roots === undefined ? {} : { roots: this.o.roots }; }
     get #headers(): Readonly<Record<string, string>> { return this.o.key ? { authorization: `Bearer ${this.o.key}` } : {}; }
 
     /** One at a time: two agents that start together would load it twice. */

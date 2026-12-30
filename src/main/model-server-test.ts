@@ -55,7 +55,7 @@ export function whyNot(address: string, said: LocalAnswer, withKey: boolean): Se
 }
 
 /** Whether each of Ollama's can use tools: asked one by one, a few at a time. */
-async function ollamaDetails(address: string, names: readonly string[], ask: (path: string, body?: string) => Promise<LocalAnswer>): Promise<ServerModel[]> {
+export async function ollamaDetails(names: readonly string[], ask: (path: string, body?: string) => Promise<LocalAnswer>): Promise<ServerModel[]> {
     const out: ServerModel[] = [], left = names.map((name, i) => ({ name, i }));
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
         for (let one = left.shift(); one; one = left.shift()) {
@@ -80,7 +80,7 @@ export async function tryServer(typed: string, { key, timeoutMs = 5_000, roots }
         const names = found.models.map((m) => m.name);
         if (found.server === 'ollama') {
             const version = field(bodyOf(said), 'version');
-            return { ok: true, address, server: 'ollama', version: typeof version === 'string' ? version : null, models: await ollamaDetails(address, names, ask) };
+            return { ok: true, address, server: 'ollama', version: typeof version === 'string' ? version : null, models: await ollamaDetails(names, ask) };
         }
         const list = field(bodyOf(await ask('/api/v1/models')), 'models'), entries: readonly unknown[] = Array.isArray(list) ? list : [];
         return { ok: true, address, server: 'lmstudio', version: null, models: found.models.map((m) => { const can = field(field(entries.find((e) => field(e, 'key') === m.name), 'capabilities'), 'trained_for_tool_use'); return { name: m.name, tools: typeof can === 'boolean' ? can : null, maxContext: m.maxContext }; }) };

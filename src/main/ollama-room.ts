@@ -43,6 +43,8 @@ export interface OllamaRoomOptions {
     readonly file: string;
     /** The names a turn runs on. A caller adds the name before it calls `beforeTurn`. */
     readonly busy: () => ReadonlySet<string>;
+    /** The certificates to trust. Tests name theirs. */
+    readonly roots?: () => readonly string[];
     readonly now?: () => number;
     readonly log?: (line: string) => void;
 }
@@ -80,6 +82,7 @@ export class OllamaRoom {
 
     /** Every name written down. At the start a caller releases those no agent uses. */
     get names(): readonly string[] { return this.#kept.all.map((k) => k.name); }
+    get kept(): ReadonlyArray<Pick<KeptName, 'name' | 'original'>> { return [...this.#kept.all]; }
 
     /** The person picked this model. */
     prepare(original: string, context: number): Promise<Room> { return this.#alone(() => this.#prepared(original, context)); }
@@ -238,7 +241,7 @@ export class OllamaRoom {
     }
 
     async #ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ readonly status: number; readonly body: unknown } | null> {
-        const said = await askLocal(this.o.address + path, { method, timeoutMs, ...(this.o.elsewhere?.key ? { headers: { authorization: `Bearer ${this.o.elsewhere.key}` } } : {}), ...(body === null ? {} : { body: JSON.stringify(body) }) });
+        const said = await askLocal(this.o.address + path, { method, timeoutMs, ...(this.o.roots === undefined ? {} : { roots: this.o.roots }), ...(this.o.elsewhere?.key ? { headers: { authorization: `Bearer ${this.o.elsewhere.key}` } } : {}), ...(body === null ? {} : { body: JSON.stringify(body) }) });
         if (said.kind !== 'answer') return null;
         // DELETE says nothing.
         try { return { status: said.status, body: JSON.parse(said.body.toString('utf8')) }; } catch { return { status: said.status, body: null }; }

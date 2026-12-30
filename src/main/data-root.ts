@@ -125,6 +125,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
     state('runtime/local-copies.json', false, 'the names Genie added to the model servers on this machine: only these are ever taken away again'),
     state('runtime/local-copies-lmstudio.json', false, 'the copies of models Genie loaded in LM Studio on this machine: only these are ever unloaded again'),
+    state('runtime/model-server-names/', false, 'the names Genie added to each server on another computer: only these are ever taken away again'),
     state('runtime/model-servers.json', false, 'the model servers a person added on this machine; their keys are in the keychain'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
