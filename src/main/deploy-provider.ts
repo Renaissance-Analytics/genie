@@ -1,4 +1,7 @@
+import type { AccountIdentity, ConnectHow, ScopeReading } from '../core/deploy-account.js';
 import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
+
+export type { AccountIdentity, Capability, CapabilityReading, ConnectHow, ScopeReading } from '../core/deploy-account.js';
 
 /**
  * DEPLOYMENT: WHAT A PROVIDER IS TO GENIE (Tynn #874; spec parts 3, 4 and 7). One adapter per provider implements this.
@@ -21,17 +24,20 @@ export interface Money { readonly amount: string; readonly currency: string }
 /* ---------- the way to the provider ---------- */
 
 /** `read`: the name in the adapter's `reads` of a call that is no GET and changes nothing (a query by POST, a trial run). */
-export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string }
+export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string; /** A link that carries its own right (a log's): it is fetched without the sign-in, which is never sent there. */ readonly ownRight?: true }
 export interface ReadByPost { readonly name: string; readonly method: string; /** The path from its start to its end; `*` stands for one part. */ readonly path: string; /** Where one path serves many actions: the header or form field, and the only value it may have. */ readonly action?: { readonly in: 'header' | 'form'; readonly field: string; readonly value: string }; readonly why: string }
 export interface HttpAnswer { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly text: string }
 
 /**
  * One account, for one call. `http` adds the sign-in itself (a bearer token, SigV4, an Azure token), sends only to the hosts the adapter
- * names in `hosts`, over https, and follows no redirect to another. So an adapter never holds a token, and none can end up in an error.
+ * names in `hosts`, over https, and follows no redirect. So an adapter never holds a token, and none can end up in an error. When there is
+ * no answer to give, `http` throws a `ProviderProblem`: an adapter lets it through, and the host makes the reply of it.
  */
 export interface ProviderSession {
     readonly accountId: string;
     http(request: HttpRequest): Promise<HttpAnswer>;
+    /** The host's digest of an env var's value, as in `TargetSpec.env[].mark`: for a provider that answers with the values themselves. */
+    mark(name: string, value: string): string;
     readonly signal: AbortSignal;
     now(): number;
 }
@@ -56,24 +62,15 @@ export type Failure = {
 };
 export type Reply<T> = ({ readonly ok: true } & T) | Failure;
 
-/* ---------- connecting ---------- */
-
-export interface Identity { readonly id: string; readonly name: string }
-export type Capability = 'read' | 'costs' | 'deploy' | 'provision' | 'destroy';
-
-/**
- * `denied`: the provider said no. `unknown`: it cannot be told without changing something, and is said so; a probe never tries a write.
- * `needs`: the provider's own names of the scopes, as its page shows them.
- */
-export interface CapabilityReading { readonly capability: Capability; readonly access: 'allowed' | 'denied' | 'unknown'; readonly needs: readonly string[] }
-export interface ScopeReading {
-    readonly capabilities: readonly CapabilityReading[];
-    /** The sign-in can do more than Genie needs: why, in one plain sentence. Null: it cannot, or nobody can tell (`tooWideKnown`). */
-    readonly tooWide: string | null;
-    readonly tooWideKnown: boolean;
-    /** ISO date, or null when the provider does not say. */
-    readonly expiresAt: string | null;
+/** No answer to give. `sent`: the request had left, so of a change nobody knows whether it was made. */
+export class ProviderProblem extends Error {
+    constructor(readonly failure: Failure, readonly sent: boolean) {
+        super(failure.reason);
+        this.name = 'ProviderProblem';
+    }
 }
+
+/* ---------- connecting ---------- */
 
 /**
  * THE ONE PLACE THAT SEES A SIGN-IN. `kept` is what the keychain holds for the account: one text in the provider's own shape (a key, or a
@@ -84,12 +81,7 @@ export interface ScopeReading {
 export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[]): Promise<Reply<{ readonly text: string }>>; now(): number }
 export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
 
-/**
- * HOW AN ACCOUNT WAS CONNECTED, kept with it. `browser`: the provider's own page gives Genie a sign-in of its own. `tool`: the provider's own
- * program, run by Genie, which opens the browser. `key`: made there by the person and pasted into Genie's own field.
- * `allows`: one plain sentence, shown before the person picks this way.
- */
-export type ConnectHow = 'browser' | 'tool' | 'key';
+/** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
     | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[] }
     | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[] }
@@ -213,7 +205,7 @@ export interface ProviderAdapter {
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */
     readonly costsEvery: { readonly ms: number; readonly price: Money | null };
 
-    identity(s: ProviderSession): Promise<Reply<{ readonly identity: Identity }>>;
+    identity(s: ProviderSession): Promise<Reply<{ readonly identity: AccountIdentity }>>;
     probeScopes(s: ProviderSession): Promise<Reply<{ readonly scopes: ScopeReading }>>;
 
     services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[] }>>;
