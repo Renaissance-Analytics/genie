@@ -778,8 +778,12 @@ row_package-fuse() {
 
 # THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), each counted: a row in which no check ran is red. test/app-check-rows-1530.test.ts
 # is red until a new check of the app is a row here and in windows.ps1, or says there why not.
-app_check() { need_build && need_display && on_display timeout "$1" node scripts/ci/counted-row.mjs "$2" node "${@:3}"; }
-app_check_signed_in() { need_build && need_display && need_keyring && on_display timeout "$1" dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/ci/counted-row.mjs "$2" node "${@:3}"; }
+# Each opens a Genie of its own, with a home in the temp folder: a folder for them, emptied before the next one, and no browsers downloaded into
+# it. Without that they fill /tmp (error 122), and the next row is red for it.
+app_check_room() { APP_CHECK_TMP=/tmp/gac; rm -rf "$APP_CHECK_TMP" && mkdir -m 700 "$APP_CHECK_TMP"; }
+app_check_left() { echo "LEFT IN TEMP $(du -sm "$APP_CHECK_TMP" 2>/dev/null | cut -f1) MB; of /tmp $(df -m --output=used,avail /tmp | tail -1 | xargs | sed 's/ / MB used, /') MB free"; return "$1"; }
+app_check() { need_build && need_display && app_check_room || return; local code=0; on_display env GENIE_PLAYWRIGHT_AUTO_INSTALL=0 TMPDIR="$APP_CHECK_TMP" timeout "$1" node scripts/ci/counted-row.mjs "$2" node "${@:3}" || code=$?; app_check_left $code; }
+app_check_signed_in() { need_build && need_display && need_keyring && app_check_room || return; local code=0; on_display env GENIE_PLAYWRIGHT_AUTO_INSTALL=0 TMPDIR="$APP_CHECK_TMP" timeout "$1" dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/ci/counted-row.mjs "$2" node "${@:3}" || code=$?; app_check_left $code; }
 # A finished call says so at once (#1296).
 row_finished-call() { app_check 420 finished-call scripts/finished-call-cdp.mjs "$OUT/finished-call"; }
 # The agent view with the chat and the plan open, from a small window to a wide one (#1297, #1306).

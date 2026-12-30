@@ -74,7 +74,8 @@ try {
     mkdirSync(join(home, 'logs'), { recursive: true });
     // Its own sentence (updater-helper.ts), with a program whose path has a name longer than a line of the notice.
     const LONG = 'averylongfoldername'.repeat(4), WHY = `Genie was still running from its install after 30 s — pid 4242 (/opt/genie/${LONG}/genie). Nothing was replaced; open Genie and install the update again.`;
-    const NEXT = '2.0.0-beta.70', NEXT_LONG = '2026.12.27-901';
+    // The version after the one that runs: of one that is in by now Genie says nothing.
+    const NEXT = running.replace(/\d+$/, (n) => String(Number(n) + 1)), NEXT_LONG = '2026.12.27-901';
     writeFileSync(LOG, `updater: the update was not installed: ${WHY}\n`);
     writeFileSync(RECORD, JSON.stringify({ at: Date.now() - 60_000, reason: WHY, log: LOG, to: NEXT, from: running }));
 
