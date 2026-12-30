@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { refusalReason } from './site-actions.js';
 
 /**
@@ -65,6 +65,30 @@ export function useSend(): { readonly busy: boolean; readonly refused: string | 
         if (refused === null) done();
     };
     return { ...state, send };
+}
+
+/**
+ * ONE OPEN FORM IS SENT ONCE (Tynn #1547): a second press while the host is at it asks nothing. It can be sent again after the answer,
+ * with its problems mended, and the same form opened anew is another one.
+ */
+export function useSentOnce<A extends unknown[]>(send: (...what: A) => unknown): { readonly busy: boolean; readonly refused: string | null; readonly submit: (...what: A) => void } {
+    const { busy, refused, send: ask } = useSend();
+    return { busy, refused, submit: (...what) => { void ask(() => send(...what), () => {}); } };
+}
+
+/**
+ * ONE FORM FOR EACH THING IT IS OPENED FOR (Tynn #1547). Opened for another one while it is open, the first is put aside as it is,
+ * with what was typed in it and why it was refused, and is there again when it is opened for that one again. Closed, it is gone. `aside`: another form is in front of it, and it only waits.
+ */
+export function FormOfEach<T>({ open, of, aside = false, children }: { readonly open: T | null; readonly aside?: boolean; readonly of: (one: T) => string; readonly children: (one: T) => ReactNode }) {
+    const [{ was, kept }, keep] = useState<{ readonly was: T | null; readonly kept: ReadonlyMap<string, T> }>({ was: null, kept: new Map() });
+    if (open !== was && !aside) {
+        const next = new Map(kept);
+        if (open !== null) next.set(of(open), open); else if (was !== null) next.delete(of(was));
+        keep({ was: open, kept: next });
+    }
+    const now = open === null ? null : of(open);
+    return <>{[...kept].map(([key, one]) => <div key={key} hidden={key !== now}>{children(one)}</div>)}</>;
 }
 
 /** The no, beside the field it is about. */
