@@ -67,15 +67,15 @@ const lineIs = (p, wants, ms = 45_000, every = 300) => until(async () => { const
 const goes = (p) => until(async () => (await p.evaluate(LINE, ITEM)) === null, 45_000);
 const dashboard = (p) => p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
 /** Where the middle of the button is, when a press there reaches it. */
-const AT = (id) => {
-    const b = document.querySelector(`[data-deck-item="${id}"] [data-approval-option="agent-keys"]`);
+const AT = (where) => {
+    const b = document.querySelector(where);
     if (!b) return null;
     b.scrollIntoView({ block: 'center' });
     const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, hit = document.elementFromPoint(x, y);
     return hit && b.contains(hit) ? { x, y } : null;
 };
-async function press(p) {
-    const at = await until(() => p.evaluate(AT, ITEM), 15_000);
+async function press(p, where = `[data-deck-item="${ITEM}"] [data-approval-option="agent-keys"]`) {
+    const at = await until(() => p.evaluate(AT, where), 15_000);
     if (!at) throw new Error('the button cannot be reached with the mouse');
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 }
@@ -163,8 +163,21 @@ try {
     await pictures(here, here, 'refused');
     await remote.shot(join(OUT, 'other-refused-1440.png'));
 
+    // THE SAME WORDS ON THE AGENT'S OWN PAGE, for its own button.
+    tynn.slow = 0;
+    await here.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENTS[1].id);
+    await press(here, '[data-action="renew-tynn-key"]');
+    const page = await until(() => here.evaluate(() => { const e = document.querySelector('[data-tynn-key] [role="alert"]'); return e ? { text: e.innerText.trim(), cut: e.scrollWidth > e.clientWidth + 1 } : null; }), 30_000);
+    check(page?.text === 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.' && !page.cut, '9b-and-on-its-own-page', page ?? 'nothing said');
+    for (const to of ['light', 'dark']) {
+        await theme(here, [here], to);
+        for (const width of [1440, 480]) { await here.size(width, 900); await sleep(500); await here.shot(join(OUT, `own-page-${to}-${width}.png`)); }
+    }
+    await here.size(1440, 900);
+    await dashboard(here);
+
     // THE LAST ONE, HERE.
-    tynn.slow = 0; tynn.refuse.clear();
+    tynn.refuse.clear();
     await press(here);
     check(await goes(here) === true && await goes(remote) === true, '10-pressed-here-the-line-is-gone-from-both', String(tynn.minted));
     check(tynn.minted === 7 && tynn.agents.every((a) => a.tokens.filter((k) => k.active).length === (a.name === 'dune' ? 0 : 1)), '11-each-has-one-key-that-works-the-one-put-away-none', tynn.agents.map((a) => `${a.name} ${a.tokens.map((k) => k.active)}`));
