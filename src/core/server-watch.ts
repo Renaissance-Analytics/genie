@@ -46,8 +46,7 @@ export function judge(before: Seen, look: Look): Seen {
 
 /** For the person; `null`: nothing to say. `ends`: Genie ends the turn. */
 export function watchWords(name: string, state: ServerState): { readonly words: string; readonly ends: boolean } | null {
-    if (state.kind === 'fine' || state.kind === 'busy') return null;
-    if (state.kind === 'gone') return { words: `${name} is not running any more. Start it again, then try again.`, ends: true };
+    if (!('since' in state)) return state.kind !== 'gone' ? null : { words: `${name} is not running any more. Start it again, then try again.`, ends: true };
     const at = new Date(state.since), since = `${name} has not answered since ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
     return state.kind === 'hanging'
         ? { words: `${since} and does no work. Start it again, then try again.`, ends: true }
