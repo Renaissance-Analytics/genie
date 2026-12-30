@@ -31,7 +31,7 @@ import { useOlderChat, usePhoneOlder } from './older-chat.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
-import { parseTabs } from '../core/workspace-tabs.js';
+import { parseTabs, workspaceViewRoute } from '../core/workspace-tabs.js';
 import { addressOf, addressed, type AddressContext } from '../core/address.js';
 import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
@@ -139,6 +139,7 @@ import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
+import { DEPLOY_NOTICE_OPEN, deployNoticeAt } from '../core/deploy-notices.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -1075,6 +1076,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const lookWords = look === null ? null : onlyLookWords(look, host);
     const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
+        const deployment = optionId === DEPLOY_NOTICE_OPEN ? deployNoticeAt(item) : null;
+        if (deployment) go({ kind: 'deployment', workspaceId: deployment.workspaceId, ...(deployment.placeId === null ? {} : { placeId: deployment.placeId }) });
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
         switch (route.kind) {
             case 'copy':
@@ -2890,6 +2893,8 @@ function DesktopApp({ bridge }: AppProps) {
             onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
+                const deployment = optionId === DEPLOY_NOTICE_OPEN ? deployNoticeAt(item) : null;
+                if (deployment) navigate(workspaceViewRoute(deployment.workspaceId, 'deployment'));
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.

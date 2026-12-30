@@ -62,6 +62,8 @@ export interface DeckAnswerPorts {
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
     /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away; its other button installs the runtime it needs (Tynn #1437). */
     readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
+    /** What is wrong with a deployment (Tynn #883): Dismiss and Open put it away. */
+    readonly deployNotices?: { dismiss(id: string): boolean };
     /** What was not started because Genie stopped (Tynn #1535). */
     readonly notStarted?: { dismiss(id: string): boolean };
     /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
@@ -223,6 +225,9 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if ('error' in r) throw new Error(r.error);
             break;
         }
+        case 'dismiss-deployment':
+            if (!ports.deployNotices?.dismiss(command.id)) throw new Error(`no such item ${command.id}`);
+            break;
         case 'defer-disk-notice':
             if (!ports.deferDiskNotice) throw new Error('this Genie cannot put that away from here; nothing was done');
             await ports.deferDiskNotice();

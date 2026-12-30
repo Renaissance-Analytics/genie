@@ -286,6 +286,7 @@ import { reviewSessionFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { listenForAnswer } from './deploy-loopback.js';
 import { DeployPageHost } from './deploy-page-host.js';
+import { DeployWatch } from './deploy-watch.js';
 import { deployOwnAnswers } from './deploy-protocol.js';
 import type { ProviderAdapter } from './deploy-provider.js';
 import { workspaceRepos } from './workspace-repos.js';
@@ -3294,6 +3295,10 @@ async function main(): Promise<void> {
             await own.inbox.send({ from: appSenderId(source), to: to as AgentId, text, key, app: { source, label: appSenderLabel(source, hostRegistry.workspaceSlugs().get(source.workspaceId) ?? source.workspaceId), subject, level } });
         },
     });
+    const deployWatch = new DeployWatch({
+        deployment, file: join(home, 'deploy', 'watch.json'), changed: () => phoneRegistry.touch(),
+        workspaces: () => hostRegistry.listWorkspaces().filter((w) => w.asleep !== true).map((w) => w.id),
+    });
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
     const chatsNotSaved = () => host.chatsNotSaved().flatMap(({ agentId, state }) => {
         const agent = hostRegistry.find(agentId);
@@ -3311,7 +3316,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...deployWatch.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3333,6 +3338,9 @@ async function main(): Promise<void> {
     host.subscribe((id) => { void tynnApprovals.seen(hostRegistry.find(id)?.name); });
     complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
+    /** Looks first a minute after the start: the workspaces' agents come before it. */
+    const deployFirst = setTimeout(() => { void deployWatch.look(); }, 60_000);
+    deployFirst.unref();
     const deploymentsChanged = (): void => { phoneRegistry.touch(); for (const { id } of hostRegistry.listWorkspaces()) for (const listener of [...deployChanges]) listener(id); };
     deployment.onChange(deploymentsChanged);
     deployPageNow = new DeployPageHost({
@@ -3672,6 +3680,7 @@ async function main(): Promise<void> {
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             notStarted,
+            deployNotices: deployWatch,
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
