@@ -646,10 +646,11 @@ function AgentViewBody({
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
     const termBlock = agent.fidelity === 'observed' && takeOver ? takeOver : null;
 
-    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
-    // account it stays on asks for the person's attention, and stays in the bar.
+    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell: also that it moves once
+    // it is quiet, or with its next work (Tynn #1643), for which nothing in the bar moves. A move under way, a restart or an account it stays on
+    // asks for the person's attention, and stays in the bar.
     const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, restarting: session.account.restarting }) : null;
-    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
+    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && (!session.account.movesTo || session.account.movesTo.whenQuiet || session.account.movesTo.withWork) && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
     // body under a tab strip that does not contain the selected tab.

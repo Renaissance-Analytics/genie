@@ -144,6 +144,18 @@ describe('the bar', () => {
         expect(line()).toBeNull();
     });
 
+    it.each([['once it is quiet', { whenQuiet: true }, 'Switching to Account 2 when it is quiet'], ['with its next work', { withWork: true }, 'Switching to Account 2 with its next work']])('that it moves %s only tells: in the menu too, and nothing in the bar moves for it (Tynn #1643)', (_when, how, words) => {
+        draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2', ...how } } });
+        expect([classes('[data-agent-runs-on]').includes('sr-only'), q('[data-agent-runs-on]')!.textContent]).toEqual([true, words]);
+        openMenu();
+        expect(line()).toBe(words);
+    });
+
+    it('CONTROL: a move under way stays in the bar', () => {
+        draw(712, { account: { movesTo: { id: 'account_2', label: 'Account 2' } } });
+        expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
+    });
+
     it('an account that asks for the person’s attention stays in the bar at every width', () => {
         draw(552, { account: { stays: { id: 'account_2', label: 'Account 2', why: 'it is signed out' } } });
         expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');

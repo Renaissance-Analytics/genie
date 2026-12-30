@@ -74,7 +74,7 @@ const LINE = '[data-accounts-active-out]', CHIP = '[data-title-bar] [data-accoun
 const BAR = () => {
     const bar = document.querySelector('[data-title-bar]'), at = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(); };
     const seen = [...bar.querySelectorAll('button')].filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility === 'visible');
-    return { says: document.querySelector('[data-accounts-active-out]')?.textContent ?? null, chips: [...bar.querySelectorAll('[data-account-chip]')].map((el) => el.textContent), height: Math.round(bar.getBoundingClientRect().height),
+    return { says: document.querySelector('[data-accounts-active-out]')?.textContent ?? null, chips: [...bar.querySelectorAll('[data-account-chip]')].map((el) => el.textContent), height: Math.round(bar.getBoundingClientRect().height), view: Math.round((document.querySelector('[data-find-box]')?.getBoundingClientRect().top ?? NaN) - bar.getBoundingClientRect().height),
         beside: document.querySelector('[data-accounts-chip-wrap]:has([data-account-chip="claude"])')?.childElementCount ?? null, places: seen.map((el, i) => `${i} ${el.getAttribute('aria-label') ?? el.textContent}: ${at(el)}`) };
 };
 /** In every frame from here on: the line, and whether a button of the bar stands anywhere else than at first. */
@@ -225,7 +225,8 @@ try {
     // B1: the decision.
     const offer = await maybe('the offer', async () => { const t = await text(LINE); return /has reset/.test(t ?? '') ? t : null; }, 60_000);
     check('B1a', /^Main’s 5-hour limit has reset[.]Switch back$/.test(offer ?? ''), 'the title bar offers the way back, with Switch back', offer);
-    await pictures('01-asks', async (width) => { const b = await page.evaluate(BAR); check(`B1b-${width}`, /Switch back$/.test(b.says ?? '') && b.beside === 2, 'and in this width', b.says); });
+    const views = {};
+    await pictures('01-asks', async (width) => { const b = await page.evaluate(BAR); views[width] = b.view; check(`B1b-${width}`, /Switch back$/.test(b.says ?? '') && b.beside === 2, 'and in this width', b.says); });
 
     const asked = {};
     await chatPictures('04-chat-asks', (width, t) => { asked[width] = t; check(`B1c-${width}`, /has reset[.]Switch back$/.test(t?.second ?? '') && t.says.at(-1) === '· on Aux' && t.oneLine, 'the chat asks it too, in a line of its own', t); });
@@ -240,7 +241,7 @@ try {
     await maybe('Main read', async () => /12%/.test((await text(CHIP)) ?? ''), 30_000);
     await panel(false);
     const bars = {};
-    await pictures('02-title-bar', async (width) => { bars[width] = await page.evaluate(BAR); check(`B2b-${width}`, bars[width].says === null && bars[width].beside === 1 && bars[width].chips.length > 0, 'meanwhile the title bar has only the pills', bars[width]); });
+    await pictures('02-title-bar', async (width) => { bars[width] = await page.evaluate(BAR); check(`B2b-${width}`, bars[width].says === null && bars[width].beside === 1 && bars[width].chips.length > 0, 'meanwhile the title bar has only the pills', bars[width]); check(`B2c-${width}`, views[width] > 0 && bars[width].view === views[width], 'and the agent view is as far under the title bar as before: its own bar got no second row for it', { was: views[width], now: bars[width].view }); });
 
     // B3: the panel, whole, with its button.
     await pictures('03-panel', async (width) => {
