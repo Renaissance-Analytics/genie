@@ -7,6 +7,7 @@ import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
 import type { IssueWatchPanelView } from '../core/issue-watch.js';
 import type { StorageView, TrashApproval } from '../core/workspace-storage.js';
+import type { KeepRule, KeptView } from '../core/kept-files.js';
 import type { AgentFilesReport } from '../core/agent-files-health.js';
 import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormDefaults } from '../core/forms.js';
 import type { DockerView } from '../core/docker-keeper.js';
@@ -215,6 +216,8 @@ export interface RemoteSection {
     readonly locked: boolean;
     /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
     readonly neverLocks?: boolean | undefined;
+    /** A cloud workstation: remote access is on there and cannot be turned off (Tynn #1567); absent = the switch decides. */
+    readonly alwaysOn?: boolean | undefined;
     /** This machine is locked at Tynn (Tynn #1351): no device can pair or connect; absent = it is not. */
     readonly machineLock?: MachineLockView | undefined;
     /** genie-host can ask Tynn about it at once (Tynn #1355); absent from an older one, which this window then never asks. */
@@ -229,8 +232,6 @@ export interface RemoteSection {
     readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; /** Absent = its link carries no agent mail (Tynn #1268). */ agentMail?: boolean }[];
     /** The `remote_access` switch (Tynn #820): off = nothing listens, whatever Tailscale says. */
     readonly enabled: boolean;
-    /** A cloud workstation: it is on whatever the switch says, so there is no switch (Tynn #1550); absent = the person's to turn on. */
-    readonly alwaysOn?: boolean | undefined;
     /** Windows: the firewall rule can be added here (Genie 1's allowFirewall). */
     readonly firewall: boolean;
     /** Windows: Genie's firewall rule as main last read it from Windows (Tynn #685); absent/`null` = not read yet. */
@@ -413,6 +414,8 @@ export interface FeatureData {
     readonly issueWatch: Readonly<Record<string, IssueWatchPanelView>> | null;
     /** Each workspace's Storage tab (Tynn #697), as main holds it; absent/`null` = this window cannot measure. */
     readonly storage?: Readonly<Record<string, StorageView>> | null;
+    /** What is kept beside the agents' chats on the machine Genie runs on, and the limit (Tynn #1526); absent/`null` = it cannot be read here. */
+    readonly kept?: KeptView | null;
     /** What's New for the running version, once (Tynn #762); `null`/absent = nothing to show. */
     readonly whatsNew?: { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
@@ -466,7 +469,17 @@ export function forgetHost(current: FeatureData): FeatureData {
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
-export type ActOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type ActOutcome = { readonly ok: true; /** The form it was sent from is still open: the host has something to say about it. */ readonly stays?: boolean } | { readonly ok: false; readonly reason: string };
+
+/** A form the host did not take as it was: it comes back open, with its problems, or with a question. */
+export function formStaysOpen(action: FeatureAction, answer: FeatureData): boolean {
+    switch (action.kind) {
+        case 'hosting.createSite': return Boolean(answer.hosting?.adding);
+        case 'hosting.updateSite': return Boolean(answer.hosting?.editing);
+        case 'services.create': return Boolean(answer.services?.adding);
+        default: return false;
+    }
+}
 
 /** A workspace not trusted yet: what would run, for the person to say yes to. */
 export interface TrustStepView {
@@ -525,6 +538,12 @@ export type FeatureAction =
     /** The one-click clean-up: the host moves only those of these ids that a fresh measure still suggests. */
     | { kind: 'storage.cleanUp'; workspaceId: string; itemIds: string[] }
     | { kind: 'storage.emptyTrash'; workspaceId: string; approval: TrashApproval }
+    /** SETTINGS, STORAGE (Tynn #1526): measure; count what a limit would remove; put that question away; set it and remove just that; no limit. */
+    | { kind: 'kept.measure' }
+    | { kind: 'kept.plan'; rule: KeepRule }
+    | { kind: 'kept.forget' }
+    | { kind: 'kept.confirm'; planId: string }
+    | { kind: 'kept.everything' }
     /** One repo's IssueWatch switch in Tynn (watch it; include a fork's upstream) — one field at a time. */
     | { kind: 'issueWatch.setRepo'; workspaceId: string; owner: string; repo: string; enabled?: boolean; includeUpstream?: boolean }
     | { kind: 'whatsNew.show' }
@@ -788,6 +807,7 @@ export type FeatureAction =
 export function toolchainRefusalOf(action: FeatureAction, data: FeatureData): ToolchainRefusal | null {
     const refusals = data.toolchain?.refusals ?? [];
     if (action.kind === 'toolchain.update' || action.kind === 'toolchain.install') return refusals.find((r) => r.tool === action.tool && r.version === undefined) ?? null;
+    if (action.kind === 'toolchain.setDefault') return refusals.find((r) => r.tool === `${action.lang}-default` && r.version === (action.version ?? undefined)) ?? null;
     if (action.kind === 'toolchain.startDocker') return refusals.find((r) => r.tool === 'docker' && r.version === undefined) ?? null;
     if (action.kind === 'toolchain.installPhp' || action.kind === 'toolchain.removePhp' || action.kind === 'toolchain.installVcRuntime') return refusals.find((r) => r.tool === 'php' && r.version === action.version) ?? null;
     if (action.kind === 'toolchain.installNode' || action.kind === 'toolchain.removeNode') return refusals.find((r) => r.tool === 'node' && r.version === action.version) ?? null;

@@ -91,8 +91,7 @@ export interface FeaturePorts {
         refresh?(): Promise<unknown>;
     };
     /** The listener following its switch (main/remote-access.ts, Tynn #820); absent = no host side (doctor mode). */
-    /** `alwaysReachable`: a cloud workstation's host is on the relay whatever the switch says. */
-    readonly remoteAccess?: { apply(): Promise<void>; restart(): Promise<void>; alwaysReachable?(): boolean };
+    readonly remoteAccess?: { apply(): Promise<void>; restart(): Promise<void> };
     /** This machine's Tynn workstation registration, as main last read it (main/workstation-identity.ts, Tynn #836). */
     readonly tynnWorkstation?: () => import('../renderer/features.js').TynnWorkstationState | null;
     /**
@@ -140,6 +139,8 @@ export interface FeaturePorts {
         restore(workspaceId: string, trashId: string): Promise<void>;
         empty(workspaceId: string, approval: import('../core/workspace-storage.js').TrashApproval): Promise<void>;
     };
+    /** What is kept beside the agents' chats (main/kept-files.ts, Tynn #1526). Absent = this window cannot say (doctor mode). */
+    readonly kept?: Pick<import('./kept-files.js').KeptFiles, 'view' | 'measure' | 'plan' | 'forget' | 'confirm' | 'keepEverything'>;
     /** Set one repo's IssueWatch switch in Tynn (tynn.ai#307). Absent = none (doctor mode). */
     readonly issueWatchSetRepo?: (workspaceId: string, owner: string, repo: string, change: { enabled?: boolean; includeUpstream?: boolean }) => Promise<unknown>;
     readonly toolchain?: {

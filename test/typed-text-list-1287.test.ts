@@ -6,9 +6,9 @@ import { drawnAnewByValue, textFields } from './helpers/text-fields-scan.js';
 
 /**
  * EVERY FIELD A PERSON TYPES IN IS ON THE LIST (Tynn #1287), with what becomes of its words. OPEN is how many are kept only for as
- * long as their form is open: it may only go down. A new form's own field counts when it comes; none that was kept is given up for it (102: the names of a cloud account, Tynn #752; 103: those of a new AWS profile, Tynn #1462; 61: most forms keep their words now).
+ * long as their form is open: it may only go down. A new form's own field counts when it comes; none that was kept is given up for it (102: the names of a cloud account, Tynn #752; 103: those of a new AWS profile, Tynn #1462; 61: most forms keep their words now; 52: those of the Hosting page, Tynn #1360).
  */
-const OPEN = 61;
+const OPEN = 52;
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
 const found = textFields(SOURCES);

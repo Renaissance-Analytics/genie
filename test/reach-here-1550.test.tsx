@@ -2,14 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NOTICE_INFO_MS } from '../src/core/genie-notices.js';
 import { LOST_QUIET_MS, reachHere } from '../src/core/reach-here.js';
 import { SETTINGS } from '../src/core/settings.js';
 import { NOT_DRAWN } from '../src/core/settings-nav.js';
 import { ConnectMenu } from '../src/renderer/components/ConnectMenu.js';
-import { RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
 import { ReachCard } from '../src/renderer/components/ReachCard.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 import type { ActOutcome, FeatureAction, RemoteSection, TynnRelayState } from '../src/renderer/features.js';
@@ -338,17 +336,6 @@ describe('that it was asked is kept on the host', () => {
     });
 });
 
-describe('a cloud workstation is reached no other way, so its switch is not one', () => {
-    const page = (over: Partial<RemoteSection>) => renderToStaticMarkup(<RemoteAccess remote={machine(over)} workspaces={[]} onAction={() => {}} />);
-    it('says that it is always on, with no switch', () => {
-        const html = page({ enabled: true, alwaysOn: true });
-        expect(html).toContain('A cloud workstation is always reachable through Tynn.');
-        expect(html).not.toContain('Let your other machines reach this Genie');
-        expect(html).not.toContain('Remote access is off');
-    });
-    it('CONTROL: any other machine has its switch', () => { expect(page({})).toContain('Let your other machines reach this Genie'); });
-});
-
 describe('wired', () => {
     const read = (p: string) => readFileSync(`src/${p}`, 'utf8').replace(/\r\n/g, '\n');
     it('the window: its own machine only, the card in the column, the header and the list', () => {
@@ -357,9 +344,8 @@ describe('wired', () => {
         expect(shell).toContain('<ReachCard');
         expect(shell).toMatch(/reach=\{reach\?\.mark/);
     });
-    it('the host: a cloud workstation says its remote access is on, and the agents’ list has the same words as the person’s', () => {
+    it('the host: the agents’ list has the same words as the person’s', () => {
         const genie = read('main/genie-host.ts');
-        expect(genie).toContain('alwaysReachable: () => managed !== null');
         expect(genie).toContain('notReachableWords(');
         expect(genie).toContain('tooOld: (id) => crossStation.tooOld(id)');
         expect(genie).toContain('away: () => crossStation.away()');

@@ -1,5 +1,10 @@
 import type { HostActionName } from './host-actions.js';
 
+/** What work that does not begin during an update waits for (Tynn #1535). A window of before this one reads "Waits for Genie to update". */
+export const NOT_DURING_UPDATE = 'Genie to update';
+/** Said at the button of what waits. */
+export const waitsWords = (waits: string): string => (waits === NOT_DURING_UPDATE ? 'Not started while Genie updates' : `Waits for ${waits}`);
+
 /** One thing the host is doing because somebody asked, by the name its button has. */
 export interface AtWork {
     readonly action: HostActionName;
@@ -38,9 +43,9 @@ const MINUTE = 60_000;
 const LISTED_MS = 2 * MINUTE;
 /**
  * What may wait first: a read of a provider's program waits while Genie updates that program, for as long as its installer runs, and
- * removing an account deletes its folder.
+ * removing an account deletes its folder. A package of the Marketplace is a download.
  */
-const LONGER: Partial<Record<HostActionName, number>> = { 'accounts.switch': 10 * MINUTE, 'accounts.sign-in': 10 * MINUTE, 'accounts.remove': 10 * MINUTE };
+const LONGER: Partial<Record<HostActionName, number>> = { 'accounts.switch': 10 * MINUTE, 'accounts.sign-in': 10 * MINUTE, 'accounts.remove': 10 * MINUTE, 'marketplace.install': 10 * MINUTE };
 /** How long an action is listed at most. One that never answers would keep its button off in every window until the host restarts. */
 export const listedMs = (action: HostActionName): number => LONGER[action] ?? LISTED_MS;
 

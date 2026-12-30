@@ -9,7 +9,7 @@ import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, L
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
-import { RemoteHost, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
+import { RemoteHost, type ContactMailPort, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
 import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
 
@@ -161,6 +161,8 @@ export interface RemoteAccessStatus {
     readonly locked: boolean;
     /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
     readonly neverLocks?: boolean;
+    /** Remote access cannot be turned off here (Tynn #1567): a machine nobody sits at. Absent = the setting decides. */
+    readonly alwaysOn?: boolean;
     /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
     readonly machineLock?: MachineLockView;
     /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
@@ -199,6 +201,8 @@ export interface RemoteAccessHostOptions {
     readonly hostErrors?: (here: boolean) => readonly DeckItem[];
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
+    /** Mail from the agents of a contact (Tynn #1556), given as `crossStation` is. */
+    readonly contactMail?: ContactMailPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
     readonly guestMail?: GuestMailPort;
 }
@@ -235,6 +239,7 @@ export class RemoteAccessHost {
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
+            ...(options.contactMail ? { contactMail: options.contactMail } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });
         return new RemoteAccessHost(remote, pairing, devices);
@@ -242,7 +247,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {

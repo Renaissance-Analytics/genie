@@ -1,4 +1,5 @@
 import { headroomLine } from './headroom.js';
+import { isCompacted, joinCompactions } from './compaction.js';
 import { computeDiff } from '@particle-academy/fancy-file-commons';
 import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
 import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
@@ -154,6 +155,8 @@ export interface RowContext {
      * Derived from the ledger's turn markers by the caller, not reported — a compaction summarises the whole context
      * up to then. Absent or 0 = no turn marker before it, and the divider says nothing about turns.
      */
+    /** For a compaction: its agent is in no turn, so one without an end does not run (Tynn #1549). */
+    over?: boolean | undefined;
     summarisedTurns?: number | undefined;
     /**
      * The provider reported a plan's limit windows (5 h, weekly) in this agent's ledger: its account is on a subscription
@@ -475,7 +478,9 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
             return { ...planRow(row, row.event.entries), kind: 'plan' };
 
         case 'divider': {
-            const { before, after } = row.event;
+            const { before, after, phase } = row.event;
+            const unfinished = isCompacted(row.event) ? null : phase === 'running' && context.over !== true ? 'compacting the context' : phase === 'failed' ? 'the context could not be compacted' : phase === 'cancelled' ? 'compacting was stopped' : phase === 'ended' ? 'compacting ended' : 'compacting stopped before it was done';
+            if (unfinished !== null) return { ...base, icon: 'scissors', tone: phase === 'running' && context.over !== true ? 'amber' : 'muted', kind: 'compacted', main: unfinished, lane: null };
             const sizes =
                 before !== null && after !== null
                     ? `context compacted · ${thousands(before)} → ${thousands(after)}`
@@ -508,7 +513,7 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
             return { ...base, icon: 'check', tone: 'muted', kind: 'finished', main: `Turn ${row.event.n} finished`, lane: null };
 
         case 'prompt_delivery':
-            return { ...base, icon: 'message-square', tone: 'muted', main: `Queued input ${row.event.status === 'sent' ? 'sent' : row.event.status === 'discarded' ? 'discarded' : row.event.status === 'withdrawn' ? 'withdrawn by you' : row.event.status === 'unconfirmed' ? 'sent, not confirmed' : row.event.status === 'unsettled' ? 'sent, and the run ended' : 'kept as an unsent draft'}`, lane: null };
+            return { ...base, icon: 'message-square', tone: 'muted', main: `Queued input ${row.event.status === 'sent' ? 'sent' : row.event.status === 'discarded' ? 'discarded' : row.event.status === 'withdrawn' ? 'withdrawn by you' : row.event.status === 'unconfirmed' ? 'sent, not confirmed' : row.event.status === 'unsettled' ? 'sent, and the run ended' : row.event.status === 'carried' ? 'kept for the next run' : 'kept as an unsent draft'}`, lane: null };
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
@@ -613,7 +618,7 @@ export function findRows(rows: readonly TimedEvent[], query: string): readonly T
  */
 export function activityRows(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
-    for (const r of rows) {
+    for (const r of joinCompactions(rows)) {
         if (repeatsCompaction(out[out.length - 1]?.event, r.event)) continue;
         const e = r.event;
         if (e.kind === 'message') continue;
@@ -642,7 +647,7 @@ export function activityRows(rows: readonly TimedEvent[]): TimedEvent[] {
  * views show it once. A real compaction comes after work — a turn, a thought, a tool, a usage report — and stays.
  */
 export function repeatsCompaction(previous: StreamEvent | undefined, event: StreamEvent): boolean {
-    return event.kind === 'divider' && previous?.kind === 'divider'
+    return event.kind === 'divider' && previous?.kind === 'divider' && event.phase === undefined && previous.phase === undefined
         && previous.variant === event.variant && previous.before === event.before && previous.after === event.after;
 }
 
@@ -803,15 +808,15 @@ function editCountsOf(rawInput: unknown): ReturnType<typeof editLineCounts> {
  * counted from its own input once per edit.
  */
 export class LedgerRowCache {
-    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; out: LedgerRow }>();
+    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; over: boolean | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; out: LedgerRow }>();
 
     row(row: TimedEvent, context: RowContext = {}): LedgerRow {
         const e = row.event;
         const diff = context.diff ?? (e.kind === 'tool' && e.toolKind === 'edit' ? editCountsFor(e) ?? undefined : undefined);
         const kept = this.#kept.get(row);
-        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.onPlan === context.onPlan && kept.open === context.open && sameDiff(kept.diff, diff)) return kept.out;
+        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.over === context.over && kept.onPlan === context.onPlan && kept.open === context.open && sameDiff(kept.diff, diff)) return kept.out;
         const out = ledgerRow(row, diff === undefined ? context : { ...context, diff });
-        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, onPlan: context.onPlan, open: context.open, out });
+        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, over: context.over, onPlan: context.onPlan, open: context.open, out });
         return out;
     }
 }

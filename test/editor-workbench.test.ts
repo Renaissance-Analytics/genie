@@ -68,6 +68,20 @@ describe('one buffer per tab', () => {
         expect(activeText(w)).toEqual(text('a.ts', 'two'));
     });
 
+    it('what was typed while a save was under way stays, over what is on disk now; a tab closed meanwhile stays closed', () => {
+        const typed = run(
+            (w) => workbench(w, { kind: 'open', path: 'a.ts', editor: null }),
+            (w) => workbench(w, { kind: 'loaded', file: text('a.ts', 'one') }),
+            (w) => workbench(w, { kind: 'edit', path: 'a.ts', text: 'three' }),
+        );
+        const w = workbench(typed, { kind: 'written', path: 'a.ts', text: 'two', sha: 'sha:two' });
+        expect(dirtyPaths(w)).toEqual(['a.ts']);
+        expect(activeText(w)).toMatchObject({ text: 'three', sha: 'sha:two' });
+        expect(dirtyPaths(workbench(typed, { kind: 'written', path: 'a.ts', text: 'three', sha: 'sha:three' }))).toEqual([]);
+        const closed = workbench(typed, { kind: 'close', path: 'a.ts' });
+        expect(workbench(closed, { kind: 'written', path: 'a.ts', text: 'three', sha: 'sha:three' })).toBe(closed);
+    });
+
     it('closing a tab drops its buffer, and the front moves to its neighbour', () => {
         const w = run(
             (w) => workbench(w, { kind: 'open', path: 'a.ts', editor: null }),

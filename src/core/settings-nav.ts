@@ -14,7 +14,7 @@ export type SectionId =
     | 'tynn' | 'github'
     | 'providers' | 'workspace-defaults' | 'prompts' | 'agent-mcp' | 'plugins'
     | 'remote' | 'access'
-    | 'terminals' | 'toolchain';
+    | 'terminals' | 'toolchain' | 'storage';
 
 export interface NavItem {
     readonly id: SectionId;
@@ -68,6 +68,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         items: [
             { id: 'terminals', label: 'Terminals', icon: 'square-terminal' },
             { id: 'toolchain', label: 'Toolchain', icon: 'wrench' },
+            // What is kept beside the agents' chats, on the machine Genie runs on (Tynn #1526). A workspace's own folders: its Storage tab.
+            { id: 'storage', label: 'Storage', icon: 'hard-drive' },
         ],
     },
 ];

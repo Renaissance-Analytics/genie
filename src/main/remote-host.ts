@@ -76,11 +76,16 @@ import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
 import { dispatchGapps } from './gapps-api.js';
 import { MarketplaceSession } from './marketplace-session.js';
-import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, type CrossStationMethod } from '../core/cross-station.js';
+import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, NotNow, type CrossStationMethod } from '../core/cross-station.js';
 
 /** Where an admitted `xstation.*` call goes (main/cross-station-host.ts `handle`), with the station the grant proved. */
 export interface CrossStationPort {
     handle(method: CrossStationMethod, arg: unknown, from: { readonly station: string }): Promise<unknown>;
+}
+
+/** Where the same calls go when a contact's workstation makes them (main/contact-mail.ts, Tynn #1556): never to the one above. */
+export interface ContactMailPort {
+    handle(method: CrossStationMethod, arg: unknown, from: { readonly station: string; readonly relationship: string }): Promise<unknown>;
 }
 
 /** Where a guest's `guestmail.*` goes (main/guest-mail-host.ts), with the connection it came by; `left`: that one ended. */
@@ -441,6 +446,8 @@ export class RemoteHost {
     #locked = false;
     /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
     #neverLocks = false;
+    /** A cloud workstation (Tynn #1567): reached through Tynn whatever the `remote_access` setting says. Known before anybody can ask. */
+    #alwaysOn = false;
     /**
      * WHO MAY ONLY WATCH (Tynn #732), by person (label), as the person at THIS machine set it. Kept for this run, not per
      * connection: leaving and coming back does not undo it.
@@ -464,6 +471,7 @@ export class RemoteHost {
     #snapshotRevision = 0;
     #featuresRevision = 0;
     #crossStation: CrossStationPort | null = null;
+    readonly #contactMail: ContactMailPort | null;
     readonly #guestMail: GuestMailPort | null;
     /** The people whose agents' mail the person here turned off (Tynn #1268), by who their grant proves. Absent = everybody's is. */
     readonly #mailOff: GuestMailOff | null;
@@ -474,10 +482,11 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
+        this.#contactMail = deps.contactMail ?? null;
         this.#guestMail = deps.guestMail ?? null;
         this.#mailOff = deps.guestMailOff ?? null;
         const protocol = deps.protocol;
@@ -912,6 +921,8 @@ export class RemoteHost {
     }
 
     neverLocks(): boolean { return this.#neverLocks; }
+    alwaysOn(): boolean { return this.#alwaysOn; }
+    setAlwaysOn(): void { this.#alwaysOn = true; this.#changed(); }
 
     /** A lock set before this was known is lifted; true = there was one. */
     setNeverLocks(on: boolean): boolean {
@@ -1270,10 +1281,14 @@ export class RemoteHost {
             // the sender keeps them until changes are allowed again (the review of #2180).
             if (this.#locked && method !== 'xstation.roster') return refuse(`changes are blocked on ${this.#hostName}: it takes no agent mail until they are allowed again`);
             // Not definite either: the sender keeps the mail (the review of #2180, finding 1).
-            if (!this.#crossStation) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
-            try { return ok(await this.#crossStation.handle(method, args[0], { station: station! })); } catch (error) {
-                // Only a DEFINITE refusal carries its code; anything else (a disk error, too much mail) the sender retries.
-                if (error instanceof DefiniteRefusal) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
+            const relationship = connection.socket.preAuth?.relationship;
+            const own = this.#crossStation;
+            const contacts = this.#contactMail;
+            const take = relationship === undefined ? own && (() => own.handle(method, args[0], { station: station! })) : contacts && (() => contacts.handle(method, args[0], { station: station!, relationship }));
+            if (!take) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
+            try { return ok(await take()); } catch (error) {
+                // Only a DEFINITE refusal, and one for this message alone, carries its code; anything else (a disk error, too much mail) the sender retries.
+                if (error instanceof DefiniteRefusal || error instanceof NotNow) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }

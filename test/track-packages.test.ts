@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-    COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, licencePaths, programName, trackTreeProblems,
+    COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, hostPackageJson, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, licencePaths, programName, trackTreeProblems,
 } from '../scripts/track-packages.mjs';
 import { packTrack } from '../scripts/pack-track.mjs';
 import { APP_NOTICES, BIN_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
@@ -315,6 +315,16 @@ describe('every package carries Genie\'s licence and the notices (Tynn #1202)', 
         await expect(launcherNotices({ from: join(dir, 'launcher'), to: join(dir, 'beside'), platform })).rejects.toThrow(/launcher package/);
     });
 
+    it.each(['win32', 'linux'] as const)('%s: an installer has the release out of the host\'s package, and is not made without it (Tynn #1532)', async (platform) => {
+        const app = '{"name":"genie","version":"2.0.0-beta.71"}';
+        await mkdir(join(dir, 'host', 'app'), { recursive: true });
+        await writeFile(join(dir, 'host', 'app', 'package.json'), app);
+        await packTrack({ from: join(dir, 'host'), out: join(dir, 'packages'), track: 'host', build: '2026.12.23-1', withClient: '2026.12.23-1', channel: 'stable', platform, arch: 'x64' });
+        await hostPackageJson({ from: join(dir, 'packages'), to: join(dir, 'beside'), platform });
+        expect(await readFile(join(dir, 'beside', 'host-package.json'), 'utf8')).toBe(app);
+        await expect(hostPackageJson({ from: join(dir, 'host'), to: join(dir, 'beside'), platform })).rejects.toThrow(/no host package/);
+    });
+
     it('a tree with no LICENSE to copy fails the build, rather than making a package without one', async () => {
         await rm(join(root, 'LICENSE'));
         await expect(layoutBrowser({ out: join(dir, 'b'), root })).rejects.toThrow(/LICENSE/);
@@ -365,7 +375,8 @@ describe('the installer: the launcher at Genie.exe, and the packages it installs
         // Genie (doctor mode) beside Genie: a program of its own, a copy of the launcher, so Windows never calls a running
         // Genie the doctor (Tynn #1440). Where the copy could not be made there is no such shortcut, never one to Genie.exe.
         const copy = '"$INSTDIR\\Genie Doctor.exe"';
-        const install = nsh.match(/!macro customInstall\b([\s\S]*?)!macroend/)![1]!;
+        expect(nsh.match(/!macro customInstall\b([\s\S]*?)!macroend/)![1]!).toContain('!insertmacro genieDoctor');
+        const install = nsh.match(/!macro genieDoctor\b([\s\S]*?)!macroend/)![1]!;
         const order = [`CopyFiles /SILENT "$INSTDIR\\Genie.exe" ${copy}`, `\${if} \${FileExists} ${copy}`, `(doctor mode).lnk" ${copy} "--doctor" ${copy}`, '${endif}'].map((line) => install.indexOf(line));
         expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), JSON.stringify(order)).toBe(true);
         expect(nsh.split('\n').filter((l) => /CreateShortCut/.test(l) && /doctor/i.test(l) && /\$appExe|Genie\.exe/.test(l))).toEqual([]);

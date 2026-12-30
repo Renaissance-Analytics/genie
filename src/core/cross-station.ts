@@ -43,6 +43,13 @@ export class DefiniteRefusal extends Error {
         super(message);
     }
 }
+/**
+ * NOT NOW, FOR THIS MESSAGE (Tynn #1556): its agent cannot take it at the moment. The sender keeps it, and goes on with what
+ * waits for others. A Genie from before the word does not read it, and keeps the message as after any other trouble.
+ */
+export class NotNow extends Error {
+    readonly code = 'later';
+}
 
 /** A workspace's shared identity across stations: its Tynn project, as `tynn:<project id>`; `null` = linked to none. */
 export function sharedWorkspaceId(tynnProjectId: string | null): string | null {
@@ -104,6 +111,12 @@ export function readPeer(participant: string): { station: string; name: string; 
 
 export function isPeer(participant: string): boolean {
     return readPeer(participant) !== null;
+}
+
+/** One in a message, as it was called then: a contact's agent is kept by its id, and its name with the message (Tynn #1556). */
+export function peerShown(participant: string, at?: { readonly agentName?: string | undefined; readonly stationName?: string | undefined } | undefined): string | null {
+    const p = readPeer(participant);
+    return p ? `${at?.agentName ?? `${p.name}@${p.workspace}`}@${at?.stationName ?? p.station}` : null;
 }
 
 /** A remote participant as the person and agents read it: `name@workspace@station`. `null` for anyone else. */

@@ -23,7 +23,7 @@ import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
-import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { UPDATED_ON_TYNN, CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
@@ -275,7 +275,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 const agreed = negotiate(offer, hostOffer);
                 const view = hostUpdate(offer, hostOffer);
                 if (!agreed.ok || m.compatible === false) {
-                    const reason = !agreed.ok ? `${m.host}: ${agreed.reason}` : typeof m.reason === 'string' ? m.reason : `${m.host} is outside this Genie's support window`;
+                    const why = !agreed.ok ? `${m.host}: ${agreed.reason}` : typeof m.reason === 'string' ? m.reason : `${m.host} is outside this Genie's support window`;
+                    const reason = view.onTynn ? `${why}. ${UPDATED_ON_TYNN}` : why;
                     setState({ host: m.host, isOwner: m.isOwner, workspaceId: m.workspaceId, readonly: m.readonly === true, viewOnly: m.viewOnly === true, hostBuild, lastRefusal: reason, protocol: null, compatible: false, hostUpdate: { ...view, compatible: false } });
                     resolveReady({ ok: false, reason });
                     return;
@@ -961,6 +962,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             download: () => read<boolean>('updates.download'),
             install: () => read<{ report: string } | null>('updates.install'),
             forceDrain: () => read<boolean>('updates.forceDrain'),
+            onTynn: () => state.hostUpdate?.onTynn === true,
             ...(local ? { notes: () => read<UpdateState | null>('updates.notes'), openLauncher: () => read<boolean>('updates.openLauncher') } : {}),
         },
     };

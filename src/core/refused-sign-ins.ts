@@ -84,7 +84,18 @@ export class RefusedSignIns {
         if (!signedIn && now.by === 'refused') { this.#out.set(id, { by: 'said', at: now.at }); this.#save(); }
     }
 
-    /** Somebody else's sign-in took its place, seen by a look begun at `since`. */
+    /**
+     * Somebody else's sign-in took its place, seen by a look begun at `since`: what its last read said of it is over, and once its own is
+     * back nothing stands in the way. The card says why with the badge, from the look itself (accounts-view.ts, Tynn #1579).
+     */
+    elsewhere(id: string, since: number): void {
+        const now = this.#out.get(id);
+        if (!now || now.by === 'other' || since < now.at) return;
+        this.#out.set(id, { by: 'other', at: this.mark() });
+        this.#tell(now.by === 'refused');
+    }
+
+    /** The same for one nobody has named yet, which may be theirs: what its last read said is over, and no more is known. */
     replaced(id: string, since: number): void {
         const now = this.#out.get(id);
         if (now && now.by !== 'other' && since >= now.at) { this.#p.again?.(id); this.#drop(id); }

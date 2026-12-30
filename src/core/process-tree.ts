@@ -392,12 +392,12 @@ async function posixSnapshotAsync(): Promise<ProcessInfo[]> {
  * `ps -A -o pid=,ppid=,stat=,lstart=,comm=` parsed; the `ps` this process ran is left out. So is a process that HAS ENDED
  * and that its parent never collected (state Z, or X): it holds no program and no file, only its number, and no signal ends
  * it. In a container whose first program collects nothing (measured 2026-12-29) it stayed for good, and an agent whose
- * processes had all ended was never started again.
+ * processes had all ended was never started again. `Zl` is not one: its main thread ended and its other threads still run.
  */
 export function parsePosixSnapshot(out: string, selfPid: number): ProcessInfo[] {
     const rows: ProcessInfo[] = [];
     for (const line of out.split('\n')) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(?![ZX])\S+\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
+        const m = /^\s*(\d+)\s+(\d+)\s+(?!X|Z(?!\S*l))\S+\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
         if (!m) continue;
         const started = Date.parse(m[3]!);
         rows.push({ pid: Number(m[1]), ppid: Number(m[2]), started: Number.isFinite(started) ? started : 0, name: m[4]!.trim() });

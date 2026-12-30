@@ -39,6 +39,8 @@ export class StationRefused extends Error {
 /** Its Genie is older than this one can speak with (Tynn #1574): its mail waits for the update. */
 export class StationOutdated extends Error {}
 export const saysTooOld = (error: unknown): boolean => error instanceof StationOutdated || (error instanceof StationRefused && error.tooOld);
+/** The other workstation does not take this one message now (core/cross-station.ts `NotNow`): it stays, and others may go. */
+export class StationLater extends Error {}
 
 export interface StationLink {
     call(method: CrossStationMethod, arg: unknown): Promise<unknown>;

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { reasonForAgent } from '../core/compliance/claims.js';
+import type { AgentId } from '../core/identity.js';
+import { HUMAN } from '../core/inbox.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -8,6 +10,9 @@ import { writeJsonAtomic } from './store.js';
  * brings did (Tynn #513). For a write: one mail, when it was saved, dropped or
  * refused, so an agent never has to ask. The write itself is only in memory (compliance-held.ts). That an agent was
  * promised a mail is a file, so that the next start of Genie says of a write that went with the last one that it is lost.
+ *
+ * WHAT IS TOLD IS TRUE WHEREVER GENIE STOPS (Tynn #1606). How it ended is in the file before the mail goes out, and the mail has a
+ * key of its own: sent again at the next start, it is the one that is there. While something is being saved, the promise says so.
  *
  * Nothing here decides anything about the write. A reason goes through the check that the tool's own answers do (claims.ts).
  */
@@ -19,16 +24,23 @@ export type Awaited = 'write' | 'run';
 export interface HeldMailPorts {
     /** Where the promises are kept; null keeps them for this run only. */
     readonly file: string | null;
-    readonly send: (agentId: string, text: string) => Promise<void>;
+    /** `key` names this one mail: the inbox keeps it once, however often it is sent. */
+    readonly send: (agentId: string, text: string, key: string) => Promise<void>;
     readonly log?: (line: string) => void;
 }
+
+/** Told as a mail in the agent's inbox; an agent that is no longer here is told nothing. */
+export const toInbox = (inbox: { send(input: { from: typeof HUMAN; to: AgentId; text: string; key?: string }): Promise<unknown> }, registered: (agentId: string) => unknown) =>
+    async (agentId: string, text: string, key?: string): Promise<void> => { if (registered(agentId)) await inbox.send({ from: HUMAN, to: agentId as AgentId, text, ...(key === undefined ? {} : { key }) }); };
 
 interface Promised {
     readonly agentId: string;
     readonly what: string;
     readonly about: Awaited;
-    /** A mail that could not be sent: it is, at the next start. */
+    /** How it ended, from before the mail goes out until it is sent. */
     readonly text: string | null;
+    /** It is being saved, or it was when Genie stopped: whether it is there cannot be said here. */
+    readonly saving?: true;
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 20_000;
@@ -36,7 +48,7 @@ function promisesOf(raw: unknown): Map<string, Promised> {
     const entries = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? Object.entries(raw) : [];
     return new Map(entries.flatMap(([id, given]): [string, Promised][] => {
         const p = given as Partial<Promised> | null;
-        return isText(p?.agentId) && isText(p.what) ? [[id, { agentId: p.agentId, what: p.what, about: p.about === 'run' ? 'run' : 'write', text: isText(p.text) ? p.text : null }]] : [];
+        return isText(p?.agentId) && isText(p.what) ? [[id, { agentId: p.agentId, what: p.what, about: p.about === 'run' ? 'run' : 'write', text: isText(p.text) ? p.text : null, ...(p.saving === true ? { saving: true as const } : {}) }]] : [];
     }));
 }
 
@@ -47,7 +59,10 @@ const endedText = (what: string, end: HeldEnd): string => {
     if ('told' in end) return `Genie: ended: ${what}. ${reasonForAgent(end.told, RUN_UNSAID)}`;
     return `Genie: not saved: ${what}. It waited for a person, and could not be written then. ${reasonForAgent(end.refused)}`;
 };
-const lostText = ({ what, about }: Promised): string => about === 'run'
+const lostText = ({ what, about, saving }: Promised): string => saving ? about === 'run'
+    ? `Genie: interrupted: ${what}. Genie stopped while what it found was being saved, so it may be there or not. Look with \`runs\` and \`result\` of the \`compliance\` tool before you run it again.`
+    : `Genie: interrupted: ${what}. Genie stopped while it was being saved, so it may be there or not. Look at how things stand now before you send it again.`
+    : about === 'run'
     ? `Genie: interrupted: ${what}. Genie stopped while it was under way, so it did not finish and there is no report of it. If it still matters, run it again.`
     : `Genie: lost: ${what}. It waited for a person when Genie stopped. It was not saved, and waits no more. If it still matters, look at how things stand now and send it again.`;
 
@@ -69,11 +84,25 @@ export class HeldMail {
         });
     }
 
+    /** What it is about is being saved from now on: stopped after this, nobody can say that nothing of it is there. */
+    saving(id: string | null): Promise<void> {
+        return this.#inTurn(async () => {
+            const promises = await this.#read(), promised = id === null ? undefined : promises.get(id);
+            if (id === null || !promised) return;
+            promises.set(id, { ...promised, saving: true });
+            await this.#save().catch((error: unknown) => this.#failed('change a promise', error));
+        });
+    }
+
     /** It ended. `id` null: nobody was promised anything. */
     ended(id: string | null, end: HeldEnd): Promise<void> {
         return this.#inTurn(async () => {
-            const promised = id === null ? undefined : (await this.#read()).get(id);
-            if (id !== null && promised) await this.#send(id, promised, endedText(promised.what, end));
+            const promises = await this.#read(), promised = id === null ? undefined : promises.get(id);
+            if (id === null || !promised) return;
+            const text = endedText(promised.what, end);
+            promises.set(id, { ...promised, text });
+            await this.#save().catch((error: unknown) => this.#failed('keep how it ended', error));
+            await this.#send(id, promised, text);
         });
     }
 
@@ -97,7 +126,8 @@ export class HeldMail {
     async #send(id: string, p: Promised, text: string): Promise<void> {
         const promised = await this.#read();
         try {
-            await this.#ports.send(p.agentId, text);
+            // The key is the promise's own: two runs of one Flow are two mails.
+            await this.#ports.send(p.agentId, text, `compliance ${id}`);
             promised.delete(id);
         } catch (error) {
             promised.set(id, { ...p, text });
