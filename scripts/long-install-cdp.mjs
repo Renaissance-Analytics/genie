@@ -167,7 +167,7 @@ try {
     }, REFUSAL);
     // What a person can press and it lies on: looked at every 6 px of it. And that it is at the bottom right of the page, not over the chat.
     const coversOf = () => there.evaluate((s) => {
-        const el = document.querySelector(s), page = document.querySelector('[data-settings-toolchain]');
+        const el = document.querySelector(s), page = document.querySelector('[data-page-foot]')?.parentElement;
         if (!el || !page) return null;
         const r = el.getBoundingClientRect(), of = page.getBoundingClientRect(), under = new Set(); let points = 0;
         for (let x = r.left + 1; x < r.right; x += 6) for (let y = r.top + 1; y < r.bottom; y += 6) {

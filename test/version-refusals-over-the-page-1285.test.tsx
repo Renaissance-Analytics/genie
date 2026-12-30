@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { PageFootContext } from '../src/renderer/components/PageRefusal.js';
 import { PutAwayContext, usePutAwayOf } from '../src/renderer/put-away.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type ToolchainRefusal } from '../src/renderer/features.js';
 
@@ -44,10 +45,20 @@ describe('a refusal about one version', () => {
         // Under the part that scrolls, at the right: it lies on nothing of the page, and is not wider than it nor higher than a part of it.
         const classes = over()!.className.split(' ');
         expect(classes).not.toContain('absolute'); expect(classes).not.toContain('fixed');
-        expect(classes).toEqual(expect.arrayContaining(['shrink-0', 'items-end', 'overflow-y-auto', 'max-h-[40%]']));
+        expect(classes).toEqual(expect.arrayContaining(['shrink-0', 'items-end', 'overflow-y-auto', 'max-h-[40vh]']));
         expect(over()!.previousElementSibling!.hasAttribute('data-toolchain-body')).toBe(true);
         expect(over()!.parentElement!.getAttribute('data-surface')).toBe('toolchain');
         expect(over()!.closest(`${PANEL}, ${MAIN}, [data-toolchain-aside]`)).toBeNull();
+    });
+    it('in a window it is at the foot of the page, which nothing of the page is under, and is put away there', async () => {
+        const foot = document.createElement('div'); document.body.append(foot);
+        await act(async () => { root.render(<PageFootContext.Provider value={foot}><ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc(notRemoved) }} onAction={((_a: FeatureAction) => answer()) as never} onNavigate={() => {}} selected="node" /></PageFootContext.Provider>); });
+        expect(over()).toBeNull();
+        expect(foot.textContent).toContain('Node 22.1.0 was not removed');
+        await act(async () => { foot.querySelector<HTMLElement>(DISMISS)!.click(); });
+        expect(foot.childElementCount).toBe(0);
+        expect(box.querySelector(PANEL)).not.toBeNull();
+        foot.remove();
     });
     it('a removal says first that nothing was removed, also when its reason names the version itself', async () => {
         await draw(tc({ ...notRemoved, reason: 'Node 22.1.0 is pinned by shop.gen' }));
