@@ -61,7 +61,8 @@ describe('connectableWorkstations — what this person may reach through Tynn', 
         const read = async (more: object) => connectableWorkstations(async () => json(200, { workstations: [{ ...row, ...more }] }), new Set());
         const plain = await read({});
         expect(plain.ok && plain.workstations).toHaveLength(1);
-        for (const not_reachable of ['signed_out', 'remote_access_off', 'not_running', null, { a: 1 }]) expect(await read({ not_reachable, later: true })).toEqual(plain);
+        // What Tynn says of a machine that cannot be reached is read since Tynn #1574 (not-reachable-1574.test.tsx); no other value is.
+        for (const not_reachable of ['something_new', null, { a: 1 }]) expect(await read({ not_reachable, later: true })).toEqual(plain);
     });
 
     it('signed out (404 since tynn.ai#303, or 401): says so', async () => {

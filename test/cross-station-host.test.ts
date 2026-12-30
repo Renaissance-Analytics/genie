@@ -6,7 +6,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import { framedForAgent, isAppSender } from '../src/core/app-inbox.js';
 import { DefiniteRefusal, type CrossStationMode, type StationRow } from '../src/core/cross-station.js';
 import { HUMAN } from '../src/core/inbox.js';
-import { CrossStationHost, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
+import { CrossStationHost, StationOutdated, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { rmHome } from './helpers/mail.js';
 
@@ -31,7 +31,7 @@ let rows: StationRow[] = ROWS;
  */
 interface Side {
     id: string; host: CrossStationHost; inbox: InboxStore; atlas: AgentRecord; bolt: AgentRecord; extra: AgentRecord[]; online: boolean; person: Set<string>; links: number; dir: string;
-    dials: number; booting: boolean; hang: boolean; shared: Map<string, string>; slugs: Map<string, string>;
+    dials: number; booting: boolean; outdated: boolean; hang: boolean; shared: Map<string, string>; slugs: Map<string, string>;
     /** Each call over this side's link takes this long first: a loaded machine, where a delivery's real file writes are slow. */
     slowMs: number;
     /** Agents whose provider has them paused (they cannot take mail now), and hibernated workspaces. */
@@ -58,7 +58,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
     const bolt = agentRecord({ id: mintAgentId(), workspaceId: ws, provider: 'claude', name: 'bolt', accessScope: 'self' });
     const s: Side = {
         id, inbox, atlas, bolt, extra: [], online: true, person: new Set(), links: 0, dir, host: null as never,
-        dials: 0, booting: false, hang: false, slowMs: 0, shared: new Map([[ws, 'tynn:proj_p8x']]), slugs: new Map([[ws, 'p8x'], ['ws_other', 'other']]),
+        dials: 0, booting: false, outdated: false, hang: false, slowMs: 0, shared: new Map([[ws, 'tynn:proj_p8x']]), slugs: new Map([[ws, 'p8x'], ['ws_other', 'other']]),
         paused: new Set(), asleepWs: new Set(), said: [],
     };
     s.host = new CrossStationHost({
@@ -76,6 +76,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
             if (s.hang) return new Promise<StationLink>(() => {});
             const there = other();
             if (station !== there.id || !there.online) throw new Error('that workstation is not online');
+            if (there.outdated) throw new StationOutdated('update it');
             s.links += 1;
             return {
                 // As the wire says it (cross-station-wire.test.ts): only a DEFINITE refusal there is a StationRefused here.
@@ -236,6 +237,30 @@ describe('agentinbox list shows the other stations’ agents, in full', () => {
     it('an unreachable station lists nobody, and says so', async () => {
         sides.B.online = false;
         expect(await sides.A.host.peers(sides.A.atlas)).toEqual([]);
+        expect(await sides.A.host.away()).toEqual([{ station: 'laptop', why: 'Genie is not reachable there.' }]);
+    });
+
+    it('one that is not connected is named with the reason the person reads (Tynn #1574), and one that answers is not named', async () => {
+        await sides.A.host.peers(sides.A.atlas);
+        expect(await sides.A.host.away()).toEqual([]);
+        rows = [{ id: A, name: 'desk', mine: true }, { id: B, name: 'laptop', online: false, mine: true, why: 'Remote access is off. Turn it on in Genie on laptop.' }, { id: 'ws_theirs', name: 'other', online: false, mine: false }];
+        await sides.A.host.peers(sides.A.atlas);
+        expect(await sides.A.host.away()).toEqual([{ station: 'laptop', why: 'Remote access is off. Turn it on in Genie on laptop.' }]);
+        expect(await sendFromA('bolt@p8x@laptop', 'x')).toMatchObject({ queued: true, note: expect.stringContaining('Remote access is off') });
+    });
+
+    it('one whose Genie is too old is known as that until it answers', async () => {
+        sides.B.outdated = true;
+        await sides.A.host.peers(sides.A.atlas);
+        expect(sides.A.host.tooOld(B)).toBe(true);
+        expect(await sides.A.host.away()).toEqual([{ station: 'laptop', why: 'Too old to connect. Update Genie on laptop.' }]);
+        // Its mail waits for the update: this is no refusal for good.
+        expect(await sendFromA('bolt@p8x@laptop', 'later')).toMatchObject({ ok: true, queued: true });
+        sides.B.outdated = false;
+        offsetMs = 60_000;
+        await sides.A.host.peers(sides.A.atlas);
+        expect(sides.A.host.tooOld(B)).toBe(false);
+        expect(await sides.A.host.away()).toEqual([]);
     });
 });
 
