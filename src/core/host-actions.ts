@@ -61,11 +61,11 @@ export const HOST_ACTIONS = {
     'access.let-in': check,
     'access.remove': check,
     'access.add-again': check,
-    // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused, and it is there all the same.
+    // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused by Tynn, and it is there all the same.
     'contacts.read': check,
     'contacts.invite': answer,
     'contacts.open': check,
-    'contacts.accept': answer,
+    'contacts.accept': check,
     'contacts.decline': check,
     // Taken back, set or cut again it is so already: safe.
     'contacts.withdraw': check,

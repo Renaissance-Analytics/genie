@@ -4,9 +4,10 @@ import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge,
 import type { Contact } from '../../core/contacts.js';
 import { dayWords } from '../../core/who-has-access.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
-import { HostButton } from './HostButton.js';
+import { HostButton, hostSays } from './HostButton.js';
 import { HostChoice } from './HostChoice.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
+import { useShownComputer } from '../shown-computer.js';
 
 /**
  * CONTACTS, A TAB OF THE DASHBOARD (Tynn #1555; the owner picked these pages from the pictures, 2026-12-30): the people this
@@ -28,6 +29,10 @@ type Workspaces = readonly { readonly id: string; readonly name: string }[];
 const TONE = 'text-xs text-[var(--fg-3)]';
 const OUTLINE = 'border border-[var(--border-2)]';
 const RULE = 'border-b border-[var(--border-1)]';
+/** Never cut short: it goes on on the next line. */
+const WHOLE = '[overflow-wrap:anywhere]';
+/** A box or a dot stands in the middle of the first line of its words, which is 20 px high; long words go on below. */
+const LINED = '[&_input]:mt-[3px] [&_input]:shrink-0 [&_label]:[overflow-wrap:anywhere]';
 const initials = (name: string): string => { const w = name.replace(/@.*/, '').split(/[ ._-]+/).filter(Boolean); return `${w[0]?.[0] ?? '?'}${w.length > 1 ? w.at(-1)![0] : ''}`.toUpperCase(); };
 const sentence = (words: string): string => `${words.trim().replace(/[.]+$/, '')}.`;
 const nameOf = (c: Contact): string => c.person || c.email || 'Somebody Tynn does not name';
@@ -125,12 +130,12 @@ export function ContactsTab({ state }: { state: ContactsState }) {
 function Person({ name, email, workstation, big = false }: { name: string; email: string; workstation: string; big?: boolean }) {
     return (
         <div className="min-w-0 flex-1">
-            {big ? <h1 className="truncate text-base leading-5 font-semibold tracking-tight">{name}</h1> : <p className="truncate text-[13px] leading-[18px] font-semibold">{name}</p>}
-            <p className={`${TONE} flex min-w-0 ${big ? '' : 'flex-col @min-[560px]:flex-row'}`}>
+            {big ? <h1 className={`${WHOLE} text-base leading-5 font-semibold tracking-tight`}>{name}</h1> : <p className="truncate text-[13px] leading-[18px] font-semibold" title={name}>{name}</p>}
+            {big ? <p className={`${TONE} ${WHOLE}`}>{[email, workstation].filter(Boolean).join(' · ')}</p> : <p className={`${TONE} flex min-w-0 flex-col @min-[560px]:flex-row`}>
                 <span className="truncate">{email}</span>
-                {workstation && email ? <span aria-hidden="true" className={`whitespace-pre ${big ? '' : 'hidden @min-[560px]:inline'}`}> · </span> : null}
+                {workstation && email ? <span aria-hidden="true" className="hidden whitespace-pre @min-[560px]:inline"> · </span> : null}
                 <span className="truncate">{workstation}</span>
-            </p>
+            </p>}
         </div>
     );
 }
@@ -225,9 +230,9 @@ function MayUse({ machine, workspaces, use, onUse }: { machine: string; workspac
     const tick = (id: string, on: boolean): void => onUse({ whole: false, workspaces: workspaces.map((w) => w.id).filter((w) => (w === id ? on : use.workspaces.includes(w))) });
     return (
         <div data-may-use="" className="flex flex-col gap-2">
-            <RadioGroup size="xs" label="What they may use" labelHidden className="gap-2" value={use.whole ? 'whole' : workspaces.length > 0 ? 'some' : ''} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
+            <RadioGroup size="xs" label="What they may use" labelHidden className={`gap-2 ${LINED}`} value={use.whole ? 'whole' : workspaces.length > 0 ? 'some' : ''} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
                 list={[{ value: 'whole', label: `The whole of ${machine}` }, ...(workspaces.length > 0 ? [{ value: 'some', label: 'Only these workspaces' }] : [])]} />
-            {!use.whole && workspaces.length > 0 ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
+            {!use.whole && workspaces.length > 0 ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" className={LINED} label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
             {!usable(use) ? <p className={workspaces.length > 0 ? `${TONE} pl-6` : TONE}>{workspaces.length > 0 ? 'Tick at least one workspace.' : 'There is no workspace here yet: pick the whole, or add a workspace and give only that.'}</p> : null}
         </div>
     );
@@ -254,17 +259,26 @@ function NoAgents({ unread, workspaces, add }: { unread: boolean; workspaces: Wo
     );
 }
 
+/** Two agents of one name are told apart by where they are: on this side only, never to the other person. */
+const calledHere = (a: { readonly id: string; readonly name: string }, agents: readonly OwnAgentHere[], workspaces: Workspaces): string => {
+    if (!agents.some((b) => b.id !== a.id && b.name === a.name)) return a.name;
+    const at = agents.find((b) => b.id === a.id)?.workspaceIds ?? [];
+    return `${a.name}, ${workspaces.find((w) => at.includes(w.id))?.name ?? 'elsewhere'}`;
+};
+/** More than this many stand in columns, in a box that scrolls by itself. */
+const FEW = 8;
+
 /** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
 function AgentPick({ agents: known, picked, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[] | null; picked: readonly string[]; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
-    const agents = known ?? [];
-    // Two of one name are told apart by where they are.
-    const called = (a: OwnAgentHere): string => (agents.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name}, ${workspaces.find((w) => a.workspaceIds.includes(w.id))?.name ?? 'elsewhere'}` : a.name);
-    const on = agents.filter((a) => picked.includes(a.id));
+    // What was picked when it opened stands first, so that it is seen; ticking one moves none.
+    const [first] = useState(picked);
+    const agents = [...known ?? []].sort((a, b) => Number(first.includes(b.id)) - Number(first.includes(a.id)));
+    const on = agents.filter((a) => picked.includes(a.id)), many = agents.length > FEW;
     return (
         <div data-agents-they-write-to="" className="flex min-w-0 flex-col gap-2">
-            <Heading>Agents they can write to</Heading>
-            {agents.length > 0 ? <div className="flex max-h-32 flex-wrap gap-x-4 gap-y-2 overflow-y-auto">
-                {agents.map((a) => <Checkbox key={a.id} size="xs" label={called(a)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
+            <div className="flex items-baseline justify-between gap-3"><Heading>Agents they can write to</Heading>{many ? <span className={TONE}>{on.length} of {agents.length} picked</span> : null}</div>
+            {agents.length > 0 ? <div data-agents-list="" className={many ? 'grid max-h-52 grid-cols-1 gap-x-4 gap-y-2 overflow-y-auto rounded-md border border-[var(--border-1)] p-2.5 sm:grid-cols-2' : 'flex flex-wrap gap-x-4 gap-y-2'}>
+                {agents.map((a) => <Checkbox key={a.id} size="xs" className={`min-w-0 ${LINED}`} label={calledHere(a, agents, workspaces)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
             </div> : null}
             {agents.length === 0 ? <NoAgents unread={known === null} workspaces={workspaces} add={add} /> : on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
         </div>
@@ -284,7 +298,8 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
     const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
     const [url, setUrl] = useState<string | null>(null);
     const link = useCopyText();
-    const visitsHere = role !== 'client', close = () => state.setDialog(null);
+    const at = useShownComputer(), visitsHere = role !== 'client', close = () => state.setDialog(null);
+    useEffect(() => { hostSays({ invitations: { of: view.machine, ids: view.invitations.map((i) => i.id) } }, at); }, [view.machine, view.invitations, at]);
     const make = async () => {
         const answer = await state.api.invite(visitsHere ? { role, ...use, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] } : { role, whole: false, workspaces: [], askEachVisit: false, agents: picked });
         if (answer.ok) setUrl(answer.url);
@@ -296,7 +311,7 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
             <Modal.Body>
                 {url === null ? (
                     <div data-invite="" className="flex flex-col gap-4 text-[13px]">
-                        <RadioGroup size="xs" label="Who they will be" labelHidden className={CARDS} value={role} onValueChange={(v: string) => setRole(v as InvitedAs)} list={[
+                        <RadioGroup size="xs" label="Who they will be" labelHidden className={`${CARDS} ${LINED}`} value={role} onValueChange={(v: string) => setRole(v as InvitedAs)} list={[
                             { value: 'team', label: 'Team Member', description: 'Looks at what you choose. Their agents can knock on yours.' },
                             { value: 'service', label: 'Service Member', description: `Works on ${view.machine} for you, almost as you can.` },
                             { value: 'client', label: 'Client', description: 'You work on their workstation for them. They choose what you may use.' },
@@ -321,7 +336,7 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
             </Modal.Body>
             <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
                 <Button size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-invite-close" onClick={close}>{url === null ? 'Cancel' : 'Done'}</Button>
-                {url === null ? <HostButton action="contacts.invite" size="sm" color="blue" icon="share-2" data-action="contacts-make-link" disabled={visitsHere && !usable(use)} run={make}>Make the link</HostButton> : null}
+                {url === null ? <HostButton action="contacts.invite" of={view.machine} size="sm" color="blue" icon="share-2" data-action="contacts-make-link" disabled={visitsHere && !usable(use)} run={make}>Make the link</HostButton> : null}
             </Modal.Footer>
         </Modal>
     );
@@ -453,7 +468,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
             <section className={SECTION}>
                 {here ? <>
                     <h2 className="pb-1 text-sm font-semibold">Your agents they see</h2>
-                    <ul>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex min-h-[38px] items-center gap-2 text-[13px] ${RULE} last:border-b-0`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="truncate">{a.name}</span></li>)}</ul>
+                    <ul>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex min-h-[38px] items-center gap-2 text-[13px] ${RULE} last:border-b-0`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={`min-w-0 ${WHOLE}`}>{calledHere(a, view.agents ?? [], workspaces)}</span></li>)}</ul>
                     {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
                 </> : (
                     <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids)}>

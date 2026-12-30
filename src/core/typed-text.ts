@@ -35,6 +35,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/CommandWindow.tsx': { 'Search prompts, actions, workspaces, agents…  (p> a> w> @>)': 'search' },
     'components/ComplianceTables.tsx': { '`Who has it in hand: ${title}`': 'kept', 'The customer\'s questions, one on a line': 'kept', '`What you say to question ${i + 1}`': 'kept' },
     'components/ConnectMenu.tsx': { 'Share link': 'secret' },
+    'components/Contacts.tsx': { 'The link you were sent, or only its code': 'secret' },
     'components/ContainerEnvField.tsx': { 'env': 'secret' },
     'components/CouncilMembers.tsx': { '`weight-${c.members.indexOf(m)}`': 'open' },
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },
