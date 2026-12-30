@@ -275,6 +275,10 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             const auth = String(req.headers.authorization ?? '');
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
             if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            // What the machine asks for itself about its contacts (Tynn #1555), by the same proof.
+            const its = auth.startsWith('Workstation ') && path.startsWith(`/api/v1/workstations/${HOST_WORKSTATION}/relationships`) ? await more?.(req.method, path, body, 'machine', req.headers) : null;
+            if (its === 'drop') return req.socket.destroy();
+            if (its) return reply(its[0], its[1]);
             const person = people.get(auth.replace(/^Bearer /, ''));
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });

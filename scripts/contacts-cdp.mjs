@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+/**
+ * Tynn #1555: the Contacts tab of the Dashboard. One real Genie with its host, on a TEST MACHINE only.
+ *   node scripts/contacts-cdp.mjs <out>
+ * The person looks at their contacts, invites somebody, answers an invitation, changes and cuts a relationship; then what the page
+ * says while Tynn cannot be reached, cannot do contacts, or nobody is signed in. Every press is a real mouse press. Each page is
+ * pictured wide and at 480, dark and light.
+ *
+ * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs, in the fields of tynn.ai's own RelationshipView. The names are made up.
+ * `### contacts <check>=PASS|FAIL`, then `### contacts=`.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { HOST_WORKSTATION, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+
+const OUT = resolve(process.argv[2] ?? 'ci-out/contacts');
+const DOCS = 'atlas-docs', DESK = `agent_${'1'.repeat(32)}`, BUILDER = `agent_${'2'.repeat(32)}`, WRITER = `agent_${'3'.repeat(32)}`;
+const failures = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
+const check = (ok, name, detail = '') => { console.log(`### contacts ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name); return ok; };
+mkdirSync(OUT, { recursive: true });
+
+let live = null;
+const over = async () => {
+    const g = live; live = null;
+    if (g) {
+        if (failures.length > 0) { console.log('--- the host log'); for (const l of g.host.log().split('\n').slice(-40)) console.log(l.slice(0, 260)); }
+        await g.end().then((ok) => check(ok, 'z-everything-started-is-ended'), (e) => check(false, 'z-the-end', e.message));
+    }
+    console.log(`### contacts=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
+    process.exit(failures.length ? 1 : 0);
+};
+setTimeout(() => { check(false, 'the-14-min-cap'); void over(); }, 14 * 60_000).unref();
+
+// ── TYNN ──
+const at = (days) => new Date(Date.now() + days * 86_400_000).toISOString();
+const agent = (id, name, workspace = null) => ({ id, name, workspace });
+const relation = (id, role, name, email, workstation, agents, rights, ours = []) => ({
+    id, contact: { role, name, email, workstation_id: `ws_${id}`, workstation, agents, status: 'online' }, agents: ours,
+    rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false, ...rights }, asked_each_visit: rights.asked_each_visit ?? false, stands: true, paused: null, knocks: [], accepted_at: at(-3),
+});
+const SHOP = { id: WORKSPACE, name: 'Shop front' };
+const COMES = 'a1B2'.repeat(16), GOES = 'c3D4'.repeat(16), GONE = 'e5F6'.repeat(16);
+const NO_GOOD = 'This invitation does not work. Ask the person who sent it for a new one.';
+const offers = {
+    [COMES]: { from: { name: 'Tobias Renner', workstation: 'Workshop laptop' }, you_become: 'client', they_become: 'service', rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [agent('agent_s', 'site-care')], expires_at: at(6) },
+    [GOES]: { from: { name: 'Lena Voss', workstation: 'Gallery PC' }, you_become: 'service', they_become: 'client', rights: { on: 'theirs', capability: 'control', whole: false, workspaces: [{ id: 'gallery', name: 'Gallery site' }], asked_each_visit: false }, agents: [agent('agent_g', 'curator', 'gallery')], expires_at: at(6) },
+};
+const tynn = {
+    /** `own`: these calls are there; `drop`: no answer; `older`: a Tynn without contacts; `out`: nobody is signed in. */
+    mode: 'own', hold: null, made: 0, asked: [],
+    relations: [
+        relation('mara', 'client', 'Mara Lindqvist', 'mara@example.com', 'Harbour PC', [agent('agent_k', 'stock-keeper'), agent('agent_p', 'price-list')], { on: 'theirs' }, [agent(DESK, 'front-desk')]),
+        relation('ines', 'team', 'Ines Okafor', 'ines@example.com', 'Loft PC', [agent('agent_r', 'proof-reader'), agent('agent_t', 'translator')], { capability: 'readonly', whole: false, workspaces: [{ id: DOCS, name: 'Atlas docs' }] }),
+        relation('sana', 'owner', 'Sana Mirza', 'sana@example.com', 'Atlas cloud', [agent('agent_n', 'release-notes', 'atlas')], { on: 'theirs', capability: 'readonly', whole: false, workspaces: [{ id: 'atlas', name: 'Atlas' }] }),
+    ],
+    invitations: [],
+};
+const PAGE_CALLS = '/api/v1/this-workstation/relationships', HOST_CALLS = `/api/v1/workstations/${HOST_WORKSTATION}/relationships`;
+const refused = (status, error, message) => [status, { error, message }];
+function page(method, rest, body) {
+    if (method === 'GET' && rest === '') return [200, { relationships: tynn.relations, invitations: tynn.invitations }];
+    if (method === 'POST' && rest === '') {
+        tynn.made += 1;
+        const invitation = { id: `inv_${tynn.made}`, role: body.role, agents: body.agents, rights: { on: body.role === 'client' ? 'theirs' : 'yours', capability: body.role === 'team' ? 'readonly' : 'control', whole: body.whole === true, workspaces: (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: 'Atlas docs' })), asked_each_visit: body.ask_each_visit ?? false }, expires_at: at(7) };
+        tynn.invitations = [...tynn.invitations, invitation];
+        return [201, { invitation, token: String(tynn.made).padStart(64, 'x') }];
+    }
+    const offer = offers[body?.token];
+    if (['/open', '/accept', '/decline'].includes(rest) && !offer) return refused(404, 'invitation_not_found', NO_GOOD);
+    if (rest === '/open') return [200, { invitation: offer }];
+    if (rest === '/decline') { delete offers[body.token]; return [200, { declined: true }]; }
+    if (rest === '/accept') {
+        delete offers[body.token];
+        const spaces = (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: id }));
+        const made = relation('tobias', offer.they_become, offer.from.name, 'tobias@example.com', offer.from.workstation, offer.agents, { ...offer.rights, whole: body.whole === true, workspaces: spaces, asked_each_visit: body.ask_each_visit ?? false }, body.agents);
+        tynn.relations = [...tynn.relations, made];
+        return [201, { relationship: made }];
+    }
+    const id = rest.slice(1), one = tynn.relations.find((r) => r.id === id);
+    if (method === 'DELETE' && tynn.invitations.some((i) => i.id === id)) { tynn.invitations = tynn.invitations.filter((i) => i.id !== id); return [200, { cut: true }]; }
+    if (method === 'PATCH' && one) { if (body.ask_each_visit !== undefined) { one.asked_each_visit = body.ask_each_visit; one.rights.asked_each_visit = body.ask_each_visit; } return [200, { relationship: one }]; }
+    return refused(404, 'not_found', 'This is no longer there.');
+}
+function machine(method, rest, body) {
+    if (method === 'GET' && rest === '') return [200, { relationships: tynn.relations }];
+    const [, id, what] = rest.split('/'), one = tynn.relations.find((r) => r.id === id);
+    if (!one) return refused(404, 'not_found', 'This is no longer there.');
+    if (method === 'PUT' && what === 'agents') { one.agents = body.agents; return [200, { ok: true }]; }
+    if (method === 'DELETE' && what === undefined) { tynn.relations = tynn.relations.filter((r) => r.id !== id); return [200, { cut: true }]; }
+    return null;
+}
+async function answers(method, path, body, side) {
+    const own = side === 'host' && path.startsWith(PAGE_CALLS), its = side === 'machine' && path.startsWith(HOST_CALLS);
+    if (!own && !its) return null;
+    tynn.asked.push([`${its ? 'machine ' : ''}${method} ${path.slice((own ? PAGE_CALLS : HOST_CALLS).length)}`, body]);
+    if (tynn.mode === 'drop') return 'drop';
+    if (own && tynn.mode === 'out') return [401, { message: 'Unauthenticated.' }];
+    if (own && tynn.mode === 'older') return [404, { message: 'Not Found' }];
+    if (own && method !== 'GET' && tynn.hold) await tynn.hold;
+    return own ? page(method, path.slice(PAGE_CALLS.length), body) : machine(method, path.slice(HOST_CALLS.length), body);
+}
+const holding = () => { let go; tynn.hold = new Promise((r) => { go = r; }); return () => { tynn.hold = null; go(); }; };
+const said = (what) => tynn.asked.filter(([a]) => a === what).map(([, body]) => body);
+
+// ── A PERSON'S HANDS ──
+const go = async (p, route) => { await p.evaluate((r) => { window.location.hash = r; return true; }, route); await sleep(400); };
+const act = (name) => `[data-action="contacts-${name}"]`;
+/** The label beside a box or a dot is what a person presses. */
+async function choose(p, label) {
+    await p.evaluate((l) => { for (const e of document.querySelectorAll('[data-chosen]')) e.removeAttribute('data-chosen'); [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === l)?.setAttribute('data-chosen', ''); return true; }, label);
+    return click(p, '[data-chosen]');
+}
+const ticked = (p, label) => p.evaluate((l) => { const at = [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === l); return at ? document.getElementById(at.htmlFor)?.checked ?? null : null; }, label);
+const type = async (p, value) => { await click(p, '[data-invitation-typed] input'); await p.evaluate(() => { document.activeElement.select?.(); return true; }); await p.send('Input.insertText', { text: value }); };
+const wide = (p) => p.size(1440, 900);
+/** Nothing is cut off or runs out of the page, whatever its width. */
+const spills = (p) => p.evaluate(() => {
+    const out = [];
+    for (const e of document.querySelectorAll('[data-contacts] *, [data-relationship] *, [data-invite] *, [data-invitation-offer] *, [data-invitation-typed] *, [data-dashboard-controls] *')) {
+        const b = e.getBoundingClientRect();
+        if (b.width > 0 && (b.right > innerWidth + 1 || b.left < -1)) out.push(`${e.tagName} ${(e.textContent ?? '').slice(0, 40)}`);
+    }
+    return out.slice(0, 4);
+});
+/** One state, four times: wide and at 480, dark and light. */
+async function pictures(p, name) {
+    const theme = async (to) => {
+        await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
+        await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000);
+    };
+    const out = [];
+    for (const [to, width] of [['dark', 1440], ['dark', 480], ['light', 480], ['light', 1440]]) {
+        await theme(to);
+        await p.size(width, 900);
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 4, y: 896, button: 'none' });
+        await sleep(600);
+        out.push(...await spills(p));
+        await p.shot(join(OUT, `${name}-${width}-${to}.png`));
+    }
+    await theme('dark'); await wide(p); await sleep(300);
+    check(out.length === 0, `${name}-nothing-runs-out-of-the-page`, out.join(' | '));
+}
+const LIST = '[data-contacts]', PERSON = (id) => `[data-contact="${id}"]`, ONE = (id) => `[data-relationship="${id}"]`;
+
+try {
+    const g = live = await twoGenies({
+        out: OUT, say, tynn: answers,
+        host: {
+            agents: [{ id: DESK, name: 'front-desk' }, { id: BUILDER, name: 'shop-builder' }, { id: WRITER, name: 'docs-writer', workspaceId: DOCS }],
+            seed: (d) => {
+                const docs = join(d.home, DOCS);
+                mkdirSync(docs, { recursive: true });
+                writeFileSync(join(d.workspace, 'project.json'), `${JSON.stringify({ name: 'Shop front' }, null, 2)}\n`);
+                writeFileSync(join(docs, 'project.json'), `${JSON.stringify({ name: 'Atlas docs' }, null, 2)}\n`);
+                writeFileSync(join(d.runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE, path: d.workspace }, { id: DOCS, path: docs }]));
+            },
+        },
+    });
+    await g.host.start();
+    const p = g.host.page;
+    if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
+    await uncover(g.host);
+    await go(p, `genie://dashboard?chat=${DESK}&pin=right`);
+
+    // ── THE LIST ──
+    check(await click(p, '[data-dashboard-tab="contacts"]') && await has(p, `${LIST} ${PERSON('mara')}`, 30_000), '1-the-tab-is-on-the-dashboard-and-opens');
+    const mara = await text(p, PERSON('mara'));
+    check(['Mara Lindqvist', 'mara@example.com', 'Harbour PC', 'Client', 'stock-keeper', 'price-list'].every((w) => mara?.includes(w)), '1b-email-workstation-agents-and-role', mara);
+    check(await text(p, '[data-contacts-count]') === '3', '1c-how-many-stands-on-the-tab');
+    check(!/Knock|Pause|by email/i.test(await text(p, LIST) ?? ''), '1d-nothing-is-offered-that-does-nothing');
+    check(tynn.asked.every(([a]) => !a.includes(HOST_WORKSTATION)), '1e-no-machine-is-named-to-tynn-by-the-page');
+    await pictures(p, '1-contacts');
+
+    // ── INVITING ──
+    await click(p, act('invite'));
+    check(await has(p, '[data-invite]') && await ticked(p, 'Service Member') === true && await ticked(p, 'Only these workspaces') === true && await ticked(p, 'Shop front') === true && await ticked(p, 'Atlas docs') === false, '2-the-workspace-of-the-open-agent-is-ticked-and-nothing-else', await text(p, '[data-invite]'));
+    await pictures(p, '5-invite');
+    await choose(p, 'Client');
+    check(await has(p, '[data-agents-they-write-to]') && await ticked(p, 'front-desk') === true && await ticked(p, 'docs-writer') === false && !/What they may use/.test(await text(p, '[data-invite]') ?? ''), '2b-a-client-the-open-agent-is-picked', await text(p, '[data-agents-they-write-to]'));
+    await pictures(p, '5b-invite-a-client');
+    await choose(p, 'front-desk');
+    check(/They see none of your agents/.test(await text(p, '[data-agents-they-write-to]') ?? ''), '2c-taken-off-it-says-so');
+    await pictures(p, '5c-invite-a-client-none');
+    await choose(p, 'Service Member');
+    let release = holding();
+    await click(p, act('make-link'));
+    check(await has(p, `${act('make-link')}[aria-busy="true"]`, 5_000), '2d-it-shows-at-once-that-it-works');
+    release();
+    check(await has(p, '[data-invitation-link]') && /\/contacts\/invitation#/.test(await text(p, '[data-invitation-link]') ?? ''), '2e-the-link-is-shown', await text(p, '[data-invitation-link]'));
+    const asked = said('POST ')[0];
+    check(asked?.role === 'service' && JSON.stringify(asked.workspaces) === JSON.stringify([WORKSPACE]) && asked.whole === undefined && asked.agents.every((a) => a.id !== WRITER), '2f-what-was-ticked-was-sent-and-no-other-agent-named', JSON.stringify(asked));
+    await pictures(p, '5d-the-link');
+    await click(p, act('invite-close'));
+    check(await has(p, '[data-invitation="inv_1"]') && !(await p.evaluate(() => document.documentElement.innerHTML.includes('/contacts/invitation#'))), '2g-it-waits-in-the-list-without-its-link');
+    await pictures(p, '1b-an-invitation-waits');
+    await click(p, act('withdraw'));
+    check(await gone(p, '[data-invitation="inv_1"]'), '2h-and-is-taken-back');
+
+    // ── AN INVITATION SOMEBODY SENT ──
+    await click(p, act('answer'));
+    await has(p, '[data-invitation-typed]');
+    await type(p, `https://tynn.ai/contacts/invitation#${GONE}`);
+    await click(p, act('open-invitation'));
+    check(await until(async () => (await text(p, '[data-invitation-typed]'))?.includes(NO_GOOD), 10_000) && await p.evaluate(() => document.querySelector('[data-invitation-typed] input').value.includes('/contacts/invitation#')), '3-a-used-one-is-one-plain-line-and-the-text-stays');
+    await pictures(p, '4a-one-that-does-not-work');
+    await type(p, COMES);
+    await click(p, act('open-invitation'));
+    check(await has(p, '[data-invitation-offer]'), '3b-its-code-alone-opens-it');
+    const offer = await text(p, '[data-invitation-offer]') ?? '';
+    const order = ['Tobias Renner invites you to be their Client', 'If you accept, Tobias can', 'without asking you each time', 'not see who else has access', 'You can give less', 'Ask me every time'].map((w) => offer.indexOf(w));
+    check(!order.includes(-1) && order.every((n, i) => i === 0 || n > order[i - 1]), '3c-who-then-every-right-then-what-is-given', offer);
+    await pictures(p, '4-accept');
+    release = holding();
+    await click(p, act('accept'));
+    check(await has(p, `${act('accept')}[aria-busy="true"]`, 5_000), '3d-it-shows-at-once-that-it-works');
+    release();
+    check(await has(p, PERSON('tobias')) && await gone(p, '[data-invitation-offer]') && await until(() => p.evaluate(() => document.body.innerText.includes('Tobias Renner is your contact now')), 8_000), '3e-accepted-in-the-list-and-said');
+    check(JSON.stringify(said('POST /accept')[0]?.workspaces) === JSON.stringify([WORKSPACE]), '3f-only-what-was-ticked-is-given', JSON.stringify(said('POST /accept')[0]));
+    await click(p, act('answer')); await has(p, '[data-invitation-typed]');
+    await type(p, GOES);
+    await click(p, act('open-invitation'));
+    check(/you can, on Gallery PC:.*open and change Gallery site.*Agents they can write to/.test(await until(() => text(p, '[data-invitation-offer]'), 10_000) ?? ''), '3g-where-i-go-there', await text(p, '[data-invitation-offer]'));
+    await pictures(p, '4c-accept-where-i-go');
+    await click(p, act('decline'));
+    check(await gone(p, '[data-invitation-offer]') && said('POST /decline').length === 1, '3h-declined');
+
+    // ── ONE RELATIONSHIP ──
+    await click(p, `${PERSON('mara')} ${act('open')}`);
+    check(/You are the Service Member.*You can open and change the whole of Harbour PC, without being asked each time/.test(await until(() => text(p, ONE('mara')), 10_000) ?? ''), '4-what-each-is-and-may-do', await text(p, ONE('mara')));
+    await pictures(p, '3-relationship');
+    await choose(p, 'shop-builder');
+    check(await until(async () => tynn.relations.find((r) => r.id === 'mara').agents.length === 2 && await ticked(p, 'shop-builder') === true, 15_000), '4b-one-more-agent-they-can-write-to', JSON.stringify(tynn.relations[0].agents));
+    check(tynn.relations.find((r) => r.id === 'mara').agents.every((a) => a.workspace === null), '4c-no-workspace-of-mine-is-named-to-them');
+    await click(p, act('back'));
+    await click(p, `${PERSON('tobias')} ${act('open')}`);
+    await has(p, ONE('tobias'));
+    check(/front-desk/.test(await text(p, ONE('tobias')) ?? '') && !/docs-writer/.test(await text(p, ONE('tobias')) ?? ''), '4d-they-see-the-agents-of-what-they-were-given', await text(p, ONE('tobias')));
+    await pictures(p, '3b-relationship-they-come-here');
+    await click(p, '[data-ask-every-time] button');
+    check(await until(async () => /and asks you each time/.test(await text(p, ONE('tobias')) ?? ''), 10_000) && said('PATCH /tobias')[0]?.ask_each_visit === true, '4e-ask-me-every-time');
+    await click(p, act('cut'));
+    check(/This cannot be undone/.test(await until(() => text(p, ONE('tobias')), 5_000) ?? '') && tynn.relations.some((r) => r.id === 'tobias'), '4f-cut-asks-once-first');
+    await pictures(p, '3c-cut-asks');
+
+    // CUT WHILE TYNN IS NOT REACHED: over here at once, and Tynn hears it later.
+    tynn.mode = 'drop';
+    const pressed = Date.now();
+    await click(p, act('cut-confirm'));
+    check(await gone(p, ONE('tobias'), 45_000) && await gone(p, PERSON('tobias')), '5-it-is-over-here-without-tynn', `${Date.now() - pressed} ms`);
+    check(tynn.relations.some((r) => r.id === 'tobias'), '5b-CONTROL-tynn-has-not-heard-it');
+    await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
+    check(await has(p, '[data-contacts="offline"]', 45_000) && await has(p, PERSON('mara')), '5c-it-says-so-and-the-contacts-stay', await text(p, '[data-contacts-trouble]'));
+    await pictures(p, '6-tynn-not-reached');
+    tynn.mode = 'own';
+    await click(p, act('try-again'));
+    check(await has(p, '[data-contacts="read"]', 30_000) && await until(() => !tynn.relations.some((r) => r.id === 'tobias'), 30_000) && await gone(p, PERSON('tobias')), '5d-then-tynn-hears-it-and-it-stays-cut');
+
+    // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
+    const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };
+    await reopen('older');
+    check(await has(p, '[data-contacts="not-yet"]', 30_000) && /cannot do contacts yet/.test(await text(p, LIST) ?? ''), '6-an-older-tynn-is-said');
+    await reopen('out');
+    check(await has(p, '[data-contacts="signed-out"]', 30_000) && await has(p, PERSON('mara')), '6b-signed-out-is-said-and-the-contacts-stay');
+    await pictures(p, '7-signed-out');
+    check(await click(p, act('sign-in')) && await has(p, '[data-settings-page="tynn"]'), '6c-and-leads-to-signing-in');
+} catch (error) {
+    check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
+    await live?.host.page?.shot(join(OUT, '99-at-the-failure.png')).catch(() => {});
+}
+await over();
