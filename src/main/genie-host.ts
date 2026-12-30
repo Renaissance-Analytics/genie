@@ -363,6 +363,7 @@ import { attentionLimitsFrom } from './attention-store.js';
 import { startHostMcp, type HostMcp } from './host-mcp.js';
 import { hostPluginTools } from './plugins-host.js';
 import { MARKETPLACE_PAGE_BYTES, openMarketplacePlugins } from './marketplace-client.js';
+import { marketplaceAtWork } from './marketplace-at-work.js';
 import { MarketplaceHost } from './marketplace-host.js';
 import { MARKETPLACE_ARCHIVE_BYTES } from './marketplace-archive.js';
 import { CatalogService } from './catalog-host.js';
@@ -1525,6 +1526,7 @@ async function main(): Promise<void> {
             return marketplaceArchiveTransport(url, init);
         },
     }).catch((error: unknown) => { say(`Marketplace is unavailable: ${error instanceof Error ? error.message : String(error)}`); return undefined; });
+    const marketplace = marketplaceHost && marketplaceAtWork(marketplaceHost, (work, run) => (hostFeatures ? hostFeatures.during(work, run) : run()));
     /*
      * THE CATALOG (ADF A4, Tynn #448): Genie's own elements and every ENABLED installed plugin's, revisioned. Built again
      * whenever the plugins change; every window follows it over the engine connection (catalog.snapshot, catalog.changed).
@@ -2463,7 +2465,7 @@ async function main(): Promise<void> {
         appInbox: appInboxDoor,
         processes: processesService,
         cloneOffers: cloneOffersService,
-        marketplace: marketplaceHost,
+        marketplace,
         ...(gappBook ? { gapps: gappsApi(gappBook, gappAsk, gappPreviews ?? undefined), gappsChanged: (listener) => gappBook!.onChange(listener) } : {}),
         ...(gappBook && gappServer ? { gappSessions: gappSessions(gappBook, gappServer, gappPreviews ? { previews: gappPreviews, ask: gappAsk } : undefined) } : {}),
         browser: browserService,
@@ -3828,7 +3830,7 @@ async function main(): Promise<void> {
             terminals: () => terminalHost,
             trackCwd: () => settings.snapshot().track_cwd,
             terminalEnv: shellEnv,
-            marketplace: () => marketplaceHost ?? null,
+            marketplace: () => marketplace ?? null,
             gapps: () => (gappBook ? gappsApi(gappBook, gappAsk, gappPreviews ?? undefined) : null),
             onGappsChanged: (listener) => gappBook?.onChange(listener) ?? (() => {}),
             // Tag release in a linked workspace asks Tynn for the release decision (PM G-4); no account = refused, never ungated.

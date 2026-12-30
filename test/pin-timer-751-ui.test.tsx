@@ -95,14 +95,14 @@ describe('when it lapses', () => {
         expect(gone).toBe(live);
     });
 
-    it('New PIN asks for a new PIN; a Re-pair’s New PIN is a Re-pair of the same device', () => {
+    it('New PIN asks for a new PIN; a Re-pair’s New PIN is a Re-pair of the same device', async () => {
         const actions: FeatureAction[] = [];
         let el = mount(ended('expired'), T0 + 121_000, (a) => actions.push(a));
-        act(() => (el.querySelector('[data-action="new-pin"]') as HTMLButtonElement).click());
+        await act(async () => { (el.querySelector('[data-action="new-pin"]') as HTMLButtonElement).click(); });
         act(() => root?.unmount());
         el.remove();
         el = mount(ended('expired', 'dev_old'), T0 + 121_000, (a) => actions.push(a));
-        act(() => (el.querySelector('[data-action="new-pin"]') as HTMLButtonElement).click());
+        await act(async () => { (el.querySelector('[data-action="new-pin"]') as HTMLButtonElement).click(); });
         expect(actions).toEqual([{ kind: 'remote.issuePin' }, { kind: 'remote.issuePin', replaces: 'dev_old' }]);
     });
 });

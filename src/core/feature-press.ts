@@ -237,6 +237,9 @@ const LONG_MS = 60 * 60_000;
 /** A setting, by its key: Save, Reset and a sound's file are the same work on it. */
 export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save', of: markOf(key) });
 
+/** A package of the Marketplace, downloaded for its review or installed: one piece of work, wherever its button is. */
+export const marketplacePress = (packageId: string): AtWork => ({ action: 'marketplace.install', of: markOf(packageId) });
+
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
 export function pressOfFeature(action: FeatureAction): AtWork {
     if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));

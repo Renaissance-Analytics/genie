@@ -126,7 +126,7 @@ describe('C4 Marketplace over the existing admitted local frame protocol', () =>
     });
     it('genie-host composes its own Marketplace into the answers, and main adds no dedicated IPC handler', () => {
         // The window's protocol is served by genie-host (Tynn #898 step 2d-4b2), from the Marketplace it owns.
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/marketplace:\s*\(\)\s*=>\s*marketplaceHost \?\? null,/);
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/marketplace:\s*\(\)\s*=>\s*marketplace \?\? null,/);
         expect(readFileSync('src/main/host-local-ports.ts', 'utf8')).toMatch(/marketplace:\s*sources\.marketplace,/);
         const source = readFileSync('src/main/main.ts', 'utf8');
         expect(source).not.toMatch(/ipcMain\.handle\(['"]genie:marketplace/);

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
-import { WorkBook, type Listed } from '../core/at-work.js';
+import { WorkBook, type AtWork, type Listed } from '../core/at-work.js';
 import { goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { answerOf, changedParts, withChange, type FeatureChange } from './feature-parts.js';
@@ -326,6 +326,9 @@ export class HostFeatures {
         this.#check(context);
         return answer;
     }
+
+    /** Something of this machine that is no feature action, listed for every window as those are. */
+    during<T>(work: AtWork, run: () => Promise<T>): Promise<T> { return this.#atWork.during(work, run); }
 
     #over(token: symbol): void { const press = this.#presses.get(token); if (press) { this.#presses.delete(token); press.listed?.end(); } }
 
