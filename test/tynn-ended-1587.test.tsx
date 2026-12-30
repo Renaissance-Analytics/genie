@@ -161,9 +161,12 @@ describe('the account', () => {
         expect(account.ended()).not.toBeNull();
         await account.signOut();
         expect(account.ended()).toBeNull();
-        // Pressed while the second look is still to come: there is none any more.
-        t.state.me = 200;
-        await account.signIn(code('c'));
+    });
+
+    it('a sign-out pressed while the second look is still to come: there is none any more', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
         t.state.me = 404;
         await account.recheck();
         await account.signOut();

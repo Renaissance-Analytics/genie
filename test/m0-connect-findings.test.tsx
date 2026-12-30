@@ -108,8 +108,8 @@ describe('2. Open never brings forward another account’s window, or a dropped 
     });
 
     it('wired: the window tells main that its connection is over for good, and takes it back only when it is connected again', () => {
-        // Not while it dials once more: Tynn's no to that very dial is what signs this Genie out.
-        expect(app).toMatch(/const over = state\?\.connected === true \? false : relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\) \? true : null;\s*useEffect\(\(\) => \{ if \(over !== null\) window\.genie\?\.remoteWindows\?\.connectionOver\?\.\(over\); \}, \[over\]\);/);
+        // Not while it dials once more: Tynn's no to that very dial is what signs this Genie out. Over as well while it asks once for a new way in (Tynn #1587).
+        expect(app).toMatch(/const over = state\?\.connected === true \? false : hostHold === 'changed' \|\| \(relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\)\) \? true : null;\s*useEffect\(\(\) => \{ if \(over !== null\) window\.genie\?\.remoteWindows\?\.connectionOver\?\.\(over\); \}, \[over\]\);/);
         expect(preload).toMatch(/connectionOver: \(over\) => \{ ipcRenderer\.send\('genie:remote-connection-over', over\); \}/);
         expect(main).toMatch(/ipcMain\.on\('genie:remote-connection-over', \(event, over: unknown\) => \{\s*const win = BrowserWindow\.fromWebContents\(event\.sender\);\s*const was = win !== null && remoteWindowOver\.get\(win\) === true;\s*if \(win\) remoteWindowOver\.set\(win, over === true\);\s*if \(was && over !== true\) closeRelayWindowsOfOtherAccounts\(\);\s*\}\);/);
         expect(main).toMatch(/openedBy: remoteWindowAccount\.get\(w\) \?\? null, over: remoteWindowOver\.get\(w\) === true \}\)/);
