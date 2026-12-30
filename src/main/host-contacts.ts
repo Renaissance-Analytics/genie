@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { Contact, ContactKnock } from '../core/contacts.js';
+import { SHOWN_MAX, sameAgent, sameAgents, shownAgents, type Contact, type ContactKnock, type OwnAgent } from '../core/contacts.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { ContactBook, type TynnAnswer } from './contact-book.js';
@@ -75,6 +75,8 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
     readonly socket: (url: string) => SocketLike;
     readonly schedule: (fn: () => void, ms: number) => () => void;
     readonly onChange: () => void;
+    /** Every agent of this workstation, or null while that cannot be said for sure. */
+    readonly agents?: () => readonly OwnAgent[] | null;
     readonly now?: () => number;
     readonly log?: (line: string) => void;
 }
@@ -93,6 +95,11 @@ export class HostContacts {
     #cancelRecheck: (() => void) | null = null;
     /** When Tynn last answered with the list. */
     #heardAt = -Infinity;
+    /** The list of agents each contact was told last, so one Tynn did not take is not said over and over. */
+    readonly #told = new Map<string, { readonly list: string; readonly at: number }>();
+    /** Since when an agent a contact sees is not found here, by contact, workspace and name. */
+    #gone = new Map<string, number>();
+    #telling: Promise<void> = Promise.resolve();
     #looking: Promise<void> = Promise.resolve();
     #stopped = false;
 
@@ -109,7 +116,7 @@ export class HostContacts {
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => call(method, `/relationships${path}`, body),
-            onChange: ports.onChange,
+            onChange: () => { ports.onChange(); this.agentsChanged(); },
             onRead: () => { this.#heardAt = this.#now(); },
         });
         this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
@@ -129,6 +136,42 @@ export class HostContacts {
     /** What it holds is from now. After a sleep or without a network it is not, and nothing is taken by it. */
     fresh(): boolean {
         return this.book.known() && this.#now() - this.#heardAt < 2 * CONTACTS_RECHECK_MS;
+    }
+
+    /** The agents here, or what a contact was given, may have changed: tells Tynn where a contact should see others than it does. */
+    agentsChanged(): void {
+        this.#telling = this.#telling.then(() => this.#tellAgents()).catch((error: unknown) => this.#ports.log?.(`contacts: the agents here could not be told: ${error instanceof Error ? error.message : String(error)}`));
+    }
+
+    async #tellAgents(): Promise<void> {
+        const own = this.#ports.agents?.() ?? null;
+        const workstation = this.#workstation;
+        if (own === null || !this.fresh()) return;
+        const gone = new Map<string, number>();
+        const lists = this.book.contacts().map((contact) => {
+            const agents = shownAgents(contact, own);
+            // Leaving the list ends its connection, so it leaves when it is still gone a while later, not at the first look:
+            // a folder or a project.json can be unreadable for a moment.
+            const waits = contact.ours.filter((a) => {
+                if (agents.some((b) => sameAgent(a, b))) return false;
+                const key = JSON.stringify([contact.id, a.workspace, a.name]);
+                const since = this.#gone.get(key) ?? this.#now();
+                gone.set(key, since);
+                return this.#now() - since < CONTACTS_RECHECK_MS;
+            });
+            return { contact, agents: [...waits, ...agents].slice(0, SHOWN_MAX) };
+        });
+        this.#gone = gone;
+        for (const { contact, agents } of lists) {
+            if (this.#stopped || this.#workstation !== workstation) return;
+            if (!contact.stands || sameAgents(agents, contact.ours)) continue;
+            const list = JSON.stringify(agents);
+            const last = this.#told.get(contact.id);
+            if (last?.list === list && this.#now() - last.at < CONTACTS_RECHECK_MS) continue;
+            this.#told.set(contact.id, { list, at: this.#now() });
+            const { status } = await this.#call('PUT', `/relationships/${encodeURIComponent(contact.id)}/agents`, { agents });
+            if (status < 200 || status >= 300) this.#ports.log?.(`contacts: Tynn did not take the agents here (HTTP ${status})`);
+        }
     }
 
     look(): Promise<void> {

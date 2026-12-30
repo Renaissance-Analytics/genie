@@ -123,6 +123,30 @@ export function parseContacts(body: unknown): Contact[] | null {
     return Array.isArray(list) ? some(list, contactOf) : null;
 }
 
+/** An agent of this workstation: `ids` name its workspace, here and in Tynn; `workspace` is null while what that is called cannot be read. */
+export interface OwnAgent { readonly name: string; readonly workspace: string | null; readonly ids: readonly string[] }
+
+/** What Tynn takes as a name; one it does not take would have it refuse the whole list. */
+const NAMED = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u;
+const PLACED = /^[A-Za-z0-9._:-]{1,190}$/;
+export const SHOWN_MAX = 100;
+
+/**
+ * WHICH AGENTS HERE A CONTACT SEES. Where they visit this workstation: those of the workspaces they were given. Otherwise only
+ * those the person showed them, less the ones that are gone. The connection of an agent that leaves this list ends, so one
+ * whose workspace cannot be named now stays as it is.
+ */
+export function shownAgents(contact: Contact, own: readonly OwnAgent[]): ContactAgent[] {
+    const kept = contact.ours.filter((a) => own.some((o) => o.name === a.name && (o.workspace ?? a.workspace) === a.workspace));
+    if (contact.rights.on !== 'yours') return kept;
+    const given = own.filter((o) => contact.rights.whole || contact.rights.workspaces.some((w) => o.ids.includes(w.id)));
+    const unnamed = kept.filter((k) => given.some((g) => g.workspace === null && g.name === k.name));
+    const all = [...unnamed, ...given.flatMap(({ name, workspace }) => (workspace !== null && NAMED.test(name) && PLACED.test(workspace) ? [{ name, workspace }] : []))];
+    return all.filter((a, i) => all.findIndex((b) => sameAgent(a, b)) === i).slice(0, SHOWN_MAX);
+}
+
+export const sameAgents = (a: readonly ContactAgent[], b: readonly ContactAgent[]): boolean => a.length === b.length && a.every((x) => b.some((y) => sameAgent(x, y)));
+
 export const sameAgent = (a: ContactAgent, b: ContactAgent): boolean => a.name === b.name && a.workspace === b.workspace;
 
 function between(contact: Contact, ours: ContactAgent, theirs: ContactAgent): ContactKnock | null {

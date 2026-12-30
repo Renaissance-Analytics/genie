@@ -280,7 +280,28 @@ describe('the contacts of a running host', () => {
         h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop'], ['gone', 'shop']) }, { ...row('r3'), agents: [] }];
         await h.contacts.look();
         await settle();
+        // Not at the first look: that would end its connection for a folder that cannot be read for a moment.
+        expect(h.told).toEqual([]);
+        h.world.now += CONTACTS_RECHECK_MS;
+        await h.contacts.book.refresh();
+        await settle();
         expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', 'shop']) }]);
+    });
+
+    it('one that was away for a moment keeps its place', async () => {
+        const h = await host();
+        h.here.agents = [];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop']), rights: rights(true) }];
+        await h.contacts.look();
+        await settle();
+        h.here.agents = [mine('front-desk', 'shop')];
+        h.contacts.agentsChanged();
+        await settle();
+        h.here.agents = [];
+        h.world.now += CONTACTS_RECHECK_MS;
+        await h.contacts.book.refresh();
+        await settle();
+        expect(h.told).toEqual([]);
     });
 
     it('takes nothing away while the list of agents here cannot be read whole', async () => {

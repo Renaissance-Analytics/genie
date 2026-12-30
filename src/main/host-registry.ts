@@ -1,9 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AwakeSlugs, slugsFor } from '../core/address.js';
 import { couldBe, type DamagedRow, type Doubt, type LookedFor } from '../core/agent-whereabouts.js';
+import type { OwnAgent } from '../core/contacts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
+import { isOsAgent } from '../core/os-agent.js';
 import { workspaceNameFor } from './workspace-names.js';
 import { folderName } from '../core/workspace-name.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
@@ -102,6 +104,21 @@ export class HostRegistry {
 
     /** Every agent there is, those in a hibernated workspace too (Tynn #1286). */
     everyAgent(): readonly AgentRecord[] { return this.#agents; }
+
+    /**
+     * The agents another person's workstation may be shown, by their addresses, those in a hibernated workspace too (Tynn
+     * #1555). Never Genie's own, nor one that takes mail from nobody. Null until the list was read whole.
+     */
+    ownAgents(): readonly OwnAgent[] | null {
+        if (this.#unreadList !== null || this.#damaged.length > 0 || this.#unread.size > 0) return null;
+        const slugs = slugsFor(this.#named());
+        return this.#workspaces.flatMap((w) => {
+            const project = this.#tynnProjectOf(w.id);
+            const named = w.asleep === true || this.#names.has(w.id) || existsSync(w.path);
+            return this.#agents.filter((a) => a.workspaceId === w.id && a.accessScope !== 'none' && !isOsAgent(a))
+                .map((a) => ({ name: a.name, workspace: named ? slugs.get(w.id) ?? null : null, ids: project === undefined ? [w.id] : [w.id, project] }));
+        });
+    }
 
     /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
     anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
