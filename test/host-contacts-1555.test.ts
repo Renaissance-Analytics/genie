@@ -475,6 +475,14 @@ describe('the contacts of a running host', () => {
             await h.contacts.show('r1', ['agent-front-desk'], []);
             expect(names(h)).toEqual(['front-desk']);
         });
+        it('one that is ticked, but called now what Tynn would not take, waits too', async () => {
+            const h = await away();
+            h.here.agents = [{ ...mine('<b>', 'shop'), id: 'agent-front-desk' }, mine('writer', 'atlas')];
+            await h.contacts.show('r1', ['agent-front-desk', 'agent-writer'], []);
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            await h.contacts.show('r1', ['agent-writer'], ['agent-front-desk']);
+            expect(names(h)).toEqual(['till', 'writer']);
+        });
         it('first missed by the change itself: the five minutes begin there', async () => {
             const h = await away();
             h.here.agents = [mine('writer', 'atlas')];
