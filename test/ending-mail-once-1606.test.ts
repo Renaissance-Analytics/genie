@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,12 +38,13 @@ vi.mock('../src/main/store.js', async (original) => {
     } };
 });
 
-const FLOW = 'builtin:repo-gap-review', STEPS = 6, WREN = { id: 'agent-wren', name: 'wren' };
+const GAP = ['builtin:repo-gap-review', 6, '{"controls":[]}'] as const, APPLY = ['builtin:which-obligations-apply', 1, '{"found":[]}'] as const, WREN = { id: 'agent-wren', name: 'wren' };
 const PUBLIC: ReviewsOver['files'] = { gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) };
 let dir: string, up: Reviews[];
 const home = () => join(dir, 'home');
 const notes = () => join(home(), 'compliance-waiting.json');
 const report = () => join(dir, 'shop', '.ai', 'compliance', 'reports', `${TODAY}-repo-gap-review.md`);
+const answered = () => join(dir, 'answered');
 const profile = () => join(dir, 'shop', '.ai', 'compliance', 'profile.json');
 const until = async (what: string, so: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 1000; i += 1) { if (await so()) return; await new Promise((r) => { setTimeout(r, 5); }); }
@@ -66,16 +67,16 @@ async function genie(over: ReviewsOver = {}) {
 }
 type Genie = Awaited<ReturnType<typeof genie>>;
 /** A run that an agent asked for, with every step answered but the last. */
-async function underWay(g: Genie): Promise<void> {
+async function underWay(g: Genie, [flow, steps, says]: typeof GAP | typeof APPLY = GAP): Promise<void> {
     const before = g.prompts.length;
-    expect(await g.engine.builtins!.start('shop', FLOW, WREN, 'agent')).toMatchObject({ ok: true });
-    for (let i = 1; i <= STEPS; i += 1) {
+    expect(await g.engine.builtins!.start('shop', flow, WREN, 'agent')).toMatchObject({ ok: true });
+    for (let i = 1; i <= steps; i += 1) {
         await until(`step ${i}`, () => g.prompts.length === before + i);
-        if (i < STEPS) lastStep(g);
+        if (i < steps) lastStep(g, says);
     }
 }
 /** The step that is asked now is answered. */
-function lastStep(g: Genie): void { g.reply('wren', '{"controls":[]}'); }
+function lastStep(g: Genie, says: string = GAP[2]): void { g.reply('wren', says); }
 /** An agent's answer that waits for a person. */
 async function waiting(g: Genie): Promise<void> {
     const [tool] = complianceTools({ resolveCaller: () => ({ agentId: WREN.id as AgentId, agentName: WREN.name, workspaceId: 'shop', workspacePath: join(dir, 'shop') }), compliance: g.host });
@@ -91,8 +92,17 @@ const still = async () => {
 
 const CASES = [
     {
-        what: 'a run', over: {} as ReviewsOver, ready: underWay, go: (g: Genie) => { lastStep(g); },
+        what: 'a run', over: {} as ReviewsOver, ready: (g: Genie) => underWay(g), go: (g: Genie) => { lastStep(g); },
         there: report, saved: /and its report is saved: .*repo-gap-review\.md/, unsure: /Genie stopped while what it found was being saved/, cut: /interrupted: the run of .*no report of it/,
+    },
+    {
+        // What it found goes to the person's answers and not into a report.
+        what: 'a run that hands in answers', ready: (g: Genie) => underWay(g, APPLY), go: (g: Genie) => { lastStep(g, APPLY[2]); },
+        over: { answers: {
+            refusal: async () => null,
+            save: async () => { await place('before the answers'); await writeFile(answered(), 'yes'); await place('after the answers'); return { end: { kind: 'answers', found: 1, asked: 1 }, told: 'One answer is saved.' }; },
+        } } as ReviewsOver,
+        there: answered, saved: /ended: the run of .*One answer is saved/, unsure: /Genie stopped while what it found was being saved/, cut: /interrupted: the run of .*no report of it/,
     },
     {
         what: 'a write that waited', over: { files: PUBLIC } as ReviewsOver, ready: waiting, go: (g: Genie) => { void g.door.answer(g.held.items()[0]!.id, 'write').catch(() => undefined); },
@@ -133,7 +143,9 @@ describe.each(CASES)('$what that ends', ({ over, ready, go, there, saved, unsure
             await next.mail.tellLost();
             const once = next.told(), third = await genie();
             await third.mail.tellLost();
-            const so = (text: string): boolean => unsure.test(text) || (isThere ? saved : cut).test(text);
+            // From the mail on, how it ended is known: then it is not left open.
+            const known = at >= places.indexOf('before the mail');
+            const so = (text: string): boolean => (!known && unsure.test(text)) || (isThere ? saved : cut).test(text);
             const right = once.length === 1 && so(once[0]!) && third.told().length === 1;
             heard.push(`stopped ${places[at]} (${at + 1} of ${places.length}), ${isThere ? 'saved' : 'not saved'}: ${right ? 'right' : JSON.stringify([once, third.told().length])}`);
         }
@@ -150,7 +162,7 @@ describe('a run', () => {
         expect((await genie()).told()).toEqual([expect.stringMatching(/interrupted: the run of .*did not finish and there is no report of it.*run it again/)]);
     });
 
-    it('whose report is being saved when Genie quits: the next start does not say that there is none', async () => {
+    it('whose report is being saved when Genie quits: it is told that it is saved, and the next start says nothing else', async () => {
         const g = await genie();
         await underWay(g);
         disk.watched = true;
@@ -162,7 +174,7 @@ describe('a run', () => {
         const next = await genie();
         await next.mail.tellLost();
         expect(next.told()).toHaveLength(1);
-        expect(next.told()[0]).not.toMatch(/no report of it|did not finish/);
+        expect(next.told()[0]).toMatch(/its report is saved/);
     });
 
     it('and another right after it: two mails, each with its own key', async () => {
