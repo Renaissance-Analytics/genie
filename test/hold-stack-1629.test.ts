@@ -92,6 +92,10 @@ describe('it never keeps the program', () => {
         expect(left('', 'theLook(1_050); process.exit(0);')).toBeLessThan(15_000);
         expect(left('', "execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 2500)']); process.exit(0);")).toBeLessThan(15_000);
     });
+    it('one that ends just as it is asked, whenever that is, is gone at once and waits for no debugger', { timeout: 120_000 }, () => {
+        // `held` wants nothing said on the error output, where Node says that it waits for one.
+        for (const ms of [950, 980, 1_000, 1_020, 1_050, 1_100, 1_500]) expect(left('', `theLook(${ms}); process.exit(0);`), String(ms)).toBeLessThan(15_000);
+    });
 });
 
 describe('the watchdog', () => {
