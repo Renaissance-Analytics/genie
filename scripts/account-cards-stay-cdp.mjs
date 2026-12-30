@@ -10,6 +10,8 @@
  *   P  the panel: Studio's read fails, Studio is signed out, nobody and then somebody else is signed in as Main, Main's own again; Main near
  *      its limit and with room again, which brings the switch offer and takes it away; readings that rank Studio and Lab the other way round
  *   S  Settings: the same of Main and Studio
+ *   R  before that: Genie is started anew, and the first readings after it move nothing either. Only an account's very first reading does
+ *      (its limits come into its card); what moved then is written down as NOTE
  *   C  a usage read of Codex's Studio, which has a folder of its own, puts a wrong badge right, both ways
  * From the first state on, every frame is measured: where each card stands, and each button of it. A button that comes later has to come back
  * to the same place each time. Each state is photographed, light and dark.
@@ -87,6 +89,21 @@ const CODEX = { main: 'account_legacy_codex', studio: `account_${'c'.repeat(32)}
 const limits = (fiveHour, week) => ({ primary: { usedPercent: fiveHour, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 9_000 }, secondary: { usedPercent: week, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 4 * 86_400 }, planType: 'plus' });
 
 let app, page, root, failure = null, code = 1;
+/** Ends the app and its genie-host, and only them; false when something of them is left. */
+async function endApp() {
+    const hostPid = root ? json(join(root, '.genie', 'runtime', 'host.json'))?.pid ?? null : null;
+    if (app && WIN) {
+        // The app's tree, this run's genie-host and the agent's stand-in, ended and waited for by one helper (Tynn #1031).
+        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN });
+        if (!ended.ok) { console.log(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); return false; }
+    } else if (app) {
+        if (app.exitCode === null) { try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ } }
+        await sleep(2_000);
+        if (app.exitCode === null) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
+        try { if (hostPid) process.kill(hostPid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    return true;
+}
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
@@ -129,16 +146,20 @@ try {
         account(CODEX.studio, 'codex', 'Studio', 'studio@example.invalid', studioCodex),
     ] }, null, 2));
 
-    const fd = openSync(join(OUT, 'electron.log'), 'w'), electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
+    const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-    app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`app: ${e.message}`));
-    page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
-    await waitForPageProbe(page);
-    await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
-    await page.send('Page.enable');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await closeWhatsNew((expression) => page.evaluate(expression));
+    const start = async () => {
+        const fd = openSync(join(OUT, 'electron.log'), 'a');
+        app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(`app: ${e.message}`));
+        page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
+        await waitForPageProbe(page);
+        await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
+        await page.send('Page.enable');
+        await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+        await closeWhatsNew((expression) => page.evaluate(expression));
+    };
+    await start();
     const has = (sel) => page.call((s) => Boolean(document.querySelector(s)), sel);
     const text = (sel) => page.call((s) => document.querySelector(s)?.textContent ?? null, sel);
     /**
@@ -229,6 +250,30 @@ try {
     const other = (sel) => page.call((s) => [...document.querySelectorAll(`${s} [data-accounts-others-list] section[data-account]`)].map((el) => el.getAttribute('data-account')).join(), sel);
     /** The line of a card says it in one line that fits, and Why opens the rest with a real click. */
     const line = (sel) => page.call((s) => { const el = document.querySelector(`${s} [data-account-line]`), said = el?.querySelector('[data-usage-short]') ?? el; return el ? { lines: document.querySelectorAll(`${s} [data-account-line]`).length, high: Math.round(el.getBoundingClientRect().height), words: said.textContent, cut: said.scrollWidth > said.clientWidth } : null; }, sel);
+
+    // STARTED ANEW. The very first readings of all, then a second start: from the first frame of the panel until each account was read again.
+    const three = async (used) => { let ok = true; for (const [id, at] of [[CLAUDE.main, used[0]], [CLAUDE.studio, used[1]], [CLAUDE.lab, used[2]]]) ok = (await a.when(`${id} read`, inPanel(id), own(at), 90_000)) !== null && ok; return ok; };
+    const readAll = async () => { for (const id of [CLAUDE.main, CLAUDE.studio, CLAUDE.lab]) await click(`${inPanel(id)} [data-action="check-usage"]`); };
+    await stay(a.pop, 'section[data-account]');
+    await a.open();
+    await readAll();
+    const first = await three([12, 33, 5]), then = await stayed();
+    console.log(`NOTE the very first readings: ${JSON.stringify(then)}`);
+    await page.shot('restart-1-before');
+    demand(await endApp(), 'the first Genie did not end');
+    page.socket.close();
+    await until('its port free', async () => { try { await targets(PORT); return false; } catch { return true; } }, 30_000);
+    main(0.13); studio(0.34); lab(0.06);
+    await start();
+    await stay(a.pop, 'section[data-account]');
+    await a.open();
+    const known = await page.call((s) => [...document.querySelectorAll(`${s} section[data-account]`)].map((el) => el.textContent), a.pop);
+    await page.shot('restart-2-just-opened');
+    await readAll();
+    check('R1', first && await three([13, 34, 6]), 'started anew: each account is read again', known);
+    await still('R2', 'and from the first frame of the panel no card and no button of one has moved');
+    await page.shot('restart-3-read-again');
+    await a.close();
 
     for (const [width, height] of WIDTHS) {
         const w = String(width), P = `P${w}-`, S = `S${w}-`, last = width === WIDTHS.at(-1)[0];
@@ -363,17 +408,7 @@ try {
     try { if (page) await page.shot('failure'); } catch { /* gone */ }
 } finally {
     for (const s of sessions) { try { s.socket.close(); } catch { /* gone */ } }
-    const hostPid = root ? json(join(root, '.genie', 'runtime', 'host.json'))?.pid ?? null : null;
-    if (app && WIN) {
-        // The app's tree, this run's genie-host and the agent's stand-in, ended and waited for by one helper (Tynn #1031).
-        const ended = await endOwnRun({ app, hostPid, since: RUN_BEGAN });
-        if (!ended.ok) { code = 1; console.log(`FAIL LEFT RUNNING by this row's own cleanup: ${ended.words}`); }
-    } else if (app) {
-        if (app.exitCode === null) { try { process.kill(-app.pid, 'SIGTERM'); } catch { /* gone */ } }
-        await sleep(2_000);
-        if (app.exitCode === null) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
-        try { if (hostPid) process.kill(hostPid, 'SIGKILL'); } catch { /* gone */ }
-    }
+    if (!(await endApp())) code = 1;
     try { if (code !== 0 && root) { copyFileSync(join(root, '.genie', 'logs', 'genie-host.log'), join(OUT, 'genie-host.log')); for (const provider of ['claude', 'codex']) copyFileSync(join(root, `stub-${provider}`, 'calls.jsonl'), join(OUT, `calls-${provider}.jsonl`)); } } catch { /* none */ }
     writeFileSync(join(OUT, 'result.json'), JSON.stringify({ code, failure, checks }, null, 2));
 }
