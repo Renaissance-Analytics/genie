@@ -41,6 +41,9 @@ describe('which rule holds', () => {
         const { book } = world();
         await book.set({ workspaceId: 'ws-1', of: 'repo', repo: `${ENGINES}.git` }, { notKnown: 'never' }, person);
         expect(book.rulesFor(place('t-2', 'https://git.example/Team/Engines/')).notKnown).toBe('never');
+        // Its provider names it by https, the workspace's own copy by the key it is reached with.
+        for (const url of ['git@git.example:team/engines.git', 'ssh://git@git.example/team/engines']) expect(book.rulesFor(place('t-2', url)).notKnown, url).toBe('never');
+        expect(book.rulesFor(place('t-2', 'git@git.example:other/engines.git')).notKnown).toBe('ask');
     });
 
     it('put back: the place is as the wider one again', async () => {
