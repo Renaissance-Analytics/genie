@@ -57,7 +57,8 @@ const file = (path: string, body: string, sha = `sha:${body}`): Opened => ({ ok:
 let panels = 0, WS = 'orbit-0';
 const EDITOR = '[data-editor]', SAVE = '[data-action="save-file"]', KEEP = '[data-action="keep-mine"]', DIFF = '[data-action="show-diff"]', OPENING = '[data-file-opening]', AGAIN = '[data-action="read-again"]';
 const DOING = '[data-file-doing]', PROBLEM = '[data-file-problem]', FORM = '[data-file-op]', NAME = '[data-file-op] input', GO = '[data-action="confirm-file-op"]', LEAVE = '[data-action="cancel-file-op"]', WHY = '[data-problem="file-op"]';
-const row = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-react-fancy-tree-node] > button')].find((b) => b.textContent?.trim().endsWith(label)) ?? null;
+/** A row of the tree, whether or not it has the mark of unsaved text after its name. */
+const row = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-react-fancy-tree-node] > button')].find((b) => b.textContent?.replace(/●$/, '').trim().endsWith(label)) ?? null;
 /** The menu of a row in the tree, or of its empty space, and one of its entries. */
 const menu = async (of: string | null, entry: string) => {
     const on = of === null ? find<HTMLElement>('[data-file-menu="tree"]')! : row(of)!;
