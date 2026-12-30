@@ -78,6 +78,40 @@ describe('it agrees with what decides about a move and a restart', () => {
     });
 });
 
+/**
+ * CAN IT GO ON ONCE ITS WAITER IS GONE, in no number, and be cut unseen? Measured with Claude Code 2.1.358 (2026-12-30), the command writing
+ * a line a second: whoever stops the waiter ends the command too, and Claude reports it `stopped`. One that runs into its own timeout goes
+ * on, and Claude says that it is in the background now. The rows are those it sent, in its order.
+ */
+describe('a command whose waiter is gone', () => {
+    const stopped = (id: string) => task({ event: 'ended', taskId: id, toolUseId: `call-${id}`, status: 'stopped', summary: 'bash tick.sh' });
+    const killed = (id: string) => task({ event: 'updated', taskId: id, patch: { status: 'killed', endTime: 5_000 } });
+    const background = (id: string) => task({ event: 'updated', taskId: id, patch: { isBackgrounded: true } });
+    const h1 = { taskId: 'h1', taskType: 'local_agent', description: 'helper h1' }, c1 = { taskId: 'c1', taskType: 'local_bash', description: 'command c1' };
+    const inFront = () => [live([h1]), helper('h1'), command('c1', false, 'h1')];
+
+    it.each([
+        ['the person stops the turn, and it is the agent’s own', [command('c1', false), stopped('c1')]],
+        ['the person stops the turn, and it is of a helper the agent waited for', [helper('h1', { isBackgrounded: false }), command('c1', false, 'h1'), stopped('c1'), killed('h1'), stopped('h1')]],
+        ['its helper is stopped, by the person, by the agent, or with the agent’s next turn', [...inFront(), killed('h1'), stopped('h1'), live([]), stopped('c1')]],
+    ])('%s: it ends too, and nothing runs', (_what, rows) => {
+        expect(mayStillRun(rows)).toEqual([]);
+        expect(places(rows)).toEqual([null, null, null]);
+        expect(agentShells(rows).running).toEqual([]);
+    });
+
+    it('it runs into its own timeout: it goes on in the background, and counts, also once its helper is done', () => {
+        const own = [command('c1', false), live([c1]), background('c1')];
+        expect(places(own)).toEqual(['1', '1', '1']);
+        const both = [...inFront(), live([h1, { ...c1, parentTaskId: 'h1' }]), background('c1')];
+        expect(places(both)).toEqual(['2', '2', '2']);
+        const alone = [...both, task({ event: 'updated', taskId: 'h1', patch: { status: 'completed', endTime: 5_000 } }), ended('h1'), live([{ ...c1, parentTaskId: 'h1' }])];
+        expect(places(alone)).toEqual(['1', '1', '1']);
+        expect(mayStillRun(alone)).toEqual(['shell']);
+        expect(cutWork(alone, 9_000).tasks.map((t) => t.id)).toEqual(['c1']);
+    });
+});
+
 describe('the Shells tab', () => {
     const html = (rows: readonly TimedEvent[]) => renderToStaticMarkup(<ShellsPanel shells={agentShells(rows)} agentName="atlas" provider="claude" />);
 
