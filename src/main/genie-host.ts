@@ -247,6 +247,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
+import { recordBeforeStop, type ShutdownRecordPorts } from './shutdown-record.js';
 import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
@@ -1394,6 +1395,17 @@ async function main(): Promise<void> {
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
     const updatesFromLauncher = launcherLink(process.env) !== null;
     const launcherForUpdates = launcherWire(runtime, 'host', build);
+    /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts): what the record reads and writes. */
+    const atStop: Required<ShutdownRecordPorts> = {
+        agents: () => hostRegistry.listAgents(),
+        probe: orAboutToStart((id) => host.probe(id), aboutToStart),
+        pending: async () => {
+            const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
+            return { running, interrupted };
+        },
+        markRunningAtQuit: (ids) => registryStore.writeRunningAtQuit(ids),
+        markInterruptedAtQuit: (ids) => registryStore.writeInterruptedAtQuit(ids),
+    };
     const updatesService = new UpdatesService({
         ...(capabilities.window ? {} : { unavailable: NO_UPDATES_HERE }),
         ...(updatesFromLauncher ? {
@@ -1419,8 +1431,8 @@ async function main(): Promise<void> {
             },
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
-                agents: () => hostRegistry.listAgents(),
-                probe: orAboutToStart((id) => host.probe(id), aboutToStart),
+                agents: atStop.agents,
+                probe: atStop.probe,
                 waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
@@ -1430,12 +1442,9 @@ async function main(): Promise<void> {
                 }),
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
-                readPending: async () => {
-                    const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
-                    return { running, interrupted };
-                },
-                writeRunningAtQuit: (ids) => registryStore.writeRunningAtQuit(ids),
-                writeInterruptedAtQuit: (ids) => registryStore.writeInterruptedAtQuit(ids),
+                readPending: atStop.pending,
+                writeRunningAtQuit: atStop.markRunningAtQuit,
+                writeInterruptedAtQuit: atStop.markInterruptedAtQuit,
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
                 onRecordError: (error) => { const line = `update: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); },
@@ -4458,6 +4467,8 @@ async function main(): Promise<void> {
         try {
             hangWatchdog.shuttingDown();
             say(`shutting down: ${why}`);
+            // Who comes back, before anything here can end a session or a turn (Tynn #1602).
+            await recordBeforeStop(atStop, (error) => { const line = `host shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
             mcpRecovery.dispose();
             toolServerWaits.close();
             // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when

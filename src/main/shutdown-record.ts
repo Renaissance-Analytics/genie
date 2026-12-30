@@ -45,6 +45,17 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
 }
 
 /**
+ * THE HOST'S OWN STOP, whoever asked for it (Tynn #1602): the tray, `genie shut-down`, the launcher, the system. The record is on
+ * disk before anything is stopped. A Quit or an update may have made it already, and stopped the agents since: `ports.pending` is
+ * what stands on disk, so that one is kept. A record that fails, or a disk that does not answer, never keeps Genie from stopping.
+ */
+export async function recordBeforeStop(ports: Required<ShutdownRecordPorts>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<never>((_, reject) => { late = setTimeout(() => { reject(new Error(`not written within ${waitMs} ms`)); }, waitMs); });
+    try { await Promise.race([recordShutdown(ports), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
+}
+
+/**
  * Restart-to-install's end of every session (updater.ts `DrainAgentsPort.stopAll`): the record is WRITTEN, on disk,
  * before the first session is stopped (genie#1244). It used to be fired and not awaited: the sessions stopped at once,
  * and the installer could take the process down before the write landed, leaving the list the last boot had emptied. A
