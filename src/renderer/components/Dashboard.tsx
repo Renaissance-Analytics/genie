@@ -10,7 +10,7 @@ import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/f
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
-import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
