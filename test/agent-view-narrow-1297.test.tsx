@@ -133,6 +133,7 @@ describe('the bar', () => {
     it.each([552, 712])('in a view of %i px (1280, 1440) the account’s words are at the top of the ⋯ menu, and in the bar for a screen reader only', (width) => {
         draw(width);
         expect(classes('[data-agent-runs-on]')).toContain('sr-only');
+        expect(classes('[data-account-line]')).not.toContain('px-1.5');
         openMenu();
         expect(line()).toBe('On Account 1');
     });
@@ -142,6 +143,12 @@ describe('the bar', () => {
         expect(classes('[data-agent-runs-on]')).not.toContain('sr-only');
         openMenu();
         expect(line()).toBeNull();
+    });
+
+    it.each([552, 1192])('its words stand apart from the icons on both sides, at %i px (Tynn #1542)', (width) => {
+        draw(width, { account: { movesTo: { id: 'account_2', label: 'Account 2', holds: { helpers: 2, commands: 1, until: 1 } } } });
+        expect(q('[data-agent-runs-on]')!.textContent).toContain('Switching to Account 2 when its 2 helpers and its command are done');
+        expect(classes('[data-account-line]')).toContain('px-1.5');
     });
 
     it('an account that asks for the person’s attention stays in the bar at every width', () => {
