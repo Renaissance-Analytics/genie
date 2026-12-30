@@ -103,7 +103,7 @@ describe('connecting', () => {
 
     it('a way the provider does not have is refused before anything is sent', async () => {
         const w = world(provider([]));
-        expect((await connectAccount(w.sessions, w.book, w.adapter, { ...ask, how: 'browser' })).ok).toBe(false);
+        expect(await connectAccount(w.sessions, w.book, w.adapter, { ...ask, how: 'browser' })).toMatchObject({ ok: false, why: 'refused', reason: 'This provider is not connected that way.' });
         expect(w.asked).toEqual([]);
     });
 
@@ -170,7 +170,7 @@ describe('the way to a provider', () => {
     ])('%s is refused, in an approved step too', (_what, request) => {
         expect([no(request), no(request, true)]).toEqual([expect.any(String), expect.any(String)]);
     });
-    it.each([
+    it.each<[string, Partial<HttpRequest>]>([
         ['a POST nobody named', { method: 'POST' }], ['a DELETE', { method: 'delete' }], ['a name that is not in the list', { method: 'POST', read: 'x' }],
         ['a named read on another path', { method: 'POST', read: 'propose', url: 'https://api.cloud.example/v2/apps' }], ['a longer path', { method: 'POST', read: 'propose', url: 'https://api.cloud.example/v2/apps/a/propose/b' }],
         ['a named read with another method', { method: 'PUT', read: 'propose', url: 'https://api.cloud.example/v2/apps/a/propose' }],
@@ -204,6 +204,7 @@ describe('the way to a provider', () => {
     it('what an adapter throws is not passed on, and a reason never holds a part of the sign-in', async () => {
         const w = world(() => json({})), pair = JSON.stringify({ access: 'access-text-1', refresh: 'refresh-text-1' });
         expect(JSON.stringify(await w.sessions.call(w.adapter, handle(pair), async () => { throw new Error('access-text-1'); }))).not.toContain('access-text');
+        expect(await w.sessions.call(w.adapter, handle(pair), async () => { throw new Error('the mail of a stranger'); })).toMatchObject({ ok: false, why: 'not-understood', reason: 'The answer was not understood.' });
         const said = await w.sessions.call(w.adapter, handle(pair), async () => ({ ok: false, why: 'refused', reason: 'It said refresh-text-1 is wrong.' }));
         expect(said).toMatchObject({ ok: false, reason: 'It said [redacted] is wrong.' });
     });
@@ -342,6 +343,23 @@ describe('a sign-in that renews itself', () => {
         expect(w.kept()).toBe('refresh-51');
         expect((await w.look()).ok).toBe(true);
         expect(w.asked.at(-1)!.headers['authorization']).toBe('Bearer access-52');
+    });
+
+    it('connected again with another key while the old one is still being opened: the old one is not used after', async () => {
+        let go = (): void => undefined;
+        const slow = new Promise<void>((r) => { go = r; });
+        const way: ConnectWay = { how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => { if (kept === 'old-key-1') await slow; return { ok: true, kept, until: null, sign: async () => ({ authorization: `Bearer ${kept}` }) }; } };
+        const w = world(provider(['app:read']), [way]);
+        await connectAccount(w.sessions, w.book, w.adapter, { ...ask, kept: 'first-key' });
+        const { id } = w.book.list()[0]!;
+        w.store.set(`deploy/${id}`, 'old-key-1');
+        w.sessions.forget(id);
+        const looking = checkAccount(w.sessions, w.book, w.adapter, id);
+        await connectAccount(w.sessions, w.book, w.adapter, { ...ask, kept: 'new-key-1' });
+        go();
+        await looking;
+        await checkAccount(w.sessions, w.book, w.adapter, id);
+        expect(w.asked.at(-1)!.headers['authorization']).toBe('Bearer new-key-1');
     });
 
     it('nothing of a sign-in is in the account file', async () => {
