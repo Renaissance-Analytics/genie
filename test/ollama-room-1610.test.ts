@@ -16,6 +16,8 @@ class Ollama {
     loaded = new Map<string, number>();
     calls: string[] = [];
     down = false; most = Infinity; refuse = '';
+    /** It says yes to a load, and nothing stays loaded. */
+    vanish = false;
     /** Called before each answer: what happens in between. */
     before: (call: string) => void = () => undefined;
     server!: Server; address = '';
@@ -30,7 +32,11 @@ class Ollama {
                 if (call === 'GET /api/tags') say(200, { models: [...this.models].map(([name, m]) => ({ name, digest: m.digest, details: { parent_model: m.parent } })) });
                 else if (call === 'GET /api/ps') say(200, { models: [...this.loaded].map(([name, context_length]) => ({ name, context_length })) });
                 else if (call === 'POST /api/create') { const from = this.models.get(b.from!)!, ctx = b.parameters!.num_ctx!; this.models.set(b.model!, { digest: `${from.digest}+${ctx}`, parent: b.from!, context: ctx }); say(200, { status: 'success' }); }
-                else if (call === 'POST /api/generate') { const m = this.models.get(b.model!); if (!m) { say(404); return; } this.loaded.set(b.model!, Math.min(m.context ?? 4_096, this.most)); say(200, { done: true }); }
+                else if (call === 'POST /api/generate') { const m = this.models.get(b.model!); if (!m) { say(404); return; }
+                    // Two names with the same weights and the same context are loaded once, and only the first of them is listed.
+                    const weights = (x: string) => this.models.get(x)?.digest.split('+')[0], context = Math.min(m.context ?? 4_096, this.most);
+                    if (this.vanish || [...this.loaded].some(([n, c]) => n !== b.model && c === context && weights(n) === weights(b.model!))) { say(200, { done: true }); return; }
+                    this.loaded.set(b.model!, Math.min(m.context ?? 4_096, this.most)); say(200, { done: true }); }
                 else if (call === 'DELETE /api/delete') { say(this.models.delete(b.model!) ? 200 : 404); }
                 else say(404);
             });
@@ -108,6 +114,21 @@ describe('before each turn', () => {
     it('loaded smaller by another program: it is loaded again', async () => {
         const r = room(); await r.prepare(PLAIN, WANT); ollama.loaded.set(OWN, 4_096);
         expect(await r.beforeTurn(OWN)).toEqual({ ok: true, name: OWN, context: WANT });
+    });
+
+    it('the same model is loaded with the same room under another name: Ollama lists only that one, and the turn goes on', async () => {
+        const r = room(); await r.prepare(PLAIN, WANT);
+        for (const [name, m] of [['theirs:latest', { digest: 'one+x', parent: PLAIN, context: WANT }], [PLAIN, { digest: 'one', parent: '', context: WANT }]] as const) {
+            ollama.models.set(name, { ...m }); ollama.loaded = new Map([[name, WANT]]);
+            expect(await r.beforeTurn(OWN), name).toEqual({ ok: true, name: OWN, context: WANT });
+            expect([...ollama.loaded.keys()]).toEqual([name]);
+        }
+    });
+
+    it('another model that is loaded with that room says nothing about this one', async () => {
+        const r = room(); await r.prepare(PLAIN, WANT);
+        ollama.models.set('other:1b', { digest: 'two', parent: '', context: WANT }); ollama.loaded = new Map([['other:1b', WANT]]); ollama.vanish = true;
+        expect(await r.beforeTurn(OWN)).toEqual({ ok: false, why: 'failed' });
     });
 
     it('it cannot be loaded that large: no turn, and both numbers', async () => {
