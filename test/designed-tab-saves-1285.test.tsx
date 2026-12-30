@@ -72,6 +72,11 @@ describe('a designed tab', () => {
         await answer({ ok: true }, 1);
         expect(went).toEqual(['home']);
     });
+    it('a removed tab is left at the host’s yes, before it goes from the list: its address is no page any more then', async () => {
+        await click('[data-action="remove-tab"]'); await answer({ ok: true });
+        expect([went, find('[data-workspace-tab="home"]')?.getAttribute('aria-selected')]).toEqual([['home'], 'true']);
+        await shows(); expect(went).toEqual(['home']);
+    });
     it('gone to another tab meanwhile: removing the first one does not take the person away from it', async () => {
         await click('[data-action="remove-tab"]'); await act(async () => { look('tab:tab-2'); }); await answer({ ok: true }); await shows();
         expect([went, find('[data-designed-tab="tab-2"]') !== null]).toEqual([[], true]);

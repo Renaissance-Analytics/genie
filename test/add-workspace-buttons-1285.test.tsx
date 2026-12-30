@@ -131,6 +131,17 @@ describe('the Add workspace dialog', () => {
             [{ title: 'No answer about orbit eleven', body: `${LOOK} (it broke)`, stays: true }],
         ]);
     });
+    it('over the network the lost line comes as an answer: that is not a no either', async () => {
+        const m = modal(); await m.named('orbit twelve'); await click(CREATE); await click(LEAVE); await m.show(false);
+        await m.create.yes({ ok: false, reason: 'the connection closed' });
+        expect(m.said).toEqual([{ title: 'No answer about orbit twelve', body: LOOK, stays: true }]);
+        const n = modal(); await n.named('orbit thirteen'); await click(CREATE); await n.create.yes({ ok: false, reason: 'the connection closed' });
+        expect(text(WHY)).toBe('The connection closed before an answer came. Look at what is shown now before you try again.');
+        // The build may go on there, so what it is built from stays.
+        const w = wizard(); await w.last(plain('/stage/twelve', true)); await click(BUILD); await click(LEAVE); await w.show(null);
+        await w.ask.yes({ ok: false, reason: 'the connection closed' });
+        expect([w.went, w.said]).toEqual([['closed'], [{ title: 'No answer about twelve', body: LOOK, stays: true }]]);
+    });
     it('pressed again when no answer came: the first press is done, and the second one’s no is not said', async () => {
         const m = modal(); await m.named('orbit nine'); vi.useFakeTimers(); await click(CREATE);
         await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); }); await click(CREATE);

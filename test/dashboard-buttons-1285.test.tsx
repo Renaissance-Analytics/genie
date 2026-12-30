@@ -10,6 +10,7 @@ import { pressOfFeature } from '../src/core/feature-press.js';
 import { pressOver } from '../src/core/press-over.js';
 import { Dashboard, type DashboardProps, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
 import { NO_ANSWER_MS, hostSays } from '../src/renderer/components/HostButton.js';
+import { PageFootContext } from '../src/renderer/components/PageRefusal.js';
 import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
 import { moveFilePanel } from '../src/renderer/file-window-action.js';
 import type { FeatureAction } from '../src/renderer/features.js';
@@ -51,7 +52,7 @@ function held() {
     const asked: unknown[][] = [], answers: ((r: Answer) => void)[] = [];
     return { asked, ask: (...what: unknown[]) => { asked.push(what); return new Promise<Answer>((ok) => { answers.push(ok); }); }, answer: (r?: Answer) => act(async () => { answers.shift()!(r); }) };
 }
-const board = (over: Partial<DashboardProps> = {}) => draw(<Dashboard rows={[row('one'), row('two', { workspaceId: 'borealis' })]} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} {...over} />);
+const board = (over: Partial<DashboardProps> = {}, foot: HTMLElement | null = null) => draw(<PageFootContext value={foot}><Dashboard rows={[row('one'), row('two', { workspaceId: 'borealis' })]} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} {...over} /></PageFootContext>);
 const waiting = (items: DeckItem[], over: Partial<DashboardWaiting> = {}): Partial<DashboardProps> => ({ waiting: { items, signals: QUIET, answering: null, onAnswer: noop, onOpenItem: noop, now: NOW, initiallyOpen: ['one', 'two'], ...over } });
 
 describe('a broken agent’s fixes', () => {
@@ -101,6 +102,15 @@ describe('a folder that is not there', () => {
         expect(state(LOCATE)).toEqual(WORKS);
         await h.answer({ ok: true });
         expect([state(LOCATE), refusal()]).toEqual([FREE, null]);
+    });
+    it('there, why not is said at the foot of the page with the workspace’s name: under the button stands what is wrong', async () => {
+        const h = held(), foot = document.createElement('div'); document.body.append(foot);
+        await board({ rows: [], faults, onLocateFolder: h.ask }, foot);
+        await click(`[data-empty-workspace="atlas"] ${LOCATE}`); await h.answer(NO);
+        const said = foot.querySelector('[data-action-refused="workspace.locate"]');
+        expect([said?.textContent, document.querySelectorAll('[data-action-refused]').length]).toEqual([`atlas: ${NO.reason}`, 1]);
+        await press(said!.querySelector<HTMLElement>('[data-action="refusal-dismiss"]')!, 'the dismiss button');
+        expect([foot.childElementCount, state(LOCATE)]).toEqual([0, FREE]); foot.remove();
     });
 });
 

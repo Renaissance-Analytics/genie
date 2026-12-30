@@ -103,7 +103,9 @@ describe('the Dashboard row’s Open window → Terminal, through the Shell (Tyn
         click(item('Terminal'));
         await flush();
         expect(asked).toEqual(['tynn']);
-        expect(trigger('a_tynn')?.getAttribute('title')).toContain('Terminals are not ready yet.');
+        // Said at the button that was pressed, and at no other (Tynn #1285).
+        const said = [...document.querySelectorAll('[data-action-refused="terminal.open"]')];
+        expect(said.map((s) => s.textContent)).toEqual([expect.stringContaining('Terminals are not ready yet.')]);
         expect(trigger('a_fancy')?.getAttribute('title')).toBe('Open in a new window');
     });
 
