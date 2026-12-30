@@ -217,9 +217,9 @@ export const OBLIGATIONS: readonly Obligation[] = [
         plain: {
             what: 'How the US Department of Defense checks that the companies working for it protect the information it gives them.',
             kind: 'Part of a US defense contract, also for those who work for the contractor.',
-            why: 'The department means to ask for a certain CMMC level before it awards a contract. The contractor has to pass the rules on to subcontractors that handle such information, and may put it only in cloud services that meet set requirements.',
+            why: 'The department means to ask for a certain CMMC level before it awards a contract. Phase 2, the assessments by outside assessors, was paused in July 2026: find out where it stands before you pay for one. The rules on protecting the information stay. The contractor passes them on to subcontractors that handle it, and may put it only in cloud services that meet set requirements.',
             leave: 'You have no part in a US defense contract, and no contractor puts its information into your service.',
-            source_ids: ['SRC-CMMC-RULE', 'SRC-DFARS-7012'],
+            source_ids: ['SRC-CMMC-RULE', 'SRC-CMMC-PAUSE', 'SRC-DFARS-7012'],
         },
         questions: [{ id: 'Q-US-DEFENSE', ask: 'Do you work under a US defense contract or subcontract, or do contractors put its information in your service?', no_means: 'CMMC comes with US defense contracts.' }],
         deadlines: [

@@ -227,7 +227,7 @@ function OneObligation({ standing: o, given, offer, decides, record, touch }: { 
                     <Button size="sm" variant="ghost" labelClassName="contents" type="button" data-action="toggle-obligation" aria-expanded={open} onClick={() => setOpen(!open)} className={`${ROW} ${answered ? 'w-auto min-w-0' : ''}`}>
                         <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0 text-[var(--fg-3)]" />
                         <span className="min-w-0 text-sm font-medium">{o.title}</span>
-                        <span data-nature={o.nature}><Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge></span>
+                        <span data-nature={o.nature} className="shrink-0 whitespace-nowrap"><Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge></span>
                         {!answered ? stale : null}
                     </Button>
                     {/* An open one has its ? beside its question. */}
