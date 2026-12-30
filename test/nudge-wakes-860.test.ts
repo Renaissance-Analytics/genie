@@ -7,7 +7,7 @@ import { agentRecord, mintAgentId, type AgentId } from '../src/core/identity.js'
 import { resolveAddress } from '../src/core/inbox.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { SessionDriverFactory } from '../src/core/session.js';
-import { hostAgentWake } from '../src/main/host-mail-wake.js';
+import { hostAgentWake, hostCannotWake } from '../src/main/host-mail-wake.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { nudgeOnRoster } from '../src/main/scheduled-nudge.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
@@ -66,7 +66,8 @@ async function rig(options: { asleep?: boolean; cap?: string; safeMode?: boolean
         wake,
     }, address, text, 'stoic ticket watch');
     cleanups.push(async () => { start.mockRestore(); host.stopAll(); await host.settled(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(ws, { recursive: true, force: true }); });
-    return { host, stoic, other, start, nudge, wake };
+    const cannot = hostCannotWake({ host, registry, settings, osaDir: dir, safeMode: () => options.safeMode === true });
+    return { host, stoic, other, start, nudge, wake, cannot };
 }
 
 const running = (host: SessionHost, id: string) => host.probe(id as AgentId)?.running === true;
@@ -130,5 +131,33 @@ describe('a scheduled nudge wakes its agent (Tynn #860)', () => {
         expect(nudge).toMatch(/wake: \w+/);
         expect(nudge).toMatch(/unreachable: \(a\) => hostRegistry\.mailRefusal\(a\)/);
         expect(host).toMatch(/const \w+ = hostAgentWake\(\{[^}]*safeMode: safeNow/);
+    });
+});
+
+describe('why an agent cannot be started, without starting it (Tynn #1442)', () => {
+    it('says which of the refusals it is, by the same rules as the wake itself, and starts nothing', async () => {
+        for (const [options, because] of [[{ asleep: true }, 'asleep'], [{ safeMode: true }, 'safe_mode'], [{}, null]] as const) {
+            const r = await rig(options);
+            expect([options, r.cannot(r.stoic.id)]).toEqual([options, because]);
+            expect(r.start).not.toHaveBeenCalled();
+            expect((await r.wake(r.stoic.id)).ok).toBe(because === null);
+        }
+    });
+
+    it('too many agents run: until one of them stops, and one that runs itself is not held back', async () => {
+        const r = await rig({ cap: '1' });
+        expect(r.host.start(r.other, process.cwd())).toEqual({ ok: true });
+        expect(r.cannot(r.stoic.id)).toBe('places');
+        expect(r.cannot(r.other.id)).toBeNull();
+        r.host.stop(r.other.id);
+        await vi.waitFor(() => { expect(r.cannot(r.stoic.id)).toBeNull(); }, { timeout: 5_000 });
+        expect(r.cannot('agent_gone')).toBe('not_here');
+    });
+
+    it('genie-host gives the councils that, and starts through the one wake', () => {
+        const host = readFileSync(join(__dirname, '../src/main/genie-host.ts'), 'utf8');
+        expect(host).toContain('hostCannotWake(councilWakes)');
+        expect(host).toContain('hostAgentWake(councilWakes)');
+        expect(host).toContain('asking: { receipt: (key) => own.inbox.keptAs(key)');
     });
 });

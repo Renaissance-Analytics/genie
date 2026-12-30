@@ -4,6 +4,7 @@ import {
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
+import type { Unasked } from '../core/council-unasked.js';
 import { whyYou } from '../core/council-uses.js';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
@@ -49,10 +50,21 @@ export interface CouncilNoticePorts {
     /** Puts one mail in the inbox. The same `key` twice is one mail. */
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     remove(council: string, member: string): Promise<void>;
+    /** Whether a request to vote reached its member, and what to do when it did not (Tynn #1442). Absent: nobody looks. */
+    readonly asking?: Asking;
     /** The councils agents ask for (council-requests.ts): on the Deck, answered and looked at with the rest. */
     readonly requests?: AskedOfPerson;
     log(line: string): void;
     now?(): number;
+}
+
+export interface Asking {
+    /** The request, by the key it was sent under; null when it is not in the inbox. */
+    receipt(key: string): { readonly readAt: string | null } | null;
+    /** Why this agent cannot be started for it now; null when it runs or could be. */
+    why(agent: string): Unasked | null;
+    /** Starts it, when it may be; false when it was not. */
+    start(agent: string): Promise<boolean>;
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));

@@ -93,6 +93,8 @@ export interface VoteRow {
     readonly blocking: boolean;
     /** Why it was asked; absent for a round of before Tynn #1442. */
     readonly because?: string;
+    /** The request has not reached it, or never did: what that is called, and why (Tynn #1442). */
+    readonly waits?: { readonly label: string; readonly why: string };
 }
 
 export type Bar = Readonly<Record<Verdict | 'waiting', number>>;

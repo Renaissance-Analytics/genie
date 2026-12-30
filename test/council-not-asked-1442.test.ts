@@ -1,0 +1,329 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PRESETS } from '../src/core/council/index.js';
+import { notAskedWords, type Unasked } from '../src/core/council-unasked.js';
+import { CouncilNotices, councilMailer } from '../src/main/council-notices.js';
+import type { CouncilOwner, NewWorkflow } from '../src/main/council-store.js';
+import { HostCouncils } from '../src/main/host-councils.js';
+import { InboxStore } from '../src/main/inbox-store.js';
+import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+import { caller, charter, councilPageRig, endCouncilRigs, PERSON, PROPOSAL } from './helpers/council-page-rig.js';
+import { rmHomeSync } from './helpers/mail.js';
+
+/**
+ * NOT ASKED YET IS NOT SILENT (Tynn #1442). A member whose agent could not be started, since too many ran, never saw the
+ * request, and counted as silent: silence can approve. Now that is a state of its own, its time to answer starts when it was
+ * really asked, and what could not be asked by the deadline is the owner's to decide.
+ */
+const START = Date.parse('2026-12-01T10:00:00Z');
+const HOUR = 3_600_000, MINUTE = 60_000;
+
+const running: { stop(): void }[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+    await endCouncilRigs();
+    for (const r of running.splice(0)) r.stop();
+    for (const d of dirs.splice(0)) rmHomeSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+const preset = (id: 'consent' | 'majority' | 'unanimous'): NewWorkflow => ({ ...PRESETS.find((p) => p.id === id)!.workflow, project: 'ui', kind: 'convention', initiation: 'all_members', escalate_to: { persons: [PERSON], agents: [] } }) as NewWorkflow;
+
+/**
+ * Six members who must all vote, over the real store, desk and inbox. `places`: how many agents may run at once. One that is
+ * started takes its mail at once, unless it is `deaf`.
+ */
+async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'proceed_and_notify'; places?: number } = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'genie-council-asked-'));
+    dirs.push(home);
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'], kept = new Map<string, string>();
+    const world = {
+        now: START, places: over.places ?? 99, up: new Set(['agent-a']), started: [] as string[], deaf: new Set<string>(), asleep: new Set<string>(), safe: false, logs: [] as string[],
+        agents: new Map(names.map((n) => [`agent-${n}`, { name: `name-${n}`, workspaceId: `ws-${n}` }])),
+    };
+    const owner = (): CouncilOwner => ({ kind: 'person', id: PERSON });
+    const keychain = {
+        get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
+        set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; },
+        delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
+    };
+    const inbox = await InboxStore.open(home, () => new Date(world.now).toISOString());
+    const why = (id: string): Unasked | null => (world.up.has(id) ? null : world.asleep.has(id) ? 'asleep' : world.safe ? 'safe_mode' : world.up.size >= world.places ? 'places' : null);
+    const take = async (id: string): Promise<void> => { if (!world.deaf.has(id)) await inbox.receive({ participant: id as never, limit: 50 }); };
+    const start = async (id: string): Promise<boolean> => { if (world.up.has(id) || why(id) !== null) return false; world.up.add(id); world.started.push(id); await take(id); return true; };
+    const open = () => {
+        const councils = new HostCouncils({ home, keychain, registered: (id) => world.agents.has(id), owner, now: () => world.now, log: (line) => { world.logs.push(line); }, env: async () => [] });
+        const send = councilMailer(inbox, (id) => world.agents.get(id)?.workspaceId ?? '', (id) => id);
+        const notices = new CouncilNotices({
+            store: () => councils.existing(), owner, agent: (id) => world.agents.get(id) ?? null, env: async () => [],
+            // As the mail wake does: what lands starts its agent once, if it may, and reaches one that runs.
+            send: async (mail) => { const had = inbox.keptAs(mail.key) !== null; await send(mail); if (!had) { if (world.up.has(mail.to)) await take(mail.to); else await start(mail.to); } },
+            remove: async () => {}, log: (line) => { world.logs.push(line); },
+            asking: { receipt: (key) => inbox.keptAs(key), why, start },
+        });
+        const me = { councils, notices, stop: () => { notices.stop(); councils.close(); } };
+        running.push(me);
+        return me;
+    };
+    let genie = open();
+    const store = () => genie.councils.store();
+    const council = await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style'], charter: charter({ default_silence_policy: over.policy ?? 'escalate' }) });
+    await store().setWorkflow(council.id, over.workflow ?? preset('consent'));
+    for (const n of names) await genie.councils.desk.admit(council.id, { agent: `agent-${n}`, subjects: { ui: ['style'] } });
+    const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
+    const pass = async (after = 0): Promise<void> => { world.now += after; await genie.notices.tick(); };
+    return {
+        world, inbox, council, store, pass,
+        propose: async () => { const { ref } = await genie.councils.forAgents.propose(as('a'), council.id, PROPOSAL as never); await pass(); return ref; },
+        vote: async (n: string, ref: string, more: object = {}) => {
+            const { number: round, digest } = store().round(council.id, ref)!;
+            await genie.councils.forAgents.vote(as(n), ref, { round, digest, verdict: 'approve', ...more } as never);
+        },
+        state: (ref: string) => store().proposal(council.id, ref)!.state,
+        reason: (ref: string) => store().standing(council.id, ref).reason,
+        waits: (ref: string) => Object.fromEntries(store().standing(council.id, ref).seats.flatMap((s) => (s.waits ? [[s.member.slice(-1), s.waits]] : []))),
+        deadline: (ref: string) => store().round(council.id, ref)!.deadline,
+        items: () => genie.notices.items(),
+        mail: (event: string) => inbox.snapshot().messages.map((m) => ({ to: m.to as string, body: JSON.parse(m.text) as Record<string, any> })).filter((m) => m.body.event === event),
+        restart: () => { genie.stop(); genie = open(); },
+        close: (n: string) => { world.up.delete(`agent-${n}`); },
+        verify: () => store().verify(),
+    };
+}
+
+const text = (item: { title: string; lines?: readonly { label: string; text: string }[] | undefined; why?: string | undefined }): string => [item.title, ...(item.lines ?? []).map((l) => `${l.label}: ${l.text}`), item.why ?? ''].join('\n');
+
+describe('a member that was never asked', () => {
+    it('is not silent: no reminder, no extra time in its name, and the owner decides at the deadline and is told why', async () => {
+        const r = await rig({ places: 3 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        expect(r.waits(ref)).toEqual({ d: 'places', e: 'places', f: 'places' });
+        await r.pass(72 * HOUR - 2 * MINUTE - 1000);
+        expect(r.state(ref)).toBe('round_open');
+        await r.pass(1000);
+        expect(r.state(ref)).toBe('escalated');
+        expect(r.reason(ref)).toBe('not_asked');
+        expect(r.mail('vote_missing')).toEqual([]);
+        const said = '3 members could not be asked: too many agents were running.';
+        expect(text(r.items()[0]!)).toContain(said);
+        expect(text(r.items()[0]!)).not.toMatch(/did not, also not|Silent:/);
+        const told = r.mail('escalated').find((m) => m.to === 'agent-a')!;
+        expect(told.body.because).toBe('3 members could not be asked: too many agents were running');
+        expect(await r.verify()).toEqual({ ok: true });
+    });
+
+    it('CANNOT BE PASSED OVER: with "it goes on without that member" the majority that voted does not approve it (CONTROL: with those asked and silent, it does)', async () => {
+        for (const places of [4, 99]) {
+            const r = await rig({ workflow: preset('majority'), policy: 'proceed_and_notify', places });
+            const ref = await r.propose();
+            for (const n of ['a', 'b', 'c', 'd']) await r.vote(n, ref);
+            await r.pass(2 * MINUTE);
+            await r.pass(72 * HOUR);
+            expect([places, r.state(ref), r.reason(ref)]).toEqual(places === 4 ? [4, 'escalated', 'not_asked'] : [99, 'approved', 'approved']);
+        }
+    });
+
+    it('nor under consent with that policy and no quorum', async () => {
+        const r = await rig({ policy: 'proceed_and_notify', places: 1 });
+        const ref = await r.propose();
+        await r.vote('a', ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(100 * HOUR);
+        expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'not_asked']);
+    });
+
+    it('a Genie that was off over the deadline finds it out before it closes the round', async () => {
+        const r = await rig({ policy: 'proceed_and_notify', places: 1 });
+        const ref = await r.propose();
+        await r.vote('a', ref);
+        r.restart();
+        await r.pass(100 * HOUR);
+        expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'not_asked']);
+    });
+
+    it('whose session runs and never takes the request is not asked either, and that is said', async () => {
+        const r = await rig();
+        r.world.deaf.add('agent-f');
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(72 * HOUR);
+        expect(r.reason(ref)).toBe('not_asked');
+        expect(text(r.items()[0]!)).toContain('1 member could not be asked: its session did not take the request.');
+    });
+
+    it('an objection that stops it is still for whoever started it to answer', async () => {
+        const r = await rig({ places: 2, workflow: { ...preset('consent'), rounds: 2, round_hours: [72, 48] } as NewWorkflow });
+        const ref = await r.propose();
+        await r.vote('b', ref, { verdict: 'object', impacts: [{ target: 'app', severity: 'blocker' }], reason: 'It breaks the diff.' });
+        await r.pass(2 * MINUTE);
+        await r.pass(72 * HOUR);
+        expect([r.state(ref), r.reason(ref)]).toEqual(['awaiting_revision', 'blocking_objections']);
+    });
+
+    it('one that votes counts, whatever Genie thought of its mail', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose();
+        await r.pass(2 * MINUTE);
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+        for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) await r.vote(n, ref);
+        await r.pass(MINUTE);
+        expect(r.state(ref)).toBe('approved');
+        expect(await r.verify()).toEqual({ ok: true });
+    });
+});
+
+describe('members who wait for a free place', () => {
+    it('are started one after another as places come free, and each once', async () => {
+        const r = await rig({ places: 2 });
+        const ref = await r.propose();
+        expect(r.world.started).toEqual(['agent-b']);
+        await r.pass(2 * MINUTE);
+        for (let i = 0; i < 20; i += 1) await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b']);
+        r.close('b');
+        await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b', 'agent-c']);
+        await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b', 'agent-c']);
+        r.world.places = 4;
+        await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b', 'agent-c', 'agent-d', 'agent-e']);
+        await r.pass(30_000);
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+    });
+
+    it('NO LOOP: one that was started and still did not take it is not started again', async () => {
+        const r = await rig({ places: 1 });
+        const ref = await r.propose();
+        await r.pass(2 * MINUTE);
+        r.world.deaf.add('agent-b');
+        r.world.places = 2;
+        await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b']);
+        r.close('b');
+        for (let i = 0; i < 10; i += 1) { await r.pass(30_000); for (const n of ['c', 'd', 'e', 'f']) r.close(n); }
+        expect(r.world.started.filter((id) => id === 'agent-b')).toHaveLength(1);
+        expect(r.waits(ref)).toMatchObject({ b: 'not_taken' });
+    });
+
+    it('its time to answer starts when it was really asked', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        expect(r.deadline(ref)).toBe('2026-12-04T10:00:00Z');
+        await r.pass(70 * HOUR);
+        r.world.places = 6;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        expect(r.waits(ref)).toEqual({});
+        const asked = START + 70 * HOUR + 3 * MINUTE;
+        expect(Date.parse(r.deadline(ref))).toBe(asked + 72 * HOUR);
+        r.world.now = START + 73 * HOUR;
+        await r.pass();
+        expect(r.state(ref)).toBe('round_open');
+        r.world.now = asked + 71 * HOUR;
+        await r.vote('f', ref);
+        await r.pass();
+        expect(r.state(ref)).toBe('approved');
+        expect((await r.store().ruling(r.council.id, ref))!.fault).toBeNull();
+        expect(await r.verify()).toEqual({ ok: true });
+    });
+
+    it('and once asked it can be silent like any other', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        r.world.places = 6;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        await r.pass(73 * HOUR);
+        expect(r.mail('vote_missing').map((m) => m.to)).toEqual(['agent-f']);
+        await r.pass(25 * HOUR);
+        expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'silence']);
+    });
+
+    it('one asked late does not hold off for ever those who still cannot be asked', async () => {
+        const r = await rig({ places: 4 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 5;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+        r.world.now = START + 72 * HOUR;
+        await r.pass();
+        expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'not_asked']);
+    });
+
+    it('who is asked within a minute changes no deadline and writes nothing more', async () => {
+        const r = await rig();
+        const ref = await r.propose();
+        const before = r.store().told();
+        for (let i = 0; i < 6; i += 1) await r.pass(30_000);
+        expect(r.store().told()).toBe(before);
+        expect(r.deadline(ref)).toBe('2026-12-04T10:00:00Z');
+    });
+});
+
+describe('a workspace that sleeps', () => {
+    it('is not woken for a vote, is called asleep, and follows what the council says of silence', async () => {
+        for (const policy of ['escalate', 'proceed_and_notify'] as const) {
+            const r = await rig({ policy });
+            r.world.asleep.add('agent-f');
+            const ref = await r.propose();
+            for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+            await r.pass(2 * MINUTE);
+            expect(r.waits(ref)).toEqual({ f: 'asleep' });
+            await r.pass(72 * HOUR);
+            await r.pass(25 * HOUR);
+            expect(r.world.started).not.toContain('agent-f');
+            expect([policy, r.state(ref), r.reason(ref)]).toEqual(policy === 'escalate' ? [policy, 'escalated', 'silence'] : [policy, 'approved', 'approved']);
+            expect((await r.verify())).toEqual({ ok: true });
+        }
+    });
+});
+
+describe('the words', () => {
+    it('say how many and why, each reason once', () => {
+        expect(notAskedWords(['places'])).toBe('1 member could not be asked: too many agents were running.');
+        expect(notAskedWords(['places', 'safe_mode', 'places'])).toBe('2 members could not be asked: too many agents were running. 1 member could not be asked: Genie was in safe mode.');
+        expect(notAskedWords([])).toBe('');
+    });
+});
+
+describe('the page', () => {
+    it('shows who was not asked yet and why, and after the deadline that they never were', async () => {
+        const r = await councilPageRig();
+        const ref = await r.propose();
+        await r.vote('a', ref);
+        await r.store().noteAsking(r.council.id, ref, [{ member: 'agent-b', because: 'places' }]);
+        const row = async (n: string) => (await r.see(ref)).votes.find((v) => v.member.id === `agent-${n}`)!;
+        expect((await row('b')).waits).toEqual({ label: 'Not asked yet', why: 'Too many agents are running. It is asked when a place is free.' });
+        expect((await row('a')).waits).toBeUndefined();
+        r.world.now += 72 * HOUR;
+        await r.store().settle(r.council.id, ref);
+        const v = await r.see(ref);
+        expect(v.state).toBe('escalated');
+        expect(v.because).toBe('1 member could not be asked: too many agents were running.');
+        expect(v.can).toEqual(['approve', 'reject']);
+        expect((await row('b')).waits).toEqual({ label: 'Could not be asked', why: 'Too many agents were running.' });
+    });
+
+    it('with votes for the owner only, another reader is not told who waits', async () => {
+        const r = await councilPageRig({ charter: { ballot_visibility: 'owner_only' } });
+        const ref = await r.propose();
+        await r.store().noteAsking(r.council.id, ref, [{ member: 'agent-b', because: 'places' }]);
+        expect((await r.see(ref)).votes.some((v) => v.waits !== undefined)).toBe(true);
+        const seen = await r.see(ref, caller({ isOwner: false }));
+        expect(seen.hidden).toBe(true);
+        expect(seen.votes.every((v) => v.waits === undefined)).toBe(true);
+    });
+});

@@ -199,6 +199,16 @@ describe('a proposal', () => {
         expect(at('[data-council-decision="revoke"]').disabled).toBe(true);
     });
 
+    it('A MEMBER THAT WAS NOT ASKED YET is not one that has not voted: its own mark, and why (Tynn #1442)', async () => {
+        await show(served(all(), one({ state: 'round_open', because: null, votes: [vote('atlas', { verdict: null, ballot_id: null }), vote('birch', { verdict: null, ballot_id: null, waits: { label: 'Not asked yet', why: 'Too many agents are running. It is asked when a place is free.' } })] })), 'ui-kit', 'ui-kit-0002');
+        const birch = at<HTMLElement>('[data-council-vote="agent_birch"]');
+        expect(birch.textContent).toContain('Not asked yet');
+        expect(birch.textContent).not.toContain('Has not voted');
+        expect(at('[data-council-vote="agent_birch"] [data-council-waits]').textContent).toBe('Too many agents are running. It is asked when a place is free.');
+        expect(at('[data-council-vote="agent_atlas"]').textContent).toContain('Has not voted');
+        expect(has('[data-council-vote="agent_atlas"] [data-council-waits]')).toBe(false);
+    });
+
     it('WHO IS ASKED, AND WHY (Tynn #1442): beside each vote, and before a vote starts with who is not', async () => {
         await show(served(all(), one({ touches: '@kit/button', votes: [vote('atlas', { because: 'makes @kit/button (package.json)' })], not_asked: [face('delta')] })), 'ui-kit', 'ui-kit-0002');
         expect(at('[data-council-touches]').textContent).toContain('@kit/button');

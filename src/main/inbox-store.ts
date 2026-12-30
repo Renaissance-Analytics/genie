@@ -698,6 +698,12 @@ export class InboxStore {
         if (count > 0) await this.receive({ participant, limit: count });
     }
 
+    /** The mail sent under this key: whether it was read, and when (Tynn #1442). Null when it is not here. */
+    keptAs(key: string): { readonly readAt: string | null } | null {
+        const found = this.#mail.messages.find((m) => m.key === key);
+        return found ? { readAt: found.readAt } : null;
+    }
+
     /** Persist a repeated refusal only on captured mail that still waits for this participant. No cursor moves. */
     async recordDeliveryRefusal(participant: Participant, ids: readonly string[], refusal: { readonly attempts: number; readonly reason: string }): Promise<void> {
         if (!Number.isSafeInteger(refusal.attempts) || refusal.attempts < 5 || typeof refusal.reason !== 'string') {

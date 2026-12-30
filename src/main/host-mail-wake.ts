@@ -1,5 +1,6 @@
 import { appWakeCapOf } from '../core/app-inbox.js';
 import { agentCapFrom } from '../core/inbox.js';
+import type { Unasked } from '../core/council-unasked.js';
 import { ReminderBook } from '../core/inbox-reminders.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
@@ -66,6 +67,9 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
         return { ok: false, name: record.name, reason: 'it has a session that is not running' };
     };
 }
+
+/** Why an agent with no session cannot be started for what has arrived for it, or null (Tynn #1442). It starts nothing. */
+export function hostCannotWake(_p: HostWakePorts): (agentId: string) => Unasked | null { return () => null; }
 
 export function wireHostMailWake(p: {
     readonly inbox: InboxStore;

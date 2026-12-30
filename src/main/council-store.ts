@@ -8,6 +8,7 @@ import {
 } from '../core/council/index.js';
 import { CouncilLog, RecordedRefusal, type CouncilEvent, type LogCheck, type LogTables, type LogWrite } from './council-log.js';
 import type { MailRole } from '../core/council-mail.js';
+import type { Unasked } from '../core/council-unasked.js';
 import { whoUses, type Reading, type Why } from '../core/council-uses.js';
 import type { Keychain } from './keychain.js';
 import { NO_OWNER_CHECK, type OwnerAct, type OwnerProof, type OwnerProofs } from './owner-proof.js';
@@ -301,6 +302,8 @@ const FINAL: readonly string[] = ['approved', 'rejected', 'withdrawn', 'revoked'
 export type Vote = Omit<Ballot, 'schema' | 'proposal' | 'nonce'>;
 /** Who a proposal is put to: those who must vote, and those who are only asked. `packages`: what decided it, when that was who uses them. */
 export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[]; readonly packages?: readonly string[] }
+/** One member's request: it waits, or it arrived. */
+export type Found = { readonly member: string } & ({ readonly because: Unasked } | { readonly at: string });
 interface Put { readonly member: string; readonly tier: 'required' | 'informed'; readonly because?: readonly Why[] }
 /** Whom the last round asked and why, and who was not asked. A round of before Tynn #1442 says neither. */
 export interface AskedFor { readonly seats: readonly { readonly member: string; readonly because: readonly Why[] }[]; readonly not_asked: readonly string[] }
@@ -309,7 +312,7 @@ interface Look { readonly because: ReadonlyMap<string, readonly Why[]>; readonly
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
 /** A proposal's last round for who may see all of it: each member asked, with the vote that counts. No nonce. */
 export interface Standing {
-    readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null }[];
+    readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null; /** The request has not reached it, and why. */ readonly waits?: Unasked }[];
     /** The rules it was opened under; of now when it had no round. */
     readonly workflow: Workflow; readonly visibility: Charter['ballot_visibility'];
     readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[];
@@ -839,6 +842,9 @@ export class CouncilStore {
             return result;
         });
     }
+
+    /** What was found of the requests of the open round (Tynn #1442). `because`: why one has not reached its member; `at`: when it did, after all. */
+    async noteAsking(_council: string, _ref: string, _found: readonly Found[]): Promise<void> {}
 
     /** `publicKey` null: for a forecast, which takes a ballot's own mark for it. */
     #tallyInput(publicKey: string | null, proposal: Proposal, council: string, round: RoundRow, now: string): TallyInput {
