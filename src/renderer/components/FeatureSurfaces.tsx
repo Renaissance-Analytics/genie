@@ -1,4 +1,5 @@
-import { hasFullControl } from '../../core/full-control.js';
+import { hostUpdatesFromHere } from '../../core/host-update-offer.js';
+import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { AtWork } from '../../core/at-work.js';
 import { listWords, mainOffer, notLookedWords, type FeedLang } from '../../core/language-releases.js';
@@ -2999,6 +3000,8 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
 export interface UpdateCheckProps {
     readonly state: UpdateState | null;
     readonly onCheck: () => unknown;
+    /** A cloud workstation (Tynn #1567): where its update is started is said in place of the check. */
+    readonly onTynn?: boolean;
 }
 
 const updateClock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -3008,15 +3011,15 @@ const updateClock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 
  * where things stand, and the one verb that asks the feed now. Busy while a check, a download or an
  * install is already running — a second press would only queue the same question.
  */
-function UpdatesBlock({ state, onCheck }: UpdateCheckProps) {
+function UpdatesBlock({ state, onCheck, onTynn = false }: UpdateCheckProps) {
     const busy = state !== null && !canCheckNow(state.phase);
     return (
         <div data-updates className="flex items-center gap-4 border-b border-[var(--border-1)] px-5 py-3">
             <div className="flex-1">
                 <div className="text-sm font-medium">Updates</div>
-                <div data-update-status className="text-xs text-[var(--fg-3)]">{updateStatusLine(state, updateClock)}</div>
+                <div data-update-status className="text-xs text-[var(--fg-3)]">{onTynn ? UPDATED_ON_TYNN : updateStatusLine(state, updateClock)}</div>
             </div>
-            <HostButton action="update.check" data-action="update-check" size="sm" underWay={state?.phase === 'checking'} disabled={busy} run={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</HostButton>
+            {onTynn ? null : <HostButton action="update.check" data-action="update-check" size="sm" underWay={state?.phase === 'checking'} disabled={busy} run={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</HostButton>}
         </div>
     );
 }
@@ -3092,8 +3095,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
-                <Button size="xs" type="button" className={`${onUpgradeHost && hasFullControl(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
+                {onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
+                <Button size="xs" type="button" className={`${onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
     }
@@ -3612,7 +3615,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
             {/* THIS MACHINE'S OWN, OR THE HOST THIS WINDOW DRIVES (Tynn #640; the owner: "that is for settings on the host I am
                 connected to"). Connecting to other machines is the title bar's host picker alone (Genie 1's HostsButton); a
                 connected window's Disconnect is its host badge's. Upgrading the host this window drives is about that host. */}
-            {connect?.state?.connected === true && connect.state.host && hasFullControl(connect.state) && connect.onUpgradeHost ? (
+            {connect?.state?.connected === true && connect.state.host && hostUpdatesFromHere(connect.state) && connect.onUpgradeHost ? (
                 <HostUpgradeRow host={connect.state.host} upgrade={connect.upgrade ?? null} onUpgradeHost={connect.onUpgradeHost} />
             ) : null}
             {remote === null && connect?.state?.connected === true && connect.state.host ? (

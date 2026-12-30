@@ -25,6 +25,8 @@ export interface TynnUpdateControls {
     download(): unknown;
     install(): unknown;
     openLauncher?(): unknown;
+    /** The Genie it is about is a cloud workstation's (Tynn #1567): its update is started on tynn.ai, and that is said in place of the button. */
+    readonly onTynn?: boolean;
 }
 
 export type TynnUpdateAction = 'check' | 'download' | 'install' | 'launcher';
