@@ -15,6 +15,8 @@
  *   C3 in no frame of that did the line or the conversation under it move
  *   B5 a switch offer stands under the news in the panel; the news then says less, and Switch and Not now stay where they are
  *   B4 the panel's Switch now: vega goes on on Main, and in no frame did anything in the title bar move
+ *   D  both accounts get long names: at 1440, 1000, 760 and 480 the title bar is as high and the page begins where it did, with and without an
+ *      account that ran out and its Switch; every icon and button is whole, no part over another, and the window itself has nothing to scroll
  * Pictures of each at 1440 and 480, light and dark.
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -25,6 +27,7 @@ import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { READ_TITLE_BAR, titleBarWhole } from './title-bar-read.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/title-bar-calm-1643'), PORT = 9601, INSPECT = 9602, sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -131,7 +134,7 @@ try {
     for (const dir of [workspace, OUT, stubDir, auxDir]) mkdirSync(dir, { recursive: true });
     copyFileSync(resolve('scripts/usage-on-switch-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
     const reads = (five) => writeFileSync(join(stubDir, 'status.json'), JSON.stringify({
-        '': { loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max', limit: { five_hour: five, seven_day: 0.12 }, delayMs: 0 },
+        '': { loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max', limit: { five_hour: five, seven_day: 0.12 }, delayMs: 0, spent: five >= 1 },
         [auxDir]: { loggedIn: true, authMethod: 'claude.ai', email: 'aux@example.invalid', subscriptionType: 'max', configDirectory: auxDir, limit: { five_hour: 0.2, seven_day: 0.33 }, delayMs: 0, holdMs: 20 * MIN },
     }));
     reads(0.1);
@@ -202,12 +205,15 @@ try {
     // Both, busy on Aux with a command; atlas last, so its chat is the one shown.
     const chatOf = (a) => `[data-chat="pinned"][data-chat-subject="${a.id}"]`, CHAT = chatOf(atlas);
     const show = async (a) => { await page.evaluate((h) => { window.location.hash = h; return true; }, `#genie://agent/${a.id}?tab=stream`); await until(`${a.name}'s chat`, () => there(`${chatOf(a)} [data-chat-composer]`), 60_000); };
-    for (const a of [vega, atlas]) {
+    const say = async (a, words) => {
         const box = `${chatOf(a)} [data-chat-composer] [data-react-fancy-prompt-input]`, field = `${box} textarea, ${box} [contenteditable="true"]`;
         await show(a);
         await until('the composer takes focus', () => page.evaluate((s) => { const f = document.querySelector(s); f?.focus(); return Boolean(f) && document.activeElement === f; }, field), 60_000);
-        await page.send('Input.insertText', { text: 'U1643 a long piece of work' });
+        await page.send('Input.insertText', { text: words });
         await click(`${box} [data-react-fancy-prompt-input-send]`);
+    };
+    for (const a of [vega, atlas]) {
+        await say(a, 'U1643 a long piece of work');
         if (!(await maybe(`${a.name} started`, async () => runsOf(a).length > 0, 30_000)) && await there('[data-action="start-agent"]')) await click('[data-action="start-agent"]');
         await until(`${a.name} mid-turn`, () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') === 'true', chatOf(a)), 90_000);
         await until('its command', async () => /npm run build|Build it/.test((await text('[data-surface="agent"]')) ?? ''), 60_000);
@@ -313,6 +319,27 @@ try {
     demand(await maybe('the offer gone', async () => !(await there(OFFER)) && /12%/.test((await text(CHIP)) ?? ''), 60_000), 'Main has room again, as before');
     await panel(false);
     for (const width of [1440, 480]) { await size(width); const b = await page.evaluate(BAR); check(`B4d-${width}`, b.says === null && b.height === bars[width].height && JSON.stringify(b.places) === JSON.stringify(bars[width].places), 'the title bar is as it was while they followed', { was: bars[width].places, now: b.places }); }
+
+    // D: names as people give them. How many rows the title bar has is the window's width alone.
+    const rename = async (id, label) => { const r = await page.evaluate((i, l) => window.genieTest.accountsAct({ kind: 'rename', id: i, label: l }), id, label); demand(r?.ok === true, `${label}: ${JSON.stringify(r)}`); };
+    await rename(MAIN, 'Riverside Print Works, shared storefront team'); await rename(AUX, 'Riverside Print Works, weekend and holiday shift');
+    await until('the long name in the pill', async () => /Riverside/.test((await text(CHIP)) ?? ''), 20_000);
+    const rows = async (name) => {
+        const seen = {};
+        for (const width of [1440, 1000, 760, 480]) {
+            await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
+            check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
+            for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
+            await theme('light');
+        }
+        await size(1440); return seen;
+    };
+    const before = await rows('D1-long-names');
+    // Over its limit, and an agent waits for it: the offer comes beside the pill.
+    reads(1); await panel(false); await say(atlas, 'one more thing');
+    demand(await maybe('it ran out', async () => / is out until /.test((await text(LINE)) ?? ''), 60_000), 'the title bar offers the switch');
+    const out = await rows('D2-ran-out');
+    for (const width of [1440, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
