@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isThisComputer, lmStudioModels, ollamaModels, readLocalAddress } from '../src/core/local-models.js';
 import { findLocalServers, lookForServer } from '../src/main/local-servers.js';
 
@@ -33,19 +33,14 @@ async function serve(answer: (req: IncomingMessage, res: ServerResponse) => void
     return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 }
 const json = (res: ServerResponse, body: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-const ollama = (extra: { readonly ps?: unknown } = {}) => (req: IncomingMessage, res: ServerResponse): void => {
-    if (req.url === '/api/version') json(res, { version: '0.40.26' });
-    else if (req.url === '/api/tags') json(res, OLLAMA_TAGS);
-    else if (req.url === '/api/ps') json(res, extra.ps ?? { models: [] });
-    else json(res, {}, 404);
-};
+const ollama = (req: IncomingMessage, res: ServerResponse): void => { if (req.url === '/api/tags') json(res, OLLAMA_TAGS); else json(res, {}, 404); };
 /** LM Studio answers an address it does not know with a message, not with "not found". */
 const lmStudio = (req: IncomingMessage, res: ServerResponse): void => { if (req.url === '/api/v1/models') json(res, LM_MODELS); else json(res, { error: `Unexpected endpoint or method. (${req.method} ${req.url})` }); };
 
 describe('the models a server says it has', () => {
     it('Ollama: its own, and none that runs somewhere else', () => {
-        expect(ollamaModels(OLLAMA_TAGS, { models: [{ name: 'small:4b', context_length: 4096 }] })).toEqual([
-            { name: 'small:4b', sizeBytes: 3_400_000_000, maxContext: null, digest: 'a'.repeat(64), loaded: [{ id: 'small:4b', context: 4096 }] },
+        expect(ollamaModels(OLLAMA_TAGS)).toEqual([
+            { name: 'small:4b', sizeBytes: 3_400_000_000, maxContext: null, digest: 'a'.repeat(64), loaded: null },
         ]);
     });
 
@@ -96,14 +91,14 @@ describe('an address a person gives', () => {
 });
 
 describe('looking for a server', () => {
-    it('finds Ollama with its version, its models and what is loaded', async () => {
-        const at = await serve(ollama({ ps: { models: [{ name: 'small:4b', context_length: 65_536 }] } }));
-        expect(await lookForServer(at)).toMatchObject({ kind: 'running', server: 'ollama', address: at, version: '0.40.26', models: [{ name: 'small:4b', loaded: [{ id: 'small:4b', context: 65_536 }] }] });
+    it('finds Ollama and its models; what is loaded its list does not say', async () => {
+        const at = await serve(ollama);
+        expect(await lookForServer(at)).toMatchObject({ kind: 'running', server: 'ollama', address: at, models: [{ name: 'small:4b', loaded: null }] });
     });
 
     it('finds LM Studio, which answers Ollama\'s addresses with a message', async () => {
         const at = await serve(lmStudio);
-        expect(await lookForServer(at)).toMatchObject({ kind: 'running', server: 'lmstudio', address: at, version: null, models: [{ name: 'maker/one-20b' }, { name: 'maker/two' }] });
+        expect(await lookForServer(at)).toMatchObject({ kind: 'running', server: 'lmstudio', address: at, models: [{ name: 'maker/one-20b' }, { name: 'maker/two' }] });
     });
 
     it('nobody listens there', async () => {
@@ -134,7 +129,7 @@ describe('looking for a server', () => {
 
     it('is not sent on to another address', async () => {
         let reached = 0;
-        const other = await serve((req, res) => { reached += 1; ollama()(req, res); });
+        const other = await serve((req, res) => { reached += 1; ollama(req, res); });
         const at = await serve((req, res) => { res.writeHead(302, { location: `${other}${req.url}` }); res.end(); });
         expect(await lookForServer(at)).toEqual({ kind: 'other', address: at });
         expect(reached).toBe(0);
@@ -145,21 +140,25 @@ describe('looking for a server', () => {
         expect(await lookForServer(at, { maxBytes: 200_000 })).toEqual({ kind: 'other', address: at });
     });
 
-    it('Ollama that cannot say what is loaded still has its models', async () => {
-        const at = await serve((req, res) => { if (req.url === '/api/ps') json(res, {}, 500); else ollama()(req, res); });
-        expect(await lookForServer(at)).toMatchObject({ kind: 'running', models: [{ name: 'small:4b', loaded: [] }] });
+    it('asks for the list of models and for nothing else, and says nothing about this computer', async () => {
+        const seen: string[] = [], said = new Set<string>();
+        const note = (answer: typeof ollama) => (req: IncomingMessage, res: ServerResponse): void => { seen.push(`${req.method} ${req.url}`); for (const name of Object.keys(req.headers)) said.add(name); answer(req, res); };
+        await lookForServer(await serve(note(ollama)));
+        expect(seen.splice(0)).toEqual(['GET /api/tags']);
+        await lookForServer(await serve(note(lmStudio)));
+        expect(seen).toEqual(['GET /api/tags', 'GET /api/v1/models']);
+        for (const name of ['authorization', 'cookie', 'referer', 'origin']) expect(said).not.toContain(name);
     });
 
-    it('only reads: every request is a GET without a key', async () => {
-        const seen: string[] = [];
-        const at = await serve((req, res) => { seen.push(`${req.method} ${req.headers.authorization ?? 'no key'}`); ollama()(req, res); });
-        await lookForServer(at);
-        expect(seen.length).toBeGreaterThan(0);
-        expect(new Set(seen)).toEqual(new Set(['GET no key']));
+    it('nothing is asked by loading the code: only a call asks', async () => {
+        const real = globalThis.fetch;
+        let asked = 0;
+        globalThis.fetch = (() => { asked += 1; return Promise.reject(new Error('asked')); }) as typeof fetch;
+        try { vi.resetModules(); await import('../src/main/local-servers.js'); expect(asked).toBe(0); } finally { globalThis.fetch = real; }
     });
 
     it('looks for both on this computer at once, each at its own port', async () => {
-        const a = await serve(ollama()), b = await serve(lmStudio);
+        const a = await serve(ollama), b = await serve(lmStudio);
         const found = await findLocalServers({ ports: { ollama: a, lmstudio: b } });
         expect(found.map((f) => [f.server, f.found.kind])).toEqual([['ollama', 'running'], ['lmstudio', 'running']]);
     });
