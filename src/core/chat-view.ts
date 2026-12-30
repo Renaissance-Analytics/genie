@@ -662,9 +662,9 @@ function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages:
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
     const said = lastAt(rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
     if (!works) {
-        // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this.
+        // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this. A move that its helpers hold is none yet: the message goes to the process it is in.
         if (account?.restarting === true) return { words: switchingTo(account.movesTo?.label ?? account.label), since: sent ?? said };
-        if (owed && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
+        if (owed && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet && !account.movesTo.holds) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
     }
     if (s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
     if (works) return { words: 'Working', since: lastAt(rows, (e) => e.kind === 'turn') };
