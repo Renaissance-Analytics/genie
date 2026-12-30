@@ -206,6 +206,8 @@ export interface RemoteAccessHostOptions {
     readonly contactMail?: ContactMailPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
     readonly guestMail?: GuestMailPort;
+    /** The host's lifecycle log: a window that does not read what was sent to it (Tynn #1629). */
+    readonly log?: (line: string) => void;
 }
 
 export class RemoteAccessHost {
@@ -239,6 +241,7 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
+            ...(options.log ? { log: options.log } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.contactMail ? { contactMail: options.contactMail } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
