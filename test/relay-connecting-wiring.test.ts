@@ -88,7 +88,7 @@ describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () =
     });
     it('it is said at once, not dialled again as if the machine were restarting', () => {
         expect(app).toMatch(/wayInOver\.current = opened\.over === true;\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
-        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
+        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*tynnSilent\.current = noAnswer\(\{ reason \}\);\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
     });
 });
 

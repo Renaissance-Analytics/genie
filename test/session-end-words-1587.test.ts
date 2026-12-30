@@ -92,7 +92,7 @@ function reasonsIn(): { written: string[]; built: string[]; named: string[]; ren
     };
     // The last argument says that it was the encryption; it is no reason.
     for (const m of host.matchAll(/\breject\((?:\w+\.)?sid, ([^\n]*?)\);/g)) text(m[1]!.replace(/, 'e2e'$/, ''));
-    for (const m of host.matchAll(/\breason(?: = |: )([^\n;]*)/g)) if (/['"`]/.test(m[1]!)) text(m[1]!.replace(/['"]e2e['"]/g, '').split(/ \}/)[0]!);
+    for (const m of host.matchAll(/\breason(?: = |: (?!string\b))([^\n;]*)/g)) if (/['"`]/.test(m[1]!)) text(m[1]!.replace(/['"]e2e['"]/g, '').split(/ \}/)[0]!);
     for (const m of grants.matchAll(/ok: false, reason: ([^\n]*)/g)) text(m[1]!.split(/ \};/)[0]!.replace(/\$\{grant\.shareOrigin === [^]*$/, '${x}`'));
     const proof = host.slice(host.indexOf('function popFailure(')), renewal = host.slice(host.indexOf('function renewalRefusal('), host.indexOf('function popFailure('));
     for (const m of proof.matchAll(/(?:return|\? null :) '([^'\n]+)'/g)) written.add(m[1]!);

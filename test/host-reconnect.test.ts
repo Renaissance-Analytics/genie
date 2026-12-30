@@ -343,7 +343,7 @@ describe('the window wires it', () => {
         expect(app).toMatch(/kind: 'reconnecting'/);
         // Tynn's word that the way in is over (Tynn #1320) is this dial's own: forgotten when the next one starts.
         expect(app).toMatch(/wayInOver\.current = false;\s*setRelayConnect\(\{ kind: 'working', step: 'tynn' \}\);/);
-        expect(app).toMatch(/if \(!opened\.ok\) \{\s*const reason = [^;]*;\s*wayInOver\.current = opened\.over === true;/);
-        expect(app).toMatch(/ok [?] 'connected' : wayInOver[.]current [?] 'over' : /);
+        expect(app).toMatch(/if \(!opened\.ok\) \{\s*const reason = [^;]*;\s*tynnSilent\.current = noAnswer\(opened\);\s*wayInOver\.current = opened\.over === true;/);
+        expect(app).toMatch(/ok [?] 'connected' : wayInOver[.]current [?] 'over' : hostHoldNow[.]current === 'skew' [?] 'skew' : tynnSilent[.]current [?] 'unanswered' : 'failed';/);
     });
 });
