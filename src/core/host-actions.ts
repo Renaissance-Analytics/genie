@@ -61,6 +61,16 @@ export const HOST_ACTIONS = {
     'access.let-in': check,
     'access.remove': check,
     'access.add-again': check,
+    // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused, and it is there all the same.
+    'contacts.read': check,
+    'contacts.invite': answer,
+    'contacts.open': check,
+    'contacts.accept': answer,
+    'contacts.decline': check,
+    // Taken back, set or cut again it is so already: safe.
+    'contacts.withdraw': check,
+    'contacts.setting': check,
+    'contacts.cut': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     // Each done already is done, and says so: a sign-in that ended, a name that is set, an account that went (Tynn #1285).

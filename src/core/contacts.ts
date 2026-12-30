@@ -74,7 +74,7 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ?
 const ROLES: readonly string[] = ['owner', 'team', 'service', 'client'];
 const STATES: readonly string[] = ['waiting', 'refused', 'connected', 'missed', 'unreachable'];
 
-function agentOf(v: unknown): ContactAgent | null {
+export function agentOf(v: unknown): ContactAgent | null {
     const a = raw(v);
     const id = text(a?.['id']);
     const name = text(a?.['name']);
@@ -140,7 +140,7 @@ export const SHOWN_MAX = 100;
  * were given, and one that was moved elsewhere for as long as it is knocked on or connected. Where this person visits them:
  * those the person picked. A workspace is named only to who was given it. The connection of an agent that leaves this list ends.
  */
-export function shownAgents(contact: Contact, own: readonly OwnAgent[]): ContactAgent[] {
+export function shownAgents(contact: Pick<Contact, 'rights' | 'ours' | 'knocks'>, own: readonly OwnAgent[]): ContactAgent[] {
     const { on, whole, workspaces } = contact.rights;
     const was = (o: OwnAgent): ContactAgent | undefined => contact.ours.find((a) => sameAgent(a, o));
     const given = (o: OwnAgent): boolean => on === 'yours' && (whole || workspaces.some((w) => o.ids.includes(w.id)));

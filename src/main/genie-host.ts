@@ -390,6 +390,7 @@ import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
+import { contactsOwnAnswers, contactsPage } from './contacts-page.js';
 import { makeCouncil } from './council-maker.js';
 import { askedTogether, CouncilChanges } from './council-changes.js';
 import { CouncilRequests, type CouncilRequestPorts } from './council-requests.js';
@@ -1712,6 +1713,19 @@ async function main(): Promise<void> {
         void relayHostService.register();
     }, () => {});
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
+    /** Who hears that something on the contacts page changed. */
+    const contactChanges = new Set<() => void>();
+    // The contacts page (Tynn #1555): this machine's own, as Tynn has them.
+    const contactsPort = contactsPage({
+        ready: () => tynnOpening,
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => { const now = a.status(); return now.signedIn ? null : now.tooOld?.reason ?? null; }, request: (path, init) => a.request(path, init) } : null; },
+        workstation: () => relayHostService.status().workstation,
+        machine: () => hostname(),
+        contacts: () => hostContactsNow,
+        agents: () => hostRegistry.ownAgents(),
+        onChange: () => { for (const listener of contactChanges) listener(); },
+    });
+    void tynnOpening.then((account) => { account.onChange(() => contactsPort.changed()); }, () => {});
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
     void HostContacts.open({
@@ -1727,7 +1741,7 @@ async function main(): Promise<void> {
         tooOld: HOST_TYNN_TOO_OLD,
         socket: (url) => dialTynnSocket(url, TYNN_HOST),
         schedule: tynnTimer,
-        onChange: () => { featureChanged(); contactMailNow?.changed(); },
+        onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
     }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store === 'registry') contacts.agentsChanged(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
@@ -1882,11 +1896,13 @@ async function main(): Promise<void> {
                 ...councilsOwnAnswers(() => councilPageNow),
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
+                ...contactsOwnAnswers(() => contactsPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
+            contacts: { onChange: (listener) => { contactChanges.add(listener); return () => { contactChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,

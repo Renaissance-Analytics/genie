@@ -236,6 +236,8 @@ export interface ShellProps {
     marketplace?: MarketplaceApi | undefined;
     /** Who has access to THIS machine (Tynn #1292); absent while the window shows another one. */
     access?: import('../core/who-has-access.js').WhoHasAccessApi | undefined;
+    /** Whom THIS machine is in contact with (Tynn #1555); absent while the window shows another one. */
+    contacts?: import('../core/contacts-page.js').ContactsBridge | undefined;
     /** The host's GApp book, for a local window's store (GApps v2 V7). */
     gapps?: GAppsApi | undefined;
     pickGappFolder?: (() => Promise<string | null>) | undefined;
@@ -568,6 +570,7 @@ function ShellBody({
     features = EMPTY_FEATURES,
     marketplace,
     access,
+    contacts,
     gapps,
     pickGappFolder,
     onFeature = () => {},
@@ -1295,6 +1298,7 @@ function ShellBody({
                                 else onOpenAgent(fix.agentId);
                             }}
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
+                            contacts={contacts && !readOnly && !scoped ? { api: contacts, agentOpen: chatThread?.agentId ?? null, onSignIn: () => onNavigate('genie://settings/tynn') } : undefined}
                             // WHAT WAITS ON YOU (Tynn #730): the Deck merged into this board - badges on each agent's row, items under it.
                             waiting={{
                                 items: withLeft ?? NO_DECK_ITEMS,

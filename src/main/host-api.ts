@@ -18,6 +18,7 @@ import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/ses
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
 import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
+import { contactsOwnAnswers, isContactsMethod } from './contacts-page.js';
 import { LEAVING_CHOICES, type LeavingChoice } from '../core/agent-archive.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -437,6 +438,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         // The councils (Tynn #867) are genie-host's own answers too: one without them says so, and never answers for them.
         if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
         // So is who has access to this machine (Tynn #1292).
+        if (isContactsMethod(method)) return contactsOwnAnswers(() => null)[method]!(args, context);
         if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
