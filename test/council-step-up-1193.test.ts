@@ -370,7 +370,7 @@ describe('where the check cannot be passed', () => {
         expect(made).toMatchObject({ ok: true });
         const again = r.store().councils().find((c) => c.name === 'Again')!;
         expect(r.store().charter(again.id)!.owner_step_up).toEqual(NEVER);
-        const { ref } = await r.councils.forAgents.propose({ agent: 'agent-a', workspaceId: 'ws-a' }, again.id, { project: 'ui', kind: 'convention', title: 'Again', summary: 'x', approach: 'y', subjects: ['style'], pros: [], cons: [], evidence: [], links: [], kind_data: {} });
+        const { ref } = await r.councils.forAgents.propose({ agent: 'agent-a', workspaceId: 'ws-a' }, again.id, { project: 'ui', kind: 'convention', title: 'Again', summary: 'x', approach: 'y', subjects: ['style'], touches: { whole_kit: true }, pros: [], cons: [], evidence: [], links: [], kind_data: {} });
         expect(await r.act({ kind: 'reject', council: again.id, ref, shown: { round: 1, digest: r.store().round(again.id, ref)!.digest }, acknowledged: [], reason: 'x' })).toEqual({ ok: true });
         expect(p.asked).toEqual([]);
     });

@@ -109,6 +109,52 @@
       "signed_bytes_sha256": "5747afafa05a307851901e20765a69690b06fad104b1d7cfd0fbc4999a2f2871"
     },
     {
+      "name": "a workflow of the second version",
+      "kind": "workflow",
+      "record": {
+        "schema": "council/workflow.v2",
+        "project": "project-1",
+        "kind": "convention",
+        "version": 1,
+        "initiation": "all_members",
+        "rounds": 2,
+        "round_hours": [
+          72,
+          48
+        ],
+        "extension_hours": 24,
+        "decision_method": "consent",
+        "blocking_threshold": 1,
+        "blocking_severities": [
+          "blocker",
+          "major"
+        ],
+        "quorum": "none",
+        "silence_outcomes": [
+          "silent"
+        ],
+        "unopposed_rule": "escalate",
+        "escalate_to": {
+          "persons": [
+            "person-1"
+          ]
+        },
+        "after": [
+          "notify"
+        ],
+        "key_id": "65a7957aa67e08b7",
+        "needs": "vote",
+        "asks": "users",
+        "others": "nothing",
+        "delivery": "at_once",
+        "closes": "deadline",
+        "tells": "each_vote",
+        "signature": "Ve9lWDV2nI1Nhwjp/vXTSCod9WKtb/a6Mo1ac9ZUSlCwWtzBkZSj9Rn1UBAvZRABPBW0pkk8gaHj7lpbceCtAQ=="
+      },
+      "digest": "sha256:de57dfce9d4372908809b68c5bdf695341c609b0ab4301eb00677a9595d741f5",
+      "signed_bytes_sha256": "de57dfce9d4372908809b68c5bdf695341c609b0ab4301eb00677a9595d741f5"
+    },
+    {
       "name": "a ballot in its envelope",
       "kind": "signed-ballot",
       "record": {
@@ -1044,6 +1090,96 @@
         "signature": "qA+9NXJhgoR7CctR6Bae2hP8A4gN1svTZK8X8hLdSZJoaVdHuWLE7ewAB5EPjYh+vU2PVgvzl/wJ8zEFoifzBQ=="
       },
       "reason": "bad_signature"
+    },
+    {
+      "name": "another rule on who must vote",
+      "kind": "workflow",
+      "record": {
+        "schema": "council/workflow.v2",
+        "project": "project-1",
+        "kind": "convention",
+        "version": 1,
+        "initiation": "all_members",
+        "rounds": 2,
+        "round_hours": [
+          72,
+          48
+        ],
+        "extension_hours": 24,
+        "decision_method": "consent",
+        "blocking_threshold": 1,
+        "blocking_severities": [
+          "blocker",
+          "major"
+        ],
+        "quorum": "none",
+        "silence_outcomes": [
+          "silent"
+        ],
+        "unopposed_rule": "escalate",
+        "escalate_to": {
+          "persons": [
+            "person-1"
+          ]
+        },
+        "after": [
+          "notify"
+        ],
+        "key_id": "65a7957aa67e08b7",
+        "needs": "vote",
+        "asks": "subject",
+        "others": "nothing",
+        "delivery": "at_once",
+        "closes": "deadline",
+        "tells": "each_vote",
+        "signature": "Ve9lWDV2nI1Nhwjp/vXTSCod9WKtb/a6Mo1ac9ZUSlCwWtzBkZSj9Rn1UBAvZRABPBW0pkk8gaHj7lpbceCtAQ=="
+      },
+      "reason": "bad_signature"
+    },
+    {
+      "name": "a second version passed off as a first",
+      "kind": "workflow",
+      "record": {
+        "schema": "council/workflow.v1",
+        "project": "project-1",
+        "kind": "convention",
+        "version": 1,
+        "initiation": "all_members",
+        "rounds": 2,
+        "round_hours": [
+          72,
+          48
+        ],
+        "extension_hours": 24,
+        "decision_method": "consent",
+        "blocking_threshold": 1,
+        "blocking_severities": [
+          "blocker",
+          "major"
+        ],
+        "quorum": "none",
+        "silence_outcomes": [
+          "silent"
+        ],
+        "unopposed_rule": "escalate",
+        "escalate_to": {
+          "persons": [
+            "person-1"
+          ]
+        },
+        "after": [
+          "notify"
+        ],
+        "key_id": "65a7957aa67e08b7",
+        "needs": "vote",
+        "asks": "users",
+        "others": "nothing",
+        "delivery": "at_once",
+        "closes": "deadline",
+        "tells": "each_vote",
+        "signature": "Ve9lWDV2nI1Nhwjp/vXTSCod9WKtb/a6Mo1ac9ZUSlCwWtzBkZSj9Rn1UBAvZRABPBW0pkk8gaHj7lpbceCtAQ=="
+      },
+      "reason": "invalid"
     },
     {
       "name": "a key nobody trusts",

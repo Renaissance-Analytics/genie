@@ -1,4 +1,4 @@
-import { load as yaml } from 'js-yaml';
+import yaml from 'js-yaml';
 import { parse as toml } from 'smol-toml';
 import type { Touches } from './council/types.js';
 
@@ -154,7 +154,7 @@ function yarnLock(source: string): Locked {
     return locked;
 }
 function pnpmLock(source: string): Locked {
-    const lock = rec(yaml(source)), locked: Locked = new Map();
+    const lock = rec(yaml.load(source)), locked: Locked = new Map();
     for (const table of [lock.packages, lock.snapshots]) for (const [spec, p] of Object.entries(table === undefined || table === null ? {} : rec(table))) {
         const is = isRec(p) ? p : {};
         // Before version 6 it was `/@kit/button/2.0.0`.

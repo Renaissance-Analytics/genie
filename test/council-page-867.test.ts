@@ -72,6 +72,9 @@ describe('a new council', () => {
             owners: 'Your vote', admission: 'Members', default_weight: 'Weight', default_silence_policy: 'Silent', ballot_visibility: 'Votes', owner_votes: 'Your vote', owner_step_up: 'Second check of you', amendment: 'Rule changes',
             decision_method: 'Decided', majority: 'Decided', blocking_threshold: 'Decided', blocking_severities: 'Decided', initiation: 'Starts', round_hours: 'Time to vote', extension_hours: 'Time to vote', rounds: 'Rounds',
             quorum: 'Quorum', silence_outcomes: 'Silent', unopposed_rule: 'Nobody must vote', escalate_to: 'No decision', after: 'After', project: '', kind: '',
+            asks: 'Who must vote',
+            // One value each until a person can set them (Tynn #1663).
+            needs: '', others: '', delivery: '', closes: '', tells: '',
         };
         for (const key of [...Object.keys(charter), ...Object.keys(workflow)]) { expect(says, key).toHaveProperty(key); if (says[key]) expect(lines).toContain(says[key]); }
         expect(ruleLines({ charter, workflow }).every((l) => l.text !== '' && !l.text.includes('undefined'))).toBe(true);

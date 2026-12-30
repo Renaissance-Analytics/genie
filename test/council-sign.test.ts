@@ -29,7 +29,7 @@ const bodyOf = (record: Record<string, unknown>) => {
 };
 
 describe('the vectors', () => {
-    it('are all here', () => expect([v.keys.length, v.valid.length, v.rejects.length]).toEqual([3, 6, 19]));
+    it('are all here', () => expect([v.keys.length, v.valid.length, v.rejects.length]).toEqual([3, 7, 21]));
 
     it('key_id is the first 16 hex characters of sha256(the raw public key)', () => {
         for (const k of v.keys) {
