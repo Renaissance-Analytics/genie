@@ -82,9 +82,14 @@ describe('the checks that wait for a program started again', () => {
         ['scripts/launcher-launch-check.mjs', /newHostSince\(/], ['scripts/safe-mode-cdp.mjs', /newHostSince\(/], ['scripts/rebuilt-machine-row.ts', /!sameHost\(/],
         ['scripts/hang-cdp.mjs', /windowRun !== runBefore/], ['scripts/quit-keeps-host-cdp.mjs', /b\.windowRun !== a\.windowRun/],
         ['scripts/typed-text-cdp.mjs', /evaluate\(WHICH_RUN\)\) !== run/], ['scripts/question-draft-kept-cdp.mjs', /app !== was/],
+        ['scripts/crash-cdp-lib.mjs', /windowRun: await inspector\.evaluate\(WHICH_RUN/], ['scripts/upgrade-acceptance-mint-cdp.mjs', /records\(\)\.slice\(seenOld\)/],
         ['test/genie-host-process.test.ts', /newRunSince\(kept, p\)/],
     ])('%s asks by the start, not by the number alone', (path, asks) => {
         expect(text(path)).toMatch(asks);
-        expect(text(path)).not.toMatch(/([pP]id|\bp|'process\.pid'\)\)) !== (was|pid|hostBefore|hostPid|hostA|hostC|oldPid|firstPid|first|before\.pid|u\.before\.pid|first\.record\.pid|windowBefore|keptBefore|extras\.keptPid)\b|b[.]windowPid !== a[.]windowPid|hostAfter !== hostBefore/);
+        expect(text(path)).not.toMatch(/([pP]id|\bp|'process\.pid'\)\)) !== (was|pid|hostBefore|hostPid|hostA|hostC|oldPid|firstPid|first|before\.pid|u\.before\.pid|first\.record\.pid|windowBefore|keptBefore|extras\.keptPid)\b|b[.]windowPid !== a[.]windowPid|hostAfter !== hostBefore|!seen\w*\.has\(r\.pid\)/);
+    });
+
+    it.each(['scripts/published-host-update-row.mjs', 'scripts/launcher-updates-row.mjs'])('%s reads the moment a kept process came into its state, which that is told by', (path) => {
+        expect(text(path)).toMatch(/hosting\?\.processes \?\? \[\]\)\.map\(\(p\) => \(\{[^}]*\bsince: p\.since \?\? null \}/);
     });
 });

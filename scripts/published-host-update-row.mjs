@@ -223,7 +223,7 @@ const agentNow = (id) => page((it) => window.genieTest.agentDetail(it).then((d) 
 const hostedNow = () => page(() => (window.genieTest ?? window.genie).features.snapshot().then((f) => ({
     version: f.version ?? null,
     sites: (f.hosting?.sites ?? []).map((s) => ({ id: s.id, name: s.name, state: s.state })),
-    processes: (f.hosting?.processes ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state, pid: p.pid ?? null })),
+    processes: (f.hosting?.processes ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state, pid: p.pid ?? null, since: p.since ?? null })),
     engines: (f.services?.instances ?? []).map((s) => ({ id: s.instance.id, status: s.status, note: s.note ?? null })) })), [], 15_000);
 const KEPT = 'row-kept-process';
 const SITE = 'row-site';

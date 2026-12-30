@@ -928,7 +928,7 @@ const LIFECYCLE_LOG = join(RUNTIME, 'lifecycle.log');
 /** What the host says of its sites and kept processes, through this client. */
 const runtimeNow = (session) => session.cdp.evaluate(`(window.genieTest ?? window.genie).features.snapshot().then((f) => ({
     sites: (f.hosting?.sites ?? []).map((s) => ({ id: s.id, name: s.name, state: s.state, port: s.port ?? null })),
-    processes: (f.hosting?.processes ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state, pid: p.pid ?? null })) }))`, 15_000);
+    processes: (f.hosting?.processes ?? []).map((p) => ({ id: p.id, name: p.name, state: p.state, pid: p.pid ?? null, since: p.since ?? null })) }))`, 15_000);
 const KEPT = 'row-kept-process';
 const SITE = 'row-site';
 const keptIn = (r) => r?.processes.find((p) => p.name === KEPT);
