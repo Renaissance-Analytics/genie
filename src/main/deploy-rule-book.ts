@@ -4,6 +4,7 @@ import { renameOverSync } from '../core/atomic-rename.js';
 import { ASK_ALWAYS, readOwnRules, rulesFrom, type DeployRules, type OwnRules } from '../core/deploy-rules.js';
 import type { Approver } from './deploy-approval.js';
 import type { DeployAudit } from './deploy-audit.js';
+import { repositoryKey } from './deploy-branch.js';
 
 /**
  * WHERE THE PERSON'S DEPLOYMENT RULES ARE KEPT (Tynn #874). For a workspace, for one of its repositories, for one of its services.
@@ -25,8 +26,8 @@ export interface RuleBook {
 
 const NOT_READ = 'Genie cannot read the deployment rules, so agents ask for everything.';
 
-/** Two spellings of one repository are one. */
-const repoKey = (url: string): string => url.trim().replace(/[/]+$/, '').replace(/[.]git$/i, '').toLowerCase();
+/** Two addresses of one repository are one: a provider names it by https, and the person may reach it with a key. */
+const repoKey = (url: string): string => repositoryKey(url.trim()) ?? url.trim().toLowerCase();
 const keyOf = (place: RulePlace): string => JSON.stringify([place.workspaceId, place.of, place.of === 'repo' ? repoKey(place.repo) : place.of === 'target' ? place.targetId : '']);
 
 function readKept(value: unknown): Kept | null {
