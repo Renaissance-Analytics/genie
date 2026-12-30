@@ -192,6 +192,11 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
 
     it('held: it starts (control)', async () => { expect(await refused({})).toBe('it started'); });
 
+    it('the stand-in Codex of the checks in the real app passes the look too (Tynn #1586)', async () => {
+        vi.stubEnv('GENIE2_CODEX_BINARY', resolve('scripts/stub-codex.mjs'));
+        expect(await refused({})).toBe('it started');
+    });
+
     it('a Codex before 0.180.0: which one it needs, and nothing more of it is run', async () => {
         expect(await refused({ version: 'codex-cli 0.179.9' })).toBe(`Codex reviews need Codex 0.180.0 or newer, and this computer has 0.179.9. Update it in Settings, Toolchain.${WHO}`);
         expect((await launches()).map((l) => l.args!.at(-1))).toEqual(['--version']);
