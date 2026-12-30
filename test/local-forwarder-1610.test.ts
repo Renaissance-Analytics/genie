@@ -16,7 +16,7 @@ import { startForwarder, type Forwarder } from '../src/main/local-forwarder.js';
 
 const say = (role: string, text: string) => ({ type: 'message', role, content: [{ type: 'input_text', text }] });
 const system = (text: string): string => JSON.stringify(say('system', text));
-const carried = (body: string, server: 'ollama' | 'lmstudio' = 'ollama') => { const r = carryRequest(body, server); if (!r.ok) throw new Error(r.reason); return r; };
+const carried = (body: string, server: 'ollama' | 'lmstudio' = 'ollama') => { const r = carryRequest(body, server, 'linux'); if (!r.ok) throw new Error(r.reason); return r; };
 
 describe('the instructions of a request', () => {
     it('every one goes into one message at the start, in order, nothing left out or shortened', () => {
@@ -58,7 +58,7 @@ describe('the instructions of a request', () => {
     });
 
     it.each(['', 'x', '[]', '{}', '{"input":"text"}', '{"input":[],"input":[]}', JSON.stringify({ input: [{ type: 'message', role: 'developer', content: [{ type: 'input_image', image_url: 'SECRET' }] }] })])('what it cannot carry whole is refused, without a word of it: %j', (body) => {
-        const got = carryRequest(body, 'ollama');
+        const got = carryRequest(body, 'ollama', 'linux');
         expect(got.ok).toBe(false);
         if (!got.ok) expect(got.reason).not.toContain('SECRET');
     });
@@ -93,7 +93,7 @@ describe('groups of tools, which LM Studio does not know', () => {
 
     it('two tools that would get one name are refused, not mixed up', () => {
         const tools = [{ type: 'namespace', name: 'a', tools: [{ type: 'function', name: 'b__c' }] }, { type: 'namespace', name: 'a__b', tools: [{ type: 'function', name: 'c' }] }];
-        expect(carryRequest(JSON.stringify({ input: [], tools }), 'lmstudio').ok).toBe(false);
+        expect(carryRequest(JSON.stringify({ input: [], tools }), 'lmstudio', 'linux').ok).toBe(false);
     });
 
     it('a call that comes back has its group again, and not a byte else is changed', () => {
