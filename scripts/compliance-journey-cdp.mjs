@@ -7,9 +7,11 @@
  *
  * The app, its genie-host, its MCP server and git are real, on a home of their own. THE PROVIDER IS A STAND-IN
  * whose answers are written here: what a real model would find in a repo is not shown by this. It is a Codex on Linux
- * (scripts/stub-codex.mjs) and a Claude Code on Windows (scripts/stub-claude-review.mjs): Codex cannot be held to a session
- * that only reads there, so Genie gives it no review.
+ * (scripts/stub-codex.mjs) and a Claude Code on Windows (scripts/stub-claude-review.mjs): Codex gets a
+ * review on Linux only.
  *
+ *   0  on Linux, first with a Codex too old for a review: the page says why it did not start and which agent can, and Retry runs it
+ *      once Codex is new enough (Tynn #1461).
  *   1  a person runs all four Flows from the page, in a repo that leaves the files out of git, and opens each result.
  *      After each one every file of the repo is compared: only its report, or the answers, may have changed.
  *   2  an agent starts the gap review with the `compliance` tool, over MCP with the key Genie gave it, and hears by mail.
@@ -75,7 +77,9 @@ for (const [name, at] of Object.entries(folders)) {
 writeFileSync(join(folders.shop, '.gitignore'), '.ai/compliance/\n');
 git(folders.storefront, 'remote', 'add', 'origin', 'https://github.com/example/storefront.git');
 writeFileSync(join(h.genie, 'runtime', 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
-writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([workspaceId, a]) => ({ ...a, workspaceId, provider: WIN ? 'claude' : 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+/** The one in shop that gets a review everywhere, beside the Codex that is asked. */
+const CAN = { id: `agent_${'e1f2a3b4'.repeat(4)}`, name: 'juniper', provider: 'claude' };
+writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
@@ -104,8 +108,8 @@ const answersOf = (workspace) => { try { return JSON.parse(readFileSync(join(fol
 chmodSync(join(ROOT, 'scripts', 'stub-codex.mjs'), 0o755);
 h.env = { ...h.env, GENIE2_CLAUDE_BINARY: join(ROOT, 'scripts', 'stub-claude-review.mjs') };
 const mark = (name) => join(tmpdir(), `genie-stub-codex-${name}`);
-const REPLY = mark('reply'), RECORD = mark('record-servers');
-const clearMarks = () => { for (const name of ['reply', 'record-servers', 'ticker', 'measure', 'plan', 'ask', 'ask.asked', 'ask.result']) rmSync(mark(name), { force: true }); };
+const REPLY = mark('reply'), RECORD = mark('record-servers'), REVIEW = mark('review');
+const clearMarks = () => { for (const name of ['reply', 'review', 'record-servers', 'ticker', 'measure', 'plan', 'ask', 'ask.asked', 'ask.result']) rmSync(mark(name), { force: true }); };
 clearMarks();
 const theAgentAnswers = (value) => writeFileSync(REPLY, JSON.stringify({ owner: process.pid, text: typeof value === 'string' ? value : JSON.stringify(value) }));
 const CODE = { text: 'The sign-in asks for a second factor', where: 'src/login.ts:1', line: 'secondFactor: true' };
@@ -274,6 +278,26 @@ try {
     };
     await openTab('shop');
     check(await waitFor('[data-compliance-panel="workspace"]'), '1-the-tab-opens-on-what-applies', await text('main'));
+
+    if (!WIN) {
+        writeFileSync(REVIEW, JSON.stringify({ owner: process.pid, version: '0.163.0' }));
+        const none = await personRuns('shop', APPLY, FOUND), TOOLCHAIN = `${card(APPLY)} [data-action="open-toolchain"]`;
+        const why = await text(`${card(APPLY)} [data-review-ended="no_report"]`) ?? '', again = await text(`${card(APPLY)} [data-action="run-review"]`) ?? '';
+        check(none.run.end === 'no_report' && none.was.length === 0 && why.includes('Codex reviews need Codex 0.180.0 or newer, and this computer has 0.163.0.') && why.includes('Ask juniper in this workspace, who can run it.') && await has(TOOLCHAIN) && again.includes('Retry'), '0c-a-codex-too-old-for-a-review-says-so-and-who-can', JSON.stringify({ none, why, again }));
+        for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            await page((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); }, look);
+            await sleep(500);
+            await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), card(APPLY));
+            await shot(`00-codex-too-old-${width}-${look}`);
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        await press(TOOLCHAIN);
+        check(await waitFor('[data-settings-toolchain]'), '0d-its-button-opens-toolchain', await text('main'));
+        await shot('00-toolchain-opened');
+        rmSync(REVIEW, { force: true });
+        await openTab('shop');
+    }
 
     const first = await personRuns('shop', APPLY, FOUND);
     const given = () => Object.entries(answersOf('shop')).map(([id, a]) => `${id} ${a.answer} ${a.by}`).sort().join('; ');

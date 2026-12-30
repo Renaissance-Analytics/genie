@@ -5,13 +5,14 @@ import { ClaudeDriver, CodexDriver } from '@particle-academy/prism-acp';
 import { coverKey } from '../core/account-key.js';
 import { paysThrough, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
-import { codexServerNames, reviewPrompt, reviewRefusal, REVIEW_TOOLS } from '../core/compliance/review-rules.js';
+import { CodexTooOld, codexServerNames, reviewPrompt, reviewRefusal, REVIEW_TOOLS, whoCanReview } from '../core/compliance/review-rules.js';
 import type { AgentRecord } from '../core/identity.js';
 import { processTreesOf } from '../core/leftover-providers.js';
 import { mcpReportsFromMeta } from '../core/mcp-missing.js';
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
 import { USAGE_END_MS } from './claude-usage-read.js';
 import { cloudLaunchOptions } from './cloud-launch.js';
+import { codexReviewLaunch, codexReviewReady } from './codex-review.js';
 import { systemSweepIoAsync, type SweepIoAsync } from './leftover-sweep.js';
 import { userHome } from './paths.js';
 import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, gracefulEndFor, onCloud, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
@@ -19,13 +20,14 @@ import { writeJsonAtomic } from './store.js';
 
 /**
  * THE SESSION A REVIEW IS DONE IN (Tynn #514): Genie's own, for one run, in the workspace of the agent that asked, with that
- * agent's provider and account. It can only read, whatever a file in the workspace says to it, because of how it is launched
- * (measured with the real CLIs, 2026-12-23):
+ * agent's provider and account. It can only read, whatever a file in the workspace says to it, because of how it is launched:
  *
- * - Claude Code: only Read, Grep and Glob exist in it, and nobody is asked for more (`dontAsk`), which also refuses reading
- *   outside the folder; no settings file, so no hook, rule or plugin; no MCP server.
- * - Codex, on Linux only: its read-only sandbox, which has no network, and nobody is asked for more; no MCP server of the
- *   person's or the project's; the project's own instructions are not loaded.
+ * - Claude Code (measured with the real CLI on Linux and Windows): only Read, Grep and Glob exist in it, and nobody is asked for
+ *   more (`dontAsk`), which also refuses reading outside the folder; no settings file, so no hook, rule or plugin; no MCP server.
+ * - Codex, on Linux only: measured there with the real CLI, and nowhere else, so on Windows and macOS there is none
+ *   (`reviewRefusal`). It is under a permission profile of its own, which reads the workspace alone and has no network, looked at
+ *   before each start (codex-review.ts, Tynn #1461); nobody is asked for more; no MCP server of the person's or the project's; the
+ *   project's own instructions are not loaded.
  *
  * Genie gives it no MCP server either: its tools write. A session that comes up with a server all the same is ended.
  * It is no agent (no record, no thread, no row), is never resumed, and ends with its run: at the run's end, on a failure, when a
@@ -58,13 +60,23 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
         }, key === undefined ? driverEvents(events) : coverKey(key, driverEvents(events)));
     }
     if (record.provider !== 'codex') throw new Error('There is no review with this provider.');
+    // No `sandbox`: it would take the profile away.
     return ({ events }) => new CodexDriver({
-        cwd, ...model, ...launch,
-        approvalPolicy: 'never', sandbox: 'read-only', disabledMcpServers: [...new Set(extras.serversOff ?? [])],
+        cwd, ...model, ...codexReviewLaunch(id, extras.account),
+        approvalPolicy: 'never', disabledMcpServers: [...new Set(extras.serversOff ?? [])],
         // The project's own words for agents: its AGENTS.md, its skills, and the instructions its config can hold.
         config: { ...codexTrustOptions({} as never).config, developer_instructions: reviewPrompt('codex', 'Each message is one.'), web_search: 'disabled', 'features.apps': false, notify: [] },
-        binaryArgs: [...binaryArgs, '-c', `genie_review="${id}"`],
     }, driverEvents(events));
+}
+
+/** The session of a review, ready to start. With Codex the launch is looked at first, and it rejects, saying why and who can, when it is not held. */
+export async function reviewSessionFor(record: Pick<AgentRecord, 'provider' | 'model'>, cwd: string, id: string, account: AccountRecord | undefined, others: readonly Pick<AgentRecord, 'name' | 'provider'>[], accountKey?: () => string, log?: (line: string) => void): Promise<SessionDriverFactory> {
+    if (record.provider !== 'codex') return reviewDriverFor(record, cwd, id, { account, accountKey });
+    const problem = providerStartProblem(record.provider);
+    if (problem !== null) throw new Error(problem);
+    const known = await codexServersOf(cwd, account?.configDir);
+    const seen = await codexReviewReady(codexReviewLaunch(id, account), cwd, id, undefined, log).catch((error: Error) => { throw new (error instanceof CodexTooOld ? CodexTooOld : Error)(`${error.message} ${whoCanReview(others)}`); });
+    return reviewDriverFor(record, cwd, id, { account, serversOff: [...known, ...seen] });
 }
 
 /** Every MCP server a Codex session in that folder would start: the person's, and those of each project folder above it. */
@@ -163,7 +175,7 @@ export class ReviewSessions {
                     reading.signal.removeEventListener('abort', replaced);
                     if (going.left) reading.gone(going.left);
                 }
-            }).catch((error: unknown) => { const e = error instanceof Error ? error : new Error(String(error)); this.#over(going, e.message); failed(e); });
+            }).catch((error: unknown) => { const e = error instanceof Error ? error : new Error(String(error)); this.#over(going, e); failed(e); });
         })]);
     }
 
@@ -249,9 +261,10 @@ export class ReviewSessions {
     #whenOver(going: Going, tell: (error: Error) => void): void { if (going.over !== null) tell(going.over); else going.onOver.add(tell); }
 
     /** It is over, now: its process is told to leave here, whoever still waits for it. `atOnce`: it could do harm. The first reason stays. */
-    #over(going: Going, reason: string, atOnce = false): void {
+    #over(going: Going, reason: string | Error, atOnce = false): void {
         if (going.over !== null) return;
-        const error = going.over = new Error(reason);
+        // An error is kept as it is: what kind it is says what mends it.
+        const error = going.over = reason instanceof Error ? reason : new Error(reason);
         const { driver } = going;
         if (driver !== null) {
             const graceMs = !atOnce && gracefulEndFor(going.provider) ? USAGE_END_MS : 0;
