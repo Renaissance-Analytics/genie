@@ -19,8 +19,79 @@ export type FarCopy =
     /** LM Studio refused it for its memory. `fits`: the largest that did load, when it was looked for. */
     | { readonly ok: false; readonly why: 'room'; readonly want: number; readonly needsBytes: number | null; readonly fits: number | null };
 
+/** A large model from a slow disk. */
+const LOAD_MS = 20 * 60_000;
+/** Looking for the largest that fits: a quarter less each time, and not below what is of no use to anybody. */
+const LESS = 0.75, LEAST = 2_048;
+const GB = /approximately ([0-9][0-9.,]*) GB of memory/i;
+type Loaded = 'loaded' | 'gone' | 'failed' | { readonly needsBytes: number | null };
+
 export class FarLmStudio {
+    #last: Promise<unknown> = Promise.resolve();
+
+    /** `key`: the one saved for this very address. */
     constructor(private readonly o: { readonly address: string; readonly key?: string }) {}
-    beforeTurn(_model: string, _want: number): Promise<FarCopy> { return Promise.reject(new Error('not built')); }
-    check(_model: string, _want: number, _how: { readonly second: boolean }): Promise<FarCopy> { return Promise.reject(new Error('not built')); }
+
+    /** The name to send to, with what is really loaded under it. Asked before each turn. */
+    beforeTurn(model: string, want: number): Promise<FarCopy> { return this.#alone(() => this.#ready(model, want, false)); }
+
+    /** The person pressed "Load and check". `second`: they were told of the memory a second copy takes, and pressed on. */
+    check(model: string, want: number, { second }: { readonly second: boolean }): Promise<FarCopy> {
+        return this.#alone(async () => {
+            const said = await this.#ready(model, want, second);
+            if (said.ok || said.why !== 'room') return said;
+            for (let less = Math.floor(want * LESS); less >= LEAST; less = Math.floor(less * LESS)) {
+                const done = await this.#load(model, less);
+                if (done === 'loaded') return { ...said, fits: less };
+                if (typeof done === 'string') return said;
+            }
+            return said;
+        });
+    }
+
+    async #ready(model: string, want: number, second: boolean): Promise<FarCopy> {
+        const before = await this.#look(model);
+        if ('ok' in before) return before;
+        const there = this.#enough(before, want);
+        if (there) return there;
+        const copies = before.loaded ?? [];
+        if (copies.length > 0 && !second) return { ok: false, why: 'second', have: Math.max(0, ...copies.map((c) => c.context ?? 0)) || null, want, sizeBytes: before.sizeBytes };
+        const done = await this.#load(model, want);
+        if (typeof done === 'object') return { ok: false, why: 'room', want, needsBytes: done.needsBytes, fits: null };
+        if (done === 'gone') return { ok: false, why: 'gone' };
+        // The list decides, also after a load whose answer did not come: the name in the answer may be another model's by now.
+        const after = await this.#look(model);
+        return 'ok' in after ? after : this.#enough(after, want) ?? { ok: false, why: 'failed' };
+    }
+
+    #enough(model: LocalModel, want: number): FarCopy | null {
+        const copy = model.loaded?.find((c) => (c.context ?? 0) >= want);
+        return copy ? { ok: true, name: copy.id, context: copy.context! } : null;
+    }
+
+    async #look(model: string): Promise<LocalModel | FarCopy> {
+        const read = async (): Promise<readonly LocalModel[] | null> => { const found = await lookForServer(this.o.address, { headers: this.#headers }); return found.kind === 'running' && found.server === 'lmstudio' ? found.models : null; };
+        // A connection that was cut is not an answer: once more, before it is said.
+        const models = await read() ?? await read();
+        return models === null ? { ok: false, why: 'server' } : models.find((m) => m.name === model) ?? { ok: false, why: 'gone' };
+    }
+
+    async #load(model: string, context: number): Promise<Loaded> {
+        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, headers: this.#headers, body: JSON.stringify({ model, context_length: context }) });
+        if (said.kind !== 'answer') return 'failed';
+        if (said.status === 200) return 'loaded';
+        if (said.status === 404) return 'gone';
+        const text = said.body.toString('utf8'), needs = Number(GB.exec(text)?.[1]?.replace(/,/g, ''));
+        // Its own words for too little memory. Any other failure is no reason to load a smaller one.
+        return /insufficient system resources/i.test(text) ? { needsBytes: Number.isFinite(needs) && needs > 0 ? needs * 1_000 ** 3 : null } : 'failed';
+    }
+
+    get #headers(): Readonly<Record<string, string>> { return this.o.key ? { authorization: `Bearer ${this.o.key}` } : {}; }
+
+    /** One at a time: two agents that start together would load it twice. */
+    #alone<T>(run: () => Promise<T>): Promise<T> {
+        const mine = this.#last.then(run);
+        this.#last = mine.catch(() => undefined);
+        return mine;
+    }
 }
