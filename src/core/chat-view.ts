@@ -275,7 +275,6 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
     if ((s.running || s.account?.restarting === true) && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
     if (s.running && s.turnState === 'working') {
-        if (s.compactingSince != null) return { text: 'Compacting the conversation', tone: 'ok' };
         if (!s.plan) return { text: 'Working', tone: 'ok' };
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
         return { text: `Working · Plan ${s.plan.step}/${s.plan.of} · ${s.plan.doing}`, tone: 'ok', ...(planView ? { planView } : {}) };

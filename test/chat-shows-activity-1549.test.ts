@@ -205,9 +205,9 @@ describe('while it compacts, the other places say so too', () => {
         expect(row({ ...compacting, pendingApproval: { id: 'p', question: 'May I?', options: [] } as never }).word).toBe('Waiting on you');
     });
 
-    it('the agent’s page and the line above its chat', () => {
+    it('the agent’s page says it; the line above its chat keeps Working, for the chat’s own line says it', () => {
         expect(statePill(compacting, () => now, { turns: 9 })).toEqual({ word: 'Turn 9 · compacting the conversation', elapsed: '1:09', tone: 'ok' });
-        expect(thread(rowsUpTo(5), compacting).context).toMatchObject({ text: 'Compacting the conversation', tone: 'ok' });
+        expect(thread(rowsUpTo(5), compacting).context).toMatchObject({ text: 'Working', tone: 'ok' });
         expect(statePill(working, () => now, { turns: 9 }).word).toBe('Turn 9 · running');
     });
 });
