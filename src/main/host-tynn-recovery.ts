@@ -1,5 +1,6 @@
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { StopVerdict } from '../core/session.js';
+import type { AgainTry } from './session-host.js';
 
 /**
  * TYNN COMES BACK, AND NOBODY HAS TO OPEN A WINDOW (P3.4 cut c; the owner: "this should not happen at all. fix it, don't bandaid it"). The host
@@ -33,8 +34,8 @@ export interface HostTynnRecoveryPorts {
         ended(id: AgentId): Promise<StopVerdict | null>;
         start(record: AgentRecord, cwd: string, how?: { readonly why?: 'tynn-recovery' }): { ok: true } | { ok: false; reason: string } | Promise<{ ok: true } | { ok: false; reason: string }>;
         deliverOwed(id: AgentId): Promise<number>;
-        /** Taken right after `stop`; called when that try is over, with a start or without (Tynn #1542). */
-        againTry(id: AgentId): () => void;
+        /** Taken right after `stop`, and asked before the start; told when that try is over, with a start or without (Tynn #1542). */
+        againTry(id: AgentId): AgainTry;
     };
     record(id: string): AgentRecord | null;
     threadOf(id: string): string | null;
@@ -84,19 +85,20 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
         log(`tynn recovery: restarting ${record.name} on ${record.threadId ?? 'a new conversation'}`);
         const agent = id as AgentId;
         ports.host.stop(agent, { again: true });
-        const over = ports.host.againTry(agent);
+        const again = ports.host.againTry(agent);
         try {
             const verdict = await ports.host.ended(agent);
             if (verdict && !verdict.verified && verdict.survivors.length > 0) {
                 log(`tynn recovery: ${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}`);
                 return;
             }
+            if (!again.wanted()) { log(`tynn recovery: ${record.name} was stopped meanwhile`); return; }
             const started = await ports.host.start(record, ports.cwdFor(record), { why: 'tynn-recovery' });
             if (!started.ok) { log(`tynn recovery: ${record.name} could not start again: ${started.reason}`); return; }
             // In the new run's chat, where it is seen, and only once it is true.
             ports.host.notice(agent, BACK_NOTICE);
             await ports.host.deliverOwed(agent);
-        } finally { over(); }
+        } finally { again.over(); }
     };
 
     /** At its idle, once. */

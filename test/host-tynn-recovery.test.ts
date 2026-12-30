@@ -211,7 +211,7 @@ function fakeHost() {
         stop: () => { calls.push('stop'); return true; },
         ended: async () => (state.survivors ? { verified: false, survivors: [1], reason: 'one left' } : { verified: true, survivors: [], reason: '' }),
         start: async (r: AgentRecord) => { calls.push(`start:${r.threadId ?? 'no-thread'}`); return state.startOk ? { ok: true } : { ok: false, reason: 'refused by name' }; },
-        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => () => undefined,
+        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => ({ over: () => undefined, wanted: () => true }),
     };
     return { host, calls, state, fire: (id: string) => { for (const l of [...listeners]) l(id as AgentId); } };
 }

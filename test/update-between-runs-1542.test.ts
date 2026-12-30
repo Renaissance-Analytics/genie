@@ -124,8 +124,8 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
     'a new version of its CLI': {
         cut: true,
         go: (g) => drainedCliUpdate('claude', 'Claude Code', {
-            agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host),
-            start: async (id) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId); return r; }, progress: () => undefined, log: () => undefined,
+            agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }),
+            ...stopToStartAgain(g.host, async (id) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId); return r; }), progress: () => undefined, log: () => undefined,
         }, async () => 'done', () => null),
     },
     'an interrupt that was not confirmed': { cut: false, go: (g) => { g.host.cancel(atlas.id, 'you', 'interrupt'); g.first().events.onProtocolError?.(CANCEL_STATE_UNCERTAIN, { recoverable: false }); g.first().events.onTurnEnd?.({ stopReason: null, isError: true, raw: 'error' }); g.first().exit(); } },
@@ -346,7 +346,7 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
     const NO = { ok: false as const, reason: 'Its workspace is asleep.' }, gone = (): never => { throw new Error('its folder is gone'); };
     const restart = (g: Genie, start: () => unknown, cwdFor: () => string = () => dir) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: { ...sessionHostPort(() => g.host as never), start }, startRefusal: () => null, cwdFor } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart');
     const cli = (g: Genie, start: () => Promise<typeof NO>, update: () => Promise<string>) => drainedCliUpdate('claude', 'Claude Code', {
-        agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host), start, progress: () => undefined, log: () => undefined,
+        agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host, start), progress: () => undefined, log: () => undefined,
     }, update, () => null);
     /** Each try that ends without a start: refused before the host is asked, or broken off on the way. */
     const ENDS: Record<string, (g: Genie) => Promise<unknown>> = {

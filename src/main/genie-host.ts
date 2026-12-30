@@ -3445,15 +3445,14 @@ async function main(): Promise<void> {
                 cliDrains.delete(scoped);
             }
         },
-        ...stopToStartAgain(host),
-        start: async (id, resume) => {
+        ...stopToStartAgain(host, async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
             const started = await startAgent(record, phoneCwd(record), { why: 'cli-update' });
             if (!started.ok) return started;
             await host.deliverOwed(record.id, resume ? { text: resumeAfterCliUpdate(label), by: 'genie' } : undefined);
             return { ok: true };
-        },
+        }),
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
@@ -3749,8 +3748,7 @@ async function main(): Promise<void> {
                     cliDrains.delete(scoped);
                 }
             },
-            ...stopToStartAgain(host),
-            start: async (id, resume) => {
+            ...stopToStartAgain(host, async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
                 const started = await startAgent(record, phoneCwd(record), { why: 'workspace-move' });
@@ -3761,7 +3759,7 @@ async function main(): Promise<void> {
                         : resumeAfterMoveRolledBack(phoneCwd(record));
                 await host.deliverOwed(record.id, text ? { text, by: 'genie' } : undefined);
                 return { ok: true };
-            },
+            }),
         },
         runtime: {
             stop: async (workspaceId) => {
