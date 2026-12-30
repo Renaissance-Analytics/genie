@@ -116,7 +116,7 @@ export class HostRegistry {
             const project = this.#tynnProjectOf(w.id);
             const named = w.asleep === true || this.#names.has(w.id) || existsSync(w.path);
             return this.#agents.filter((a) => a.workspaceId === w.id && a.accessScope !== 'none' && !isOsAgent(a))
-                .map((a) => ({ name: a.name, workspace: named ? slugs.get(w.id) ?? null : null, ids: project === undefined ? [w.id] : [w.id, project] }));
+                .map((a) => ({ id: a.id, name: a.name, workspace: named ? slugs.get(w.id) ?? null : null, ids: project === undefined ? [w.id] : [w.id, project] }));
         });
     }
 

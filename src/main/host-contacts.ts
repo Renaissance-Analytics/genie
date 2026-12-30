@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import { SHOWN_MAX, sameAgent, sameAgents, shownAgents, type Contact, type ContactKnock, type OwnAgent } from '../core/contacts.js';
+import { SHOWN_MAX, sameAgent, sameList, shownAgents, type Contact, type ContactKnock, type OwnAgent } from '../core/contacts.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../core/tynn-too-old.js';
-import { ContactBook, type TynnAnswer } from './contact-book.js';
+import { ContactBook, type ContactResult, type TynnAnswer } from './contact-book.js';
 import type { HostHttpsFetch } from './host-https-fetch.js';
 import type { SocketLike } from './issue-watch-client.js';
 import type { PopJwk } from './relay-wire.js';
@@ -97,7 +97,7 @@ export class HostContacts {
     #heardAt = -Infinity;
     /** The list of agents each contact was told last, so one Tynn did not take is not said over and over. */
     readonly #told = new Map<string, { readonly list: string; readonly at: number }>();
-    /** Since when an agent a contact sees is not found here, by contact, workspace and name. */
+    /** Since when an agent a contact sees is not found here, by contact and agent. */
     #gone = new Map<string, number>();
     #telling: Promise<void> = Promise.resolve();
     #looking: Promise<void> = Promise.resolve();
@@ -143,6 +143,16 @@ export class HostContacts {
         this.#telling = this.#telling.then(() => this.#tellAgents()).catch((error: unknown) => this.#ports.log?.(`contacts: the agents here could not be told: ${error instanceof Error ? error.message : String(error)}`));
     }
 
+    /** The person picks which agents here a contact sees, where they are the one who visits. */
+    async show(id: string, agents: readonly string[]): Promise<ContactResult> {
+        const contact = this.book.contacts().find((c) => c.id === id);
+        const own = this.#ports.agents?.() ?? null;
+        if (contact === undefined) return { ok: false, reason: 'This contact is no longer there.' };
+        if (contact.rights.on === 'yours') return { ok: false, reason: 'They see the agents of the workspaces you gave them.' };
+        if (own === null) return { ok: false, reason: 'Genie cannot read your agents right now. Nothing was changed.' };
+        return this.book.show(id, shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id)) }, own));
+    }
+
     async #tellAgents(): Promise<void> {
         const own = this.#ports.agents?.() ?? null;
         const workstation = this.#workstation;
@@ -154,7 +164,7 @@ export class HostContacts {
             // a folder or a project.json can be unreadable for a moment.
             const waits = contact.ours.filter((a) => {
                 if (agents.some((b) => sameAgent(a, b))) return false;
-                const key = JSON.stringify([contact.id, a.workspace, a.name]);
+                const key = `${contact.id} ${a.id}`;
                 const since = this.#gone.get(key) ?? this.#now();
                 gone.set(key, since);
                 return this.#now() - since < CONTACTS_RECHECK_MS;
@@ -164,13 +174,13 @@ export class HostContacts {
         this.#gone = gone;
         for (const { contact, agents } of lists) {
             if (this.#stopped || this.#workstation !== workstation) return;
-            if (!contact.stands || sameAgents(agents, contact.ours)) continue;
+            if (!contact.stands || sameList(agents, contact.ours)) continue;
             const list = JSON.stringify(agents);
             const last = this.#told.get(contact.id);
             if (last?.list === list && this.#now() - last.at < CONTACTS_RECHECK_MS) continue;
             this.#told.set(contact.id, { list, at: this.#now() });
-            const { status } = await this.#call('PUT', `/relationships/${encodeURIComponent(contact.id)}/agents`, { agents });
-            if (status < 200 || status >= 300) this.#ports.log?.(`contacts: Tynn did not take the agents here (HTTP ${status})`);
+            const said = await this.book.show(contact.id, agents);
+            if (!said.ok) this.#ports.log?.(`contacts: Tynn did not take the agents here: ${said.reason}`);
         }
     }
 
