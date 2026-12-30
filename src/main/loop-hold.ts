@@ -6,6 +6,10 @@
  * of calls has to be guessed.
  */
 
+import { performance } from 'node:perf_hooks';
+
+import { performance } from 'node:perf_hooks';
+
 /**
  * A hold as long as this is not ordinary work. Taken from what was logged, not chosen: of 787 holds of over a second on a busy machine in
  * three days, those of the fault itself left out, half were under 1.5 s, one in a hundred over 8.2 s, and the longest was 17.2 s. The fault
