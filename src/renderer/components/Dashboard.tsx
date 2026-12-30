@@ -16,6 +16,9 @@ import type { MailSignal } from '../../core/mail-signals.js';
 import { MailSignalLayer } from './MailSignalLayer.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { ActivityTab } from './ActivityTab.js';
+import { PinnedTab } from './PinnedTab.js';
+import { pinsFresh, pinsShown } from '../../core/pins.js';
+import { usePinned } from '../use-pins.js';
 import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
@@ -597,7 +600,7 @@ export interface DashboardProps {
     activityFilter?: Partial<ActivityFilter> | undefined;
 }
 
-export type DashboardTab = 'agents' | 'activity';
+export type DashboardTab = 'agents' | 'activity' | 'pinned';
 
 export interface DashboardWaiting {
     /** The Deck's items. */
@@ -747,6 +750,9 @@ const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px]
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
 const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
+/** Something in it the person has not seen. */
+const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
+
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
@@ -760,7 +766,11 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const items = withoutGone(waiting?.items ?? NO_ITEMS, waiting?.gone);
     // AGENTS | ACTIVITY (Tynn #1134): the table, or what sounded as rows. The Activity tab says how many are new and how many
     // need the person, read from the window's one record of what sounded and what still waits.
-    const [tab, setTab] = useState<DashboardTab>(initialTab);
+    // What is pinned for the person (Tynn #1611), counted apart from what needs them. No tab where the host shows none.
+    const { pins: allPins, problem: pinsProblem } = usePinned();
+    const pins = allPins === null ? null : pinsShown(allPins, hibernatedIds);
+    const [pickedTab, setTab] = useState<DashboardTab>(initialTab);
+    const tab = pickedTab === 'pinned' && pins === null ? 'agents' : pickedTab;
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
@@ -906,7 +916,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     }
 
     return (
-        <div ref={arcs.surface} data-surface="dashboard" className="relative flex min-h-0 flex-col">
+        <div ref={arcs.surface} data-surface="dashboard" className={`relative flex min-h-0 flex-col ${tab === 'pinned' ? 'h-full' : ''}`}>
             <div data-view-header="" className="@container shrink-0 border-b border-[var(--border-1)] px-5 py-2">
             <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[2.5rem_1.75rem] items-center gap-x-3 @min-[880px]:flex @min-[880px]:h-10">
                 <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
@@ -969,7 +979,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              * height, so nothing that comes or goes in it moves a row.
              */}
             <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end gap-3 border-b border-[var(--border-1)] px-5">
-            <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' ? 'activity' : 'agents')}>
+            <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' ? next : 'agents')}>
                 <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
                         <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
@@ -979,6 +989,13 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} className={TAB_PILL}>{`${tabCounts.fresh} new`}</span> : null}
                         {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{`${tabCounts.needs} need you`}</span> : null}
                     </Tabs.Tab>
+                    {pins !== null ? (
+                        <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
+                            <Icon name="pin" size="sm" className="hidden @lg:inline-flex" />Pinned
+                            {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
+                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={`${TAB_PILL} ${pinsFresh(pins) ? PILL_FRESH : ''}`}>{pins.length}</span> : null}
+                        </Tabs.Tab>
+                    ) : null}
                 </Tabs.List>
             </Tabs>
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
@@ -1005,7 +1022,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     <Button size="xs" type="button" variant="ghost" icon="x" data-action="deck-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={() => setPutAway(refusal)} />
                 </div>
             </div> : null}
-            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
+            {tab === 'pinned' ? <PinnedTab hibernated={hibernatedIds} /> : tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
             {/*
              * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
              * agent, or to an agent with no row here, is a toast in the bottom-left column on every page (core/genie-notices.ts) -

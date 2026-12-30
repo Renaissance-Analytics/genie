@@ -33,6 +33,8 @@ import {
     COMPLIANCE_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
+    PINS_EVENT,
+    PINS_METHODS,
     COUNCILS_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
@@ -194,6 +196,8 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'elevation.answer',
     // A council's decisions, members and rules (Tynn #867).
     'councils.act',
+    // What is pinned for this host's person (Tynn #1611).
+    'pins.act',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
     // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -1836,6 +1840,8 @@ export class RemoteHost {
         if (method === 'features.snapshot') return `the settings and the services of ${this.#hostName} are its own, not part of the workspace this link shares`;
         // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
+        // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
+        if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -2064,7 +2070,7 @@ export class RemoteHost {
         if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
         if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;

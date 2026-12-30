@@ -92,6 +92,8 @@ export interface GenieToolParts {
     readonly playwright?: PlaywrightToolPort;
     /** `council` (Tynn #865): what an agent may do in this host's councils. Absent = no such tool (the window, doctor mode). */
     readonly councils?: import('./council-desk.js').CouncilsForAgents;
+    /** `pin` (Tynn #1611): what an agent pins for the person. Absent = no such tool (the window, doctor mode). */
+    readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** `compliance` (Tynn #512): what an agent may ask and answer of its own workspace. Absent = no such tool (the window, doctor mode). */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
     /** `computerLoad` (Tynn #1439): what uses this computer. Absent = no such tool (the window, doctor mode). */
@@ -203,6 +205,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
                 approve: (caller: Caller, action: PageAction, detail: string, call: McpCall | undefined) => p.approve(caller, action, detail, call),
             },
         } : {}),
+        ...(p.pins ? { pin: { resolveCaller: p.resolveCaller, pins: p.pins } } : {}),
         ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.computerLoad ? { computerLoad: { resolveCaller: p.resolveCaller, load: p.computerLoad } } : {}),
         ...(p.compliance ? { compliance: { resolveCaller: p.resolveCaller, compliance: p.compliance, ...(p.log ? { log: p.log } : {}) } } : {}),

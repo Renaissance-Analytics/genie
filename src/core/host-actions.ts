@@ -108,6 +108,10 @@ export const HOST_ACTIONS = {
     'mail.save': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
+    // Asked again it is pinned already, or off already (Tynn #1611).
+    'pin.message': check,
+    'pin.off': check,
+    'pin.back': check,
     'queue.discard': check,
     'queue.send-all': progress,
     'repo.locate': check,

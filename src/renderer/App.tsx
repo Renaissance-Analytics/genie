@@ -74,6 +74,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
 import type { SoundCue } from '../core/sound-cues.js';
 import { useActivityLog } from './use-activity-log.js';
+import { PinsContext, usePins } from './use-pins.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
@@ -1442,6 +1443,8 @@ function DesktopApp({ bridge }: AppProps) {
      * This window only reads it and tells the host what the person has seen; it keeps no list of its own.
      */
     const activityLog = useActivityLog(resolvedBridge?.activityLog);
+    // What is pinned for the person (Tynn #1611): the Dashboard's tab, the chat's pins and the sidebar's count.
+    const pinned = usePins(resolvedBridge?.pins);
     /** What was said of a security alert, by its item's id, as this window saw it (Tynn #1118): kept after the item is gone. */
     const handledSeen = useRef(new Map<string, CueHandled>());
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
@@ -2695,6 +2698,7 @@ function DesktopApp({ bridge }: AppProps) {
             </div>
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
+        <PinsContext.Provider value={pinned}>
         <Shell
             pageAsked={pageAsked}
             chatAsked={chatAsked}
@@ -3006,6 +3010,7 @@ function DesktopApp({ bridge }: AppProps) {
             onOpenPalette={() => setPaletteOpen(true)}
             windowScope={windowScope}
         />
+        </PinsContext.Provider>
         </SoundCuesContext.Provider>
         <CommandWindow
             // The Command Window jumps across the workstation: not in a workspace window (Tynn #690).

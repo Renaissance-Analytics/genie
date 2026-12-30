@@ -670,6 +670,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 return () => { live = false; off(); };
             },
         },
+        // What is pinned for the host's person (Tynn #1611). A host that does not show them (an older one, a link to one workspace) is none.
+        pins: {
+            list: async () => { const r = await call('pins.list'); return r.ok && r.value !== null && Array.isArray((r.value as PinsView).pins) ? (r.value as PinsView) : null; },
+            act: (action) => answer<PinAnswer>('pins.act', action),
+            subscribe: (onChange) => {
+                let live = true;
+                const off = on(local ? LOCAL_EVENTS.pins : PINS_EVENT, () => { if (live) onChange(); });
+                queueMicrotask(() => { if (live) onChange(); });
+                return () => { live = false; off(); };
+            },
+        },
         /*
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
