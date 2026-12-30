@@ -72,10 +72,10 @@ const pkgJson = JSON.parse(readFileSync('package.json', 'utf8')) as {
 };
 
 describe('the lockfile has no copy in the December 2026 advisory ranges', () => {
-    it('tar is 8.0.2 or later wherever it is installed — and it IS installed', () => {
+    it('tar is 8.2.1 or later wherever it is installed — and it IS installed', () => {
         const tar = installed('tar');
         expect(tar.length).toBeGreaterThan(0);
-        expect(tar.filter((t) => !atLeast(t.version, '8.0.2'))).toEqual([]);
+        expect(tar.filter((t) => !atLeast(t.version, '8.2.1'))).toEqual([]);
     });
 
     it('node-gyp is the tar-8 release (13.x), so its extract runs on the API it was written for', () => {
@@ -97,10 +97,10 @@ describe('the lockfile has no copy in the December 2026 advisory ranges', () => 
         expect(atLeast((pkgJson.dependencies?.ws ?? '').replace(/^\^/, ''), '8.23.0')).toBe(true);
     });
 
-    it('no minimatch is in 7.4.0 - 11.0.7', () => {
+    it('no minimatch is in 7.4.0 - 11.0.24', () => {
         const mm = installed('minimatch');
         expect(mm.length).toBeGreaterThan(0);
-        expect(mm.filter((m) => inRange(m.version, '7.4.0', '11.0.7'))).toEqual([]);
+        expect(mm.filter((m) => inRange(m.version, '7.4.0', '11.0.24'))).toEqual([]);
     });
 
     it('an old glob (<= 14.0.5) is reached ONLY from @electron/asar and rimraf, the two callback-API callers', () => {
@@ -126,8 +126,8 @@ describe('the lockfile has no copy in the December 2026 advisory ranges', () => 
     });
 
     it('the overrides that hold these are declared in package.json, so a fresh install resolves the same', () => {
-        expect(pkgJson.overrides?.['minimatch@>=7.0.0 <11.0.8']).toBe('^11.0.8');
-        expect(pkgJson.overrides?.['app-builder-lib']).toEqual({ tar: '^8.0.2' });
+        expect(pkgJson.overrides?.['minimatch@>=7.0.0 <11.0.25']).toBe('^11.0.25');
+        expect(pkgJson.overrides?.['app-builder-lib']).toEqual({ tar: '^8.2.1' });
         expect(pkgJson.overrides?.['@electron/rebuild']).toEqual({ 'node-gyp': '^13.2.0' });
     });
 });

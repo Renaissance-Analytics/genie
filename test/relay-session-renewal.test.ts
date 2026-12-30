@@ -271,4 +271,32 @@ describe('what the host accepts as a renewal', () => {
         await settle();
         expect(transport.closedBecause()).toMatch(/renew/);
     });
+
+    // THE MAIL GRANT (Tynn #426): a session made with one stays that, from the same workstation, and never becomes one or stops being one.
+    const mail = (over: Record<string, unknown> = {}) => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', cap: 'mail', scope: ['mail'], behalf: 'owner', src: 'owner', src_ws: 'ws_cloud', share_origin: undefined, sites: {}, ...over }));
+    const looksOnly = () => tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_1', cap: 'readonly', scope: ['host:all'] }));
+    const later = async () => { await vi.advanceTimersByTimeAsync(20 * 60_000); await settle(); };
+
+    it('CONTROL: a mail grant renewed as itself goes on, and is no guest', async () => {
+        mail();
+        const { transport } = await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ mail: true, station: 'ws_cloud', isOwner: false });
+        expect('guest' in connections.at(-1)!.preAuth!).toBe(false);
+        await later();
+        expect(tynn.mints.length).toBeGreaterThan(1);
+        expect(await stillConnected(transport)).toBe(true);
+    });
+
+    it.each([
+        ['a mail grant renewed as an ordinary one', () => mail(), looksOnly],
+        ['an ordinary grant renewed as a mail grant', looksOnly, () => mail()],
+        ['a mail grant renewed as one from another workstation', () => mail(), () => mail({ src_ws: 'ws_other' })],
+    ])('%s ends the session', async (_name, first, second) => {
+        first();
+        const { transport } = await guest();
+        expect(await stillConnected(transport)).toBe(true);
+        second();
+        await later();
+        expect(transport.closedBecause()).toMatch(/changes what this session may reach/);
+    });
 });

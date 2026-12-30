@@ -391,6 +391,9 @@ const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object'
 const isAskLock = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.askLock';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
+/** What a link of another workstation's host is told of any other call. */
+const STATION_LINK_ONLY = "a link from another workstation's host carries agent mail only; nothing else is taken from it";
+
 export class RemoteHost {
     readonly #featurePushes = new Map<string, LatestPush<unknown>>();
     readonly #api: HostApi;
@@ -1158,13 +1161,14 @@ export class RemoteHost {
             // The transport proved who this is (a Tynn grant and its key); without that proof there is nothing to take.
             const pre = connection.socket.preAuth;
             if (!pre) return this.#refuse(connection, 'this connection did not come through the Tynn relay', true);
-            connection.stationLink = (message.capabilities ?? []).some((c) => c.split('@')[0] === CAP_CROSS_STATION);
+            // A mail grant is another host's link whatever the hello says (Tynn #426).
+            connection.stationLink = pre.mail === true || (message.capabilities ?? []).some((c) => c.split('@')[0] === CAP_CROSS_STATION);
             /*
              * ANOTHER WORKSTATION'S HOST THAT IS NOT THE OWNER (the review of #2180, finding 7): it came only to hand over
              * mail, which this host takes only from its owner's own workstations, so it is refused here, before any "Allow
              * guest?" card: a person at this machine is never asked to let in a host that cannot be let in.
              */
-            if (connection.stationLink && !pre.isOwner) return this.#refuse(connection, `${this.#hostName} is signed in to another Tynn account: it would admit this workstation, but not as its owner, so it takes no agent mail from it`, true);
+            if (connection.stationLink && !pre.isOwner && pre.mail !== true) return this.#refuse(connection, `${this.#hostName} is signed in to another Tynn account: it would admit this workstation, but not as its owner, so it takes no agent mail from it`, true);
             /*
              * A GUEST WAITS AT THE DOOR (Tynn #731; the owner, 2026-11-17): anyone a share admitted — not the owner's own
              * machine — gets in only when the person at THIS machine presses Allow. Until then `auth` stays null, so every
@@ -1173,7 +1177,7 @@ export class RemoteHost {
              * only: the request is stripped from what any remote connection sees, and answering it from one is refused.
              * The Take Over window of a guest already let in is not another guest (#ownWindow).
              */
-            if (!pre.isOwner && !this.#ownWindow(message.companion, pre)) {
+            if (!pre.isOwner && pre.mail !== true && !this.#ownWindow(message.companion, pre)) {
                 const asked = this.#confirm.ask({ label: pre.label, from: connection.socket.remoteAddress, guest: { workspace: this.#workspaceName(pre.workspaceId), readonly: pre.readonly } });
                 connection.pendingPair = asked.id;
                 this.#send(connection, { kind: 'pairing', host: this.#hostName, expiresAt: asked.expiresAt, guest: true });
@@ -1207,6 +1211,7 @@ export class RemoteHost {
             workspaceId: connection.auth.workspaceId,
             // What the window may offer (Tynn #688): read-only is the host's word, from the grant, never the client's.
             readonly: connection.auth.readonly,
+            ...(!connection.local && connection.socket.preAuth?.mail ? { mail: true as const } : {}),
             // The mode the person here set (Tynn #732): a window that comes back on view only takes no baton.
             ...(!connection.local && this.#viewOnly.has(connection.auth.label) ? { viewOnly: true as const } : {}),
             ...(token ? { token } : {}),
@@ -1259,7 +1264,7 @@ export class RemoteHost {
          */
         if (isCrossStationMethod(method)) {
             const station = connection.socket.preAuth?.station ?? null;
-            const refusal = connection.local ? "agent mail between workstations comes from another workstation's host, not from a window" : deliveryAdmission({ isOwner: auth.isOwner, readonly: auth.readonly, station });
+            const refusal = connection.local ? "agent mail between workstations comes from another workstation's host, not from a window" : deliveryAdmission({ isOwner: auth.isOwner, readonly: auth.readonly, station, mail: connection.socket.preAuth?.mail === true });
             if (refusal) return refuse(refusal);
             // Changes blocked (the owner's kill-switch): mail and receipts are writes, refused like every other; not definite, so
             // the sender keeps them until changes are allowed again (the review of #2180).
@@ -1272,7 +1277,8 @@ export class RemoteHost {
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }
-        if (connection.stationLink && method !== 'host.version') return refuse(`a link from another workstation's host carries agent mail only; nothing else is taken from it`);
+        // Another station's link, and with it every mail grant (Tynn #426): agent mail, answered above, and which Genie this is.
+        if (connection.stationLink && method !== 'host.version') return refuse(STATION_LINK_ONLY);
         /*
          * MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268): whether it may is decided here for every call, from this
          * connection as it stands and its grant asked about again. Not on the baton, as the owner's own mail is not.
