@@ -91,8 +91,23 @@ if ! command -v wtype >/dev/null 2>&1; then
 fi
 press_return() { wtype -k Return >>"$OUT/keys.log" 2>&1; }
 command -v grim >/dev/null 2>&1 || fail 'grim is not on this machine: no visual proof'
+# The setup window as Hyprland has it (Tynn #1532): at its own size, whole, and clear of the desktop's bars.
+stands_clear() {
+    local said
+    said="$(node -e '
+        const ask = (w) => JSON.parse(require("node:child_process").execFileSync("hyprctl", ["-i", "0", "-j", w], { encoding: "utf8" }));
+        const c = ask("clients").find((x) => x.title === "Set up Genie");
+        const m = ask("monitors").find((x) => x.id === c?.monitor);
+        const [l, t, r, b] = m?.reserved ?? [0, 0, 0, 0];
+        const ok = !!c && !!m && c.size[0] < 700 && c.at[0] >= m.x + l && c.at[1] >= m.y + t && c.at[0] + c.size[0] <= m.x + m.width / m.scale - r && c.at[1] + c.size[1] <= m.y + m.height / m.scale - b;
+        console.log(JSON.stringify({ at: c?.at, size: c?.size, reserved: m?.reserved }));
+        process.exit(ok ? 0 : 1);
+    ')" || fail "the setup window does not stand clear of the desktop's bar at its own size: $said"
+    echo "  PASS the setup window stands at its own size, clear of the desktop's bar: $said"
+}
 wait_for 'setup: choose' 60 || { cat "$SETUP_LOG"; fail 'the setup window did not open within 60 s'; }
 sleep 3
+stands_clear
 grim "$OUT/launcher-setup-choose-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-choose-linux.png"
 # Install (the button the page focuses), with the default: Genie + this computer as a host.
 press_return
@@ -224,6 +239,7 @@ sleep 2
 press_return
 wait_for 'setup: failed' 120 || { cat "$SETUP_LOG"; fail 'the tampered package did not fail'; }
 sleep 2.5
+stands_clear
 grim "$OUT/launcher-setup-failed-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-failed-linux.png"
 cat "$SETUP_LOG"
 grep -q 'do not match its signed manifest' "$SETUP_LOG" || fail 'the refusal does not say why in the launcher'"'"'s words'

@@ -56,12 +56,14 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
     'links',
+    'installer-over',
+    'installer-over-faults',
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
@@ -442,6 +444,7 @@ function Row-ui-lag { Need-Build; Need-TestMachine; Run 'ui-lag-cdp' { node scri
 function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp' { node scripts/plan-popover-cdp.mjs } }
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
 function Row-dashboard-still { Need-Build; Need-TestMachine; Run 'dashboard-still-cdp' { node scripts/dashboard-still-cdp.mjs } }
+function Row-deck-card { Need-Build; Need-TestMachine; Run 'deck-card-cdp' { node scripts/deck-card-cdp.mjs } }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
@@ -675,6 +678,18 @@ function Row-links {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'links' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'links'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9439'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
 }
+# THE DOWNLOADED INSTALLER OVER A GENIE THAT IS THERE (Tynn #1532; scripts/installer-over-running-row.mjs says what each
+# case proves): the published version before, installed by its own installer, and this tree's installer over it. Two rows,
+# as one machine has no time for all: what a person does, and what may go wrong.
+function Invoke-OverRow([string]$row, [string]$cases, [string]$port) {
+    Need-Build; Need-Tracks; Need-Rust; Need-TestMachine
+    Run 'the stand-in launcher' { node scripts/ci/standin-launcher.mjs --commit ba98721912a1eae46e3db146af2e5a12b2a39a40 --build 2026.12.29-1 --key (Join-Path $Setup 'THROWAWAY-manifest-public-key.txt') --out release/standin/Genie.exe }
+    $env:OVER_ROW_OUT = Join-Path $Out $row; $env:LAUNCHER_ROW_KEY_DIR = $Setup; $env:CDP_PORT = $port; $env:OVER_ROW_DEADLINE_MS = '2700000'
+    try { Run "installer-over-running-row $row" { node scripts/installer-over-running-row.mjs --cases $cases } }
+    finally { foreach ($k in 'OVER_ROW_OUT', 'LAUNCHER_ROW_KEY_DIR', 'CDP_PORT', 'OVER_ROW_DEADLINE_MS') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } }
+}
+function Row-installer-over { Invoke-OverRow 'installer-over' 'person,one-drive,silent,cancel,same,closed' '9470' }
+function Row-installer-over-faults { Invoke-OverRow 'installer-over-faults' 'older,foreign,swapped,killed,damaged,damaged-same' '9470' }
 function Row-version-skew {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'version-skew' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'version-skew'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9419'; LAUNCHER_ROW_DEADLINE_MS = '1800000' }
@@ -847,6 +862,7 @@ function Ceiling([string]$name) {
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
+        'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
         'toolchain-offers' { return 720 }
@@ -892,6 +908,8 @@ function Ceiling([string]$name) {
         { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         'links' { return 1800 }
+        'installer-over' { return 3300 }
+        'installer-over-faults' { return 3300 }
         default { return 600 }
     }
 }
