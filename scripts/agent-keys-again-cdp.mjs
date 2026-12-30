@@ -8,6 +8,7 @@
  * and no agent does. The Dashboard has one line that counts three, on this computer and on another one that controls it, and
  * nothing was made. The press on the OTHER computer makes them, says how far it is in both windows, and names the one Tynn
  * refused; set to view only that window has the line and no button. The press here makes the last one, and the line is gone.
+ * Then the person signs out of Tynn, the keys end once more, and they sign in again with a code: the line is there by itself.
  * Real mouse presses; pictures light and dark at 1440 and 480. `### keys-again <check>=PASS|FAIL`, then `### keys-again=PASS|FAIL`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -129,6 +130,7 @@ try {
     const said = await lineIs(here, (s) => s.text.includes('3 agents need a new Tynn key'), 90_000);
     check(said !== null && ['atlas', 'birch', 'cedar'].every((n) => said.text.includes(n)) && !said.text.includes('dune'), '2-one-line-counts-the-three-and-not-the-one-put-away', said ?? await here.evaluate(LINE, ITEM) ?? 'no line');
     check(said?.button === 'Make new keys' && said.dismiss === false, '3-one-button-and-no-dismiss', said ?? {});
+    check(said?.text.includes('restarts as soon as it is idle') === true, '3b-it-says-before-the-press-that-running-agents-restart', said ?? {});
     await sleep(5_000);
     check(tynn.minted === 4, '4-nothing-was-made-by-itself', String(tynn.minted));
     await pictures(here, here, 'here');
@@ -157,7 +159,7 @@ try {
     check(/^Making new keys… \d of 3$/.test(seen?.button ?? '') && seen.off === true, '8-and-so-does-the-window-here', seen ?? 'no line');
     await here.shot(join(OUT, 'here-working-dark-1440.png'));
     const left = await lineIs(remote, (s) => s.button === 'Make new keys' && s.text.includes('1 agent needs a new Tynn key'), 60_000);
-    check(left?.text.includes('birch') === true && left.text.includes('422') && tynn.minted === 6, '9-the-one-tynn-refused-is-named-with-the-reason-the-others-have-theirs', { left, minted: tynn.minted });
+    check(left?.text.includes('birch') === true && left.text.includes('Tynn did not accept the request for this agent’s key (422). Try again in a few minutes.') && tynn.minted === 6, '9-the-one-tynn-refused-is-named-with-the-reason-the-others-have-theirs', { left, minted: tynn.minted });
     await pictures(here, here, 'refused');
     await remote.shot(join(OUT, 'other-refused-1440.png'));
 
@@ -168,5 +170,21 @@ try {
     check(tynn.minted === 7 && tynn.agents.every((a) => a.tokens.filter((k) => k.active).length === (a.name === 'dune' ? 0 : 1)), '11-each-has-one-key-that-works-the-one-put-away-none', tynn.agents.map((a) => `${a.name} ${a.tokens.map((k) => k.active)}`));
     const all = await remote.evaluate(() => document.documentElement.innerHTML);
     check(!/rpk_/.test(all), '12-no-key-in-the-other-window', `${all.length} characters read`);
+
+    // SIGNED OUT, AND IN AGAIN, with this Genie running all the time.
+    const act = (a) => here.evaluate((x) => (window.genieTest ?? window.genie).features.act(x).then(() => 'ok', (e) => String(e)), a);
+    const who = () => here.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null));
+    await act({ kind: 'integrations.tynnSignOut' });
+    check(await until(async () => (await who()) === null, 30_000) === true, '13-signed-out');
+    for (const a of tynn.agents) for (const k of a.tokens) { k.active = false; k.last_used_at = '2026-12-01T00:00:00Z'; }
+    await sleep(3_000);
+    check(await here.evaluate(LINE, ITEM) === null, '14-CONTROL-signed-out-nothing-is-known-of-the-keys');
+    await act({ kind: 'integrations.tynnCode', code: g.host.signInCode() });
+    check(await until(async () => (await who()) !== null, 30_000) === true, '15-signed-in-again');
+    const again = await lineIs(here, (s) => s.button === 'Make new keys', 60_000);
+    check(again?.text.includes('3 agents need a new Tynn key') === true && tynn.minted === 7, '16-signed-in-again-the-line-is-there-and-nothing-was-made', { again, minted: tynn.minted });
+    await here.shot(join(OUT, 'here-signed-in-again-dark-1440.png'));
+    await press(here);
+    check(await goes(here) === true && tynn.minted === 10, '17-one-press-and-each-has-its-key', String(tynn.minted));
 } catch (error) { check(false, 'the-row-threw', error?.stack ?? String(error)); }
 await over();
