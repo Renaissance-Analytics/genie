@@ -193,7 +193,7 @@ describe('a window of the Genie browser', () => {
         expect(text(SAID)).toBe('That did not work.');
     });
     it('and so is a list of the other sites that did not open', async () => {
-        room = 5;
+        room = 0;
         await start({ sitesMenu: failing('That did not work.') });
         await click('[data-action="more-sites"]');
         expect(text(SAID)).toBe('That did not work.');

@@ -22,7 +22,7 @@ import { quietDesktop } from './launcher-row-lib.mjs';
 import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/browser-buttons'), WIN = process.platform === 'win32', CADDY = WIN ? undefined : process.env.BROWSER_BUTTONS_CADDY;
-const HOST_PORT = 9491, BROWSER_PORT = HOST_PORT + 100, SITE = 'storefront.gen';
+const HOST_PORT = 9492, BROWSER_PORT = HOST_PORT + 100, SITE = 'storefront.gen';
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
