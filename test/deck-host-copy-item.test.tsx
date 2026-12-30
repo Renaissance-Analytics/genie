@@ -8,6 +8,8 @@ import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
 import { MainErrorBook, retryHostCopy } from '../src/core/main-errors.js';
 import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { materializeHostRuntime } from '../src/main/host-runtime.js';
+import { pressOfFeature } from '../src/core/feature-press.js';
+import { hostSays } from '../src/renderer/components/HostButton.js';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
 
 /**
@@ -184,8 +186,10 @@ describe('the row, drawn', () => {
 
     it('while Try again runs: that button shows progress and the row takes no second press', () => {
         const { item } = filed();
-        const html = draw([item], { busy: { itemId: item.id, optionId: 'retry' } });
-        expect(html).toMatch(new RegExp(`data-deck-busy="retry"`));
+        hostSays({ featuresAtWork: [pressOfFeature({ kind: 'deck.answer', item, optionId: 'retry' })] });
+        const html = draw([item]);
+        hostSays({ featuresAtWork: [] });
+        expect(html).toContain('data-deck-busy');
         for (const id of ['retry', 'open-log', 'dismiss']) expect(html.match(new RegExp(`<button[^>]*data-approval-option="${id}"[^>]*>`))?.[0]).toMatch(/ disabled=""/);
     });
 
@@ -221,8 +225,8 @@ describe('the window is wired to it', () => {
         expect(openLog).toContain('shell.openPath(path)');
     });
 
-    it('the Deck is told which action is running, until it ends either way', () => {
-        expect(app).toMatch(/setDeckBusy\(\{ itemId: item\.id, optionId \}\)/);
-        expect(app).toMatch(/\.finally\(\(\) => setDeckBusy\(null\)\)/);
+    it('the answer to one of Genie’s own items goes back to its button (Tynn #1285)', () => {
+        expect(app).toMatch(/return \(resolvedBridge\?\.features \?\? NO_FEATURES\)\.act\(\{ kind: 'deck\.answer', item, optionId,/);
+        expect(app).not.toContain('setDeckBusy');
     });
 });

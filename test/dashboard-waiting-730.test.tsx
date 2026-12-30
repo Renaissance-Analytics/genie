@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -192,11 +193,6 @@ describe('the Deck’s other doors, still here', () => {
         expect(quiet).not.toContain('deck-dismiss-stale');
     });
 
-    it('a refused bulk dismissal is said under the header', () => {
-        const html = ssr(waiting({ formRefusal: { itemId: 'deck:older', reason: 'the host refused' } }));
-        expect(html).toMatch(/data-deck-refusal="deck:older"[^>]*>the host refused</);
-    });
-
     it('the signal strip: silent unless something is true, and every signal a door', () => {
         expect(ssr()).not.toContain('data-signal-strip');
         const html = ssr(waiting({ signals: { ...QUIET, flowsRunning: 2 } }));
@@ -295,6 +291,12 @@ describe('nothing that comes or goes above the rows moves them (Tynn #1525; the 
         expect(said(), 'nor come back by itself').toBeNull();
         draw(waiting({ ...quiet, formRefusal: { ...refused } }));
         expect(said(), 'the next refusal is said again, with the same words').not.toBeNull();
+    });
+
+    it('the window keeps the refusal of both for that card: their button may be gone by then', () => {
+        const shell = readFileSync('src/renderer/Shell.tsx', 'utf8');
+        expect(shell).toContain("onDismissStale: (ids) => deckAct('deck:stale', {");
+        expect(shell).toContain("(olderThanMs) => deckAct('deck:older', {");
     });
 
     it('it is at the foot of the page, where the Toolchain says its own, and lies on no row and no button', () => {

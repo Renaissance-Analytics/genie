@@ -65,7 +65,7 @@ $Rows = @(
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -557,6 +557,7 @@ function Row-actions-everywhere { Two-Genies 'actions-everywhere' 'scripts/actio
 function Row-feature-actions { Two-Genies 'feature-actions' 'scripts/feature-actions-cdp.mjs' }
 function Row-long-install { Two-Genies 'long-install' 'scripts/long-install-cdp.mjs' }
 function Row-machine-pages { Two-Genies 'machine-pages' 'scripts/machine-pages-cdp.mjs' }
+function Row-dashboard-buttons { Two-Genies 'dashboard-buttons' 'scripts/dashboard-buttons-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
 function Row-machine-lock { Two-Genies 'machine-lock' 'scripts/machine-lock-cdp.mjs' }
@@ -887,7 +888,7 @@ function Ceiling([string]$name) {
         'version-skew' { return 2100 }
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show' } { return 840 }
-        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages' } { return 960 }
+        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }

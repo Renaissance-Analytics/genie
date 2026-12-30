@@ -9,7 +9,7 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly state?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** The switch offers standing. `null` = not known. */
@@ -65,6 +65,9 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     }
     // The run it had is over: another one is coming up, or up.
     if (action === 'agent.restart') {
+        // On the Dashboard only its row is known: broken when it was asked, and no longer.
+        const row = now.rows?.find((r) => r.id === of);
+        if (row !== undefined && row.state !== 'broken' && before?.rows?.find((r) => r.id === of)?.state === 'broken') return true;
         const was = before?.sessions?.get(of), is = now.sessions?.get(of);
         return is != null && was !== undefined && ((is.starting === true && was?.starting !== true) || (is.running && is.startedAt !== (was?.startedAt ?? null)));
     }
