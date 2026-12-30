@@ -180,6 +180,12 @@ describe('#1062 — a refusal in plain words, its detail behind "Details", its w
         const reason = 'PHP 8.5.12 is not a version Genie manages here; install it in Toolchain first';
         expect(plainRefusal(reason)).toEqual({ text: "PHP 8.5.12 isn't installed.", details: reason });
     });
+    it('a default the computer would not let Genie set: one plain line, the paths only under Details', () => {
+        for (const reason of [
+            "the Node default could not be set to 20.11.0: EEXIST: file already exists, symlink '/w/node-versions/20.11.0' -> '/w/current/node'",
+            'the PHP default could not be cleared: EPERM', 'the .NET default was set to 9.0.1, but current/dotnet does not point there',
+        ]) expect(plainRefusal(reason)).toEqual({ text: 'Genie could not switch to it on this computer. The reason is under Details.', details: reason });
+    });
     it('a short reason is said as it is, with no Details; a long one is cut at its first clause', () => {
         expect(plainRefusal('PHP 8.4.26 is pinned by shop.gen')).toEqual({ text: 'PHP 8.4.26 is pinned by shop.gen' });
         const long = 'installing php with pacman would also upgrade icu 77.1-1 to 78.1-1, which other packages need; nothing was changed and you can retry once it is updated';
