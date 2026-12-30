@@ -25,6 +25,7 @@ if (args.includes('--version')) { console.log(s.version); process.exit(0); }
 if (s.says) console.error(s.says);
 if (s.leaves) process.exitCode = 1;
 const own = args.map((a) => /^default_permissions="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
+const search = args.map((a) => /^web_search="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
 let text = '';
 if (!s.leaves) process.stdin.on('end', () => process.exit(0));
 if (!s.leaves) process.stdin.on('data', (chunk) => {
@@ -38,7 +39,7 @@ if (!s.leaves) process.stdin.on('data', (chunk) => {
         const answer = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
-        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, ...s.more } });
+        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, web_search: search, ...s.more } });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
         else answer({});
@@ -133,7 +134,7 @@ describe('how Codex is launched for a review', () => {
 
     it('it has only the tools it needs (Tynn #1586)', async () => {
         const { thread } = await started();
-        for (const one of (await launches()).slice(1)) expect(settings(one)).toEqual(expect.arrayContaining(['features.multi_agent=false', 'features.multi_agent_v2=false', 'features.goals=false']));
+        for (const one of (await launches()).slice(1)) expect(settings(one)).toEqual(expect.arrayContaining(['features.apps=false', 'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.goals=false', 'web_search="disabled"']));
         const given = thread['config'] as Record<string, unknown>;
         // And said to the conversation.
         expect(given).toMatchObject({ features: { apps: false, multi_agent: false, multi_agent_v2: false, goals: false } });
@@ -244,12 +245,32 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         expect(await refused({ says })).toBe('it started');
     }, 40_000);
 
+    it('a tool with a word of its own is off by that word alone: no start for any other (Tynn #1586)', async () => {
+        for (const web_search of ['live', 'cached', 'a later word', true, null]) expect(await refused({ more: { web_search } }), String(web_search)).toBe(`${REPLACED}${WHO}`);
+        // CONTROL: off.
+        expect(await refused({ more: { web_search: 'disabled' } })).toBe('it started');
+    });
+
+    it('the launch, the conversation and the look go by one list (Tynn #1586)', async () => {
+        const { TOOLS_OFF } = await import('../src/main/codex-review.js');
+        const { launch, thread } = await started(), given = settings(launch);
+        await driver?.stop?.({ graceMs: 0 }); driver = null;
+        const at = (all: unknown, name: string): unknown => name.split('.').reduce<unknown>((o, part) => (o as Record<string, unknown> | undefined)?.[part], all);
+        for (const [name, off] of Object.entries(TOOLS_OFF)) {
+            expect(given).toContain(`${name}=${JSON.stringify(off)}`);
+            expect(at(thread['config'], name), name).toBe(off);
+            const on = off === false ? true : 'on', [table, key] = name.split('.');
+            expect(await refused({ more: key === undefined ? { [name]: on } : { [table!]: { [key]: on } } }), name).toBe(`${REPLACED}${WHO}`);
+        }
+        expect(Object.keys(TOOLS_OFF).sort()).toEqual(['features.apps', 'features.goals', 'features.multi_agent', 'features.multi_agent_v2', 'web_search']);
+    }, 60_000);
+
     it('settings over the launch have a tool on that a review does not need: no start (Tynn #1586)', async () => {
-        for (const name of ['multi_agent', 'multi_agent_v2', 'goals']) for (const on of [true, { enabled: true }]) {
+        for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) for (const on of [true, { enabled: true }]) {
             expect(await refused({ more: { features: { [name]: on } } }), name).toBe(`${REPLACED}${WHO}`);
         }
         // CONTROL: off, and what is on beside them.
-        for (const features of [{ multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
+        for (const features of [{ apps: false, multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
     });
 
     describe('a provider of the person that needs a variable a review does not pass (Tynn #1586)', () => {
