@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { restoresAtBoot } from '../src/main/boot-restore-owner.js';
-import { MACHINE_STATUS_FILE, MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
+import { MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
 
 /*
  * A CLOUD WORKSTATION IS RESTARTED BY WHAT KEEPS IT (Tynn #1567): no launcher and no window is there. So its host records who
@@ -57,7 +57,7 @@ describe('how the machine is, for the program that keeps it', () => {
     });
     it('on a disk: a whole file, readable by this user only', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'genie-status-')); dirs.push(dir);
-        const file = join(dir, MACHINE_STATUS_FILE);
+        const file = join(dir, 'machine.json');
         const stop = startMachineStatus({ file, pid: 7, version: '2.0.0', read: () => NOW, schedule: () => () => {}, log: () => {} });
         await expect.poll(() => readFile(file, 'utf8').then((x) => (JSON.parse(x) as { pid: number }).pid, () => null)).toBe(7);
         if (process.platform !== 'win32') expect((await stat(file)).mode & 0o077).toBe(0);

@@ -6,7 +6,6 @@ import type { Schedule } from './managed-machine.js';
  * {@link MACHINE_STATUS_MS}, so that a host that hangs is seen by the file's age. It says nothing an agent wrote and no name.
  * A person's own computer writes none: there the launcher and the window ask the host itself.
  */
-export const MACHINE_STATUS_FILE = 'machine.json';
 export const MACHINE_STATUS_MS = 10_000;
 
 export interface MachineStatusNow {
@@ -21,7 +20,7 @@ export interface MachineStatusNow {
 }
 
 export function startMachineStatus(p: {
-    readonly file: string; readonly pid: number; readonly version: string; readonly read: () => MachineStatusNow;
+    readonly file: string; readonly pid: number; readonly version: string | null; readonly read: () => MachineStatusNow;
     readonly schedule: Schedule; readonly log: (line: string) => void; readonly now?: () => number; readonly write?: (file: string, text: string) => Promise<void>;
 }): () => void {
     let stopped = false, failed = false, cancel: () => void = () => {};
