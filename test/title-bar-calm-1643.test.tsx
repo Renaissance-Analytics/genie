@@ -243,6 +243,30 @@ describe('two notices in the Accounts panel', () => {
         expect([was > 10, top()]).toEqual([true, was]);
     });
 
+    it('it gets longer: it goes to the end, and they stay', async () => {
+        const LONGER = { ...FOLLOWS, words: FOLLOWS.words.replace('2 agents', '3 agents').replace('.', ', finch answers.') };
+        await show(0, null, FOLLOWS); await panel(); await show(0, OFFER, FOLLOWS);
+        const was = top(), said = document.querySelector('[data-accounts-news]')!;
+        await show(0, OFFER, LONGER);
+        expect([was > 10, top()]).toEqual([true, was]);
+        expect(slots().map((el) => el.childElementCount)).toEqual([0, 1, 1]);
+        // The same one, not another in its stead: what is under way in it goes on.
+        expect(slots()[2]!.firstElementChild).toBe(said);
+        expect(said.textContent).toContain(LONGER.words);
+        await show(0, OFFER, CALM['went back']);
+        expect([top(), slots().length]).toEqual([was, 3]);
+    });
+
+    it('CONTROL: the question a person opened in it is asked right there', async () => {
+        const stays = (offer: SwitchOffer | null) => act(async () => {
+            const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, stillOn: [{ accountId: B, label: 'Account 2', count: 1, stays: 'its chat was not found' }] };
+            root.render(<AccountsChip view={view} offer={offer} now={NOW} onSwitch={() => {}} onAccountsAct={onAct} onDismissOffer={() => {}} />);
+        });
+        await stays(null); await panel(); await stays(OFFER);
+        await press(document.querySelector('[data-accounts-still-on] [data-action="move-now"]')!);
+        expect(slots().map((el) => [el.querySelector('[data-accounts-still-on]') !== null, el.querySelector('[data-switch-offer]') !== null])).toEqual([[true, false], [false, true]]);
+    });
+
     it('opened again, the panel has no empty place', async () => {
         await show(12, null); await panel(); await show(12, OFFER); await show(0, OFFER);
         const chip = host.querySelector('[data-account-chip="claude"]')!;
