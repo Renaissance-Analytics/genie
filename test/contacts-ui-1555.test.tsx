@@ -383,3 +383,37 @@ it('in a narrow window the two buttons of each of its dialogs share its whole wi
     await press('[data-action="contacts-open-invitation"]');
     shares('[data-action="contacts-accept"]');
 });
+
+describe('many agents, and two of one name', () => {
+    const agents = [
+        { id: 'agent_1', name: 'front-desk', workspaceIds: ['shop'] }, { id: 'agent_2', name: 'front-desk', workspaceIds: ['docs'] },
+        ...Array.from({ length: 23 }, (_, i) => ({ id: `agent_m${i}`, name: `keeper-of-the-long-list-number-${i + 1}`, workspaceIds: ['shop'] })),
+    ];
+    const named = () => [...document.body.querySelectorAll('[data-agents-they-write-to] label')].map((l) => words(l).trim());
+    it('each has a name of its own, by its workspace where two share one; the open one stands first and is picked, and how many are is said', async () => {
+        const { api } = await page(view({ agents: [...agents].reverse() }), {}, { agentOpen: 'agent_2' });
+        await open();
+        await press('[data-action="contacts-invite"]');
+        await choose('Client');
+        expect(named()).toHaveLength(25);
+        expect(new Set(named()).size).toBe(25);
+        expect(named()[0]).toBe('front-desk, Atlas docs');
+        expect(named()).toContain('front-desk, Shop front');
+        expect(words(q('[data-agents-they-write-to]'))).toContain('1 of 25 picked');
+        await choose('front-desk, Shop front');
+        // Ticking one moves none of them.
+        expect(named()[0]).toBe('front-desk, Atlas docs');
+        expect(words(q('[data-agents-they-write-to]'))).toContain('2 of 25 picked');
+        await press('[data-action="contacts-make-link"]');
+        // What goes out names agents by their id, and no workspace of mine.
+        const sent = api.invite.mock.calls[0]![0];
+        expect([...sent.agents].sort()).toEqual(['agent_1', 'agent_2']);
+        expect(sent.workspaces).toEqual([]);
+    });
+    it('on the page of one who comes here, two of one name are told apart too', async () => {
+        await page(view({ agents, contacts: [{ ...tobias, ours: [{ id: 'agent_1', name: 'front-desk', workspace: null }, { id: 'agent_2', name: 'front-desk', workspace: null }] }] }));
+        await open();
+        await press('[data-contact="rel_2"] [data-action="contacts-open"]');
+        expect([...document.body.querySelectorAll('[data-own-agent]')].map((e) => words(e).trim())).toEqual(['front-desk, Shop front', 'front-desk, Atlas docs']);
+    });
+});

@@ -9,7 +9,7 @@
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs, in the fields of tynn.ai's own RelationshipView. The names are made up.
  * `### contacts <check>=PASS|FAIL`, then `### contacts=`.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { HOST_WORKSTATION, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
@@ -133,23 +133,46 @@ const spills = (p) => p.evaluate(() => {
     }
     return out.slice(0, 4);
 });
+/** Each box and dot stands on the line of its words: the middle of the one is the middle of the other. */
+const askew = (p) => p.evaluate(() => {
+    const out = [];
+    let seen = 0;
+    for (const box of document.querySelectorAll('[data-invite] input, [data-invitation-offer] input, [data-relationship] input')) {
+        const label = box.id && document.querySelector(`label[for="${CSS.escape(box.id)}"]`), b = box.getBoundingClientRect();
+        if (!['checkbox', 'radio'].includes(box.type) || !label || b.width === 0) continue;
+        const words = document.createRange();
+        words.selectNodeContents(label);
+        const line = words.getClientRects()[0], off = (b.top + b.bottom) / 2 - (line.top + line.bottom) / 2;
+        seen += 1;
+        if (Math.abs(off) > 1) out.push(`${label.textContent.slice(0, 30)} ${off.toFixed(1)}`);
+    }
+    return { seen, out: out.slice(0, 5) };
+});
+/** Who somebody is, at the top of their page, is never cut short. */
+const cutShort = (p) => p.evaluate(() => [...document.querySelectorAll('[data-relationship] header *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible').map((e) => e.textContent.slice(0, 40)));
 /** One state, four times: wide and at 480, dark and light. */
 async function pictures(p, name) {
     const theme = async (to) => {
         await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);
         await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000);
     };
-    const out = [];
+    const out = [], crooked = [], short = [];
+    let boxes = 0;
     for (const [to, width] of [['dark', 1440], ['dark', 480], ['light', 480], ['light', 1440]]) {
         await theme(to);
         await p.size(width, 900);
         await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 4, y: 896, button: 'none' });
         await sleep(600);
         out.push(...await spills(p));
+        short.push(...await cutShort(p));
+        const at = await askew(p);
+        boxes += at.seen; crooked.push(...at.out);
         await p.shot(join(OUT, `${name}-${width}-${to}.png`));
     }
     await theme('dark'); await wide(p); await sleep(300);
     check(out.length === 0, `${name}-nothing-runs-out-of-the-page`, out.join(' | '));
+    if (boxes > 0) check(crooked.length === 0, `${name}-each-box-is-on-the-line-of-its-words`, crooked.length > 0 ? crooked.join(' | ') : `${boxes} measured`);
+    if (name.startsWith('3')) check(short.length === 0, `${name}-who-it-is-is-not-cut-short`, short.join(' | '));
 }
 const LIST = '[data-contacts]', PERSON = (id) => `[data-contact="${id}"]`, ONE = (id) => `[data-relationship="${id}"]`;
 
@@ -169,7 +192,7 @@ try {
         },
     });
     await g.host.start();
-    const p = g.host.page;
+    let p = g.host.page;
     if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
     await uncover(g.host);
     await go(p, 'genie://dashboard');
@@ -269,6 +292,59 @@ try {
     tynn.mode = 'own';
     await click(p, act('try-again'));
     check(await has(p, '[data-contacts="read"]', 30_000) && await until(() => !tynn.relations.some((r) => r.id === 'tobias'), 30_000) && await gone(p, PERSON('tobias')), '5d-then-tynn-hears-it-and-it-stays-cut');
+
+    // ── MANY AGENTS, in four workspaces, with long names, and two called the same ──
+    const more = [['bookings', 'Harbour bookings and invoices'], ['photos', 'Lantern street photo archive']];
+    const duties = ['answers-the-questions-of-new-customers', 'keeps-the-price-list-up-to-date', 'writes-the-weekly-newsletter-for-members', 'checks-every-invoice-before-it-is-sent', 'sorts-and-names-the-photographs', 'translates-the-shop-into-portuguese', 'packs'];
+    const places = [WORKSPACE, DOCS, ...more.map(([id]) => id)];
+    const many = Array.from({ length: 21 }, (_, i) => ({ id: `agent_${String(i + 10).repeat(16)}`, name: `${duties[i % 7]}${i < 7 ? '' : `-${Math.floor(i / 7) + 1}`}`, workspaceId: places[i % 4] }));
+    many.push({ id: `agent_${'9a'.repeat(16)}`, name: 'front-desk', workspaceId: 'bookings' });
+    await g.host.restart(() => {
+        const file = join(g.host.runtime, 'agents.json'), kept = JSON.parse(readFileSync(file, 'utf8')), list = Array.isArray(kept) ? kept : kept.agents, like = list.find((a) => a.id === DESK);
+        list.push(...many.map((a) => ({ ...like, ...a })));
+        writeFileSync(file, JSON.stringify(kept));
+        const spaces = join(g.host.runtime, 'workspaces.json'), had = JSON.parse(readFileSync(spaces, 'utf8')), where = Array.isArray(had) ? had : had.workspaces;
+        for (const [id, name] of more) {
+            const path = join(g.host.home, id);
+            mkdirSync(path, { recursive: true });
+            writeFileSync(join(path, 'project.json'), JSON.stringify({ name }, null, 2));
+            where.push({ id, path });
+        }
+        writeFileSync(spaces, JSON.stringify(had));
+    });
+    p = g.host.page;
+    await uncover(g.host);
+    await go(p, 'genie://dashboard');
+    await click(p, '[data-dashboard-filter="stopped"]', 60_000);
+    await click(p, `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`, 60_000);
+    await click(p, '[data-dashboard-tab="contacts"]');
+    await has(p, PERSON('mara'), 60_000);
+    await click(p, act('invite')); await has(p, '[data-invite]');
+    await choose(p, 'Client');
+    const names = () => p.evaluate(() => [...document.querySelectorAll('[data-agents-they-write-to] label')].map((l) => l.textContent.trim()));
+    await until(async () => (await names()).length === 25, 30_000);
+    const all = await names();
+    check(all.length === 25 && new Set(all).size === 25 && all.includes('front-desk, Shop front') && all.includes('front-desk, Harbour bookings and invoices'), '5e-25-agents-each-with-a-name-of-its-own', `${all.length}: ${all.slice(0, 4).join(' | ')}`);
+    check(await ticked(p, 'front-desk, Shop front') === true, '5f-the-open-one-is-picked');
+    await pictures(p, '5e-many-agents');
+    /** Its buttons can be pressed where they stand, and the list scrolls by itself. */
+    const usable = () => p.evaluate(() => {
+        const hit = (s) => { const e = document.querySelector(s), b = e?.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight && e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); };
+        const list = document.querySelector('[data-agents-list]');
+        return { make: hit('[data-action="contacts-make-link"]'), close: hit('[data-action="contacts-invite-close"]'), scrolls: list !== null && list.scrollHeight > list.clientHeight + 4 };
+    });
+    for (const [w, h] of [[1440, 900], [480, 900], [480, 560]]) {
+        await p.size(w, h); await sleep(400);
+        const at = await usable();
+        check(at.make && at.close && at.scrolls, `5g-the-buttons-stay-in-view-at-${w}x${h}`, JSON.stringify(at));
+    }
+    const last = all.at(-1);
+    await p.evaluate(() => { const list = document.querySelector('[data-agents-list]'); if (list) { list.scrollTop = list.scrollHeight; list.scrollIntoView({ block: 'end' }); } return true; });
+    await sleep(300);
+    await choose(p, last);
+    check(await ticked(p, last) === true, '5h-the-last-one-can-be-reached-and-picked', last);
+    await wide(p);
+    await click(p, act('invite-close'));
 
     // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
     const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };
