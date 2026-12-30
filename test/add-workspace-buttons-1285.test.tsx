@@ -137,10 +137,6 @@ describe('the Add workspace dialog', () => {
         expect(m.said).toEqual([{ title: 'No answer about orbit twelve', body: LOOK, stays: true }]);
         const n = modal(); await n.named('orbit thirteen'); await click(CREATE); await n.create.yes({ ok: false, reason: 'the connection closed' });
         expect(text(WHY)).toBe('The connection closed before an answer came. Look at what is shown now before you try again.');
-        // The build may go on there, so what it is built from stays.
-        const w = wizard(); await w.last(plain('/stage/twelve', true)); await click(BUILD); await click(LEAVE); await w.show(null);
-        await w.ask.yes({ ok: false, reason: 'the connection closed' });
-        expect([w.went, w.said]).toEqual([['closed'], [{ title: 'No answer about twelve', body: LOOK, stays: true }]]);
     });
     it('pressed again when no answer came: the first press is done, and the second one’s no is not said', async () => {
         const m = modal(); await m.named('orbit nine'); vi.useFakeTimers(); await click(CREATE);
@@ -218,6 +214,11 @@ describe('the set-up', () => {
         const w = wizard(); await w.last(plain('/stage/nine', true)); await click(BUILD); await click(LEAVE); await w.show(null);
         await w.ask.no('the connection closed');
         expect([w.went, w.said]).toEqual([['closed'], [{ title: 'No answer about nine', body: LOOK, stays: true }]]);
+    });
+    it('over the network the lost line comes as an answer: the build may go on, so its clone stays', async () => {
+        const w = wizard(); await w.last(plain('/stage/twelve', true)); await click(BUILD); await click(LEAVE); await w.show(null);
+        await w.ask.yes({ ok: false, reason: 'the connection closed' });
+        expect([w.went, w.said]).toEqual([['closed'], [{ title: 'No answer about twelve', body: LOOK, stays: true }]]);
     });
     it('the line is lost while it is open, and it is closed then: its clone stays', async () => {
         const w = wizard(); await w.last(plain('/stage/ten', true)); await click(BUILD); await w.ask.no('the connection closed');
