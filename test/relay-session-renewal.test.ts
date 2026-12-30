@@ -95,6 +95,8 @@ let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
 /** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
 let narrow = false;
+/** While set, Tynn takes this long to say whether a grant still holds. */
+let slow: Promise<void> | null = null;
 /** The contacts of this machine: relationship, and the workstation it is with (Tynn #1556). */
 let contacts: Array<[string, string]> = [];
 const ended: string[] = [];
@@ -108,6 +110,7 @@ beforeEach(async () => {
     tynn = fakeTynn();
     connections = [];
     narrow = false;
+    slow = null;
     contacts = [];
     ended.length = 0;
     link = relayHostLink({
@@ -122,6 +125,7 @@ beforeEach(async () => {
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
             if (!check.ok) return check;
+            if (slow) await slow;
             return tynn.introspect(token) ? check : { ok: false, reason: 'grant is no longer active' };
         },
         revalidateMs: 30_000,
@@ -287,6 +291,18 @@ describe('the mail session of a contact, when nothing changed', () => {
         contacts = [];
         await link.revalidate(); await settle();
         expect(transport.closedBecause()).toMatch(/no such contact/);
+    });
+    it('a cut ends it at once, though Tynn does not answer, and another session waits for that answer', async () => {
+        const { transport: other } = await guest();
+        const transport = await contact();
+        let answers!: () => void;
+        slow = new Promise<void>((r) => { answers = r; });
+        contacts = [];
+        const looked = link.revalidate(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
+        expect(other.closedBecause()).toBeNull();
+        answers(); await looked; await settle();
+        expect(other.closedBecause()).toBeNull();
     });
 });
 

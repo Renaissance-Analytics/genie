@@ -42,7 +42,7 @@ it('every call of the page reaches the host as it was made, and its answer comes
             const pair = inMemoryPair();
             pair.client.onMessage((back) => { for (const l of listeners) l('frame', handle, back); });
             open.set(handle, pair.client);
-            accept({ ...pair.server, preAuth: { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false } });
+            accept({ ...pair.server, preAuth: { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false, window: 'main' } });
         },
     }).contacts;
 

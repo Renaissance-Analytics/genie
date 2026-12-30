@@ -54,6 +54,10 @@ describe('what is read', () => {
         expect(view.agents).toEqual([{ id: 'agent_1', name: 'front-desk', workspaceIds: ['shop'] }, { id: 'agent_2', name: 'docs-writer', workspaceIds: ['docs', 'prj_docs'] }]);
         expect(refreshed).toHaveBeenCalledTimes(1);
     });
+    it('that the agents here cannot be read is said, never that there are none', async () => {
+        expect((await page({ [INDEX]: list() }, { own: null }).api.read(true)).agents).toBeNull();
+        expect((await page({ [INDEX]: list() }, { own: [] }).api.read(true)).agents).toEqual([]);
+    });
     it('told of a change it asks for no new list, so a read never causes the next one; the invitations are read again', async () => {
         const { api, asked, refreshed } = page({ [INDEX]: list(invitation()) });
         await api.read(true);

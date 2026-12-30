@@ -108,6 +108,7 @@ describe('the contacts of a running host', () => {
         const sockets: Socket[] = [];
         const timers: Array<{ fn: () => void; ms: number; off: boolean }> = [];
         let changes = 0;
+        const lost: string[][] = [];
         const contacts = await HostContacts.open({
             home,
             tynnHost: 'https://tynn.example',
@@ -131,6 +132,7 @@ describe('the contacts of a running host', () => {
             socket: () => { const s = new Socket(); sockets.push(s); return s; },
             schedule: (fn, ms) => { const t = { fn, ms, off: false }; timers.push(t); return () => { t.off = true; }; },
             onChange: () => { changes += 1; },
+            onLost: () => { lost.push(contacts.book.contacts().filter((c) => c.stands).map((c) => c.id)); },
         });
         running.push(contacts);
         const live = async () => {
@@ -143,7 +145,7 @@ describe('the contacts of a running host', () => {
         };
         const reads = () => asked.filter((a) => a.startsWith('GET') && a.endsWith('/relationships')).length;
         const ids = () => contacts.book.contacts().map((c) => c.id);
-        return { contacts, world, asked, told, here, sockets, timers, live, reads, ids, changes: () => changes };
+        return { contacts, world, asked, told, here, sockets, timers, live, reads, ids, lost, changes: () => changes };
     }
 
     it('reads them at once, and again when it is live and at each push', async () => {
@@ -315,6 +317,43 @@ describe('the contacts of a running host', () => {
         await settle();
         expect(await h.contacts.book.cut('r1')).toEqual({ ok: true, told: true });
         expect(h.asked).toContain('DELETE ws-1/relationships/r1');
+    });
+
+    // What a contact has open here ends with the relationship: whoever holds its connections is told at once, not at their next look.
+    it('says at once that a contact no longer stands, whoever ended it, and only then', async () => {
+        const h = await host();
+        h.world.lists['ws-1'] = [row('r1'), row('r3'), row('r4')];
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        const push = async (...list: unknown[]) => { h.world.lists['ws-1'] = list; s.says('relationship.changed', {}, 'private-workstation.ws-1'); await settle(); };
+        await push(row('r1'), { ...row('r3'), paused: 'ours' }, row('r4'));
+        expect(h.lost).toEqual([]);
+        // Cut here: said before Tynn has heard it.
+        h.world.silent = true;
+        const cut = h.contacts.book.cut('r1');
+        expect(h.lost).toEqual([['r3', 'r4']]);
+        await cut;
+        h.world.silent = false;
+        // Cut by them, then one that stays in the list and no longer stands.
+        await push(row('r4'));
+        expect(h.lost.at(-1)).toEqual(['r4']);
+        await push({ ...row('r4'), stands: false });
+        expect(h.lost).toEqual([['r3', 'r4'], ['r4'], []]);
+        await push({ ...row('r4'), stands: false });
+        await push(row('r4'));
+        expect(h.lost).toHaveLength(3);
+    });
+
+    it('a contact on another workstation than before is not the one that was let in', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        h.world.lists['ws-1'] = [{ ...row('r1'), contact: { ...row('r1').contact, workstation_id: 'ws-loft' } }];
+        s.says('relationship.changed', {}, 'private-workstation.ws-1');
+        await settle();
+        expect(h.lost).toEqual([['r1']]);
     });
 
     // WHICH AGENTS HERE A CONTACT SEES (Tynn #1555): Tynn ends the connection of one that leaves the list, so nothing leaves it by a guess.

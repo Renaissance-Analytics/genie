@@ -28,6 +28,10 @@ describe('genie-host.ts', () => {
         expect(src).toContain('refresh: async () => (await hostContactsNow?.book.refresh()) ?? false');
     });
 
+    it('a contact that no longer stands ends what it has open here at once (Tynn #1555)', () => {
+        expect(host().replace(/\s+/g, ' ')).toContain("onLost: () => { void relayHostService.call('revalidate', []).catch(");
+    });
+
     it('no second reading of the clock is left beside it', () => {
         expect(host()).not.toMatch(/Date\.now\(\) - lastBusy/);
     });

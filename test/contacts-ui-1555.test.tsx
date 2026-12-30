@@ -246,6 +246,26 @@ describe('"I have an invitation"', () => {
     });
 });
 
+describe('no agent to choose, with a workspace here', () => {
+    const lines = async (agents: ContactsView['agents'], offer: Offer) => {
+        await page(view({ agents }), { open: async () => ({ ok: true, offer }) });
+        await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+        expect(q('[data-action="contacts-add-workspace"]')).toBeNull();
+        return words(q('[data-agents-none]'));
+    };
+    it.each([['I go there', goThere], ['they come here', comesHere]])('they cannot be read: it says so, and not that there are none (%s)', async (_name, offer) => {
+        expect(await lines(null, offer)).toBe('Genie cannot read your agents right now. Try again in a moment.');
+    });
+    it.each([['I go there', goThere], ['they come here', comesHere]])('there is none that takes mail: it does not say that there is no agent (%s)', async (_name, offer) => {
+        expect(await lines([], offer)).toBe('No agent here can be written to, so they see none of your agents.');
+    });
+    it('on the page of one contact the same', async () => {
+        await page(view({ agents: null }));
+        await open(); await press('[data-contact="rel_1"] [data-action="contacts-open"]');
+        expect(words(q('[data-agents-they-write-to]'))).toContain('Genie cannot read your agents right now');
+    });
+});
+
 describe('somebody new, with no workspace yet', () => {
     const NEW = view({ contacts: [], agents: [] });
     const offered = async (offer: Offer) => {
