@@ -1525,7 +1525,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                 // ONE LAYOUT AT EVERY WIDTH (Tynn #1062): measured on the space the page really has (a container query, not
                 // the window's width, which the chat and the Settings menu share). With room, the chosen tool's panel sits
                 // beside the cards; without it, the panel takes the cards' place and "All tools" brings them back.
-                <div data-toolchain-body="" className="@container flex min-h-0 flex-1">
+                <div data-toolchain-body="" className="@container relative flex min-h-0 flex-1">
                     <div data-toolchain-main="" className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-4 ${selectedCard ? 'hidden @min-[860px]:block' : ''}`}>
                         {tc.warning ? <ToolchainUpdateWarning warning={tc.warning} busy={running} onAction={onAction} /> : null}
                         {rowless.map((r) => (
