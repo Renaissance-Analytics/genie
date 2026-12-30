@@ -60,7 +60,7 @@ $Rows = @(
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
-    'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
+    'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
     'links',
     'installer-over',
     'installer-over-faults',
@@ -594,6 +594,8 @@ function Row-quit-keeps-host {
         foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k], 'Process') }
     }
 }
+# AFTER EVERY WAY OF STOPPING GENIE THE AGENTS THAT RAN COME BACK (Tynn #1602): Quit, the tray, `genie shut-down`, the host alone.
+function Row-stop-remembers { Need-Build; Need-Tracks; Need-TestMachine; Run 'stop-remembers-cdp' { node scripts/stop-remembers-cdp.mjs (Join-Path $Out 'stop-remembers') } }
 # A data root attached to a rebuilt machine (host split P7.3, Tynn #419): a real genie-host on Credential Manager, no window.
 function Row-rebuilt-machine { Need-Install; Need-TestMachine; Run 'rebuilt-machine' { node scripts/rebuilt-machine.mjs } }
 
@@ -902,6 +904,7 @@ function Ceiling([string]$name) {
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }
         { $_ -in 'safe-mode', 'hang' } { return 600 }
         'quit-keeps-host' { return 780 }
+        'stop-remembers' { return 1380 }
         'cli-drain' { return 1560 }
         'move-workspace' { return 1260 }
         'package' { return 1500 }
