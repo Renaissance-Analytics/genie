@@ -39,7 +39,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
     dirs.push(home);
     const names = ['a', 'b', 'c', 'd', 'e', 'f'], kept = new Map<string, string>();
     const world = {
-        now: START, places: over.places ?? 99, up: new Set(['agent-a']), started: [] as string[], deaf: new Set<string>(), asleep: new Set<string>(), safe: false, logs: [] as string[],
+        now: START, places: over.places ?? 99, up: new Set(['agent-a']), started: [] as string[], deaf: new Set<string>(), asleep: new Set<string>(), safe: false, logs: [] as string[], /** Ends one that voted, for whoever waits. */ free: null as null | ((id: string) => Promise<boolean>), refuse: new Set<string>(),
         agents: new Map(names.map((n) => [`agent-${n}`, { name: `name-${n}`, workspaceId: `ws-${n}` }])),
     };
     const owner = (): CouncilOwner => ({ kind: 'person', id: PERSON });
@@ -51,7 +51,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
     const inbox = await InboxStore.open(home, () => new Date(world.now).toISOString());
     const why = (id: string): Unasked | null => (world.up.has(id) ? null : world.asleep.has(id) ? 'asleep' : world.safe ? 'safe_mode' : world.up.size >= world.places ? 'places' : null);
     const take = async (id: string): Promise<void> => { if (!world.deaf.has(id)) await inbox.receive({ participant: id as never, limit: 50 }); };
-    const start = async (id: string): Promise<boolean> => { if (world.up.has(id) || why(id) !== null) return false; world.up.add(id); world.started.push(id); await take(id); return true; };
+    const start = async (id: string): Promise<boolean> => { if (world.up.has(id) || why(id) !== null || world.refuse.delete(id)) return false; world.up.add(id); world.started.push(id); await take(id); return true; };
     const open = () => {
         const councils = new HostCouncils({ home, keychain, registered: (id) => world.agents.has(id), owner, now: () => world.now, log: (line) => { world.logs.push(line); }, env: async () => [] });
         const send = councilMailer(inbox, (id) => world.agents.get(id)?.workspaceId ?? '', (id) => id);
@@ -60,7 +60,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
             // As the mail wake does: what lands starts its agent once, if it may, and reaches one that runs.
             send: async (mail) => { const had = inbox.keptAs(mail.key) !== null; await send(mail); if (!had) { if (world.up.has(mail.to)) await take(mail.to); else await start(mail.to); } },
             remove: async () => {}, log: (line) => { world.logs.push(line); },
-            asking: { receipt: (key) => inbox.keptAs(key), why, start },
+            asking: { receipt: (key) => inbox.keptAs(key), why, start, free: async (id) => (world.free ? world.free(id) : false) },
         });
         const me = { councils, notices, stop: () => { notices.stop(); councils.close(); } };
         running.push(me);
@@ -208,6 +208,42 @@ describe('members who wait for a free place', () => {
         for (let i = 0; i < 10; i += 1) { await r.pass(30_000); for (const n of ['c', 'd', 'e', 'f']) r.close(n); }
         expect(r.world.started.filter((id) => id === 'agent-b')).toHaveLength(1);
         expect(r.waits(ref)).toMatchObject({ b: 'not_taken' });
+    });
+
+    it('get the place of one that was started only for its vote and has voted, until all of them voted', async () => {
+        const r = await rig({ places: 2 }), asked: string[] = [], voted = new Set<string>();
+        r.world.free = async (id) => { asked.push(id); const done = [...r.world.up].find((u) => u !== 'agent-a' && voted.has(u)); if (!done) return false; r.world.up.delete(done); return true; };
+        const ref = await r.propose();
+        const vote = async (n: string) => { await r.vote(n, ref); voted.add(`agent-${n}`); };
+        await vote('a');
+        await r.pass(30_000);
+        expect(asked).toEqual([]);
+        await r.pass(MINUTE);
+        expect(r.world.started).toEqual(['agent-b']);
+        for (const n of ['b', 'c', 'd', 'e', 'f']) {
+            expect(r.world.started.at(-1)).toBe(`agent-${n}`);
+            await vote(n);
+            await r.pass(30_000);
+        }
+        expect(r.world.started).toEqual(['agent-b', 'agent-c', 'agent-d', 'agent-e', 'agent-f']);
+        expect(r.state(ref)).toBe('approved');
+        expect(await r.verify()).toEqual({ ok: true });
+    });
+
+    it('and one whose place was taken in that moment waits for the next, and is not called one that did not take it', async () => {
+        const r = await rig({ places: 1 });
+        const ref = await r.propose();
+        await r.pass(2 * MINUTE);
+        // A place comes free, and the start finds it taken again.
+        r.world.free = async () => { r.world.places = 2; r.world.refuse.add('agent-b'); r.world.free = null; return true; };
+        const take = r.world.refuse.delete.bind(r.world.refuse);
+        r.world.refuse.delete = (id) => { const had = take(id); if (had) r.world.places = 1; return had; };
+        await r.pass(30_000);
+        expect(r.waits(ref)).toMatchObject({ b: 'places' });
+        expect(r.world.started).toEqual([]);
+        r.world.places = 2;
+        await r.pass(30_000);
+        expect(r.world.started).toEqual(['agent-b']);
     });
 
     it('its time to answer starts when it was really asked', async () => {

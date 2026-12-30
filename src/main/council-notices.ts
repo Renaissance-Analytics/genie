@@ -69,6 +69,8 @@ export interface Asking {
     why(agent: string): Unasked | null;
     /** Starts it, when it may be; false when it was not. */
     start(agent: string): Promise<boolean>;
+    /** A place for it, from a session that was started only for a vote and has voted (council-vote-starts.ts); false: there is none. */
+    free?(agent: string): Promise<boolean>;
 }
 
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));

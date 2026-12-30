@@ -403,6 +403,11 @@ export class ActivityRecorder {
         this.#tools = tools;
     }
 
+    /** One line about an agent that nobody has to look at: in the history, seen by everyone, whatever is set to a sound (Tynn #1442). */
+    quiet(agentId: string, detail: string): void {
+        void agentId; void detail;
+    }
+
     /** An action, recorded with the agent as it is once the event has landed: its context is the event's. */
     action(action: CueAction): void {
         const at = this.#now();

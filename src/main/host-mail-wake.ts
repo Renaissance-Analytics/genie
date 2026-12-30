@@ -4,6 +4,7 @@ import type { Unasked } from '../core/council-unasked.js';
 import { ReminderBook } from '../core/inbox-reminders.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { OS_WORKSPACE } from '../core/os-agent.js';
+import type { VoteStarts } from './council-vote-starts.js';
 import type { HostRegistry } from './host-registry.js';
 import type { InboxStore } from './inbox-store.js';
 import { inboxNotices } from './inbox-notices.js';
@@ -103,6 +104,8 @@ export function wireHostMailWake(p: {
     readonly issueWatch?: IssueWatchQueue;
     /** SAFE MODE (Tynn #386): while on, no stopped agent is started for its mail or IssueWatch's push; the notice waits. */
     readonly safeMode?: () => boolean;
+    /** Told of each start for mail (Tynn #1442): one only for a vote gives its place back after it. */
+    readonly votes?: Pick<VoteStarts, 'starting'>;
 }): () => void {
     const reminders = new ReminderBook();
     // The host's one wake (hostAgentWake): a refusal is said in the log, and the notice waits.
