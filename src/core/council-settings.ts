@@ -1,5 +1,5 @@
-import type { Preset } from './council/presets.js';
-import type { DecisionMethod, Fraction, NoVote, Severity, Workflow } from './council/types.js';
+import { COST_RULES, type Preset } from './council/presets.js';
+import { COST_KEYS, type Asks, type DecisionMethod, type Fraction, type NoVote, type Severity, type Workflow } from './council/types.js';
 import type { CharterRules, RuleLine, WorkflowRules } from './council-page.js';
 
 /**
@@ -35,6 +35,8 @@ export interface WorkflowDraft {
     readonly kind: string;
     readonly start: 'all_members' | 'owner_gate' | 'named' | null;
     readonly named: readonly string[];
+    /** Who must vote. */
+    readonly asks: Asks | null;
     readonly method: DecisionMethod | null;
     readonly severities: readonly Severity[];
     readonly threshold: string;
@@ -49,21 +51,21 @@ export interface WorkflowDraft {
     readonly days: string;
 }
 export const BLANK_WORKFLOW: WorkflowDraft = {
-    project: '', kind: '', start: null, named: [], method: null, severities: [], threshold: '', majority: '', hours: '', extension: '', quorum: null, enough: '', silence: [], unopposed: null, days: '',
+    project: '', kind: '', start: null, named: [], asks: null, method: null, severities: [], threshold: '', majority: '', hours: '', extension: '', quorum: null, enough: '', silence: [], unopposed: null, days: '',
 };
 
 const typed = (n: number | Fraction | undefined): string => (n === undefined ? '' : typeof n === 'number' ? `${n}` : `${n.num}/${n.den}`);
-const decidesOf = (w: Preset['workflow'] | WorkflowEdit): Omit<WorkflowDraft, 'project' | 'kind' | 'start' | 'named'> => ({
+const decidesOf = (w: Preset['workflow'] | WorkflowEdit): Omit<WorkflowDraft, 'project' | 'kind' | 'start' | 'named' | 'asks'> => ({
     method: w.decision_method, severities: w.blocking_severities ?? [], threshold: typed(w.blocking_threshold), majority: typed(w.majority),
     hours: w.round_hours.join(', '), extension: `${w.extension_hours}`,
     quorum: typeof w.quorum === 'string' ? w.quorum : 'some', enough: typeof w.quorum === 'string' ? '' : 'count' in w.quorum ? `${w.quorum.count}` : typed(w.quorum),
     silence: w.silence_outcomes, unopposed: typeof w.unopposed_rule === 'string' ? w.unopposed_rule : 'unless_stale', days: typeof w.unopposed_rule === 'string' ? '' : `${w.unopposed_rule.approve_unless_stale.max_age_days}`,
 });
 export function draftOf(w: WorkflowEdit): WorkflowDraft {
-    return { project: w.project, kind: w.kind, start: typeof w.initiation === 'string' ? w.initiation : 'named', named: typeof w.initiation === 'string' ? [] : w.initiation.members, ...decidesOf(w) };
+    return { project: w.project, kind: w.kind, start: typeof w.initiation === 'string' ? w.initiation : 'named', named: typeof w.initiation === 'string' ? [] : w.initiation.members, asks: w.asks ?? 'subject', ...decidesOf(w) };
 }
 /** A preset says how it is decided; for which proposals, and who starts them, stays the person's. */
-export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => ({ ...draft, ...decidesOf(preset.workflow) });
+export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => ({ ...draft, asks: draft.asks ?? COST_RULES.asks, ...decidesOf(preset.workflow) });
 
 /** A whole number from `min`, or null. */
 export function whole(text: string, min: number, max = 1_000_000): number | null {
@@ -83,6 +85,7 @@ export function workflowOf(d: WorkflowDraft): { readonly rules: WorkflowEdit } |
     if (!/^[a-z][a-z0-9_-]*$/.test(d.kind)) return missing(d.kind ? 'The kind is lower-case letters, digits and dashes' : 'Name the kind of proposal it takes');
     if (d.start === null) return missing('Choose who starts a vote');
     if (d.start === 'named' && !d.named.length) return missing('Choose which members start a vote');
+    if (d.asks === null) return missing('Choose who must vote');
     if (d.method === null) return missing('Choose how it decides');
     const threshold = whole(d.threshold, 1) ?? share(d.threshold), majority = share(d.majority);
     if (d.method === 'consent' && !d.severities.length) return missing('Choose which objections stop it');
@@ -101,7 +104,7 @@ export function workflowOf(d: WorkflowDraft): { readonly rules: WorkflowEdit } |
     if (d.unopposed === 'unless_stale' && days === null) return missing('Say after how many days it is too old');
     return {
         rules: {
-            project: d.project, kind: d.kind, initiation: d.start === 'named' ? { members: [...d.named] } : d.start, rounds: hours.length, round_hours: hours, extension_hours: extension, decision_method: d.method,
+            project: d.project, kind: d.kind, initiation: d.start === 'named' ? { members: [...d.named] } : d.start, asks: d.asks, rounds: hours.length, round_hours: hours, extension_hours: extension, decision_method: d.method,
             ...(d.method === 'consent' ? { blocking_threshold: threshold!, blocking_severities: d.severities } : {}), ...(d.method === 'majority' ? { majority: majority! } : {}),
             quorum: d.quorum === 'some' ? (count !== null ? { count } : part!) : d.quorum, silence_outcomes: d.silence, unopposed_rule: d.unopposed === 'unless_stale' ? { approve_unless_stale: { max_age_days: days! } } : d.unopposed,
         },
@@ -115,6 +118,15 @@ export function workflowEditOf(value: unknown): WorkflowEdit | null {
     const { initiation } = value;
     const named = record(initiation) && Array.isArray(initiation.members) && initiation.members.every((m) => typeof m === 'string');
     return initiation === 'all_members' || initiation === 'owner_gate' || named ? (value as unknown as WorkflowEdit) : null;
+}
+/**
+ * A workflow somebody saves, with its rules on what a vote costs: what they did not say of those stays as it is, so an older
+ * window drops none. One of the first version stays one while its members are asked by subject.
+ */
+export function costOf(sent: WorkflowEdit, now: Workflow | undefined): WorkflowEdit {
+    const said = Object.fromEntries(COST_KEYS.map((key) => [key, sent[key] ?? now?.[key]]).filter(([, value]) => value !== undefined)) as Pick<WorkflowEdit, (typeof COST_KEYS)[number]>;
+    const first = said.asks === undefined || (said.asks === 'subject' && now !== undefined && now.asks === undefined);
+    return { ...Object.fromEntries(Object.entries(sent).filter(([key]) => !(COST_KEYS as readonly string[]).includes(key))) as WorkflowEdit, ...(first ? {} : { ...COST_RULES, ...said }) };
 }
 const STEPS = ['override', 'revoke', 'rules_change', 'member_change'] as const;
 /** Each of the four, said: null for anything else. */

@@ -1,7 +1,7 @@
 import consent from './presets/consent.json' with { type: 'json' };
 import majority from './presets/majority.json' with { type: 'json' };
 import unanimous from './presets/unanimous.json' with { type: 'json' };
-import type { SilencePolicy, Workflow } from './types.js';
+import type { COST_KEYS, SilencePolicy, Workflow } from './types.js';
 
 /**
  * Named starting points, offered as data and never applied: an editor shows them beside a blank workflow with nothing
@@ -13,5 +13,8 @@ export interface Preset {
     readonly member_silence_policy: SilencePolicy;
     readonly workflow: Omit<Workflow, 'schema' | 'project' | 'kind' | 'version' | 'initiation' | 'escalate_to' | 'key_id' | 'signature'>;
 }
+
+/** What a new council's votes cost its members (Tynn #1442): who uses the package is asked, and nobody else hears of it. */
+export const COST_RULES = { needs: 'vote', asks: 'users', others: 'nothing', delivery: 'at_once', closes: 'deadline', tells: 'each_vote' } as const satisfies Required<Pick<Workflow, (typeof COST_KEYS)[number]>>;
 
 export const PRESETS: readonly Preset[] = [consent as Preset, majority as Preset, unanimous as Preset];

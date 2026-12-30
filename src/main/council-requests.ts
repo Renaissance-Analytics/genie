@@ -4,7 +4,7 @@ import { COUNCIL_APPROVE, councilAskRequest, isCouncilAsk } from '../core/counci
 import type { CouncilMail } from '../core/council-mail.js';
 import { COUNCIL_CLOSE, askWith, askedRules, councilAskItem, councilAskOf, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
 import { choose, weightsTold, type Chosen } from '../core/council-weights.js';
-import { CouncilError, generateKey, signRecord } from '../core/council/index.js';
+import { CouncilError, generateKey, signRecord, workflowRecord } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
@@ -98,7 +98,7 @@ export class CouncilRequests {
         const key = generateKey().secret_key, { charter, workflow } = askedRules(ask, 'nobody');
         councilSlug(ask.name);
         signRecord('charter', { ...charter, schema: 'council/charter.v1', protocol: 1, version: 1, council: { id: 'cnc_new', name: ask.name, domain: ask.domain, scope: 'local' } }, key);
-        signRecord('workflow', { ...workflow, schema: 'council/workflow.v1', version: 1 }, key);
+        signRecord('workflow', workflowRecord(workflow, 1), key);
         if (!this.#kept.load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
         const waiting = this.#kept.all.filter((k) => k.state !== 'ended'), mine = waiting.find((k) => k.asker.id === me.agent);
         if (mine) throw new CouncilError(`You asked for ${mine.ask.name} already, and the person has not answered yet. You are told when they have. Nothing was asked`);

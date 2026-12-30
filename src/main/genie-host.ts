@@ -399,6 +399,7 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { councilUses } from './council-uses-host.js';
 import { PinStore, pinsOwnAnswers } from './pin-store.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
@@ -1202,6 +1203,8 @@ async function main(): Promise<void> {
     const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
         // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
         ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
+        // Who uses a package (Tynn #1442): what each member's own workspace says. A hibernated one is on this computer too.
+        uses: councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; }),
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });

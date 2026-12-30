@@ -1,7 +1,7 @@
 import { Button, Input, Select } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
 import { useTyped } from '../typed.js';
-import { PRESET_LOOK, STEP_LOOK, type CouncilAction, type CouncilCard, type CouncilsView, type MemberFace, type RuleLine } from '../../core/council-page.js';
+import { ASKS_LOOK, PRESET_LOOK, STEP_LOOK, type CouncilAction, type CouncilCard, type CouncilsView, type MemberFace, type RuleLine } from '../../core/council-page.js';
 import { BLANK_WORKFLOW, draftOf, whole, withPreset, workflowOf, type CharterEdit, type WorkflowCard, type WorkflowDraft } from '../../core/council-settings.js';
 import { PRESETS } from '../../core/council/presets.js';
 import type { NoVote, Severity } from '../../core/council/types.js';
@@ -136,6 +136,10 @@ function WorkflowForm({ council: c, view, from, state, onSave, onDone }: Props &
             )}
             <Choice name="start" label="A vote starts" value={d.start} onPick={(start) => set({ start })} options={[{ id: 'owner_gate', label: 'After I allow it', icon: 'hand' }, { id: 'all_members', label: 'When a member proposes it', icon: 'circle-play' }, { id: 'named', label: 'When one of these does', icon: 'user' }]} />
             {d.start === 'named' ? <Some name="named" label="Who may start one" value={d.named} onChange={(named) => set({ named })} options={c.members.map((m) => ({ id: m.id, label: <Name face={m} /> }))} /> : null}
+            <div className="flex flex-col gap-1.5">
+                <Choice name="asks" label="Who must vote" value={d.asks} onPick={(asks) => set({ asks })} options={(['users', 'subject', 'everyone'] as const).map((id) => ({ id, label: ASKS_LOOK[id].label, icon: ASKS_LOOK[id].icon }))} />
+                {d.asks ? <p data-council-asks-says="" className="max-w-prose text-xs text-[var(--fg-3)]">{ASKS_LOOK[d.asks].says}</p> : null}
+            </div>
             <Choice name="method" label="How it decides" value={d.method} onPick={(method) => set({ method })} options={(['consent', 'majority', 'unanimous'] as const).map((id) => ({ id, ...PRESET_LOOK[id] }))} />
             {d.method === 'consent' ? <><Some name="severity" label="Objections that stop it" value={d.severities} onChange={(severities) => set({ severities })} options={SEVERITIES} />{box('How much weight stops it', 'threshold', 'threshold', '1, or 1/3 of them')}</> : null}
             {d.method === 'majority' ? box('More than this must approve', 'majority', 'majority', '1/2') : null}

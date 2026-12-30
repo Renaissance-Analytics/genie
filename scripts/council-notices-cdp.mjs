@@ -310,7 +310,7 @@ async function tool(name, which, args) {
     return JSON.parse(text);
 }
 const council = async (name, args) => { const r = await tool(name, 'council', args); if (!r.ok) throw new Error(`${name} ${args.action}: ${r.error}`); return r; };
-const propose = async (kind, more = {}) => (await council('planner', { action: 'propose', project: 'ui', kind, title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
+const propose = async (kind, more = {}) => (await council('planner', { action: 'propose', project: 'ui', kind, title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], whole_kit: true, pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
 async function vote(name, ref, verdict, more = {}) {
     const { proposal } = await council(name, { action: 'get', ref });
     return council(name, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict, ...more });

@@ -73,6 +73,10 @@ export interface Workflow extends Signed {
     readonly tells?: 'each_vote';
 }
 export type Asks = 'users' | 'subject' | 'everyone';
+/** The six rules a workflow of the second version has beside those of the first. */
+export const COST_KEYS = ['needs', 'asks', 'others', 'delivery', 'closes', 'tells'] as const;
+/** What a proposal is about, for a council that asks who uses it: packages by name, new ones that nobody can use yet, or all of it. */
+export interface Touches { readonly packages?: readonly string[]; readonly new_packages?: readonly string[]; readonly whole_kit?: true }
 
 export type ProposalState =
     | 'draft' | 'awaiting_owner' | 'round_open' | 'awaiting_revision' | 'escalated' | 'approved' | 'rejected' | 'withdrawn' | 'revoked';
@@ -95,6 +99,7 @@ export interface Proposal {
     readonly summary: string;
     readonly approach: string;
     readonly subjects: readonly string[];
+    readonly touches?: Touches;
     readonly initiator: string;
     readonly pros: readonly string[];
     readonly cons: readonly string[];

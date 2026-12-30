@@ -16,6 +16,11 @@
     "summary": { "type": "string" },
     "approach": { "type": "string", "pattern": "\\S" },
     "subjects": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "touches": {
+      "description": "What it is about, where the workflow asks who uses it: packages by name (npm:, composer: or pypi: before it when two are called the same), new ones that nobody can use yet, or the whole kit.",
+      "type": "object",
+      "properties": { "packages": { "$ref": "#/$defs/packages" }, "new_packages": { "$ref": "#/$defs/packages" }, "whole_kit": { "const": true } }
+    },
     "initiator": { "$ref": "#/$defs/id" },
     "pros": { "type": "array", "items": { "type": "string" } },
     "cons": { "type": "array", "items": { "type": "string" } },
@@ -32,5 +37,5 @@
   },
   "if": { "properties": { "state": { "const": "round_open" } }, "required": ["state"] },
   "then": { "required": ["round"] },
-  "$defs": { "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 } }
+  "$defs": { "packages": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "pattern": "^\\S+$", "maxLength": 214 } }, "id": { "type": "string", "pattern": "^\\S+$", "maxLength": 200 } }
 }

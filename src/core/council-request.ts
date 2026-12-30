@@ -13,7 +13,7 @@ import type { DeckItem, DeckLine } from './deck.js';
  * WHAT IS APPROVED IS WHAT WAS SHOWN: the card's id holds the digest of the whole plan and of every line of the card.
  * WHAT WOULD GIVE THE ASKER MORE than the others is said first. What is the owner's to choose cannot be asked for at all.
  */
-const WORKFLOW_KEYS = ['decision_method', 'majority', 'blocking_threshold', 'blocking_severities', 'quorum', 'rounds', 'round_hours', 'extension_hours', 'silence_outcomes', 'unopposed_rule'] as const;
+const WORKFLOW_KEYS = ['decision_method', 'majority', 'blocking_threshold', 'blocking_severities', 'quorum', 'rounds', 'round_hours', 'extension_hours', 'silence_outcomes', 'unopposed_rule', 'asks'] as const;
 const CHARTER_KEYS = ['default_weight', 'default_silence_policy', 'ballot_visibility'] as const;
 export const ASKABLE_RULES: readonly string[] = [...WORKFLOW_KEYS, ...CHARTER_KEYS];
 const OWNERS: readonly string[] = ['owners', 'owner_votes', 'owner_step_up', 'admission', 'amendment', 'escalate_to', 'after', 'initiation'];

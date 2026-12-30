@@ -59,6 +59,8 @@ approach = 'Use one button.\n\n\u201cPrimary\u201d everywhere \u2014 \U0001F600'
 approach_digest = 'sha256:' + sha(approach.encode())
 charter = council.sign({**records['charter'], 'council': {**records['charter']['council'], 'name': 'UI kit \u65e5\u672c'}})
 workflow = council.sign(records['workflow'])
+cost = {'needs': 'vote', 'asks': 'users', 'others': 'nothing', 'delivery': 'at_once', 'closes': 'deadline', 'tells': 'each_vote'}
+workflow2 = council.sign({**records['workflow'], 'schema': 'council/workflow.v2', **cost})
 ballot = member.sign({**records['signed-ballot'], 'ballot': {
     **records['ballot'], 'digest': approach_digest, 'verdict': 'object', 'alternative': None, 'reason': 'Too wide \u2028 on a phone',
     'impacts': [{'target': 'app', 'paths': ['src/a.ts'], 'severity': 'minor', 'note': '"quoted" \\ and / and \u0001'}]}}, 'ballot_sig')
@@ -106,6 +108,8 @@ rejects = [
     ('a ballot with a later sequence number', 'signed-ballot', edit(ballot, lambda r: r.update(ballot_seq=2)), 'bad_signature'),
     ('a loosened charter', 'charter', edit(charter, lambda r: r['owner_step_up'].update(override='not_required')), 'bad_signature'),
     ('a loosened quorum', 'workflow', edit(workflow, lambda r: r.update(quorum={'count': 1})), 'bad_signature'),
+    ('another rule on who must vote', 'workflow', edit(workflow2, lambda r: r.update(asks='subject')), 'bad_signature'),
+    ('a second version passed off as a first', 'workflow', edit(workflow2, lambda r: r.update(schema='council/workflow.v1')), 'invalid'),
     ('a key nobody trusts', 'ruling', other.sign(base), 'unknown_key'),
     ('an untrusted signature under a trusted key id', 'ruling', edit(other.sign(base), lambda r: r.update(key_id=council.id)), 'bad_signature'),
     ('a signature whose unused last bits are set', 'ruling', edit(ruling, lambda r: r.update(signature=last_bits(r['signature']))), 'bad_signature'),
@@ -126,7 +130,7 @@ out = {
     'trusted': [council.id, member.id],
     'approach': {'text': approach, 'digest': approach_digest},
     'valid': [
-        case('a charter', 'charter', charter), case('a workflow', 'workflow', workflow), case('a ballot in its envelope', 'signed-ballot', ballot),
+        case('a charter', 'charter', charter), case('a workflow', 'workflow', workflow), case('a workflow of the second version', 'workflow', workflow2), case('a ballot in its envelope', 'signed-ballot', ballot),
         case('a ruling', 'ruling', ruling), case('a ruling with ballot hashes only', 'ruling', hashes), case('a ruling with a field this version does not know', 'ruling', later),
     ],
     'rejects': [{'name': n, 'kind': k, 'record': r, 'reason': w} for n, k, r, w in rejects],

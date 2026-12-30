@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PRESETS, SCHEMAS, isInstant, validateRecord, type RecordKind } from '../src/core/council/index.js';
+import { PRESETS, SCHEMAS, WORKFLOW_V2, isInstant, validateRecord, type RecordKind } from '../src/core/council/index.js';
 
 /*
  * THE COUNCIL RECORDS AND THEIR SCHEMAS (Tynn #863). Every rule a council runs by is its owner's: a charter or workflow
@@ -44,6 +44,15 @@ describe('the schemas', () => {
             expect(file.properties.schema).toEqual({ const: `council/${kind}.v1` });
             expect(file.title).toBe(`council/${kind}.v1`);
         }
+    });
+
+    it('a workflow has a second version: the first one’s rules, and what a vote costs its members', () => {
+        const file = JSON.parse(readFileSync(join(DIR, 'schemas', 'workflow.v2.schema.json'), 'utf8')), first = SCHEMAS.workflow as { required: string[] };
+        expect(WORKFLOW_V2).toEqual(file);
+        expect(file.properties.schema).toEqual({ const: 'council/workflow.v2' });
+        expect(file.additionalProperties).toBe(false);
+        expect(file.required.filter((f: string) => !first.required.includes(f))).toEqual(['needs', 'asks', 'others', 'delivery', 'closes', 'tells']);
+        expect(first.required.filter((f) => !file.required.includes(f))).toEqual([]);
     });
 
     it('describe each of their required fields', () => {

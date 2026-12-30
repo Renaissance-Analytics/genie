@@ -4,6 +4,7 @@ import {
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
+import { whyYou } from '../core/council-uses.js';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { AgentId } from '../core/identity.js';
@@ -277,8 +278,7 @@ export class CouncilNotices {
             case 'noted': return { subject: `A note from the owner on ${p.ref}`, level: 'info', body: start('owner_note', { owner_says: news.note, ...read }) };
             case 'opened': {
                 const { number: round, digest, approach, deadline } = news.round;
-                const names = (news.because[agent] ?? []).join(', ');
-                const why = role === 'required' ? `You depend on ${names || 'what it touches'}, so your vote is needed.` : role === 'informed' ? `You watch ${names || 'what it touches'}. You may vote; nothing waits for you.` : 'You are the council’s steward. You were not asked to vote.';
+                const why = role === 'required' || role === 'informed' ? whyYou(news.because[agent] ?? [], role === 'required', p.touches?.packages ?? []) : 'You are the council’s steward. You were not asked to vote.';
                 return {
                     subject: role === 'required' ? `Your vote is needed on ${p.ref}` : `The vote on ${p.ref} is open`, level: 'info',
                     body: start('round_opened', { round, digest, deadline, tier: role === 'required' || role === 'informed' ? role : null, why_you: why, ...read,
@@ -315,11 +315,12 @@ export class CouncilNotices {
         const about = owed.kind === 'member' ? owed.member : owed.proposal.initiator;
         const base = { key: this.#keyOf(owed), council: owed.council.name, slug: owed.council.slug, agent: { id: about, name: this.#name(about) }, cannot: owed.cannot, at: Date.parse(owed.at) };
         if (owed.kind === 'member') {
-            const subjects = owed.subjects.map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
+            const subjects = [...owed.subjects.map(([project, names]) => `${names.join(', ')} in ${project}`), ...owed.by_use.map((project) => `what it uses in ${project}`)].join('; ');
             return { ...base, ref: null, words: [], ask: { kind: 'member', member: owed.member, because: `${owed.because[0]!.toUpperCase()}${owed.because.slice(1)}.`, subjects, waiting: owed.waiting } };
         }
         const { proposal: p } = owed;
-        const ask: CouncilAsk = owed.kind === 'start' || owed.kind === 'below' ? { kind: owed.kind }
+        const found = owed.kind === 'start' ? this.#p.store()?.askedFor(owed.council.id, p.ref) ?? null : null;
+        const ask: CouncilAsk = owed.kind === 'start' ? { kind: 'start', ...(found ? { voters: { names: found.seats.map((s) => this.#name(s.member)), others: found.not_asked.length } } : {}) } : owed.kind === 'below' ? { kind: 'below' }
             : owed.kind === 'quorum' ? { kind: 'quorum', lapsed: owed.lapsed.map((m) => this.#name(m)), deadline: instantWords(owed.deadline) }
                 : { kind: 'escalated', because: `${REASONS[owed.reason]}${owed.silent.length ? ` Silent: ${owed.silent.map((m) => this.#name(m)).join(', ')}.` : ''}` };
         const votes = 'votes' in owed ? owed.votes : [];

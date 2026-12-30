@@ -308,7 +308,7 @@ exit 1
     const kit = await make('UI kit', 'convention', ['planner', 'builder', 'checker'], 'unanimous');
     const members = async () => (await overview()).councils.find((c) => c.id === kit.id).members;
     for (const name of ['planner', 'builder', 'checker', 'writer']) await startAgent(name);
-    const { ref } = await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs, and add a lint rule that keeps it so.', subjects: ['style'] });
+    const { ref } = await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs, and add a lint rule that keeps it so.', subjects: ['style'], whole_kit: true });
     const vote = async (name) => { const { proposal } = await council(name, { action: 'get', ref }); return council(name, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict: 'approve' }); };
     await goTo(`genie://councils/${kit.slug}/${ref}`);
     if (!await press('[data-council-decision="start"]') || !await seen('[data-council-state="round_open"]')) throw new Error('the vote did not open');

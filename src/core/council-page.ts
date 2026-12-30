@@ -1,6 +1,6 @@
-import { PRESETS, type Preset } from './council/presets.js';
+import { COST_RULES, PRESETS, type Preset } from './council/presets.js';
 import { SETTINGS, charterEditOf, workflowEditOf, type CharterEdit, type CouncilSettings, type WorkflowEdit } from './council-settings.js';
-import type { Charter, DecisionMethod, Impact, ProposalState, Quorum, UnopposedRule, Verdict, Workflow } from './council/types.js';
+import type { Asks, Charter, DecisionMethod, Impact, ProposalState, Quorum, UnopposedRule, Verdict, Workflow } from './council/types.js';
 
 /**
  * THE COUNCILS PAGE (Tynn #867, spec §7): what the host answers a client, what a person may ask of it, and what is drawn of
@@ -91,6 +91,8 @@ export interface VoteRow {
     readonly words: Said<VoteSaid> | null;
     /** It is one of the objections that stopped it. */
     readonly blocking: boolean;
+    /** Why it was asked; absent for a round of before Tynn #1442. */
+    readonly because?: string;
 }
 
 export type Bar = Readonly<Record<Verdict | 'waiting', number>>;
@@ -105,6 +107,12 @@ export interface ProposalView {
     readonly project: string;
     readonly kind: string;
     readonly subjects: readonly string[];
+    /** The packages it changes, new ones among them, or the whole kit, in words; null when it does not say. */
+    readonly touches?: string | null;
+    /** Members of the council that are not asked. */
+    readonly not_asked?: readonly Face[];
+    /** Before a round opens: whom it would ask, as its members' files were when it was proposed. */
+    readonly would?: readonly { readonly member: Face; readonly because: string }[];
     readonly by: Face;
     readonly words: Said<ProposalSaid>;
     readonly round: (Shown & { readonly round: number; readonly digest: string; readonly of: number; readonly deadline: string }) | null;
@@ -252,9 +260,17 @@ export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' 
             owners: [person], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: preset.member_silence_policy, ballot_visibility: 'members', owner_votes: false,
             owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners',
         },
-        workflow: { ...preset.workflow, project: input.project, kind: input.kind, initiation: input.start, escalate_to: { persons: [person] } },
+        workflow: { ...preset.workflow, project: input.project, kind: input.kind, initiation: input.start, escalate_to: { persons: [person] }, ...COST_RULES },
     };
 }
+
+/** Who must vote, by the workflow's rule. */
+export const ASKS_LOOK: Readonly<Record<Asks, { readonly label: string; readonly icon: string; readonly says: string }>> = {
+    users: { label: 'Members that use the package', icon: 'package', says: 'A proposal names the packages it changes. Genie reads in each member’s own manifests and lockfiles whether it uses one. The others get no mail.' },
+    subject: { label: 'Members that depend on its subjects', icon: 'tag', says: 'A proposal names subjects. Each member that depends on one must vote, whether it uses the package or not.' },
+    everyone: { label: 'Every member', icon: 'users', says: 'Every member must vote on every proposal.' },
+};
+export const asksWords = (w: Pick<Workflow, 'asks'>): string => ASKS_LOOK[w.asks ?? 'subject'].label;
 
 export interface RuleLine { readonly label: string; readonly text: string }
 const row = (label: string, text: string): RuleLine => ({ label, text });
@@ -266,6 +282,7 @@ type Naming = (id: string) => string;
 export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silent = ''): readonly RuleLine[] {
     return [
         row('Decided', ruleOf(w)),
+        row('Who must vote', asksWords(w)),
         row('Starts', w.initiation === 'all_members' ? 'When a member proposes it' : w.initiation === 'owner_gate' ? 'After you allow it' : `When ${w.initiation.members.map(name).join(', ')} proposes it`),
         row('Time to vote', `${w.round_hours.map((h) => `${h} h`).join(', then ')}${w.extension_hours ? `; ${w.extension_hours} h more for who is silent` : ''}`),
         row('Rounds', w.rounds === 1 ? '1' : `${w.rounds}: a stopped proposal can be rewritten`),

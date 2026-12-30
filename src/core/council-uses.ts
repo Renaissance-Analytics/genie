@@ -1,6 +1,13 @@
+import { load as yaml } from 'js-yaml';
+import { parse as toml } from 'smol-toml';
+import type { Touches } from './council/types.js';
+
 /**
- * WHO USES A PACKAGE (Tynn #1442). Pure: what manifests and lockfiles say, and which members a proposal about packages asks.
- * The files are read by main/council-uses-host.ts.
+ * WHO USES A PACKAGE (Tynn #1442). Pure: what manifests and lockfiles say, and which members a proposal about packages concerns.
+ * The files are read by main/council-uses-host.ts; here they are data, whoever wrote them, and nothing in them is run.
+ *
+ * NOT KNOWN IS NOT "DOES NOT USE IT": a file that is not what its name says is in `unread`, and its member is asked.
+ * WHERE THERE IS NO LOCKFILE, what came with a package is known as far as the members' own packages say what they need.
  */
 export type Ecosystem = 'npm' | 'composer' | 'pypi';
 export interface PackageId { readonly ecosystem: Ecosystem; readonly name: string }
@@ -17,13 +24,250 @@ export type Because =
     | { readonly kind: 'uses'; readonly package: string; readonly file: string; readonly through: string | null }
     | { readonly kind: 'unread'; readonly file: string; readonly why: string };
 
-/** One folder's manifests and lockfiles, by name, taken apart. `at`: the folder, as the workspace names it. */
-export function readFolder(_at: string, _files: ReadonlyMap<string, string>): Reading {
-    return { makes: [], uses: [], unread: [] };
+/** Why a member is asked, by whichever rule its council has. */
+export type Why = Because
+    | { readonly kind: 'subject' | 'watches'; readonly subjects: readonly string[] }
+    | { readonly kind: 'whole_kit' | 'everyone' };
+
+const placed = (w: Because & { readonly package: string }): string => `${w.package}${w.kind === 'uses' && w.through !== null ? ` through ${w.through}` : ''} (${w.file})`;
+function sorted(why: readonly Why[]) {
+    return {
+        makes: why.flatMap((w) => (w.kind === 'makes' ? [placed(w)] : [])).join(', '), uses: why.flatMap((w) => (w.kind === 'uses' ? [placed(w)] : [])).join(', '),
+        unread: why.flatMap((w) => (w.kind === 'unread' ? [`${w.file} ${w.why}`] : [])).join('; '),
+        depends: why.flatMap((w) => (w.kind === 'subject' ? w.subjects : [])).join(', '), watches: why.flatMap((w) => (w.kind === 'watches' ? w.subjects : [])).join(', '),
+        kit: why.some((w) => w.kind === 'whole_kit'), all: why.some((w) => w.kind === 'everyone'),
+    };
 }
-export const isManifest = (_name: string): boolean => false;
+
+/** Why this member is asked, to itself. `packages`: what the proposal names. */
+export function whyYou(why: readonly Why[], required: boolean, packages: readonly string[]): string {
+    const { makes, uses, unread, depends, watches, kit, all } = sorted(why);
+    if (!required) return `You watch ${watches || 'what it touches'}. You may vote; nothing waits for you.`;
+    const said = kit ? 'It concerns the whole kit' : all ? 'This council asks every member'
+        : makes ? `Your workspace makes ${makes}${uses ? ` and you use ${uses}` : ''}` : uses ? `You use ${uses}`
+            : unread ? `Genie cannot tell whether you use ${packages.join(', ')}: ${unread}` : `You depend on ${depends || 'what it touches'}`;
+    return `${said}, so your vote is needed.`;
+}
+
+/** The same of a member, to somebody else: a short line beside its name. */
+export function whyIt(why: readonly Why[]): string {
+    const { makes, uses, unread, depends, watches, kit, all } = sorted(why);
+    return [
+        makes && `makes ${makes}`, uses && `uses ${uses}`, unread && `may use it: ${unread}`, depends && `depends on ${depends}`, watches && `watches ${watches}`,
+        kit && 'the whole kit', all && 'every member is asked',
+    ].filter(Boolean).join('; ');
+}
+
+/** What a proposal names, in words; null when it names none. */
+export function touchesWords(t: Touches | undefined): string | null {
+    if (!t) return null;
+    return t.whole_kit ? 'the whole kit' : [...(t.packages ?? []), ...(t.new_packages ?? []).map((n) => `${n} (new)`)].join(', ') || null;
+}
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+class NotOne extends Error {}
+/** The names a table of dependencies has; none when it is not there. */
+function keys(v: unknown): string[] {
+    if (v === undefined || v === null) return [];
+    // PHP writes an empty table as a list.
+    if (Array.isArray(v) && v.length === 0) return [];
+    if (!isRec(v)) throw new NotOne('lists its dependencies in a way Genie does not know');
+    return Object.keys(v);
+}
+const list = (v: unknown): unknown[] => { if (v === undefined || v === null) return []; if (!Array.isArray(v)) throw new NotOne('lists its dependencies in a way Genie does not know'); return v; };
+const rec = (v: unknown): Rec => { if (!isRec(v)) throw new NotOne('is not what its name says'); return v; };
+const json = (text: string): Rec => rec(JSON.parse(text.replace(/^\uFEFF/, '')));
+
+const pypiName = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, '-');
+const NAME_OF: Readonly<Record<Ecosystem, (name: string) => string>> = { npm: (n) => n, composer: (n) => n.toLowerCase(), pypi: pypiName };
+/** The package a requirement names: `Kit.Mail[async]>=1 ; python_version > "3"`. */
+const requirement = (text: unknown): string[] => { const m = typeof text === 'string' ? /^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?=$|[[<>=!~;@( ])/.exec(text) : null; return m ? [m[1]!] : []; };
+
+interface Manifest { readonly ecosystem: Ecosystem; readonly name: string | null; readonly needs: readonly string[] }
+/** What each package in a lockfile needs, by name. Several versions of one are one: it is used either way. */
+type Locked = Map<string, Set<string>>;
+const into = (locked: Locked, name: string, needs: readonly string[]): void => { const has = locked.get(name) ?? new Set<string>(); for (const n of needs) has.add(n); locked.set(name, has); };
+
+const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+const NPM_TABLES = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+
+function npmManifest(source: string): Manifest {
+    const p = json(source);
+    return { ecosystem: 'npm', name: text(p.name), needs: NPM_TABLES.flatMap((t) => keys(p[t])) };
+}
+function composerManifest(source: string): Manifest {
+    const p = json(source);
+    return { ecosystem: 'composer', name: text(p.name), needs: [...keys(p.require), ...keys(p['require-dev'])].filter((n) => n.includes('/')) };
+}
+function pyproject(source: string): Manifest | null {
+    const p = toml(source) as Rec, project = p.project === undefined ? null : rec(p.project), tool = isRec(p.tool) ? p.tool : {}, poetry = isRec(tool.poetry) ? tool.poetry : null, groups = isRec(p['dependency-groups']) ? p['dependency-groups'] : {};
+    const optional = project && isRec(project['optional-dependencies']) ? project['optional-dependencies'] : {}, poetryGroups = poetry && isRec(poetry.group) ? poetry.group : {};
+    // Only settings of tools: another file says what it needs.
+    if (!project && !poetry && !Object.keys(groups).length) return null;
+    const dynamic = project ? list(project.dynamic) : [];
+    if (dynamic.includes('dependencies')) throw new NotOne('leaves its dependencies to a program, which Genie does not run');
+    return {
+        ecosystem: 'pypi', name: text(project?.name) ?? text(poetry?.name),
+        needs: [
+            ...list(project?.dependencies).flatMap(requirement), ...Object.values(optional).flatMap((l) => list(l).flatMap(requirement)), ...Object.values(groups).flatMap((l) => list(l).flatMap(requirement)),
+            ...keys(poetry?.dependencies), ...keys(poetry?.['dev-dependencies']), ...Object.values(poetryGroups).flatMap((g) => keys(rec(g).dependencies)),
+        ].filter((n) => n.toLowerCase() !== 'python'),
+    };
+}
+/** A list of requirements: an option, a comment, a file of its own and an address without a name say no package. */
+const requirements = (source: string): Manifest => ({ ecosystem: 'pypi', name: null, needs: source.split(/\r?\n/).flatMap((l) => (/^\s*(#|-|$)|^\s*[a-z+]+:\/\//i.test(l) ? [] : requirement(l.replace(/\s+#.*$/, '')))) });
+
+function npmLock(source: string): Locked {
+    const lock = json(source), locked: Locked = new Map();
+    if (lock.packages !== undefined) {
+        for (const [at, p] of Object.entries(rec(lock.packages))) {
+            const i = at.lastIndexOf('node_modules/');
+            if (i >= 0) into(locked, at.slice(i + 'node_modules/'.length), [...keys(rec(p).dependencies), ...keys(rec(p).optionalDependencies), ...keys(rec(p).peerDependencies)]);
+        }
+        return locked;
+    }
+    // Its packages can hold packages of their own, to any depth: walked with a list, not by calling itself.
+    const waits: Rec[] = [rec(lock.dependencies ?? {})];
+    for (let all = waits.pop(); all; all = waits.pop()) for (const [name, p] of Object.entries(all)) {
+        into(locked, name, keys(rec(p).requires === true ? undefined : rec(p).requires));
+        if (rec(p).dependencies !== undefined) waits.push(rec(rec(p).dependencies));
+    }
+    return locked;
+}
+/** `@kit/button@npm:^2`: the name before the version. */
+const beforeVersion = (spec: string): string => { const i = spec.indexOf('@', 1); return i < 0 ? spec : spec.slice(0, i); };
+function yarnLock(source: string): Locked {
+    const locked: Locked = new Map();
+    let names: string[] = [], inside = false;
+    for (const line of source.split(/\r?\n/)) {
+        if (/^\s*(#|$)/.test(line)) continue;
+        const depth = line.length - line.trimStart().length, said = line.trim();
+        if (depth === 0) {
+            if (!said.endsWith(':')) throw new NotOne('is not what its name says');
+            names = said.slice(0, -1).replaceAll('"', '').split(/,\s*/).map(beforeVersion).filter((n) => n !== '__metadata');
+            inside = false;
+            for (const n of names) into(locked, n, []);
+        } else if (depth === 2) inside = /^(optionalDependencies|peerDependencies|dependencies):$/.test(said);
+        else if (inside && depth === 4) { const m = /^"?(@?[^"\s:@]+)"?[:\s]/.exec(said); if (m) for (const n of names) into(locked, n, [m[1]!]); }
+    }
+    return locked;
+}
+function pnpmLock(source: string): Locked {
+    const lock = rec(yaml(source)), locked: Locked = new Map();
+    for (const table of [lock.packages, lock.snapshots]) for (const [spec, p] of Object.entries(table === undefined || table === null ? {} : rec(table))) {
+        const is = isRec(p) ? p : {};
+        // Before version 6 it was `/@kit/button/2.0.0`.
+        const old = /^\/((?:@[^/]+\/)?[^/@]+)[/@]/.exec(spec);
+        into(locked, old ? old[1]! : beforeVersion(spec), [...keys(is.dependencies), ...keys(is.optionalDependencies)]);
+    }
+    return locked;
+}
+function composerLock(source: string): Locked {
+    const lock = json(source), locked: Locked = new Map();
+    if (lock.packages === undefined) throw new NotOne('is not what its name says');
+    for (const p of [...list(lock.packages), ...list(lock['packages-dev'])].map(rec)) { const name = text(p.name); if (name) into(locked, name, keys(p.require).filter((n) => n.includes('/'))); }
+    return locked;
+}
+function tomlLock(source: string): Locked {
+    const locked: Locked = new Map();
+    for (const p of list((toml(source) as Rec).package).map(rec)) {
+        const name = text(p.name), needs = p.dependencies;
+        if (name) into(locked, name, Array.isArray(needs) ? needs.flatMap((d) => (isRec(d) ? [text(d.name) ?? ''] : requirement(d))).filter(Boolean) : keys(needs));
+    }
+    return locked;
+}
+function pipfileLock(source: string): Locked {
+    const lock = json(source), locked: Locked = new Map();
+    for (const name of [...keys(lock.default), ...keys(lock.develop)]) into(locked, name, []);
+    return locked;
+}
+
+const LOCKS: Readonly<Record<string, readonly [Ecosystem, (source: string) => Locked]>> = {
+    'package-lock.json': ['npm', npmLock], 'npm-shrinkwrap.json': ['npm', npmLock], 'yarn.lock': ['npm', yarnLock], 'pnpm-lock.yaml': ['npm', pnpmLock],
+    'composer.lock': ['composer', composerLock], 'poetry.lock': ['pypi', tomlLock], 'uv.lock': ['pypi', tomlLock], 'Pipfile.lock': ['pypi', pipfileLock],
+};
+const MANIFESTS: Readonly<Record<string, (source: string) => Manifest | null>> = { 'package.json': npmManifest, 'composer.json': composerManifest, 'pyproject.toml': pyproject };
+const isRequirements = (name: string): boolean => /^requirements([-_.][\w.-]+)?\.txt$/i.test(name);
+const PROGRAM = 'setup.py';
+/** Whether Genie looks into a file of this name. */
+export const isManifest = (name: string): boolean => Object.hasOwn(MANIFESTS, name) || Object.hasOwn(LOCKS, name) || name === PROGRAM || isRequirements(name);
+
+const why = (error: unknown): string => (error instanceof NotOne ? error.message : 'cannot be read as what its name says');
+
+/** One folder's manifests and lockfiles, by name, taken apart. `at`: the folder, as the workspace names it; '' for the workspace itself. */
+export function readFolder(at: string, files: ReadonlyMap<string, string>): Reading {
+    const makes: Made[] = [], uses: Used[] = [], unread: { file: string; why: string }[] = [], place = (name: string): string => (at === '' ? name : `${at}/${name}`);
+    const direct = new Map<Ecosystem, Set<string>>(), seen = new Set<string>();
+    const use = (ecosystem: Ecosystem, name: string, file: string, through: string | null): void => {
+        const key = `${ecosystem}:${name}`;
+        if (!seen.has(key)) { seen.add(key); uses.push({ ecosystem, name, file, through }); }
+    };
+    let python = false;
+    for (const [name, source] of files) {
+        const read = Object.hasOwn(MANIFESTS, name) ? MANIFESTS[name]! : isRequirements(name) ? requirements : null;
+        if (!read) continue;
+        try {
+            const m = read(source);
+            if (!m) continue;
+            if (m.ecosystem === 'pypi') python = true;
+            const names = m.needs.map(NAME_OF[m.ecosystem]);
+            if (m.name) makes.push({ ecosystem: m.ecosystem, name: NAME_OF[m.ecosystem](m.name), file: place(name), needs: [...new Set(names)].map((n) => ({ ecosystem: m.ecosystem, name: n })) });
+            const has = direct.get(m.ecosystem) ?? new Set<string>();
+            for (const n of names) { has.add(n); use(m.ecosystem, n, place(name), null); }
+            direct.set(m.ecosystem, has);
+        } catch (error) { unread.push({ file: place(name), why: why(error) }); if (name === 'pyproject.toml') python = true; }
+    }
+    for (const [name, source] of files) {
+        if (!Object.hasOwn(LOCKS, name)) continue;
+        const [ecosystem, read] = LOCKS[name]!, norm = NAME_OF[ecosystem];
+        if (ecosystem === 'pypi') python = true;
+        try {
+            const locked: Locked = new Map();
+            for (const [n, needs] of read(source)) into(locked, norm(n), [...needs].map(norm));
+            // From each direct one to what it brings; what nothing leads to is there all the same.
+            for (const first of direct.get(ecosystem) ?? []) {
+                const gone = new Set([first]), waits = [first];
+                for (let n = waits.shift(); n !== undefined; n = waits.shift()) for (const next of locked.get(n) ?? []) if (!gone.has(next)) { gone.add(next); waits.push(next); if (locked.has(next)) use(ecosystem, next, place(name), first); }
+            }
+            for (const n of locked.keys()) use(ecosystem, n, place(name), null);
+        } catch (error) { unread.push({ file: place(name), why: why(error) }); }
+    }
+    if (files.has(PROGRAM) && !python) unread.push({ file: place(PROGRAM), why: 'is a program, which Genie does not run' });
+    return { makes, uses, unread };
+}
+
+/** `npm:@kit/button`, or a name alone for a package of any kind. */
+function meant(named: string): (p: PackageId) => boolean {
+    const m = /^(npm|composer|pypi):(.+)$/.exec(named), only = m?.[1] as Ecosystem | undefined, name = m ? m[2]! : named;
+    return (p) => (only === undefined || p.ecosystem === only) && p.name === NAME_OF[p.ecosystem](name);
+}
 
 /** For each member: why these packages concern it, or nothing. `strange`: names no reading knows. */
-export function whoUses(readings: ReadonlyMap<string, Reading>, _packages: readonly string[]): { readonly because: ReadonlyMap<string, readonly Because[]>; readonly strange: readonly string[] } {
-    return { because: new Map([...readings.keys()].map((member) => [member, []])), strange: [] };
+export function whoUses(readings: ReadonlyMap<string, Reading>, packages: readonly string[]): { readonly because: ReadonlyMap<string, readonly Because[]>; readonly strange: readonly string[] } {
+    const all = [...readings.values()], made = new Map<string, Set<string>>(), key = (p: PackageId): string => `${p.ecosystem}:${p.name}`;
+    for (const r of all) for (const m of r.makes) { const has = made.get(key(m)) ?? new Set<string>(); for (const n of m.needs) has.add(key(n)); made.set(key(m), has); }
+    /** Whether a package made here brings one that is meant. */
+    const brings = (from: PackageId, wanted: ReadonlySet<string>): boolean => {
+        const gone = new Set([key(from)]), waits = [key(from)];
+        for (let k = waits.shift(); k !== undefined; k = waits.shift()) for (const next of made.get(k) ?? []) { if (wanted.has(next)) return true; if (!gone.has(next)) { gone.add(next); waits.push(next); } }
+        return false;
+    };
+    const known = new Map<string, PackageId>();
+    for (const r of all) for (const p of [...r.makes, ...r.uses]) known.set(key(p), p);
+    const strange = packages.filter((named) => ![...known.values()].some(meant(named)));
+    const because = new Map([...readings].map(([member, r]) => {
+        const found = packages.flatMap((named): Because[] => {
+            const is = meant(named), wanted = new Set([...known.values()].filter(is).map(key));
+            const own = r.makes.find(is);
+            if (own) return [{ kind: 'makes', package: named, file: own.file }];
+            const used = r.uses.find((u) => is(u) && u.through === null) ?? r.uses.find(is);
+            if (used) return [{ kind: 'uses', package: named, file: used.file, through: used.through }];
+            const by = wanted.size ? r.uses.find((u) => u.through === null && brings(u, wanted)) : undefined;
+            return by ? [{ kind: 'uses', package: named, file: by.file, through: by.name }] : [];
+        });
+        // Known for one thing is enough to be asked; not known for any other is said when nothing else is.
+        return [member, found.length ? found : r.unread.slice(0, 3).map((u): Because => ({ kind: 'unread', ...u }))] as const;
+    }));
+    return { because, strange };
 }

@@ -16,6 +16,9 @@
  * With `--weights` it does another thing alone: a council of eleven, whose vote weights are read and changed on its own page, by
  * its owner and by somebody who is not.
  *
+ * With `--users` it does a third thing alone (Tynn #1442): a council of twelve with fourteen subjects, each member in a workspace
+ * of its own with manifests of its own; a proposal names a package, and only who uses it is asked.
+ *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### councils-page=PASS|FAIL`; exits non-zero on FAIL.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -38,6 +41,7 @@ if (process.platform === 'win32') { console.error('refused: Linux test VMs only 
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WEIGHTS = process.argv.includes('--weights');
+const USERS = process.argv.includes('--users');
 const OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? join(ROOT, 'ci-out', 'councils-page'));
 const PORT = Number(process.env.COUNCILS_PAGE_CDP_PORT ?? 9474);
 const PHONE_PORT = 9478;
@@ -64,13 +68,28 @@ const runtime = join(genieHome, 'runtime');
 const workspacePath = join(root, 'sample-project');
 for (const d of [runtime, data, workspacePath, join(genieHome, 'credentials')]) mkdirSync(d, { recursive: true });
 writeFileSync(join(workspacePath, 'project.json'), `${JSON.stringify({ name: 'sample-project', repos: [{ name: 'sample-project', slug: 'host', path: '.' }], tynn: { projectId: PROJECT } }, null, 2)}\n`);
-writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE, path: workspacePath }], null, 2));
+/** `--users`: who is in the council, the folder of each, and what its files say. */
+const MAIL = '@example/kit-mail', BASE = '@example/kit-base';
+const locked = (packages) => ({ name: 'app', lockfileVersion: 3, packages });
+const TWELVE = [
+    ['Kit maintainer', { 'package.json': { name: MAIL, dependencies: { [BASE]: '^1.0.0' } } }],
+    ['Shop front', { 'package.json': { name: 'shop-front', dependencies: { [MAIL]: '^2.0.0' } } }],
+    ['Booking desk', { 'package.json': { name: 'booking', dependencies: { '@example/letters': '^1.0.0' } }, 'package-lock.json': locked({ '': { name: 'booking', dependencies: { '@example/letters': '^1.0.0' } }, 'node_modules/@example/letters': { version: '1.0.0', dependencies: { [MAIL]: '^2.0.0' } }, [`node_modules/${MAIL}`]: { version: '2.0.0' } }) }],
+    ['Payments integration', { 'package.json': '{ "name": "payments", "dependencies": {' }],
+    ['Database migration writer', { 'composer.json': { name: 'example/storage', require: { 'example/kit-tables': '^1.0' } } }],
+    ...['Documentation editor', 'Search and indexing', 'Performance measurements', 'Security reviewer', 'Translations and wording', 'Support answers', 'Accessibility checker'].map((name) => [name, { 'package.json': { name: name.toLowerCase().replaceAll(' ', '-'), dependencies: { [BASE]: '^1.0.0' } } }]),
+];
+const FOURTEEN = ['mail', 'tables', 'charts', 'forms', 'calendar', 'icons', 'layout', 'search', 'payments', 'storage', 'signing in', 'translation', 'keyboard', 'printing'];
+const folderFor = (name) => join(root, 'workspaces', name.toLowerCase().replaceAll(' ', '-'));
+const put = (name, files) => { for (const [file, text] of Object.entries(files)) writeFileSync(join(folderFor(name), file), typeof text === 'string' ? text : JSON.stringify(text, null, 2)); };
+if (USERS) for (const [name, files] of TWELVE) { mkdirSync(folderFor(name), { recursive: true }); put(name, files); }
+writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE, path: workspacePath }, ...(USERS ? TWELVE.map(([name], i) => ({ id: `own-${i}`, path: folderFor(name) })) : [])], null, 2));
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
 /** planner proposes; all three vote; none of them runs yet. */
 const ELEVEN = ['Release planner', 'Interface builder', 'Accessibility checker', 'Database migration writer', 'Documentation editor', 'Payments integration', 'Search and indexing', 'Performance measurements', 'Security reviewer', 'Translations and wording', 'Support answers'];
-const AGENTS = Object.fromEntries((WEIGHTS ? ELEVEN : ['planner', 'builder', 'checker']).map((name, i) => [name, `agent_${(i + 1).toString(16).repeat(32)}`]));
-writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+const AGENTS = Object.fromEntries((USERS ? TWELVE.map(([name]) => name) : WEIGHTS ? ELEVEN : ['planner', 'builder', 'checker']).map((name, i) => [name, `agent_${(i + 1).toString(16).repeat(32)}`]));
+writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id], i) => ({ id, workspaceId: USERS ? `own-${i}` : WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
 seedWhatsNewSeen(genieHome);
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
@@ -370,6 +389,67 @@ async function voteWeights() {
     await shot('w7-not-the-owner');
 }
 
+/** Twelve members, fourteen subjects: who is asked is read in each member's own files, and nobody else is written to. */
+async function onlyItsUsers() {
+    const [maker, direct, through, unread, other, bystander] = Object.keys(AGENTS), all = Object.values(AGENTS);
+    const theme = async (name) => { await ev((to) => { document.documentElement.classList.toggle('dark', to === 'dark'); document.documentElement.setAttribute('data-theme', to); return true; }, name); await sleep(400); };
+    /** The same page at three widths, light and dark; nothing is wider than the page. */
+    const pictures = async (name, at) => {
+        for (const width of [1440, 480, 390]) {
+            await size(width, width === 1440 ? 900 : 844);
+            await sleep(500);
+            if (width < 1440 && await has('[aria-label="Close chat"]')) await press('[aria-label="Close chat"]');
+            for (const look of ['light', 'dark']) {
+                await theme(look);
+                if (at) await ev((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, at); else await top();
+                await shot(`${name}-${width}-${look}`);
+            }
+            check((await fits()) === 'true', `${name}-nothing-is-wider-than-${width}`);
+        }
+        await size(WIDTH, HEIGHT);
+        await sleep(500);
+    };
+    const project = (await ev(`window.genieTest.councils.overview()`)).projects[0];
+    const made = await ev((council) => window.genieTest.councils.act({ kind: 'create', council }), { name: 'Example Kit', domain: 'The packages every project here builds on', subjects: FOURTEEN, project, kind: 'convention', members: all, preset: 'majority', start: 'owner_gate' });
+    check(made?.ok === true, 'u0-a-council-of-twelve-with-fourteen-subjects', JSON.stringify(made));
+    const { slug } = (await ev(`window.genieTest.councils.overview()`)).councils[0];
+    for (const name of [maker, direct, unread, bystander]) await startAgent(name);
+    const mailOf = async (name) => ((await tool(name, 'agentinbox', { action: 'receive', limit: 100, acknowledge: false })).messages ?? []).length;
+    const propose = (packages, title) => tool(maker, 'council', { action: 'propose', project, kind: 'convention', title, summary: 'A letter that cannot be sent is kept and tried again.', approach: 'Keep each letter until the mail server has taken it, and say so where it was written.', subjects: ['mail'], ...packages });
+    const unknown = await propose({ packages: ['@example/kit-mial'] }, 'Keep what could not be sent');
+    check(unknown.ok === false && unknown.error.includes('@example/kit-mial'), 'u1-a-name-nobody-knows-is-refused-by-name', unknown.error ?? JSON.stringify(unknown));
+    const made1 = await propose({ packages: [MAIL] }, 'Keep what could not be sent');
+    if (!made1.ok) throw new Error(`propose: ${made1.error}`);
+    await goTo(`genie://councils/${slug}/${made1.ref}`);
+    check(Boolean(await seen('[data-council-would]')), 'u2-before-the-start-the-page-says-whom-it-would-ask');
+    const would = await ev(() => [...document.querySelectorAll('[data-council-would]')].map((e) => [e.getAttribute('data-council-would'), e.textContent]));
+    const asked = [maker, direct, through, unread].map((n) => AGENTS[n]).sort();
+    check(JSON.stringify(would.map((w) => w[0]).sort()) === JSON.stringify(asked), 'u3-its-maker-its-users-and-the-one-that-cannot-be-read-only', JSON.stringify(would));
+    check(would.find((w) => w[0] === AGENTS[through])?.[1].includes('package-lock.json') && would.find((w) => w[0] === AGENTS[direct])?.[1].includes('package.json'), 'u4-each-with-the-file-that-says-so', JSON.stringify(would));
+    check(((await textOf('[data-council-not-asked]')) ?? '').includes(other), 'u5-and-who-is-not-asked', await textOf('[data-council-not-asked]'));
+    await pictures('u1-before-the-start', '[data-council-asked]');
+    await pictures('u2-the-proposal');
+    check(await press('[data-council-decision="start"]') && Boolean(await seen('[data-council-state="round_open"]')), 'u6-the-person-starts-it');
+    await until('its mail to a user', async () => (await mailOf(direct)) > 0, 30_000);
+    check((await mailOf(direct)) > 0 && (await mailOf(bystander)) === 0, 'u7-a-user-got-mail-and-who-does-not-use-it-got-none', `${await mailOf(direct)} and ${await mailOf(bystander)}`);
+    check((await ev(`document.querySelectorAll('[data-council-because]').length`)) === 4, 'u8-each-vote-says-why-it-was-asked', `${await ev(() => [...document.querySelectorAll('[data-council-because]')].map((e) => e.textContent).join(' | '))}`);
+    await pictures('u3-the-vote-is-open');
+    // THE FILES CHANGE: nobody kept a list, and the next proposal asks who uses it by then.
+    put(bystander, { 'package.json': { name: 'documentation-editor', dependencies: { [MAIL]: '^2.0.0' } } });
+    put(direct, { 'package.json': { name: 'shop-front', dependencies: { [BASE]: '^1.0.0' } } });
+    const made2 = await propose({ packages: [MAIL] }, 'Say when a letter was sent');
+    await goTo(`genie://councils/${slug}/${made2.ref}`);
+    await says('[data-council-asked]', bystander);
+    const next = await ev(() => [...document.querySelectorAll('[data-council-would]')].map((e) => e.getAttribute('data-council-would')).sort());
+    check(JSON.stringify(next) === JSON.stringify([maker, bystander, through, unread].map((n) => AGENTS[n]).sort()), 'u9-the-next-one-asks-who-uses-it-now', JSON.stringify(next));
+    await goTo(`genie://councils/${slug}`);
+    await seen('[data-council-member]');
+    await pictures('u4-the-council');
+    await goTo(`genie://councils/${slug}/settings`);
+    check(Boolean(await says('[data-council-asks-says]', 'lockfiles')), 'u10-the-setting-says-what-it-does', await textOf('[data-council-asks-says]'));
+    await pictures('u5-its-setting', '[data-council-pick^="asks/"]');
+}
+
 try {
     // A CA and a leaf for tynn.ai, by Genie's own builder.
     const out = join(root, 'x509.mjs');
@@ -409,6 +489,7 @@ try {
     const signedIn = await launch('a');
     check(signedIn === USER.name, '0a-the-host-signed-in-to-tynn', String(signedIn));
     if (WEIGHTS) { await voteWeights(); await finish(); }
+    if (USERS) { await onlyItsUsers(); await finish(); }
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     // 1. NO COUNCIL.
     check(await press('[data-nav="genie://councils"]') && Boolean(await says('[data-council-none]', 'agents who vote on a change')), '1-with-none-it-says-what-one-is-for');
@@ -439,7 +520,7 @@ try {
 
     // 3. A PROPOSAL WAITS FOR THE PERSON.
     for (const name of Object.keys(AGENTS)) await startAgent(name);
-    const propose = async (more = {}) => (await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
+    const propose = async (more = {}) => (await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], whole_kit: true, pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
     const vote = async (name, ref, verdict, more = {}) => { const { proposal } = await council(name, { action: 'get', ref }); return council(name, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict, ...more }); };
     const ref = await propose();
     await goTo('genie://councils');

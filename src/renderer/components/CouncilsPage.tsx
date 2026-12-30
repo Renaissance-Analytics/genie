@@ -244,7 +244,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
                 {adding ? (
                     <Acts><div data-council-adding="" className="flex flex-wrap gap-2 border-t border-[var(--border-1)] p-3">
                         {free.map((a) => (
-                            <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
+                            <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.settings.workflows.length && c.settings.workflows.every((w) => (w.rules.asks ?? 'subject') !== 'subject') ? 'what it uses' : c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
                                 <Name face={a} />
                             </Button>
                         ))}
@@ -341,6 +341,7 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
                 <span className="flex-1" />
                 <span className={`inline-flex items-center gap-1 text-xs font-medium ${look.tone}`}><Icon name={look.icon} size="xs" />{look.label}</span>
             </div>
+            {v.because ? <p data-council-because="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(v.because)}</p> : null}
             {v.words?.held ? <p className="text-sm text-[var(--fg-3)]">Not shown: {v.words.held}.</p> : null}
             {v.words?.flagged.length ? <Careful who={v.member.name} /> : null}
             {said?.impacts.length ? <Impacts rows={said.impacts} /> : null}
@@ -348,6 +349,26 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
             {said?.alternative ? <p className="text-sm [overflow-wrap:anywhere]"><span className="text-[var(--fg-3)]">Instead: </span>{said.alternative}</p> : null}
             {onSeen ? <Button type="button" size="xs" icon={seen ? 'square-check' : 'square'} data-council-seen={v.ballot_id} role="checkbox" aria-checked={seen} onClick={onSeen} className="self-start">{seen ? `Seen: ${v.member.name}’s objection` : `I have read ${v.member.name}’s objection`}</Button> : null}
         </li>
+    );
+}
+
+const sentence = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
+
+/** Whom it asks, before its first round, and whom it does not. */
+function Asked({ view: v }: { view: ProposalView }) {
+    if (!v.would && !v.not_asked?.length) return null;
+    return (
+        <section data-council-asked="" className={`${PANEL} flex flex-col gap-3 p-4`}>
+            {v.would ? (
+                <>
+                    <h3 className="text-sm font-semibold">{v.would.length ? `${v.would.length} would be asked` : 'Nobody would be asked'}</h3>
+                    <ul className="flex flex-col gap-2">
+                        {v.would.map((w) => <li key={w.member.id} data-council-would={w.member.id} className="flex flex-col gap-0.5 text-sm"><Name face={w.member} /><span className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(w.because)}</span></li>)}
+                    </ul>
+                </>
+            ) : null}
+            {v.not_asked?.length ? <p data-council-not-asked="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Not asked: ${v.not_asked.map((m) => m.name).join(', ')}`}</p> : null}
+        </section>
     );
 }
 
@@ -378,6 +399,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                     <StateMark state={v.state} />
                     <Name face={v.by} />
                     <span title="What it touches" className="inline-flex items-center gap-1"><Icon name="tag" size="xs" />{`${v.subjects.join(', ')} in ${v.project}`}</span>
+                    {v.touches ? <span title="The packages it changes" data-council-touches="" className="inline-flex items-center gap-1 [overflow-wrap:anywhere]"><Icon name="package" size="xs" />{v.touches}</span> : null}
                     {v.round && v.state === 'round_open' ? <span className="inline-flex items-center gap-1"><Icon name="clock" size="xs" />{`until ${when(v.round.deadline)}`}</span> : null}
                     {v.round && v.round.of > 1 ? <span>{`Round ${v.round.round} of ${v.round.of}`}</span> : null}
                 </div>
@@ -417,6 +439,8 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                     </ul>
                 </section>
             ) : null}
+
+            <Asked view={v} />
 
             {v.can.length || v.cannot ? (
                 <section data-council-decide="" className={`${PANEL} flex flex-col gap-3 p-4`}>

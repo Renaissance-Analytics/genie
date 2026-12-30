@@ -10,7 +10,8 @@ import { isInstant, validateRecord } from './validate.js';
  * and the time. Pure: it reads nothing else, so anyone who holds the same records gets the same answer.
  *
  * Every rule is the council's. Where the spec leaves a case open, this takes the reading that sends it to the person:
- *  - a round runs its whole window unless EVERY petitioned member, informed ones included, has voted;
+ *  - a round runs its whole window unless EVERY petitioned member, informed ones included, has voted; under a workflow of
+ *    the second version, unless every REQUIRED one has;
  *  - an informed member can hold a proposal back and never carry one: its objection blocks under consent and counts
  *    against a majority, its approval adds nothing;
  *  - `unanimous` and `all_required` are by head, so a required member of weight 0 is one of them;
@@ -149,7 +150,9 @@ export function tally(input: TallyInput): TallyResult {
     if (round.extended_until !== null) {
         if (ms(now) < ms(round.extended_until) && silent.length) return { status: 'waiting' };
     } else if (ms(now) < ms(round.closes_at)) {
-        if (!rows.length || rows.some((r) => !r.vote)) return { status: 'waiting' };
+        // Under a workflow of the second version nobody waits for one who only watches (Tynn #1442).
+        const awaited = workflow.schema === 'council/workflow.v2' && required.length ? required : rows;
+        if (!awaited.length || awaited.some((r) => !r.vote)) return { status: 'waiting' };
     } else if (silent.length && workflow.extension_hours > 0) {
         return { status: 'extended', until: instant(ms(now) + workflow.extension_hours * HOUR), silent: silent.map((r) => r.member) };
     }

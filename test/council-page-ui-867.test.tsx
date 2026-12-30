@@ -199,6 +199,24 @@ describe('a proposal', () => {
         expect(at('[data-council-decision="revoke"]').disabled).toBe(true);
     });
 
+    it('WHO IS ASKED, AND WHY (Tynn #1442): beside each vote, and before a vote starts with who is not', async () => {
+        await show(served(all(), one({ touches: '@kit/button', votes: [vote('atlas', { because: 'makes @kit/button (package.json)' })], not_asked: [face('delta')] })), 'ui-kit', 'ui-kit-0002');
+        expect(at('[data-council-touches]').textContent).toContain('@kit/button');
+        expect(at('[data-council-vote="agent_atlas"] [data-council-because]').textContent).toBe('Makes @kit/button (package.json)');
+        expect(at('[data-council-not-asked]').textContent).toBe('Not asked: delta');
+        expect(has('[data-council-would]')).toBe(false);
+    });
+    it('BEFORE THE FIRST ROUND the owner sees whom it would ask', async () => {
+        await show(served(all(), one({ state: 'awaiting_owner', round: null, votes: [], can: ['start', 'reject'], would: [{ member: face('birch', 'codex'), because: 'uses @kit/button (package.json)' }], not_asked: [face('delta'), face('cedar')] })), 'ui-kit', 'ui-kit-0002');
+        expect(at('[data-council-asked]').textContent).toContain('1 would be asked');
+        expect(at('[data-council-would="agent_birch"]').textContent).toContain('Uses @kit/button (package.json)');
+        expect(at('[data-council-not-asked]').textContent).toBe('Not asked: delta, cedar');
+    });
+    it('CONTROL: from a Genie that does not say who was asked, nothing of it is drawn', async () => {
+        await show(served(all()), 'ui-kit', 'ui-kit-0002');
+        for (const mark of ['touches', 'because', 'asked']) expect(has(`[data-council-${mark}]`)).toBe(false);
+    });
+
     it('a refusal is said in the host’s words, and the reason typed is kept', async () => {
         const s = served(all());
         s.now.answer = { ok: false, reason: 'ui-kit-0002 has changed since you opened it.' };

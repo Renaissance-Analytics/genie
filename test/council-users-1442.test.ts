@@ -42,14 +42,14 @@ async function rig(over: { workflow?: Partial<NewWorkflow>; charter?: Partial<Ne
     const at = (n: string): string => join(home, 'work', n);
     const write = (n: Name, files: Readonly<Record<string, unknown>>): void => { mkdirSync(at(n), { recursive: true }); for (const [name, v] of Object.entries(files)) writeFileSync(join(at(n), name), typeof v === 'string' ? v : JSON.stringify(v)); };
     for (const n of NAMES) write(n, FILES[n]);
-    const kept = new Map<string, string>(), world = { owner: { kind: 'person', id: PERSON } as CouncilOwner, now: START, logs: [] as string[] };
+    const kept = new Map<string, string>(), world = { owner: { kind: 'person', id: PERSON } as CouncilOwner, now: START, logs: [] as string[], during: null as (() => Promise<void>) | null }, read = councilUses((a) => at(a.slice(6)));
     const keychain = {
         get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
         set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; }, delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
     };
     const agent = (a: string) => (NAMES.some((n) => id(n) === a) ? { name: a.slice(6), workspaceId: `ws-${a.slice(6)}` } : null), sent: { to: string; subject: string; body: Record<string, any>; key: string }[] = [];
     const start = () => {
-        const councils = new HostCouncils({ home, keychain, registered: (a) => agent(a) !== null, owner: () => world.owner, now: () => world.now, log: (l) => { world.logs.push(l); }, env: async () => [], uses: councilUses((a) => at(a.slice(6))) });
+        const councils = new HostCouncils({ home, keychain, registered: (a) => agent(a) !== null, owner: () => world.owner, now: () => world.now, log: (l) => { world.logs.push(l); }, env: async () => [], uses: async (agents) => { const found = await read(agents); await world.during?.(); return found; } });
         const send: CouncilNoticePorts['send'] = async ({ to, subject, body, key }) => { if (!sent.some((m) => m.key === key)) sent.push({ to, subject, body: body as Record<string, any>, key }); };
         const changes = new CouncilChanges({ home, store: () => councils.existing(), desk: councils.desk, owner: () => world.owner, agent, find: (n) => ({ id: id(n), name: n }), slugs: () => new Map(), env: async () => [], stopped: () => null, send, log: () => {}, now: () => world.now });
         councils.asksChange = (me, input) => changes.ask(me, input);
@@ -173,6 +173,8 @@ describe('what is kept', () => {
         const r = await rig({ workflow: { initiation: 'owner_gate' } }), p = await r.propose();
         expect(p).toMatchObject({ state: 'awaiting_owner', must_vote: ids('button', 'dialog', 'shop') });
         r.write('shop', { 'package.json': { name: 'shop' }, 'package-lock.json': { lockfileVersion: 3, packages: {} } });
+        await r.notices.tick();
+        expect(r.notices.items().find((i) => i.title.includes(p.ref))!.lines!.find((l) => l.label === 'Who would be asked')!.text).toBe('button, dialog, shop; 9 not');
         await r.store.letStart(r.council.id, p.ref);
         expect(r.store.putTo(r.council.id, p.ref).must_vote).toEqual(ids('button', 'dialog'));
     });
@@ -206,6 +208,15 @@ describe('an existing council', () => {
         expect(r.store.putTo(r.council.id, first.ref).must_vote).toHaveLength(12);
     });
 
+    it('A PROPOSAL OF BEFORE IT names no package: it asks by subject, never nobody', async () => {
+        const r = await rig({ workflow: { ...(old as object), initiation: 'owner_gate' } as never }), { ref } = await r.propose({});
+        await ask(r);
+        await r.changes.answer(r.changes.items()[0]!.id, 'approve', '');
+        expect(r.store.workflow(r.council.id, 'kit', 'api')!.asks).toBe('users');
+        await r.store.letStart(r.council.id, ref);
+        expect(r.store.putTo(r.council.id, ref).must_vote).toHaveLength(12);
+    });
+
     it('declined, or with a second check of the owner asked for, nothing changes', async () => {
         const r = await rig({ workflow: old });
         await ask(r);
@@ -228,6 +239,29 @@ it('time passes, one of three stays silent: only that one is the reason it goes 
     r.world.now += 73 * HOUR; await r.notices.tick();
     r.world.now += 25 * HOUR; await r.notices.tick();
     expect(r.store.owed(PERSON)[0]).toMatchObject({ kind: 'escalated', reason: 'silence', silent: ids('shop') });
+});
+
+describe('what the proposer is told', () => {
+    it('in a council by package that names none: which three ways there are, and nothing is stored', async () => {
+        const r = await rig(), before = r.store.events().length;
+        const { error } = await r.propose({});
+        for (const way of ['packages', 'new_packages', 'whole_kit']) expect(error).toContain(way);
+        expect(r.store.events()).toHaveLength(before);
+    });
+    it('of a name nobody knows, that some files could not be read', async () => {
+        const r = await rig();
+        r.write('docs', { 'package.json': '{ "name": ' });
+        expect((await r.propose({ packages: ['@kit/buton'] })).error).toContain('could not read every file of 1');
+    });
+});
+
+it('a member that came in while the files were read is asked, as one Genie knows nothing of', async () => {
+    const r = await rig();
+    await r.councils.desk.remove(r.council.id, id('lab'));
+    r.world.during = async () => { r.world.during = null; await r.councils.desk.admit(r.council.id, { agent: id('lab'), subjects: { kit: SUBJECTS } }); };
+    const { must_vote, ref } = await r.propose();
+    expect(must_vote).toEqual(ids('button', 'dialog', 'shop', 'lab'));
+    expect(r.store.askedFor(r.council.id, ref)!.seats.at(-1)!.because).toMatchObject([{ kind: 'unread' }]);
 });
 
 describe('a new council', () => {
