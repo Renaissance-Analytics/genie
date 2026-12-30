@@ -11,6 +11,8 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver } from '../src/core/session.js';
 import type { StartRefused } from '../src/core/start-refused.js';
 import { ComesBack } from '../src/main/comes-back.js';
+import { Registry } from '../src/main/registry.js';
+import { recordBeforeStop, recordShutdown } from '../src/main/shutdown-record.js';
 import { SessionHost } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 
@@ -100,7 +102,7 @@ function genie(options: { slow?: boolean; refuse?: () => StartRefused | null; ac
     const of = (id: AgentId) => runs.filter((r) => r.id === id);
     const all = (id: AgentId) => of(id).flatMap((r) => r.prompts).join('\n');
     return {
-        host, store, drain, said, runs, of, all, letItEnd: () => endNow(), onRun: (fn: (id: AgentId) => void) => { onRun = fn; },
+        host, store, drain, back, said, runs, of, all, letItEnd: () => endNow(), onRun: (fn: (id: AgentId) => void) => { onRun = fn; },
         endTurn: (id: AgentId) => { of(id).at(-1)!.events.onTurnEnd?.(END); },
         /** atlas has finished its reply and is stopped for the update; the other one still works, so the update waits. */
         async waiting() {
@@ -241,6 +243,87 @@ describe('a Stop during the wait', () => {
         const all = await given(await next());
         expect([times('rename the folder', all), times('keep the old name', all)]).toEqual([1, 1]);
         expect(all.indexOf('rename the folder')).toBeLessThan(all.indexOf('keep the old name'));
+    });
+});
+
+describe('one that Genie could not start again, and the person did (Tynn #1602)', () => {
+    /** A Genie whose restart could not start atlas: it is still on both lists. */
+    async function notStarted(): Promise<Genie> {
+        const g = genie();
+        await g.store.writeRunningAtQuit([atlas.id]); await g.store.writeInterruptedAtQuit([atlas.id]);
+        return g;
+    }
+    const lists = async (g: Genie) => { await g.back.written(); return [await g.store.readRunningAtQuit(), await g.store.readInterruptedAtQuit()]; };
+    const start = (g: Genie, why?: 'boot-restore' | 'tynn-recovery') => g.back.startedHere(atlas.id, why, () => g.host.start(atlas, dir, why ? { why } : {}));
+    /** Each way Genie ends: its host's own stop, and Quit in the window, over the window's own list of agents. */
+    const ENDS: Record<string, (g: Genie) => Promise<unknown>> = {
+        "the host's stop": (g) => recordBeforeStop((givenUp) => g.store.atQuitStep((l) => recordShutdown({ agents: () => [atlas, busy], probe: (id) => g.host.probe(id), ...l, givenUp })), (error) => { throw error; }),
+        'Quit in the window': async (g) => {
+            const window = new Registry(g.store);
+            await window.load({ name: 'window', healthy: true });
+            await recordShutdown({ agents: () => [atlas, busy], probe: (id) => g.host.probe(id), pending: () => window.pendingRestore(), markRunningAtQuit: (ids) => g.store.writeRunningAtQuit(ids), markInterruptedAtQuit: (ids) => g.store.writeInterruptedAtQuit(ids) });
+        },
+    };
+    for (const [how, ends] of Object.entries(ENDS)) {
+        it(`stopped by the person, it stays stopped: ${how}`, async () => {
+            const g = await notStarted();
+            await g.store.changeAgents({ add: [atlas] });
+            expect(start(g)).toEqual({ ok: true });
+            expect(await lists(g)).toEqual([[], []]);
+            expect(g.back.stopForPerson(atlas.id)).toBe(true);
+            await g.host.ended(atlas.id);
+            await ends(g);
+            expect(await lists(g)).toEqual([[], []]);
+        });
+
+        it(`still running, it comes back: ${how}`, async () => {
+            const g = await notStarted();
+            await g.store.changeAgents({ add: [atlas] });
+            start(g);
+            await ends(g);
+            expect((await lists(g))[0]).toEqual([atlas.id]);
+        });
+    }
+
+    it('a Stop takes it off also when it does not run, and when Genie itself had started it', async () => {
+        const g = await notStarted();
+        g.back.stopForPerson(atlas.id);
+        expect(await lists(g)).toEqual([[], []]);
+        const other = await notStarted();
+        start(other, 'tynn-recovery');
+        other.back.stopForPerson(atlas.id);
+        expect(await lists(other)).toEqual([[], []]);
+    });
+
+    it("a start of the restart's own leaves the lists to the restart", async () => {
+        const g = await notStarted();
+        start(g, 'boot-restore');
+        expect(await lists(g)).toEqual([[atlas.id], [atlas.id]]);
+    });
+
+    it('started by hand while the record of a stop is being made: it is in the record', async () => {
+        const g = await notStarted();
+        await recordBeforeStop(() => g.store.atQuitStep((l) => recordShutdown({ agents: () => [atlas, busy], probe: (id) => g.host.probe(id), ...l, pending: async () => { await l.pending(); start(g); return { running: [], interrupted: [] }; } })), (error) => { throw error; });
+        expect((await lists(g))[0]).toEqual([atlas.id]);
+    });
+
+    it('a message to one that runs already changes no list', async () => {
+        const g = genie();
+        start(g);
+        await g.back.written();
+        await g.store.writeRunningAtQuit([atlas.id]);
+        start(g);
+        expect((await lists(g))[0]).toEqual([atlas.id]);
+    });
+
+    it('while an update waits: a Stop holds, and a start brings it back with the others', async () => {
+        const g = genie();
+        await g.waiting();
+        g.back.stopForPerson(atlas.id);
+        expect((await lists(g))[0]).toEqual([]);
+        expect(start(g)).toEqual({ ok: true });
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect((await lists(g))[0]).toEqual([atlas.id]);
     });
 });
 
