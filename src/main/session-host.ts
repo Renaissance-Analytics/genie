@@ -134,7 +134,14 @@ export interface StartHow {
     readonly why?: StartWhy;
     /** A new chat that opens with what Genie recorded of the earlier one (Tynn #1244): that one is `gone`, or the person `asked` for it. */
     readonly fromRecord?: 'gone' | 'asked';
+    /** Said in the agent's chat once it is started: why Genie started it again. */
+    readonly says?: { readonly words: string; readonly level?: 'info' };
 }
+
+/** What a new run is told after what waited for it: `turn` = only where its turn had begun. */
+interface ToldThen { readonly text: string; readonly by: string; readonly turn?: true }
+/** A run Genie ended to start it again (`#restartForSetting`), and that is not up again. `taken`: a Stop or an update took its place, and its restart ends there. */
+interface Between { readonly entry: Running; readonly cut: ToldThen | undefined; /** `cut`, once it is owed. */ owed?: OwedWords; taken: boolean }
 
 /** How long a reading waits for a switch's moves, and then for the agents that start on the account, before it looks whether it may (Tynn #1378). */
 const MOVES_WAIT_MS = 10_000, STARTS_WAIT_MS = 60_000;
@@ -973,8 +980,8 @@ export class SessionHost {
     readonly #cutting = new Set<AgentId>();
     /** Started again by Genie over a plugin fetched since the start (Tynn #1541), and not answered since: the next one to come is left out. */
     readonly #syncedAgain = new Set<AgentId>();
-    /** Of those, the ones whose old run is being ended and whose new one is not started: that old run. */
-    readonly #betweenOver = new Map<AgentId, Running>();
+    /** Agents Genie ended to start them again, from that end until the new run: also while its start waits (`#blockedStarts`). */
+    readonly #between = new Map<AgentId, Between>();
     /** The plugins a session of an agent was ended over: its next starts leave them out, unless they are among the person's by then. */
     readonly #endedOver = new Map<AgentId, EndedOver[]>();
     /** Agents that had a run which asked nothing in this conversation (`later` in command-files.ts). */
@@ -1669,17 +1676,39 @@ export class SessionHost {
         // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
         for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
         // Ended over a plugin, and not up again: the same.
-        for (const [id, entry] of [...this.#running, ...this.#betweenOver]) if (entry.startAgain !== undefined && !entry.session.running) this.#againAfterwards(id, entry);
+        for (const [id, entry] of [...this.#running, ...[...this.#between].map(([of, b]) => [of, b.entry] as const)]) if (!entry.session.running && (entry.startAgain !== undefined || this.#blockedStarts.has(id))) this.#againAfterwards(id, entry);
     }
     /** One that Genie starts again over a plugin (Tynn #1541) is not started while an update waits: it comes back after it like the ones that were ready, with what waits for it. */
     #againAfterwards(agentId: AgentId, entry: Running): void {
-        // Its restart is under way: this takes its place.
-        if (this.#betweenOver.delete(agentId)) this.#moving.delete(agentId);
+        // Its restart is under way, or waits: this takes its place, and tells it itself that its turn was cut.
+        const between = this.#takeBetween(agentId);
+        if (between) { if (between.owed) this.#owedNoMore(agentId, between.owed); }
         else if (this.#moving.has(agentId)) return;
         this.#endedReady.set(agentId, { accepts: entry.accepts, writing: 0 });
         if (this.#running.has(agentId)) this.stop(agentId, { graceful: false, ready: true });
-        this.#returns?.(agentId, true, entry.startAgain?.cut === true);
+        this.#returns?.(agentId, true, between ? between.cut !== undefined : entry.startAgain?.cut === true);
         this.#emit(agentId);
+    }
+    /** Whoever takes it: its restart ends there, and a start of it that waited no longer does. */
+    #takeBetween(agentId: AgentId): Between | undefined {
+        const between = this.#between.get(agentId), waits = this.#blockedStarts.get(agentId);
+        if (!between && waits?.how.why !== 'settings') return undefined;
+        if (waits) {
+            this.#blockedStarts.delete(agentId);
+            if (this.refusals.get(agentId) === waits.reason) this.refusals.delete(agentId);
+        }
+        if (between) { between.taken = true; this.#between.delete(agentId); this.#moving.delete(agentId); }
+        return between;
+    }
+    /** A Stop of one that Genie has ended and starts again: it stays stopped, and what was kept for it is the person's to send. That its turn was cut was Genie's doing: its next start is told. */
+    #stopBetween(agentId: AgentId): boolean {
+        if (!this.#between.has(agentId) && this.#blockedStarts.get(agentId)?.how.why !== 'settings') return false;
+        const between = this.#takeBetween(agentId), cut = between?.cut && (between.owed ?? this.#owe(agentId, between.cut.text, between.cut.by, between.cut.turn));
+        void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
+        // Written down after its message was looked up: one it had not read goes to it again, and nothing was cut.
+        if (cut) void this.#inOrder(agentId, async () => { if (cut.turn && this.#neverBegan.has(agentId)) this.#owedNoMore(agentId, cut); else await this.#keepWords(agentId, cut); }).catch(() => undefined);
+        this.#emit(agentId);
+        return true;
     }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
@@ -2261,6 +2290,7 @@ export class SessionHost {
 
         entry.session = session;
         this.#running.set(record.id, entry);
+        this.#between.delete(record.id);
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
         // An account's first use (Tynn #1084): its usage is read now if it has none of its own (the probe's rules decide).
         if (account) { try { this.#onAccountUsed?.(account); } catch { /* a reader's failure is not the launch's */ } }
@@ -2375,7 +2405,9 @@ export class SessionHost {
             const record = this.#currentRecord ? this.#currentRecord(id) : asked.record;
             const started = record ? this.start(record, asked.cwd, asked.how) : null;
             // Genie itself had ended this one to start it again: it gets what waited, or the person is told.
+            if (!started?.ok && !this.#blockedStarts.has(id)) this.#between.delete(id);
             if (started && !started.ok && !this.#blockedStarts.has(id)) this.notComingBack(id);
+            if (started?.ok && asked.how.says) this.notice(id, asked.how.says.words, { chat: true, ...(asked.how.says.level ? { level: asked.how.says.level } : {}) });
             if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
             this.#emit(id);
         }
@@ -3034,27 +3066,33 @@ export class SessionHost {
         if (this.#shutdownPending) { if (entry.startAgain !== undefined && !entry.session.running) this.#againAfterwards(agentId, entry); return; }
         const record = this.#currentRecord?.(agentId) ?? entry.startRecord ?? null, { cwd, session } = entry;
         if (record === null || cwd === undefined) return;
-        const wasEnded = !session.running;
-        // A start that would be held now stops nothing: the next change asks again.
-        if ((entry.account && this.#launchBlocked?.(entry.account) != null) || this.#launchHeld?.(entry.provider) != null) return;
+        const wasEnded = !session.running, again = entry.startAgain;
+        // A start that would be held now stops nothing: the next change asks again. One that has ended has nothing to stop and no next change: its start waits by itself (`launchUnblocked`).
+        if (!wasEnded && ((entry.account && this.#launchBlocked?.(entry.account) != null) || this.#launchHeld?.(entry.provider) != null)) return;
         this.#moving.add(agentId);
-        let taken = false;
+        const cut: ToldThen | undefined = again ? (again.cut ? { text: SYNCED_CUT, by: 'genie', turn: true } : undefined) : wasEnded && entry.midTurn === true ? { text: SETTING_CUT, by: 'genie' } : undefined;
+        const between: Between = { entry, cut, taken: false };
         try {
             session.carryToNextRun();
             this.stop(agentId, { graceful: false });
-            if (entry.startAgain !== undefined) this.#betweenOver.set(agentId, entry);
+            this.#between.set(agentId, between);
             const verdict = await this.ended(agentId).catch(() => null);
-            // An update began meanwhile: it comes back after that.
-            if (entry.startAgain !== undefined && this.#betweenOver.get(agentId) !== entry) { taken = true; return; }
-            this.#betweenOver.delete(agentId);
-            if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
-            const again = entry.startAgain, cut = again ? (again.cut ? { text: SYNCED_CUT, by: 'genie', turn: true as const } : undefined) : wasEnded && entry.midTurn === true ? { text: SETTING_CUT, by: 'genie' } : undefined;
-            const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
-            if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut); return; }
+            // The person stopped it meanwhile, or an update began: it comes back after that.
+            if (between.taken) return;
+            if (!hasEnded(verdict)) { this.#between.delete(agentId); await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
+            const says: StartHow['says'] = !wasEnded ? undefined : again === undefined ? { words: SETTING_RESTARTED } : { words: again.without === null ? SYNCED_AGAIN : syncedWithoutWords(again.without), level: 'info' };
+            const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings', ...(says ? { says } : {}) });
+            if (!started.ok) {
+                if (!this.#blockedStarts.has(agentId)) this.#between.delete(agentId);
+                // Owed from here on: whoever takes its place while this is said finds it.
+                else if (cut) between.owed = this.#owe(agentId, cut.text, cut.by, cut.turn);
+                await this.#didNotStart(agentId, started.reason);
+                return;
+            }
             this.#moveStarted.add(agentId);
-            if (wasEnded) this.notice(agentId, again === undefined ? SETTING_RESTARTED : again.without === null ? SYNCED_AGAIN : syncedWithoutWords(again.without), again ? { chat: true, level: 'info' } : { chat: true });
+            if (says) this.notice(agentId, says.words, { chat: true, ...(says.level ? { level: says.level } : {}) });
             await this.deliverOwed(agentId, cut);
-        } finally { if (!taken) { this.#moving.delete(agentId); this.#moveStarted.delete(agentId); } }
+        } finally { if (!between.taken) { this.#moving.delete(agentId); this.#moveStarted.delete(agentId); } }
     }
 
     /** When this run's move goes (core/account-move.ts), whether or not it was told that it stays. */
@@ -4583,7 +4621,7 @@ export class SessionHost {
      */
     stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean; /** For the update it is ready for (`endForShutdown`). */ ready?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) { this.#cutting.delete(agentId); return this.#stopInWait(agentId) || (this.#waitingStarts?.stop(agentId) ?? false); }
+        if (!entry) { this.#cutting.delete(agentId); return this.#stopBetween(agentId) || this.#stopInWait(agentId) || (this.#waitingStarts?.stop(agentId) ?? false); }
         // Started again after an update that was called off, and stopped before it was handed what was kept.
         if (options.ending !== true && options.ready !== true && !this.#moving.has(agentId) && this.#endedReady.delete(agentId)) void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
 
@@ -5092,6 +5130,7 @@ export class SessionHost {
     stopAll(onLeft?: (left: number) => void): Promise<void> {
         // One that is between two runs is not started again.
         this.#cutting.clear();
+        for (const id of [...this.#between.keys()]) this.#takeBetween(id);
         this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
         for (const id of ids) this.stop(id, { graceful: false, ending: true });

@@ -115,11 +115,11 @@ export function startFailureWords(failure: DriverStartFailure | undefined, probl
     return 'Claude Code answered its start with an error, or with something Genie does not know, so the agent did not start. Restart the agent to try again.';
 }
 
-/** After a session the guard ended, or that did not start. The first only where the driver says that no tool ran. */
 /** To the agent, when the message its run was ended over is in its conversation already, and so is not sent a second time. */
 export const ANSWER_NOW = 'Genie started your session again while the last message in this conversation was still unanswered. Answer it now.';
 /** To the agent, where it had begun on the message, so that is not given to it again. */
 export const SYNCED_CUT = 'Genie started your session again because Claude Code had fetched newer plugins from the person’s claude.ai account. Your turn was cut mid-way. Check the state of anything you were changing, then carry on from where you left off.';
+/** After a session the guard ended, or that did not start. The first only where the driver says that no tool ran. */
 export const NO_TOOL_RAN = 'The agent ran no tool for your last message. It is kept, and goes to the agent when you restart it, so you do not need to send it again.';
 export const TOOL_MAY_HAVE_RUN = 'The agent may have run a tool for your last message before the session ended. Look at what it did before you send it again.';
 
