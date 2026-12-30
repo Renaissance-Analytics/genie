@@ -74,6 +74,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { playAlertSound, setCustomSoundLoader } from './alert-sound.js';
 import type { SoundCue } from '../core/sound-cues.js';
 import { useActivityLog } from './use-activity-log.js';
+import { PinsContext, usePins } from './use-pins.js';
 import { isAlertUrl } from '../core/security-notices.js';
 import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } from './sound-cues-context.js';
 import { alertVolume } from '../core/sound-volume.js';
@@ -152,7 +153,7 @@ import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
 import type { Surface } from '../core/rail-view.js';
-import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobilePinned, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -1048,6 +1049,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const [sending, setSending] = useState(false);
     const [sendRefusal, setSendRefusal] = useState<string | null>(null);
     const weigh = useWeighBy(bridge?.councils);
+    // What is pinned (Tynn #1611). Its own page and the count that leads there have it; the chat does not, so a message has no pin here.
+    const pinned = usePins(bridge?.pins);
     // KEEP IT (Tynn #752): once, after a PIN pairing, unless the page already runs from the home screen.
     const [kept, setKept] = useState(() => { try { return window.localStorage.getItem(KEPT_KEY) === '1'; } catch { return false; } });
     const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches === true || (navigator as { standalone?: boolean }).standalone === true);
@@ -1167,6 +1170,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (view.kind === 'councils') {
         return <OnlyLookProvider reason={lookWords}><MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} /></OnlyLookProvider>;
     }
+    if (view.kind === 'pinned') {
+        return <OnlyLookProvider reason={lookWords}><PinsContext.Provider value={pinned}><MobilePinned workspaces={snapshot.workspaces} reconnecting={reconnecting} onBack={() => { window.history.back(); }} /></PinsContext.Provider></OnlyLookProvider>;
+    }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
         const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'Changes to this machine are blocked.' : null;
@@ -1183,7 +1189,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         return <OnlyLookProvider reason={lookWords}><MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} /></OnlyLookProvider>;
     }
     return (
-        <OnlyLookProvider reason={lookWords}><WeighContext.Provider value={weigh}>
+        <OnlyLookProvider reason={lookWords}><WeighContext.Provider value={weigh}><PinsContext.Provider value={pinned}>
         <MobileShell
             host={host}
             locked={remote.state?.locked ?? false}
@@ -1203,12 +1209,13 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             onOpenCompliance={(workspaceId) => go({ kind: 'compliance', workspaceId })}
             onOpenFiles={(workspaceId) => go({ kind: 'files', workspaceId, path: '' })}
             onOpenCouncils={(route) => go(councilsOnPhone(route))}
+            onOpenPinned={() => go({ kind: 'pinned' })}
             agents={{
                 rows: snapshot.workspaces === null ? null : snapshot.agents,
                 onOpen: agentList.onOpen,
             }}
         />
-        </WeighContext.Provider></OnlyLookProvider>
+        </PinsContext.Provider></WeighContext.Provider></OnlyLookProvider>
     );
 }
 
@@ -1455,6 +1462,8 @@ function DesktopApp({ bridge }: AppProps) {
      * This window only reads it and tells the host what the person has seen; it keeps no list of its own.
      */
     const activityLog = useActivityLog(resolvedBridge?.activityLog);
+    // What is pinned for the person (Tynn #1611): the Dashboard's tab, the chat's pins and the sidebar's count.
+    const personPins = usePins(resolvedBridge?.pins);
     /** What was said of a security alert, by its item's id, as this window saw it (Tynn #1118): kept after the item is gone. */
     const handledSeen = useRef(new Map<string, CueHandled>());
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
@@ -2711,6 +2720,7 @@ function DesktopApp({ bridge }: AppProps) {
             </div>
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
+        <PinsContext.Provider value={personPins}>
         <Shell
             pageAsked={pageAsked}
             chatAsked={chatAsked}
@@ -3024,6 +3034,7 @@ function DesktopApp({ bridge }: AppProps) {
             onOpenPalette={() => setPaletteOpen(true)}
             windowScope={windowScope}
         />
+        </PinsContext.Provider>
         </SoundCuesContext.Provider>
         <CommandWindow
             // The Command Window jumps across the workstation: not in a workspace window (Tynn #690).

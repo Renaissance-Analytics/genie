@@ -8,6 +8,8 @@ import { folderName } from '../../core/workspace-name.js';
 import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
 import { latestUnseen, type SoundCue } from '../../core/sound-cues.js';
 import { useSoundCues } from '../sound-cues-context.js';
+import { pinsShown } from '../../core/pins.js';
+import { usePinned } from '../use-pins.js';
 import { CueCorner, CueIcon, CueSlot, cueWords } from './SoundCues.js';
 
 export type { RailSurface };
@@ -255,6 +257,8 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     // or the Dashboard's for what belongs to no workspace.
     const { cues, osAgentId } = useSoundCues();
     const machineCue = latestUnseen(cues, 'machine');
+    // What is pinned for the person (Tynn #1611), of the workspaces that are awake: counted apart from what waits on them.
+    const pinCount = pinsShown(usePinned().pins ?? [], new Set(workspaces.filter((w) => w.asleep === true).map((w) => w.id))).length;
     const genieCue = osAgentId ? latestUnseen(cues, { agentId: osAgentId }) : null;
     const has = (s: RailSurface): boolean => available.includes(s);
     const storage = railStorage === undefined ? browserStorage() : railStorage;
@@ -406,11 +410,16 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                  * What is WAITING on the person (Tynn #730: the Deck merged into the Dashboard, so its count lives here). Zero
                  * renders nothing — a badge that is sometimes `0` is furniture, and furniture is what people learn not to read.
                  */}
+                {pinCount > 0 ? (
+                    <span data-pins-badge={pinCount} title={`${pinCount} pinned`} className="ml-auto flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] px-1.5 font-mono text-[11px] tabular-nums text-[var(--violet-400)]">
+                        <Icon name="pin" size="xs" />{pinCount}
+                    </span>
+                ) : null}
                 {badge !== null ? (
                     <span
                         data-deck-badge={badge}
                         aria-hidden="true"
-                        className="ml-auto rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]"
+                        className={`${pinCount > 0 ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]`}
                     >
                         {badge}
                     </span>
@@ -420,7 +429,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                     <span
                         data-deck-stale-badge={deckStaleCount}
                         title={`${deckStaleCount} from earlier runs, still unanswered`}
-                        className={`${badge !== null ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--bg-2)] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-3)]`}
+                        className={`${badge !== null || pinCount > 0 ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--bg-2)] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-3)]`}
                     >
                         {deckStaleCount}
                     </span>
