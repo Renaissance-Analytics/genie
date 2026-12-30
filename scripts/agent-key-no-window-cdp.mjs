@@ -21,10 +21,11 @@
 import { callFunction } from './cdp-call.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, join } from 'node:path';
+import { filesUnder, unlessGone } from './files-under.mjs';
 
 const phase = process.argv[2] ?? '';
 const expectBug = process.argv.includes('--expect-bug');
@@ -133,15 +134,10 @@ async function callTool(server, name, args) {
     return post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }, opened.session);
 }
 
-function logsHolding(value, dir = home, depth = 0) {
-    const found = [];
-    if (depth > 4 || !existsSync(dir)) return found;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) found.push(...logsHolding(value, path, depth + 1));
-        else if (/\.(log|txt)$/.test(entry.name) && statSync(path).size < 50_000_000 && readFileSync(path, 'utf8').includes(value)) found.push(path);
-    }
-    return found;
+function logsHolding(value) {
+    if (!existsSync(home)) return [];
+    return [...filesUnder(home, { depth: 4 })].map((f) => f.path)
+        .filter((path) => /\.(log|txt)$/.test(path) && unlessGone(() => statSync(path).size < 50_000_000 && readFileSync(path, 'utf8').includes(value)) === true);
 }
 
 try {

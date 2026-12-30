@@ -48,8 +48,8 @@ describe('the mail grant, as this host reads it', () => {
         for (const here of ['u2', '', null]) expect(principalOf(grant(MAIL), here)).toEqual({ ok: false, reason: "this workstation takes agent mail only from its owner's own workstations" });
     });
 
-    it('on behalf of a relationship is refused in words', () => {
-        expect(principalOf(grant({ ...MAIL, behalf: 'relationship', rel: 'r1', src: 'relationship' }), 'u1')).toEqual({ ok: false, reason: 'this Genie takes no agent mail from another person’s workstation yet' });
+    it('on behalf of a relationship this host does not know is refused in words', () => {
+        expect(principalOf(grant({ ...MAIL, behalf: 'relationship', rel: 'r1', src: 'relationship' }), 'u1')).toEqual({ ok: false, reason: 'this workstation has no such contact, so it takes no agent mail from it' });
     });
 
     it('is taken by a restricted workstation too', () => {

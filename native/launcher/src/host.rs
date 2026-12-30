@@ -117,6 +117,13 @@ pub fn hello(record: &HostRecord, token: &str, timeout: Duration) -> Result<Valu
     Ok(welcome)
 }
 
+/// The build the host that runs says it is; `None` when none answers.
+pub fn answering(roots: &Roots) -> Option<String> {
+    let rec = read_record(roots).filter(|r| pid_alive(r.pid))?;
+    let welcome = hello(&rec, &read_token(roots).ok()?, Duration::from_secs(5)).ok()?;
+    Some(welcome["build"].as_str().unwrap_or(&rec.build).to_string())
+}
+
 pub fn host_log(roots: &Roots) -> std::path::PathBuf {
     roots.logs_dir().join("genie-host.log")
 }
@@ -274,11 +281,32 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
 pub const START_PROGRESS_FILE: &str = "host-starting.json";
 
 fn start_step(roots: &Roots, pid: u32) -> Option<String> {
+    last_step(roots).filter(|(of, _)| *of == pid as u64).map(|(_, step)| step)
+}
+
+/// That step, and the pid it is of.
+fn last_step(roots: &Roots) -> Option<(u64, String)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(roots.runtime_dir().join(START_PROGRESS_FILE)).ok()?).ok()?;
-    if v["pid"].as_u64() != Some(pid as u64) {
-        return None;
+    Some((v["pid"].as_u64()?, v["step"].as_str()?.to_string()))
+}
+
+/// A host's start, seen by one that did not start it (Tynn #1584): the installer, while the launcher waits for that host.
+pub struct StartSeen(Option<(u64, String)>);
+
+impl StartSeen {
+    /// What an earlier start left is where this begins, and no progress.
+    pub fn new(roots: &Roots) -> StartSeen {
+        StartSeen(last_step(roots))
     }
-    v["step"].as_str().map(str::to_string)
+    /// Whether a start went on since the last look, as `start_host` judges it.
+    pub fn moved(&mut self, roots: &Roots) -> bool {
+        let step = last_step(roots);
+        let on = step.is_some() && step != self.0;
+        if on {
+            self.0 = step;
+        }
+        on || older_host_updating(roots, 0)
+    }
 }
 
 /// A HOST FROM BEFORE TYNN #1153 updates its tools before it serves and says only that (`<runtime>/startup-updates.json`,
@@ -290,12 +318,24 @@ fn older_host_updating(roots: &Roots, launched: u64) -> bool {
     v["pid"].is_null() && at >= launched && unix_ms() <= at.saturating_add(limit)
 }
 
-fn unix_ms() -> u64 {
+pub fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// genie-host's clean-exit marker (src/core/safe-mode.ts): without it the next host starts in safe mode.
 pub const CLEAN_EXIT_FILE: &str = "clean-exit.json";
+
+/// Why a host ended that was told to by `engine.shutdown` (src/main/genie-host.ts), as Genie's own Stop does it. One that ends
+/// for an update, idle or by a signal says so.
+const TOLD_TO_STOP: &str = "a window asked";
+
+/// Whether the person stopped the last host at `since` (ms since 1970) or later, and none has started since. A host that
+/// starts signs the marker with its own boot until it serves; that one is no end of a host.
+pub fn stopped_since(roots: &Roots, since: u64) -> bool {
+    let marker = std::fs::read_to_string(roots.runtime_dir().join(CLEAN_EXIT_FILE)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    marker.map_or(false, |v| v["boot"].is_null() && v["reason"] == TOLD_TO_STOP && v["at"].as_u64().map_or(false, |at| at >= since))
+}
+
 /// The agents the last host's end recorded, for the next to start again (src/main/store.ts).
 const QUIT_LISTS: [&str; 2] = ["running-at-quit.json", "interrupted-at-quit.json"];
 

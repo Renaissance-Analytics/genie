@@ -9,7 +9,7 @@ import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, L
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
-import { RemoteHost, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
+import { RemoteHost, type ContactMailPort, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
 import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
 
@@ -199,6 +199,8 @@ export interface RemoteAccessHostOptions {
     readonly hostErrors?: (here: boolean) => readonly DeckItem[];
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
+    /** Mail from the agents of a contact (Tynn #1556), given as `crossStation` is. */
+    readonly contactMail?: ContactMailPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
     readonly guestMail?: GuestMailPort;
     /** The host's lifecycle log: a window that does not read what was sent to it (Tynn #1629). */
@@ -238,6 +240,7 @@ export class RemoteAccessHost {
             ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
             ...(options.log ? { log: options.log } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
+            ...(options.contactMail ? { contactMail: options.contactMail } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });
         return new RemoteAccessHost(remote, pairing, devices);
