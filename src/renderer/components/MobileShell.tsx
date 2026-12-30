@@ -39,6 +39,7 @@ import { QuestionForm } from './QuestionForm.js';
 import type { LockedOut } from '../../core/machine-lock.js';
 import { LockedOutPanel } from './LockedOutPanel.js';
 import { KeptAway, LookOff, OnlyLookLine } from '../only-look.js';
+import { DeckPress } from './DeckPress.js';
 import { insteadOnPhone } from '../start-fix.js';
 import { FailureLine } from './FailureLine.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
@@ -94,7 +95,7 @@ export interface MobileShellProps {
     answering: string | null;
     /** The last approval the host would not take (Tynn #1255): its card says why, and holds the note again. */
     refusedAnswer?: RefusedAnswer | null | undefined;
-    onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
+    onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     /** A question with options, multi-select or free text, answered on the phone: the desktop's own form and call. */
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** What was written in a question no longer asked, to its agent as a message (Tynn #1250). */
@@ -238,7 +239,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 }
 
 /** One thing waiting on you: an inline question as the Deck's own card; a form or a forwarded one names where to answer. */
-function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; refused?: RefusedAnswer | null | undefined; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => void; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
+function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; refused?: RefusedAnswer | null | undefined; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
     const draft = useKeptAnswer(item.id);
     const read = questionRead(item, draft);
@@ -251,7 +252,15 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-medium text-[var(--fg-1)]">{personLine(label)}</span>
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
-            {item.answer.kind === 'inline' ? (
+            {item.answer.kind === 'inline' && (item.press !== undefined || item.answer.options.length === 0) ? (
+                // The host's own work (Tynn #1616): nothing to write a note to, and its button says how far it is.
+                <div className="mt-1 flex flex-col items-start gap-2 text-[13px]">
+                    <p className="font-semibold">{personLine(item.title)}</p>
+                    {item.why ? <p className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{item.why}</p> : null}
+                    {(item.lines ?? []).map((line, i) => <p key={i} data-deck-line="" className="flex flex-col text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}<span>{line.text}</span></p>)}
+                    <DeckPress item={item} onAnswer={onAnswer} className={TOUCH} />
+                </div>
+            ) : item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
@@ -400,7 +409,7 @@ export interface MobileAgentProps {
     /** The last answer the host would not take (Tynn #1255): its card is back, and says why. */
     refusedAnswer?: RefusedAnswer | null | undefined;
     answering?: string | null | undefined;
-    onAnswer?: ((item: DeckItem, optionId: string, note?: string) => void) | undefined;
+    onAnswer?: ((item: DeckItem, optionId: string, note?: string) => unknown) | undefined;
     /** Why the last send did not land, in words (the message and its files are kept to send again). */
     sendRefusal?: string | null | undefined;
     reconnecting?: boolean | undefined;

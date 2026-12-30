@@ -4,6 +4,7 @@ import { useState, type ReactNode, type RefObject } from 'react';
 import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
+import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
 import { personText } from '../../core/person-text.js';
@@ -46,8 +47,8 @@ import { previewFullClass } from '../../core/preview-full.js';
 
 export interface RowProps {
     answering: readonly ApprovalAnswering[] | null;
-    /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
-    onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
+    /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. Its answer is for the button that shows it (DeckPress). */
+    onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     onOpenItem: (item: DeckItem) => void;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
     /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). Absent = only to copy. */
@@ -190,7 +191,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* Done (a to-do's answer, a message's) ends the row, beside Open (Tynn #602): not a row of its own. */}
                 {item.answer.kind === 'inline' && item.source !== 'agent-question' && !stacked ? (
-                    <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
+                    <InlineOptions item={item} options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
                 ) : null}
                 {/* A stale question's form is folded: opened from here, answered all the same. */}
                 {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
@@ -210,7 +211,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {stacked ? <div data-deck-words="" className="min-h-0 overflow-y-auto">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
             {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
-                <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />
+                <InlineOptions item={item} options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />
             ) : null}
 
             {stacked ? null : whole}
@@ -329,11 +330,12 @@ function linked(text: string): ReactNode[] {
     )));
 }
 
-function InlineOptions({ options, answering, busy = null, onAnswer, inRow = false }: { options: readonly { id: string; label: string }[]; answering: string | null; busy?: string | null; onAnswer: (optionId: string) => void; inRow?: boolean }) {
-    if (useOnlyLook() !== null) return null;
+function InlineOptions({ item, options, answering, busy = null, onAnswer, inRow = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; busy?: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean }) {
+    if (useOnlyLook() !== null || options.length === 0) return null;
     return (
         <div {...(busy ? { 'data-deck-busy': busy } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap gap-1' : 'mt-2 flex flex-wrap gap-2'}>
-            {options.map((option) => (
+            <DeckPress item={item} onAnswer={(_, optionId) => onAnswer(optionId)} />
+            {options.filter((option) => option.id !== item.press?.option).map((option) => (
                 <Button size="xs"
                     key={option.id}
                     type="button"

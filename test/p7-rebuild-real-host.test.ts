@@ -329,8 +329,10 @@ describe.each([
         expect(by('github')?.title).toBe('Sign in to GitHub again');
         expect(by('github')?.detail).toContain('octo-seed');
         if (!secrets) {
-            expect(by('agent-keys')?.title).toBe('2 agents’ Tynn keys are not in this computer’s keychain');
-            expect(options('agent-keys')).toEqual(['Make new keys', 'Dismiss']);
+            // Signed out no key can be made, so it says to sign in first and has no button (Tynn #1616).
+            expect(by('agent-keys')?.title).toBe('2 agents need a new Tynn key');
+            expect(by('agent-keys')?.why).toContain('Sign in to Tynn first');
+            expect(options('agent-keys')).toEqual([]);
             expect(by('workstation')?.detail).toContain('This machine is workstation ws_seed');
             expect(options('workstation')).toEqual(['Register this machine again', 'Dismiss']);
             expect(by('devices')?.detail).toContain(PAIRED);
