@@ -6,6 +6,7 @@ import { HostButton, useAtWork, useHostWork } from './HostButton.js';
 import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
+import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
 import { personText } from '../../core/person-text.js';
@@ -48,7 +49,7 @@ import { previewFullClass } from '../../core/preview-full.js';
 
 export interface RowProps {
     answering: readonly ApprovalAnswering[] | null;
-    /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
+    /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. Its answer is for the button that shows it (DeckPress). */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown;
     onOpenItem: (item: DeckItem) => void;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
@@ -341,10 +342,11 @@ function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { 
     const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of);
     const busy = work.theirs || (work.on && !work.late), [pressed, setPressed] = useState<string | null>(null);
     useEffect(() => { if (!busy) setPressed(null); }, [busy]);
-    if (looking) return null;
+    if (looking || options.length === 0) return null;
     return (
         <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
-            {options.map((option) => (
+            <DeckPress item={item} onAnswer={(_, optionId) => onAnswer(optionId)} />
+            {options.filter((option) => option.id !== item.press?.option).map((option) => (
                 <Button size="xs"
                     key={option.id}
                     type="button"
@@ -357,7 +359,7 @@ function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { 
                     {option.label}
                 </Button>
             ))}
-            {work.late && !busy ? <span data-deck-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
+            {work.late && !busy && item.press === undefined ? <span data-deck-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
         </div>
     );
 }
