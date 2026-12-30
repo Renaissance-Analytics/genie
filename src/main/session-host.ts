@@ -895,6 +895,7 @@ function endedWords(how: StartHow): string {
     if (how.why === 'account-move' && how.movedFrom && how.account) return `Genie moved you from ${how.movedFrom.label} to ${how.account.label}, in a new Claude process.`;
     if (how.why === 'account-move-back' && how.account) return `Genie could not move you to another account, so you run on ${how.account.label} again, in a new Claude process.`;
     if (how.why === 'boot-restore') return 'Genie was started again, and you with it, in a new Claude process.';
+    if (how.why === 'called-off') return 'Genie stopped you for a restart that was called off, and started you again in a new Claude process.';
     if (how.why === 'cli-update') return 'Claude Code was updated, so Genie restarted you in a new process.';
     if (how.why === 'settings') return 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
     return 'You were restarted, in a new Claude process.';

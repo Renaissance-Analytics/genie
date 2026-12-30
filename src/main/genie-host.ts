@@ -1409,7 +1409,7 @@ async function main(): Promise<void> {
                 const record = hostRegistry.find(id);
                 if (!record) return;
                 await host.ended(record.id);
-                const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
+                const started = await startAgent(record, phoneCwd(record), { why: 'called-off' });
                 if (!started.ok) throw new Error(started.reason);
                 await registryStore.dropFromAtQuit(id);
                 await host.deliverKept(record.id, interrupted ? { text: RESUME_AFTER_CALLED_OFF, by: 'genie', turn: true } : undefined);
