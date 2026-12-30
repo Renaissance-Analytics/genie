@@ -52,6 +52,7 @@ describe.each([
     ['dashboard-notices (Tynn issue #770)', 'dashboard-notices'],
     ['chat-long-lines (Tynn issue #784)', 'chat-long-lines'],
     ['chat-end (Tynn #1521)', 'chat-end'],
+    ['chat-activity (Tynn #1549)', 'chat-activity'],
 ])('%s is a row of both CI scripts', (_title, row) => {
     it('Linux: in ROWS, with a row function that builds, needs the display, and runs its script under a timeout', () => {
         expect(linuxRows()).toContain(row);

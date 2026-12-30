@@ -111,14 +111,14 @@ const COMPACTING = 'Compacting the conversation';
 const press = (sel) => p.evaluate((s) => { const el = document.querySelector(s); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; }, sel);
 const has = (sel, words) => p.evaluate((s, w) => document.querySelector(s)?.textContent.includes(w) === true, sel, words);
 const theme = (page, to) => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
-/** This state at both widths, light and dark, and on the phone when one is open. */
-async function pictures(name, widths = [1440, 480]) {
+/** This state at both widths, light and dark, and on the phone when one is open and its chat shows the same. */
+async function pictures(name, widths = [1440, 480], onPhone = true) {
     for (const width of widths) {
         await p.size(width, 900);
         for (const to of ['dark', 'light']) { await theme(p, to); await p.shot(join(OUT, `${OS}-${name}_${width}_${to}.png`)); }
     }
     await p.size(1440, 900); await theme(p, 'dark');
-    if (phone) for (const to of ['dark', 'light']) { await theme(phone, to); await phone.shot(join(OUT, `${OS}-${name}_phone_${to}.png`)); }
+    if (phone && onPhone) for (const to of ['dark', 'light']) { await theme(phone, to); await phone.shot(join(OUT, `${OS}-${name}_phone_${to}.png`)); }
 }
 async function open(id) {
     await p.evaluate((a) => { window.location.hash = `#genie://agent/${a}?tab=stream`; return true; }, id);
@@ -286,12 +286,12 @@ try {
     await state((s) => s.runs);
     await p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
     const said = await until(() => p.evaluate(() => { const main = [...document.querySelectorAll('main, [data-surface="dashboard"]')].map((e) => e.textContent).join(' '); return main.includes('Compacting'); }), 10_000);
-    await pictures('5a-dashboard', [1440]);
+    await pictures('5a-dashboard', [1440], false);
     // At 480 the open chat lies over the board: shut, as a person does who wants to see it.
     await p.size(480, 900);
     check(Boolean(await until(() => press('[aria-label="Close chat"]'), 10_000)), '5b-CONTROL-the-chat-is-shut');
     await sleep(1_000);
-    await pictures('5a-dashboard-chat-shut', [480]);
+    await pictures('5a-dashboard-chat-shut', [480], false);
     check(Boolean(said), '5a-the-dashboard-says-that-it-compacts');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));

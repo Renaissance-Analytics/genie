@@ -42,6 +42,8 @@ it('from the beginning to the end of it, whatever the end is', () => {
         const first = since();
         expect(first).toEqual(expect.any(Number));
         expect(word()).toBe('Compacting');
+        // The clock goes on, so a second beginning would show.
+        while (Date.now() === first);
         say('in_progress', end);
         expect(since()).toBe(first);
         say(end, end);
