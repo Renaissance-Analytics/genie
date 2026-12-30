@@ -58,8 +58,8 @@ export function refusalOf(adapter: Pick<ProviderAdapter, 'hosts' | 'reads'>, req
     if (Object.keys(request.headers ?? {}).some((h) => SIGN_HEADERS.has(h.toLowerCase()))) return 'the sign-in is added by Genie, not by the adapter';
     const method = request.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD') return null;
-    if (request.ownRight) return 'a link with its own right is only read';
     if (applying) return null;
+    if (request.ownRight) return 'a link with its own right may only be used to change something in an approved step';
     const read = adapter.reads.find((x) => x.name === request.read);
     const fits = read !== undefined && read.method.toUpperCase() === method && pathFits(url.pathname, read.path) && (read.action === undefined || actionFits(request, read.action));
     return fits ? null : `${method} may change something, and no step was approved`;
