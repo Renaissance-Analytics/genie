@@ -33,15 +33,15 @@ export function repositoryAt(address: string): string | null {
     return url.href;
 }
 
-/** Host and path, however it is reached. */
-function placeOf(address: string): string | null {
+/** Host and path, however it is reached: one for all the addresses of one repository. Null: Genie does not read such an address. */
+export function repositoryKey(address: string): string | null {
     const at = repositoryAt(address), m = at === null ? null : /^(?:https:[/][/]|ssh:[/][/][^@]+@|[^@/]+@)([^/:]+)(?::[0-9]+(?=[/]))?[/:](.+?)(?:[.]git)?[/]?$/.exec(at);
     return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
 }
 /** A provider names a repository by https, and the person may reach the same one only with a key: it is asked at the person's own address. */
 export function asReached(address: string, own: string | null | undefined): string {
     const mine = own ? repositoryAt(own) : null;
-    return mine !== null && placeOf(address) !== null && placeOf(mine) === placeOf(address) ? mine : address;
+    return mine !== null && repositoryKey(address) !== null && repositoryKey(mine) === repositoryKey(address) ? mine : address;
 }
 
 export async function newestCommitAt(repo: BranchAt, folder: string, ask: GitAsk = withGit): Promise<Reply<{ readonly commit: string }>> {
