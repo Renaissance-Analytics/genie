@@ -86,15 +86,15 @@ describe('a folder that is not there', () => {
     const faults = { atlas: { kind: 'folder' as const, repo: '', text: 'atlas: its folder is not there' } };
     const LOCATE = '[data-action="locate-folder"]';
     it('works from the pick until the host has it, on every row of that workspace', async () => {
-        const h = held(), opened: string[] = [];
-        await board({ rows: [row('one'), row('two')], faults, onLocateFolder: h.ask, onOpenAgent: (id) => opened.push(id) });
+        const h = held(), opened: string[] = [], foot = document.createElement('div'); document.body.append(foot);
+        await board({ rows: [row('one'), row('two')], faults, onLocateFolder: h.ask, onOpenAgent: (id) => opened.push(id) }, foot);
         await click(`[data-agent="one"] ${LOCATE}`);
         expect([state(`[data-agent="one"] ${LOCATE}`), state(`[data-agent="two"] ${LOCATE}`), h.asked]).toEqual([WORKS, WORKS, [['atlas', expect.any(Function)]]]);
         await h.answer(NO);
-        expect([state(`[data-agent="one"] ${LOCATE}`), refusal(), document.querySelectorAll('[data-action-refused]').length]).toEqual([FREE, NO.reason, 1]);
-        // What is said at a button is not the row it stands over.
+        // At the foot of the page: at the button it lay over the next agent, whose row can be pressed. Nor does pressing it open this one.
+        expect([state(`[data-agent="one"] ${LOCATE}`), refusal(), foot.querySelectorAll('[data-action-refused]').length, document.querySelectorAll('[data-action-refused]').length]).toEqual([FREE, `atlas: ${NO.reason}`, 1, 1]);
         await press(document.querySelector<HTMLElement>('[data-action-refused] span'), 'the refusal');
-        expect(opened).toEqual([]);
+        expect(opened).toEqual([]); foot.remove();
     });
     it('and in a workspace with no agents', async () => {
         const h = held(); await board({ rows: [], faults, onLocateFolder: h.ask });
