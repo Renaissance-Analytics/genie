@@ -100,6 +100,12 @@ describe('a command whose waiter is gone', () => {
         expect(agentShells(rows).running).toEqual([]);
     });
 
+    it('the limit strikes in the middle of the reply that asked for it: it goes on, and so does its waiter, which counts', () => {
+        // Claude Code waits for the command first: for as long as it ran (40 s after the limit) it reported no end of the helper, nor of the turn.
+        expect(mayStillRun(inFront())).toEqual(['subagent']);
+        expect(places(inFront())).toEqual(['1', '1', '1']);
+    });
+
     it('it runs into its own timeout: it goes on in the background, and counts, also once its helper is done', () => {
         const own = [command('c1', false), live([c1]), background('c1')];
         expect(places(own)).toEqual(['1', '1', '1']);
