@@ -102,6 +102,20 @@ describe('what does not go to disk', () => {
     it.each(['.env', '.ENV', 'home/auth.json', 'home/.credentials.json', 'app/.env.production', 'prod.env', '.npmrc', 'keys/server.pem', 'tls/site.key', '.ssh/id_ed25519', 'config/master.key', 'terraform.tfvars', 'secrets.yaml', 'service-account-prod.json', '.docker/config.json', '.aws/credentials', '.dev.vars', '.dev.vars.staging', '.env-production', '.env_local', 'config/credentials.yml', 'credentials.yaml', 'credentials.toml', '.s3cfg', '.boto', 'gcloud/application_default_credentials.json'])('%s may hold secrets', (path) => { expect(secretFile(path)).toBe(true); });
     it.each(['.env.example', '.env-example', '.dev.vars.example', 'credentials.ts', '.envoy.yaml', 'chain.p7b', 'app/.env.sample', 'id_ed25519.pub', 'src/environment.ts', 'keys.md', 'config.json', 'docker/config.json', 'src/secrets.ts', 'monkey.txt'])('CONTROL: %s is an ordinary file', (path) => { expect(secretFile(path)).toBe(false); });
 
+    it.each([
+        'service_account.json', 'serviceAccountKey.json', 'keys/client_secret_1234.apps.example.com.json', 'client-secret.json',
+        'terraform.tfvars.json', 'x.auto.tfvars.json', 'terraform.tfstate.backup', 'terraform.tfstate.1766.backup',
+        'secrets.production.json', 'credentials.production.yml', 'secrets.env.yaml', 'k8s/secrets-staging.yaml', 'secret_prod.toml',
+        '.yarnrc.yml', '.terraformrc', 'terraform.rc', '.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json',
+        '.ssh/work', 'home/.ssh/keys/deploy', '.ssh/work.bak',
+    ])('%s may hold secrets too', (path) => { expect(secretFile(path)).toBe(true); });
+    it.each(['server.key.bak', 'server.pem.old', 'id_rsa.old', '.npmrc.bak', '.env~', 'prod.env.orig', 'credentials.json.save', 'server.key.2', 'id_rsa.bak.old', 'server copy.pem', 'server - Copy.key', 'server (1).pem', 'id_rsa copy 2', 'secrets.yaml.backup'])('a copy of one is one: %s', (path) => { expect(secretFile(path)).toBe(true); });
+    it.each([
+        '.ssh/work.pub', '.ssh/config', '.ssh/config.bak', '.ssh/known_hosts', '.ssh/known_hosts.old', '.ssh/authorized_keys', '.ssh/config.d/work', 'ssh/work',
+        'secrets.example.json', 'credentials.sample.yml', 'secrets-template.yaml', '.env.example.bak', 'secret-garden.txt', 'secrets.production.md',
+        'notes.txt.bak', 'notes copy.txt', 'notes (1).txt', 'main.old.ts', 'photo.2', 'mcp.json', 'yarnrc.yml', 'terraform.tf', 'main.tf.json', 'auth.config.json', 'service.json', 'accounts.json', 'client.json', 'client-secretary.ts',
+    ])('CONTROL: %s is an ordinary file too', (path) => { expect(secretFile(path)).toBe(false); });
+
     it('an edit that is on disk from before its name was on the list: off the disk at the start, still held, and said', () => {
         open().put(HERE, 'p1', [file('a.txt', 'KEY=1'), file('b.txt', 'stays')], []);
         for (const name of names()) { const at = join(home, 'unsaved-files', name), text = readFileSync(at, 'utf8'); if (text.includes('KEY=1')) writeFileSync(at, text.replace('a.txt', '.env')); }
