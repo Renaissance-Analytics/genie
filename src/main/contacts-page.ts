@@ -81,6 +81,11 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
         trouble = asked.ok ? { kind: 'offline', why: 'Tynn’s answer could not be read' } : asked.trouble ?? { kind: 'offline', why: asked.reason };
         if (trouble.kind !== 'offline') invitations = [];
     };
+    let reading: Promise<void> | null = null;
+    /** One read at a time: a second one waits for the first and never shows what was before it, and a change meanwhile is read after it. */
+    const upToDate = async (): Promise<void> => {
+        while (reading !== null || stale) await (reading ??= readInvitations().finally(() => { reading = null; }));
+    };
     /** Done or refused, how it is now is shown after it. */
     const settle = async (asked: Promise<Asked>): Promise<ContactsAnswer> => {
         const answer = await asked;
@@ -102,8 +107,8 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
         changed: () => { stale = true; ports.onChange(); },
         read: async (fresh) => {
             const contacts = ports.contacts();
-            if (fresh) await Promise.all([readInvitations(), contacts?.book.refresh()]);
-            else if (stale) await readInvitations();
+            if (fresh) stale = true;
+            await Promise.all([upToDate(), fresh ? contacts?.book.refresh() : undefined]);
             return {
                 machine: ports.machine(), trouble, invitations,
                 contacts: contacts?.book.known() ? contacts.book.contacts() : null,
