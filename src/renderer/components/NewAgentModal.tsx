@@ -1,6 +1,6 @@
 import { Button, Modal } from '@particle-academy/react-fancy';
 import { useState } from 'react';
-import { agentSlug } from '../../core/agent-create.js';
+import { agentSlug, type NewAgentStart } from '../../core/agent-create.js';
 import { ACP_PROVIDERS } from '../../core/engine.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
@@ -25,6 +25,8 @@ export interface NewAgentViewProps {
     readonly name: string;
     readonly purpose: string;
     readonly provider: string;
+    /** Why it does not start on the provider that is set. */
+    readonly note?: string | undefined;
     readonly busy: boolean;
     readonly error: string | null;
     readonly onName: (value: string) => void;
@@ -34,7 +36,7 @@ export interface NewAgentViewProps {
     readonly onCancel: () => void;
 }
 
-export function NewAgentView({ workspaceName, name, purpose, provider, busy, error, onName, onPurpose, onProvider, onCreate, onCancel }: NewAgentViewProps) {
+export function NewAgentView({ workspaceName, name, purpose, provider, note, busy, error, onName, onPurpose, onProvider, onCreate, onCancel }: NewAgentViewProps) {
     const slug = agentSlug(name);
     const ready = slug !== '' && purpose.trim() !== '' && provider !== '' && !busy;
     return (
@@ -59,6 +61,7 @@ export function NewAgentView({ workspaceName, name, purpose, provider, busy, err
                         {ACP_PROVIDERS.map((p) => <option key={p} value={p}>{providerName(p)}</option>)}
                     </select>
                 </span>
+                {note ? <span data-new-agent-note="" className="text-xs text-[var(--fg-2)]">{note}</span> : null}
                 <span className={muted}>You can switch it later. Its model, mode and permissions are in its Settings once it exists.</span>
             </label>
             {error ? <p data-new-agent-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
@@ -71,15 +74,18 @@ export function NewAgentView({ workspaceName, name, purpose, provider, busy, err
     );
 }
 
-export function NewAgentModal({ workspaceName, onCreate, onClose }: {
+export function NewAgentModal({ workspaceName, start, onCreate, onClose }: {
     readonly workspaceName: string;
+    /** What it starts on, as the host said (Tynn #1635); absent = the first provider. The person's own choice stays. */
+    readonly start?: NewAgentStart | null | undefined;
     /** Resolves with the host's answer: ok closes the form; a refusal stays on it, in its words. */
     readonly onCreate: (input: { name: string; purpose: string; provider: string }) => Promise<{ ok: true } | { ok: false; reason: string }>;
     readonly onClose: () => void;
 }) {
     const [name, setName] = useState('');
     const [purpose, setPurpose] = useState('');
-    const [provider, setProvider] = useState<string>(ACP_PROVIDERS[0]);
+    const [chosen, setChosen] = useState<string | null>(null);
+    const provider = chosen ?? start?.startsOn ?? ACP_PROVIDERS[0];
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const create = (): void => {
@@ -92,8 +98,8 @@ export function NewAgentModal({ workspaceName, onCreate, onClose }: {
     return (
         <Modal open onClose={onClose}>
             <Modal.Body>
-                <NewAgentView workspaceName={workspaceName} name={name} purpose={purpose} provider={provider} busy={busy} error={error}
-                    onName={setName} onPurpose={setPurpose} onProvider={setProvider} onCreate={create} onCancel={onClose} />
+                <NewAgentView workspaceName={workspaceName} name={name} purpose={purpose} provider={provider} note={chosen === null ? start?.note : undefined} busy={busy} error={error}
+                    onName={setName} onPurpose={setPurpose} onProvider={setChosen} onCreate={create} onCancel={onClose} />
             </Modal.Body>
         </Modal>
     );

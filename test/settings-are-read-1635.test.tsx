@@ -81,7 +81,7 @@ const ops = { asleep: false, agentCount: 2, removePreview: false, lastOutcome: n
     settings: { values: { agent_cap: '2' }, overridden: [], onSet: () => {}, onReset: () => {} } } as unknown as WorkspaceOpsProps;
 const workspacePage = (agents: never[]) => renderToStaticMarkup(<Workspace view="settings" workspace={{ id: 'w1', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} ops={ops} rows={agents} />);
 const settingsPage = (section: 'workspace-defaults' | 'general', query?: string) => renderToStaticMarkup(
-    <SettingsSurface onAction={() => {}} onNavigate={() => {}} section={section} agents={AGENTS} workspaces={[{ id: 'w1', name: 'shop' }, { id: 'w2', name: 'blog' }] as never} {...(query ? { query } : {})} data={{ ...EMPTY_FEATURES, settings: { values: {} } }} />);
+    <SettingsSurface onAction={() => {}} onNavigate={() => {}} section={section} workspaces={[]} {...(query ? { query } : {})} data={{ ...EMPTY_FEATURES, settings: { values: {} } }} />);
 const line = (html: string) => /<(li|div)[^>]*data-tools-setting-is[\s\S]*?<\/\1>/.exec(html)?.[0] ?? '';
 const ways = (html: string) => [...line(html).matchAll(/href="#([^"]+)"/g)].map((m) => m[1]!.replace(/&amp;/g, '&'));
 
@@ -98,14 +98,14 @@ describe('where it is set instead', () => {
         expect(ways(workspacePage([AGENTS[1]!]))).toEqual([]);
         expect(line(workspacePage([AGENTS[1]!]))).toMatch(/A Codex agent has no such setting/);
     });
-    it('the defaults for workspaces: every Claude agent, with the workspace each is in', () => {
+    it('the defaults for workspaces: the words alone, no list of agents', () => {
         const html = settingsPage('workspace-defaults');
-        expect(ways(html)).toEqual(['genie://agent/a1?tab=settings&section=permissions', 'genie://agent/a3?tab=settings&section=permissions']);
-        for (const word of ['atlas', 'shop', 'finch', 'blog']) expect(line(html)).toContain(word);
+        expect(line(html)).toMatch(/Settings, Permissions, Tools/);
+        expect(ways(html)).toEqual([]);
         expect(line(settingsPage('general'))).toBe('');
     });
     it('a search for approvals finds that line, and no other search does', () => {
-        for (const q of ['approval', 'Approval gates']) { expect(ways(settingsPage('general', q)), q).toHaveLength(2); expect(settingsPage('general', q)).not.toContain('No setting matches'); }
+        for (const q of ['approval', 'Approval gates']) { expect(line(settingsPage('general', q)), q).toMatch(/Settings, Permissions, Tools/); expect(settingsPage('general', q)).not.toContain('No setting matches'); }
         expect(line(settingsPage('general', 'theme'))).toBe('');
         expect(settingsPage('general', 'zzz')).toContain('No setting matches');
     });

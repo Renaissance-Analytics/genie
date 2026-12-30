@@ -4,8 +4,8 @@ import { ProviderLogo } from './ProviderLogo.js';
 /** The page of an agent's settings where its Tools setting is. */
 const toolsSettingRoute = (agentId: string): string => `genie://agent/${encodeURIComponent(agentId)}?tab=settings&section=permissions`;
 
-/** Which calls ask first is a setting of each agent (Tynn #1635): where it is, with a way to each agent here that has it. */
-export function ToolsSettingLine({ agents, workspaceName }: { agents: readonly AgentRow[]; /** Names the workspace beside each agent; absent on a workspace's own page. */ workspaceName?: ((id: string) => string) | undefined }) {
+/** Which calls ask first is a setting of each agent (Tynn #1635): where it is, and on a workspace's own page a way to each of its agents that has it. */
+export function ToolsSettingLine({ agents = [] }: { agents?: readonly AgentRow[] | undefined }) {
     const having = agents.filter((a) => a.provider === 'claude' && a.fidelity === 'declared');
     return (
         <div data-tools-setting-is="" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 text-xs text-[var(--fg-3)]">
@@ -15,7 +15,6 @@ export function ToolsSettingLine({ agents, workspaceName }: { agents: readonly A
                 <a key={a.id} href={`#${toolsSettingRoute(a.id)}`} data-tools-setting-of={a.id} title={`Open ${a.name}’s permissions`} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
                     <ProviderLogo provider={a.provider} size="xs" />
                     {a.name}
-                    {workspaceName ? <span className="text-[var(--fg-3)]">{workspaceName(a.workspaceId)}</span> : null}
                 </a>
             ))}
         </div>

@@ -150,6 +150,8 @@ export interface HostAlonePorts {
     readonly providerInstalled: AgentOpsWiring['providerInstalled'];
     readonly providerProblem?: AgentOpsWiring['providerProblem'];
     readonly providerAgain?: AgentOpsWiring['providerAgain'];
+    /** Whether an agent can start on a provider here (Tynn #1635): what the New agent window starts on. */
+    readonly providerNow?: Parameters<typeof workspaceSettingsOps>[1];
     /** What the provider's status call last said (Tynn #698). Absent = not measured here, so nothing is claimed. */
     readonly signedIn?: AgentOpsWiring['signedIn'];
     /** What is the matter with an agent's Tynn key here, and the person's click that makes a new one (Tynn #1289). */
@@ -417,7 +419,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.local ?? {}),
         workspaceOps: workspacesAtWork({
             onSettingsChanged: (listener) => ports.settings.onChange((_key, _value, id) => { if (id) listener(id); }),
-            ...workspaceSettingsOps(() => ports.settings),
+            ...workspaceSettingsOps(() => ports.settings, ports.providerNow),
             ...workspaceLifecycleApi(lifecycle, lifecycleWiring, () => registry.touch(), setColor, ports.workspaceSave ?? WORKSPACE_SAVE_UNAVAILABLE, ports.cloneOffers),
             ...workspaceTynnApi(() => ports.tynnTab.board(), (id, page, query) => ports.tynnTab.readPage(id, page, query)),
             ...(ports.workspaceMove ? {

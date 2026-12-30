@@ -74,7 +74,6 @@ import { FormOfEach, useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { ToolsSettingLine } from './ToolsSettingLine.js';
-import type { AgentRow } from '../../core/dashboard-view.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type RowActions, type SiteGuest } from './hosting-rows.js';
 import { LostEdits } from './LostEdits.js';
@@ -2504,7 +2503,7 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     return <Input defaultValue={String(value)} onBlur={(e) => onAction({ kind: 'settings.set', key: def.key, value: e.target.value })} aria-label={def.label} />;
 }
 
-export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], agents = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; /** Whose Tools setting the defaults for workspaces point to (Tynn #1635). */ agents?: readonly AgentRow[] | undefined; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
+export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
     const values = data.settings.values;
     // A cloud workstation (Tynn #1635): what has no effect there is not shown.
     const cloud = data.remote?.alwaysOn === true;
@@ -2513,7 +2512,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
     const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null && hasEffect(def.key, cloud)) : null;
-    const toolsLine = <ToolsSettingLine agents={agents} workspaceName={(id) => workspaces.find((w) => w.id === id)?.name ?? id} />;
+    const toolsLine = <ToolsSettingLine />;
     // Looked for by the word a person has for it, though no setting here has that name.
     const asksForTools = q.trim().length > 3 && 'approval gates approvals permissions'.includes(q.trim().toLowerCase());
     const row = (def: SettingDef) => (
