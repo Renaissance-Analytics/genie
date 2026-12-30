@@ -94,10 +94,13 @@ describe('the watch', () => {
     });
 
     it('stopped: no word any more, also from a look under way', async () => {
-        const w = run(['refused', 'refused', 'refused']);
-        await w.step(); w.stop(); const had = w.said.length;
-        for (let i = 0; i < 5; i += 1) await w.step();
-        expect(w.said).toHaveLength(had);
+        const said: ServerState[] = []; let answer = (_: Look['door']): void => { /* below */ }, looks = 0;
+        const stop = watchServer({ address: 'http://127.0.0.1:11434', counted: () => null, seen: (s) => { said.push(s); } }, {
+            now: () => 0, door: () => { looks += 1; return new Promise((r) => { answer = r; }); }, work: () => Promise.resolve(null), later: (fn) => { setImmediate(fn); return () => { /* too late */ }; },
+        });
+        stop(); answer('answers');
+        await new Promise((r) => { setTimeout(r, 20); });
+        expect(said).toEqual([]); expect(looks).toBe(1);
     });
 });
 
