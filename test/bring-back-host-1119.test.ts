@@ -672,11 +672,13 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             await w.host.ended(record.id);
             expect(w.host.prompt(record.id, 'what is new?', 'you')).toBe(true);
             w.host.releaseAfterShutdown();
-            expect(w.host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true });
+            expect(w.host.start(record, dir, { why: 'called-off' })).toEqual({ ok: true });
             await w.host.deliverKept(record.id, interrupted ? { text: RESUME_AFTER_CALLED_OFF, by: 'genie', turn: true } : undefined);
             const request = await asked(w);
             for (const id of [H1, H2]) expect(request).toContain(id);
-            for (const text of ['what is new?', RESUME_AFTER_CALLED_OFF]) expect(request).not.toContain(text);
+            // Genie never stopped, so it was not started again either.
+            expect(request).toContain('Genie stopped you for a restart that was called off, and started you again in a new Claude process.');
+            for (const text of ['what is new?', RESUME_AFTER_CALLED_OFF, 'Genie was started again']) expect(request).not.toContain(text);
             w.say(says(gone));
             w.endTurn();
             await vi.waitFor(() => expect(w.last().prompts.join('|')).toContain('what is new?'), { timeout: 10_000 });
