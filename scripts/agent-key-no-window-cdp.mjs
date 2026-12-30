@@ -18,6 +18,7 @@
  * Prints a line per step, then `### agent-key <check>=PASS|FAIL` and `### agent-key=PASS|FAIL`. Every wait has a deadline, the run
  * is capped at 4 min, and every exit ends the providers and the host it found. The key is a test word, never a real one.
  */
+import { callFunction } from './cdp-call.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -103,9 +104,14 @@ class Cdp {
         await new Promise((res, rej) => { c.#ws.addEventListener('open', res, { once: true }); c.#ws.addEventListener('error', () => rej(new Error('CDP socket error')), { once: true }); });
         return c;
     }
-    async evaluate(expression) {
+    #send(method, params) {
         const id = this.#id++;
-        const f = await new Promise((r) => { this.#pending.set(id, r); this.#ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); });
+        return new Promise((r) => { this.#pending.set(id, r); this.#ws.send(JSON.stringify({ id, method, params })); });
+    }
+    /** Fixed code, or a function with its values as arguments: never code built from values (cdp-call.mjs). */
+    async evaluate(what, ...args) {
+        const f = typeof what === 'function' ? await callFunction((method, params) => this.#send(method, params), what, args) : await this.#send('Runtime.evaluate', { expression: what, returnByValue: true, awaitPromise: true });
+        if (f.error) throw new Error(f.error.message);
         if (f.result?.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result?.result?.value;
     }
@@ -154,7 +160,7 @@ try {
     check(!pgrep('stub-codex').length, '2-no-provider-before-anything-starts');
 
     say('starting A through the window');
-    await cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, "graceful"); true`);
+    await cdp.evaluate((id) => { window.genieTest.agents.restart(id, 'graceful'); return true; }, a.id);
     const first = await until('A\'s provider', 45_000, () => records()[0] ?? null);
     const genie = first?.servers?.genie;
     check(Boolean(genie?.url && genie?.bearer), '3-A-has-the-hosts-genie-server', genie?.url ?? 'none');
@@ -165,12 +171,12 @@ try {
     say('A says what it did about two security alerts');
     const REASON = 'the fix needs a paid plan';
     // What asks the person: the item genie-host lists, and its card on the page. In a small page the card may be folded to its line, so it is read whole.
-    const asking = () => cdp.evaluate(`(async () => {
-        const item = ((await window.genieTest.snapshot()).deckItems ?? []).find((i) => JSON.stringify(i).includes('${REASON}'));
+    const asking = () => cdp.evaluate(async (reason) => {
+        const item = ((await window.genieTest.snapshot()).deckItems ?? []).find((i) => JSON.stringify(i).includes(reason));
         const card = item ? [...document.querySelectorAll('[data-notice-toast]')].find((el) => el.getAttribute('data-notice-toast') === item.id) : null;
-        return { listed: item ? item.notice : null, card: card ? card.getAttribute('data-notice-class') : null, says: (card?.textContent ?? '').includes('${REASON}'),
-            inView: document.body.innerText.includes('${REASON}'), column: (document.querySelector('[data-toast-column]')?.innerText ?? '').slice(0, 400) };
-    })()`);
+        return { listed: item ? item.notice : null, card: card ? card.getAttribute('data-notice-class') : null, says: (card?.textContent ?? '').includes(reason),
+            inView: document.body.innerText.includes(reason), column: (document.querySelector('[data-toast-column]')?.innerText ?? '').slice(0, 400) };
+    }, REASON);
     const askedBefore = await asking();
     const answers = [];
     for (const args of [{ ref: 'acme/app#1', outcome: 'fixed', note: 'updated the parser' }, { ref: 'acme/app#2', outcome: 'needs-person', note: REASON }]) answers.push((await callTool(genie, 'checkIssues', { action: 'handled', ...args })).parsed?.result?.content?.[0]?.text ?? 'no answer');
