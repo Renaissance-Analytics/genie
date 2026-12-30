@@ -31,6 +31,8 @@ export const CODEX_REVIEW = {
     unknown: 'Codex did not say which version it is, so the review did not start.',
     replaced: 'This computer\'s own Codex settings replace the limits of a review, so it did not start.',
     noSandbox: 'Codex\'s sandbox does not run on this computer, so the review did not start.',
+    notYet: (version: string): string => `Reviews do not work with Codex ${version} yet, so this one did not start.`,
+    needs: (variable: string): string => `Codex takes a value from the variable ${variable} here, and a review does not get it, so it did not start.`,
     notHeld: 'Genie could not see that Codex keeps to the limits of a review, so it did not start.',
 } as const;
 

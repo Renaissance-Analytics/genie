@@ -19,6 +19,7 @@ import { providerBinary, providerLaunchOptions, realProgramPorts } from './sessi
  *   (/etc/codex/managed_config.toml) hold over it, and on a machine without user namespaces it cannot run at all.
  * - An unknown `-c` setting ends Codex at once. So the id that finds the session's processes again is in the profile's name, which is
  *   new for each review: no profile of the person's or the project's has it.
+ * - It has only the tools it needs: what Codex offers beside them is switched off, over the person's and the project's settings (Tynn #1586).
  * - A `sandbox` given to the conversation takes the profile away, so none is given.
  */
 
@@ -30,11 +31,16 @@ export interface CodexReviewLaunch {
     readonly allowEnv: readonly string[];
 }
 
+/** Files that say whom to trust, never a key. */
+const CERTIFICATES = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
 /**
  * ALL THAT CODEX ITSELF IS GIVEN of Genie's environment. PATH: its npm program starts with `node`. HOME and CODEX_HOME: its sign-in and
- * settings. The language of its words. The proxies: without them it does not reach its provider where one is needed.
+ * settings. The language of its words. The proxies and the certificates: without them it does not reach its provider where one is
+ * needed.
  */
-const FOR_CODEX = ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'];
+const FOR_CODEX = ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', ...CERTIFICATES];
+/** The tools a review does not need, said at the launch and to the conversation. */
+export const TOOLS_OFF = { 'features.multi_agent': false, 'features.multi_agent_v2': false, 'features.goals': false } as const;
 /** What of that a command in the review may have too. PATH is not Genie's there: see `COMMAND_PATH`. */
 const FOR_ITS_COMMANDS = new Set(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE']);
 /** The one variable its commands are given: where the system's programs are, git and the shell among them. They need no home. */
@@ -75,11 +81,11 @@ export function codexReviewLaunch(id: string, account?: Pick<AccountRecord, 'con
     const files = [`":root"="deny"`, `":minimal"="read"`, `":workspace_roots"={"."="read"}`, ...homes.map((home) => `${toml(home)}="deny"`), ...(program === null || program === undefined ? [] : [`${toml(codexProgramRead(program))}="read"`])];
     const settings = [
         `default_permissions=${toml(profile)}`, `permissions.${profile}.filesystem={${files.join(',')}}`, `permissions.${profile}.network.enabled=false`,
-        'shell_environment_policy.inherit="none"', `shell_environment_policy.set={PATH=${toml(COMMAND_PATH)}}`,
+        'shell_environment_policy.inherit="none"', `shell_environment_policy.set={PATH=${toml(COMMAND_PATH)}}`, ...Object.entries(TOOLS_OFF).map(([name, on]) => `${name}=${on}`),
     ];
     return {
         ...(launch.binary === undefined ? {} : { binary: launch.binary }), binaryArgs: [...(launch.binaryArgs ?? []), ...settings.flatMap((s) => ['-c', s])],
-        parentEnv, allowEnv: asNode ? ['ELECTRON_RUN_AS_NODE'] : [],
+        parentEnv, allowEnv: [...(asNode ? ['ELECTRON_RUN_AS_NODE'] : []), ...CERTIFICATES],
     };
 }
 
@@ -89,17 +95,18 @@ const off = (server: Table): Table => ({ ...(typeof server['command'] === 'strin
 const table = (value: unknown): Table => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Table : {});
 
 /** Runs Codex so and lets `use` have it; it is ended, with all it started, before this settles. */
-async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void> }) => Promise<T>): Promise<T> {
+async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void>; /** The end of what it wrote beside its answers. */ readonly err: () => string }) => Promise<T>): Promise<T> {
     const run = launchProvider(launch.binary ?? 'codex', [...launch.binaryArgs, ...args], { cwd, env: { ...launch.parentEnv } });
     const io = run.io ?? run.child;
     io.stdin?.on('error', () => undefined);
-    io.stderr?.resume();
+    let err = '';
+    io.stderr?.on('data', (chunk: Buffer) => { err = (err + chunk.toString('utf8')).slice(-4_000); });
     const ended = run.started.then(() => run.closed ?? new Promise<void>((done) => { run.child.once('close', () => done()); }));
     ended.catch(() => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, failed) => { timer = setTimeout(() => failed(new Error('no answer in time')), ms); });
     try {
-        return await Promise.race([late, use({ out: (listener) => { io.stdout?.on('data', listener); }, write: (line) => { io.stdin?.write(line); }, ended })]);
+        return await Promise.race([late, use({ out: (listener) => { io.stdout?.on('data', listener); }, write: (line) => { io.stdin?.write(line); }, ended, err: () => err })]);
     } finally {
         clearTimeout(timer);
         await run.stop({ graceMs: 0 }).catch(() => undefined);
@@ -117,6 +124,16 @@ const TRY = '[ -r "$2" ] && echo reads-the-workspace; [ -n "$(ls -A "$1" 2>/dev/
 
 /** The names of what is so. */
 const named = (found: Readonly<Record<string, boolean>>): string[] => Object.keys(found).filter((name) => found[name]);
+
+/**
+ * A variable that this person's provider reads and a review does not pass, or null. Its key is always needed; a header is left out where
+ * its variable is not set, in every session.
+ */
+function variableMissing(config: Table, launch: CodexReviewLaunch, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+    const provider = table(table(config['model_providers'])[String(config['model_provider'])]);
+    const headers = Object.values(table(provider['env_http_headers'])).filter((name) => typeof name === 'string' && env[name] !== undefined);
+    return [provider['env_key'], ...headers].find((name): name is string => typeof name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name) && launch.parentEnv[name] === undefined) ?? null;
+}
 
 /** Why the look failed, for the log of the host: the message alone, without what Codex was launched with. */
 function causeOf(error: unknown, launch: CodexReviewLaunch): string {
@@ -140,7 +157,9 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
     if (version === null) throw new Error(CODEX_REVIEW.unknown);
     if (compareVersions(version, CODEX_REVIEW.from) < 0) throw new CodexTooOld(CODEX_REVIEW.old(version));
     const profile = codexReviewProfile(id);
-    const seen = await runOnce(launch, cwd, ['app-server', '--listen', 'stdio://'], ms, async ({ out, write, ended }) => {
+    let errors = (): string => '';
+    const seen = await runOnce(launch, cwd, ['app-server', '--listen', 'stdio://'], ms, async ({ out, write, ended, err }) => {
+        errors = err;
         const framer = new NdjsonFramer(), peer = new JsonRpcPeer({ send: (message) => { write(encodeLine(message)); } });
         out((chunk) => { for (const frame of framer.push(chunk)) if (frame.ok) void peer.receive(frame.value); });
         ended.then(() => { peer.fail(new Error('it ended')); }, (error: Error) => { peer.fail(error); });
@@ -149,6 +168,8 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         const config = table(table(await peer.request('config/read', { cwd, includeLayers: false }))['config']);
         const servers = table(config['mcp_servers']);
         if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
+        const variable = variableMissing(config, launch);
+        if (variable !== null) return { why: CODEX_REVIEW.needs(variable), servers, limits: [] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.
         const tried = table(await peer.request('command/exec', { command: ['/bin/sh', '-c', TRY, 'sh', String(home), cwd], cwd, timeoutMs: ms }));
         const said = String(tried['stdout'] ?? '').split('\n').map((line) => line.trim());
@@ -167,7 +188,12 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
             'the approval of the conversation': thread['approvalPolicy'] !== 'never',
         });
         return { why: wider.length > 0 ? CODEX_REVIEW.replaced : null, servers, limits: wider };
-    }).catch((error: unknown) => { failed(error); return { why: CODEX_REVIEW.notHeld, servers: {}, limits: [] }; });
+    }).catch((error: unknown) => {
+        // Codex ends at a setting it does not know: a later one may have another name for a tool that is off here.
+        const unknown = /unknown (?:configuration field|feature)/i.test(errors());
+        failed(unknown ? new Error('it does not know a setting of the review') : error);
+        return { why: unknown ? CODEX_REVIEW.notYet(version) : CODEX_REVIEW.notHeld, servers: {}, limits: [] };
+    });
     if (seen.limits.length > 0) log?.(`A review with Codex did not start, not shown: ${seen.limits.join(', ')}`);
     if (seen.why !== null) throw new Error(seen.why);
     return Object.keys(seen.servers);
