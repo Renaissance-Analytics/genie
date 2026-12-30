@@ -16,8 +16,8 @@ const PLACES: Readonly<Record<string, number>> = {
     'feature-native-toolchain.ts': 5,
     'toolchain-ops.ts': 3,
     'php-patch-keeper.ts': 1,
-    // Where every door to the toolchain meets.
-    'toolchain-lanes.ts': 9,
+    // Where every door to the toolchain meets. A default asks for its language's lane itself: the last one pressed is it (Tynn #1285).
+    'toolchain-lanes.ts': 10,
     // Tailscale's install and the keyring's, from a window's press.
     'genie-host.ts': 2,
 };

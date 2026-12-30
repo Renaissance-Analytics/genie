@@ -67,7 +67,7 @@ export function RemoteChoiceView({ choice, github, folder, onChoice, onGithub }:
             {!signedIn ? (
                 <span className={muted}>
                     Genie can create the repository on GitHub when you are signed in.{' '}
-                    <Button size="xs" type="button" data-action="github-sign-in" onClick={() => onGithub('sign-in')} className={link}>Sign in to GitHub…</Button>
+                    <HostButton {...pressOfFeature({ kind: 'integrations.githubSignIn' })} size="xs" type="button" data-action="github-sign-in" run={() => onGithub('sign-in')} className={link}>Sign in to GitHub…</HostButton>
                 </span>
             ) : null}
             {choice.kind === 'paste' ? (

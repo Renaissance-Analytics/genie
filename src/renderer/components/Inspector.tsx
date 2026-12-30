@@ -1,7 +1,7 @@
-import { FancyDiff } from '@particle-academy/fancy-diff';
 import { Button, CodeView, Icon, JsonEditor } from '@particle-academy/react-fancy';
 import type { InspectorContent } from '../../core/inspector.js';
 import type { DiffHeader } from '../../core/agent-view.js';
+import { Comparison } from './Comparison.js';
 
 /**
  * THE INSPECTOR — what one tool call actually did.
@@ -14,7 +14,7 @@ import type { DiffHeader } from '../../core/agent-view.js';
  *
  * ## Nothing here is hand-rolled
  *
- * `FancyDiff` in `variant="compare"` for a diff — read-only, with the accept/reject UX
+ * `Comparison` (fancy-diff in its compare form) for a diff — read-only, with the accept/reject UX
  * stripped. Accepting a hunk belongs to the workspace file panel's conflict flow, where the
  * human owns the file; here the edit has already happened and the question is only what it was.
  * `JsonEditor` read-only for arguments, `CodeView` for content and plain text.
@@ -70,11 +70,11 @@ export function Inspector({ content, onClose, embedded = false, header = null, f
 
             <div className="min-h-0 flex-1 overflow-auto">
                 {content.kind === 'diff' ? (
-                    <FancyDiff source={{ before: content.before, after: content.after }} variant="compare" mode="inline" />
+                    <Comparison source={{ before: content.before, after: content.after }} />
                 ) : null}
                 {/* A native edit's own unified diff (Codex, Tynn #440 part C): only its hunks, as the provider sent them. */}
                 {content.kind === 'unified' ? (
-                    <FancyDiff source={{ unified: content.unified }} variant="compare" mode="inline" />
+                    <Comparison source={{ unified: content.unified }} />
                 ) : null}
 
                 {/*

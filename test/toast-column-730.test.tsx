@@ -81,6 +81,15 @@ describe('approvals and alerts share one column', () => {
         expect(html.match(/<div[^>]*data-toast-column=""[^>]*>/)![0]).toMatch(/max-w-\[calc\(100%-2rem\)\]/);
     });
 
+    it('the foot of the page, where a refusal is said, is under the whole column and beside it, so no toast lies over it (Tynn #1285)', () => {
+        const html = render(2, 2), region = html.lastIndexOf('<div', html.indexOf('data-toast-region')), at = html.indexOf('data-page-foot');
+        expect(at).toBeGreaterThan(html.indexOf('data-toast-column'));
+        expect(at).toBeLessThan(html.indexOf('data-dock-frame="chat"'));
+        // As many opened as closed from the column's own on: the foot is not in it.
+        const before = html.slice(region, html.lastIndexOf('<div', at));
+        expect(count(before, /<div[ >]/g)).toBe(count(before, /<[/]div>/g));
+    });
+
     // The owner's own case (Tynn #1250): the last question's Answer, and the note being typed in, lay under "Asks: Cache".
     it('the Dashboard scrolls clear of them: it scrolls with the page, which is given their height below its last row (toast-scrollers-1435)', () => {
         const html = render(2, 2);
