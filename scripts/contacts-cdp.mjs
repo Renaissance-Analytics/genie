@@ -315,8 +315,10 @@ try {
     p = g.host.page;
     await uncover(g.host);
     await go(p, 'genie://dashboard');
-    await click(p, '[data-dashboard-filter="stopped"]', 60_000);
-    await click(p, `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`, 60_000);
+    // Whether the stopped ones are listed may have been kept: asked for only when they are not.
+    const row = `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`;
+    if (!(await has(p, row, 10_000))) await click(p, '[data-dashboard-filter="stopped"]', 60_000);
+    check(await click(p, row, 60_000) && await until(async () => (await text(p, '[data-chat]'))?.includes('front-desk'), 20_000), '5d-an-agent-is-open-again');
     await click(p, '[data-dashboard-tab="contacts"]');
     await has(p, PERSON('mara'), 60_000);
     await click(p, act('invite')); await has(p, '[data-invite]');

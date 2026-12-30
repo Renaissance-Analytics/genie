@@ -136,7 +136,7 @@ describe('what comes later', () => {
         expect(files.some((f) => basename(f) === 'mcp-host-tools.ts') && files.some((f) => basename(f) === 'plugin-host.ts')).toBe(true);
         expect(await naming(/['"`]access[.](read|newLink|endLink|takeAway|lock|letIn|remove|addAgain)['"`]/)).toEqual(['host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts', 'WhoHasAccess.tsx', 'who-has-access.ts'].sort());
         expect(await naming(/accessOwnAnswers|whoHasAccess[(]/)).toEqual(['genie-host.ts', 'host-api.ts', 'who-has-access.ts']);
-        expect(await naming(/['"`]contacts[.](read|invite|withdraw|open|accept|decline|change|show|cut)['"`]/)).toEqual(['Contacts.tsx', 'contacts-page.ts', 'host-actions.ts', 'remote-bridge.ts', 'remote-protocol.ts']);
+        expect(await naming(/['"`]contacts[.](read|invite|withdraw|open|accept|decline|change|show|cut)['"`]/)).toEqual(['Contacts.tsx', 'contacts-page.ts', 'host-actions.ts', 'press-over.ts', 'remote-bridge.ts', 'remote-protocol.ts']);
         expect(await naming(/contactsOwnAnswers|contactsPage[(]/)).toEqual(['contacts-page.ts', 'genie-host.ts', 'host-api.ts']);
         expect(await naming(/[/]api[/]v1[/]this-workstation/)).toEqual(['contacts-page.ts', 'who-has-access.ts']);
         expect(await naming(/['"`]projectJson[.]write['"`]/)).toEqual(['host-alone-api.ts', 'host-api.ts', 'main.ts', 'remote-protocol.ts']);

@@ -400,9 +400,13 @@ describe('many agents, and two of one name', () => {
         expect(named()[0]).toBe('front-desk, Atlas docs');
         expect(named()).toContain('front-desk, Shop front');
         expect(words(q('[data-agents-they-write-to]'))).toContain('1 of 25 picked');
+        // Ticking one moves none of them, not the last one either.
+        const order = named();
+        await choose(order.at(-1)!);
+        expect(named()).toEqual(order);
+        await choose(order.at(-1)!);
         await choose('front-desk, Shop front');
-        // Ticking one moves none of them.
-        expect(named()[0]).toBe('front-desk, Atlas docs');
+        expect(named()).toEqual(order);
         expect(words(q('[data-agents-they-write-to]'))).toContain('2 of 25 picked');
         await press('[data-action="contacts-make-link"]');
         // What goes out names agents by their id, and no workspace of mine.
