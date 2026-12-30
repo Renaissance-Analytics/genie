@@ -132,7 +132,7 @@ export class MachineSignIn {
     constructor(ports: MachineSignInPorts) { this.#p = ports; }
 
     /** Why it is not signed in, in words; null while it is, or while it has not asked yet. */
-    why(): string | null { return this.#why; }
+    why(): string | null { return this.#p.account.status().signedIn ? null : this.#why; }
     start(): void { this.#off = this.#p.account.onChange(() => { this.#look(); }); this.#look(); }
     stop(): void { this.#stopped = true; this.#off(); this.#cancel?.(); this.#cancel = null; }
 

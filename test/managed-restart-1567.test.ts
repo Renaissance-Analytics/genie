@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { restoresAtBoot } from '../src/main/boot-restore-owner.js';
-import { MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
+import { classifyDataPath, MACHINE_MARK_FILE } from '../src/main/data-root.js';
+import { MACHINE_STATUS_FILE, MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
 
 /*
  * A CLOUD WORKSTATION IS RESTARTED BY WHAT KEEPS IT (Tynn #1567): no launcher and no window is there. So its host records who
@@ -20,7 +21,7 @@ function rig(write?: (file: string, text: string) => Promise<void>) {
     let due: (() => void) | null = null, at = 1000;
     const s = { now: NOW };
     const stop = startMachineStatus({
-        file: '/run/machine.json', pid: 42, version: '2.0.0', read: () => s.now, now: () => at,
+        file: '/run/workstation-status.json', pid: 42, version: '2.0.0', read: () => s.now, now: () => at,
         write: write ?? (async (file, text) => { files.push(file); texts.push(text); }),
         schedule: (ms, fn) => { waits.push(ms); due = fn; return () => { due = null; }; }, log: (line) => log.push(line),
     });
@@ -28,11 +29,16 @@ function rig(write?: (file: string, text: string) => Promise<void>) {
 }
 
 describe('how the machine is, for the program that keeps it', () => {
+    it('in a file of its own: the mark of which machine this is is not written over, or every restart would be taken for a move', () => {
+        expect(`runtime/${MACHINE_STATUS_FILE}`).not.toBe(MACHINE_MARK_FILE);
+        expect(classifyDataPath(`runtime/${MACHINE_STATUS_FILE}`)?.kind).toBe('machine');
+    });
+
     it('written at once and again and again, with the time, so that one that hangs is seen to', async () => {
         const t = rig(); await settle();
         t.s.now = { ...NOW, signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1 };
         await t.tick();
-        expect(t.files).toEqual(['/run/machine.json', '/run/machine.json']);
+        expect(t.files).toEqual(['/run/workstation-status.json', '/run/workstation-status.json']);
         expect(t.texts.map((x) => JSON.parse(x) as unknown)).toEqual([
             { v: 1, pid: 42, version: '2.0.0', at: 1000, ...NOW },
             { v: 1, pid: 42, version: '2.0.0', at: 1000 + MACHINE_STATUS_MS, relay: 'reachable', signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1 },
@@ -57,7 +63,7 @@ describe('how the machine is, for the program that keeps it', () => {
     });
     it('on a disk: a whole file, readable by this user only', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'genie-status-')); dirs.push(dir);
-        const file = join(dir, 'machine.json');
+        const file = join(dir, 'workstation-status.json');
         const stop = startMachineStatus({ file, pid: 7, version: '2.0.0', read: () => NOW, schedule: () => () => {}, log: () => {} });
         await expect.poll(() => readFile(file, 'utf8').then((x) => (JSON.parse(x) as { pid: number }).pid, () => null)).toBe(7);
         if (process.platform !== 'win32') expect((await stat(file)).mode & 0o077).toBe(0);
