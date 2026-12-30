@@ -101,7 +101,7 @@ describe('the contacts of a running host', () => {
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
         homes.push(home);
-        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, silent: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
+        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, silent: false, /** Tynn keeps the list it is told, as the real one does. */ takes: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
         const asked: string[] = [];
         const told: Array<{ path: string; agents: unknown }> = [];
         const here = { agents: null as OwnAgent[] | null };
@@ -120,7 +120,12 @@ describe('the contacts of a running host', () => {
                 if (path.endsWith('/broadcasting-config')) return answer(200, '{"broadcaster":"reverb","key":"k","host":"ws.example"}');
                 if (path.endsWith('/broadcasting-auth')) return answer(200, '{"auth":"signed"}');
                 if (init.method === 'DELETE') return answer(200, '{"cut":true}');
-                if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body as string) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
+                if (init.method === 'PUT') {
+                    const { agents } = JSON.parse(init.body as string) as { agents: unknown }, [station, , id] = path.split('/');
+                    told.push({ path, agents });
+                    if (world.takes) world.lists[station!] = world.lists[station!]!.map((r) => ((r as { id: string }).id === id ? { ...(r as object), agents } : r));
+                    return answer(world.refuses ? 503 : 200, '{}');
+                }
                 const list = world.lists[path.split('/')[0]!] ?? [];
                 if (world.silent) throw new Error('no network');
                 if (world.hold !== null) await world.hold;
@@ -444,6 +449,7 @@ describe('the contacts of a running host', () => {
         /** `till` is on the contact's list and not found here; `front-desk` and `writer` are. */
         async function away() {
             const h = await host();
+            h.world.takes = true;
             h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
             h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null], ['till', null]) }];
             await h.contacts.look();
