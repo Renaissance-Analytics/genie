@@ -16,6 +16,8 @@ export interface ContactBookPorts {
     /** A call signed with this workstation's key, under `/api/v1/workstations/{id}/relationships`. Throws when Tynn is not reached. */
     readonly host: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
     readonly onChange: () => void;
+    /** Tynn answered with the list, just now: before anybody is told of a change. */
+    readonly onRead?: () => void;
 }
 
 /** `nextAt`: when it can be tried again, where Tynn said so. */
@@ -142,6 +144,7 @@ export class ContactBook {
             const list = good(answer.status) ? parseContacts(answer.body) : null;
             if (list === null) return;
             this.#list = list;
+            this.#ports.onRead?.();
             await this.#settleCuts(list);
         }
         this.#ports.onChange();

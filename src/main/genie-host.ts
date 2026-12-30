@@ -1449,7 +1449,7 @@ async function main(): Promise<void> {
         startHelper: (launch) => { startOwnDetached('updater', helperLaunch(launch), updaterHelperEnv(process.env, home), 'genie-updater.log', true, () => { spawnUpdaterProcess(helperLaunch(launch), { logsDir: join(home, 'logs'), env: updaterHelperEnv(process.env, home) }); }); },
         defaultLaunch: updaterDefaultLaunch(process.env, process.execPath),
         windowConnected: () => engineRef?.windowConnected() ?? false,
-        exit: () => shutdown('an update is installing'),
+        exit: () => shutdown('an update is installing', true),
         log: (line) => { say(line); lifecycleLog(line); },
         // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
         // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
@@ -4500,7 +4500,7 @@ async function main(): Promise<void> {
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
-    async function shutdown(why: string): Promise<void> {
+    async function shutdown(why: string, forUpdate = false): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
         try {
@@ -4542,6 +4542,8 @@ async function main(): Promise<void> {
             files?.close();
             issueWatch.stop();
             contactMail.stop();
+            // A quit ends the connections with contacts; an update does not (Tynn #1556).
+            if (!forUpdate) await hostContactsNow?.leave();
             hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');
@@ -4601,7 +4603,7 @@ async function main(): Promise<void> {
     // With GENIE_HOST_IDLE_MS=0 there is no idle exit at all (P10.1c), so no clock.
     if (IDLE_MS !== null) {
         setInterval(() => {
-            const step = hostIdleStep({ agents: host.count, windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), IDLE_MS);
+            const step = hostIdleStep({ agents: host.count + (hostContactsNow?.connections() ?? 0), windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), IDLE_MS);
             lastBusy = step.lastBusy;
             if (step.exit) void shutdown(`idle ${Math.round(IDLE_MS / 1000)} s with nothing held and no window`);
         }, Math.min(30_000, Math.max(1_000, Math.floor(IDLE_MS / 4)))).unref?.();
