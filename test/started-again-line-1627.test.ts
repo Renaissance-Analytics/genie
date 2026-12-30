@@ -2,9 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { backIn, BringBack, type BringBackPorts } from '../src/core/bring-back.js';
 import { chatMessages } from '../src/core/chat-view.js';
+import { cutWork, type CutWork } from '../src/core/cut-work.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import type { StreamEvent } from '../src/core/stream-event.js';
+import { toStreamEvent, type StreamEvent } from '../src/core/stream-event.js';
+import type { TimedEvent } from '../src/core/stream-view.js';
 import { openAgentThread, openDurableStore, readHistory, readWholeHistory, RUN_FIELD } from '../src/core/thread-store.js';
 
 /**
@@ -53,5 +56,81 @@ describe('the line of a restart, in a chat read from its file', () => {
     it('a row of the earlier run that reached the file late still belongs to it', async () => {
         expect(await chat([['a', [line('1 helper')]], ['b', [line('2 helpers')]], ['a', [told('Go on, first.')]], ['b', [told('Go on, second.')]]]))
             .toEqual([['1 helper', 'Go on, first.'], ['2 helpers', 'Go on, second.']]);
+    });
+});
+
+/**
+ * Measured with Claude Code 2.1.358 (2026-12-30): told to run `bash wait-for.sh flag-of-the-helper .`, the helper ran it without the dot,
+ * under other words. The whole text was compared, so when the helper's turn was over the line said that it had finished without the
+ * command, which ran. In 27 other rounds the text was the same and the line right.
+ */
+describe('the line of a restart, and a command that the helper wrote a little differently', () => {
+    const H = 'a52c0b4e65964a493';
+    const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
+    const helper = () => task({ event: 'started', taskId: H, toolUseId: 'toolu_h', taskType: 'local_agent', description: 'helper of the build', isBackgrounded: true });
+    const over = () => task({ event: 'ended', taskId: H, status: 'completed', summary: 'It waits.' });
+    const command = (id: string, line: string, description: string, owner: string | null = H) => [
+        { sessionUpdate: 'tool_call', toolCallId: `toolu_${id}`, name: 'Bash', title: 'Bash', status: 'pending' },
+        { sessionUpdate: 'tool_call_update', toolCallId: `toolu_${id}`, status: 'completed', rawInput: { command: line, run_in_background: true, description }, rawOutput: 'started' },
+        task({ event: 'started', taskId: id, toolUseId: `toolu_${id}`, taskType: 'local_bash', description, isBackgrounded: true, ...(owner === null ? {} : { parentTaskId: owner }) }),
+    ];
+    const rows = (...updates: Record<string, unknown>[]): TimedEvent[] => updates.flatMap((u, i) => { const event = toStreamEvent(u); return event ? [{ id: `r${i}`, event, at: 1_000 + i }] : []; });
+    const cutOf = (line: string, owner: string | null = H): CutWork => cutWork(rows(helper(), ...command('b1', line, 'Run it in background', owner)), 5_000);
+
+    /** What the line says after each of these came, the asking's own turn over. */
+    function lines(cut: CutWork, ...steps: Record<string, unknown>[][]): string[] {
+        const said: string[] = [], got: Record<string, unknown>[] = [];
+        let ended = 0;
+        const ports = {
+            ready: () => true, ask: () => undefined, release: () => undefined, releaseIntoTurn: () => undefined, say: (words: string) => { said.push(words); }, goesOn: () => false, goOn: () => undefined, letGo: () => undefined,
+            keep: () => undefined, rows: () => rows(...got), turnsEnded: () => ended, lastEnd: () => 'replied', lastBegun: () => true, inTurn: () => false, later: () => () => undefined,
+        } as unknown as BringBackPorts;
+        const bring = new BringBack(cut, 'You were restarted.', ports);
+        bring.step();
+        got.push(helper());
+        ended = 1;
+        bring.step();
+        for (const step of steps) { got.push(...step); bring.taskChanged(); }
+        return said;
+    }
+
+    it('THE MEASURED CASE: it runs, so it counts as started again, also once the helper is done', () => {
+        expect(lines(cutOf('bash wait-for.sh flag-of-the-helper .'), command('b2', 'bash wait-for.sh flag-of-the-helper', 'Restart the wait'), [over()]))
+            .toEqual(['Started again after the restart: 1 helper, 1 background command.']);
+    });
+
+    it.each([
+        ['a word more', 'npm run build', 'npm run build -- --verbose'],
+        ['from another folder first', 'npm run build', 'cd /work/app && npm run build'],
+        ['quotes', 'tail -f main.log', 'tail -f "main.log"'],
+    ])('%s: the same command', (_what, before, now) => {
+        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again')))].sort()).toEqual([H, 'b1'].sort());
+        expect([...backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Again')))].sort()).toEqual([H, 'b1'].sort());
+        expect([...backIn(cutOf(before, null), rows(...command('b2', now, 'Again', null)))]).toEqual(['b1']);
+    });
+
+    it.each([
+        ['another file', 'bash steps.sh one', 'bash steps.sh two'],
+        ['another script', 'npm run build', 'npm run test'],
+        ['only a program in common', 'make', 'make clean'],
+        ['part of a word', 'npm run build', 'npm run build-docs'],
+        ['of somebody else', 'npm run build', 'npm run build', 'a_other'],
+    ])('CONTROL: %s is another command', (_what, before, now, owner: string = H) => {
+        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again', owner)))]).toEqual([H]);
+    });
+
+    it('the same words go first: one that is alike does not take the place of one that is the same', () => {
+        const cut = cutWork(rows(helper(), ...command('b1', 'npm run build', 'one'), ...command('b3', 'npm run build -- --watch', 'three')), 5_000);
+        expect([...backIn(cut, rows(helper(), ...command('n1', 'npm run build -- --watch', 'x')))].sort()).toEqual([H, 'b3'].sort());
+    });
+
+    it('a helper that ran something else instead is not said to have finished without it: what is known is said', () => {
+        expect(lines(cutOf('bash steps.sh one'), command('b2', 'bash steps.sh two', 'Another'), [over()]))
+            .toEqual(['Started again after the restart: 1 helper, 0 of 1 background command. Not started again: Run it in background (its helper started another command in its place).']);
+    });
+
+    it('CONTROL: a helper that ended with nothing started finished without it', () => {
+        expect(lines(cutOf('bash steps.sh one'), [over()]))
+            .toEqual(['Started again after the restart: 1 helper, 0 of 1 background command. Not started again: Run it in background (its helper finished without it).']);
     });
 });
