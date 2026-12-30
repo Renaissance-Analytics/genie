@@ -65,7 +65,7 @@ class Fake {
     did(what: string): string[] { return this.asked.filter((a) => a.what.includes(what)).map((a) => a.model); }
 }
 
-const rooms = (): ServerRooms => new ServerRooms({ servers, folder: join(folder, 'names') });
+const rooms = (system: NodeJS.Platform = 'linux'): ServerRooms => new ServerRooms({ servers, folder: join(folder, 'names'), system });
 const saved = async (fake: Fake, more: Partial<ServerFields> = {}): Promise<SavedServer> => { const r = await servers.add({ name: 'Studio machine', address: fake.address, ...more }); if (!r.ok) throw new Error(r.reason); return r.server; };
 const never = new AbortController().signal, check = (r: ServerRooms, id: string, second = false) => r.check(id, MODEL, { second, signal: never });
 beforeEach(() => { fakes = []; folder = mkdtempSync(join(tmpdir(), 'rooms-')); secrets = new Map(); locked = false; servers = new ModelServers({ file: join(folder, 'model-servers.json'), secrets: keychain, backend: 'os' }); });
@@ -88,6 +88,12 @@ describe('"Load and check"', () => {
     it.each(['ollama', 'lmstudio'] as const)('%s: a model that holds less is loaded with what it holds, and both numbers are said', async (kind) => {
         const fake = await new Fake(kind).start(), one = await saved(fake); fake.max = 32_768;
         expect(await check(rooms(), one.id)).toMatchObject({ ok: true, context: 32_768, asked: SET, maxContext: 32_768 });
+    });
+
+    it('where the agent works on a system without measured words, the check says what a model may do there', async () => {
+        const one = await add('ollama');
+        expect(await check(rooms('darwin'), one.id)).toMatchObject({ ok: true, changesUntried: expect.stringContaining('when it did not') as string });
+        expect(await check(rooms('linux'), one.id)).not.toHaveProperty('changesUntried');
     });
 
     it('instructions that do not arrive are said', async () => {

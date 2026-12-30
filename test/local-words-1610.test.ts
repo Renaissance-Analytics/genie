@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { carryRequest } from '../src/core/local-request.js';
+import { changesUntried } from '../src/core/local-words.js';
 import { startForwarder } from '../src/main/local-forwarder.js';
 
 /* Tynn #1610: Codex 0.180.0 tells a model it does not know to change files with a tool it does not give it, and not to look again. Measured
@@ -39,9 +40,14 @@ describe('how a file is changed', () => {
 
     it('instructions that never name it: nothing is said', () => { expect(carry(body('Be exact.'))).toMatchObject({ first: 'Be exact.', note: undefined }); });
 
-    it('a system where these words were not measured keeps Codex\'s own', () => {
-        for (const system of ['win32', 'darwin'] as const) expect(carry(body(text(USE, ONCE)), system)).toEqual({ first: text(USE, ONCE), last: USE, note: undefined });
+    it.each(['win32', 'darwin'] as const)('%s, where no words were measured: Codex writes its own, the log says it, and the person is told', (system) => {
+        const seen = carry(body(text(USE, ONCE)), system);
+        expect(seen).toMatchObject({ first: text(USE, ONCE), last: USE });
+        expect(seen.note).toContain(system);
+        expect(changesUntried(system)).toBe('A model may say here that it changed a file when it did not. Look at the file.');
     });
+
+    it('measured: nothing to tell', () => { expect(changesUntried('linux')).toBeUndefined(); });
 });
 
 it('the forwarder writes the line once for a run, without a word of the request', async () => {
