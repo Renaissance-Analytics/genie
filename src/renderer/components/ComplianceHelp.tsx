@@ -85,9 +85,9 @@ function OneSource({ id, record, touch, onShown }: Shared & { id: SourceId; onSh
     const s = read.record as Source;
     if (s.origin !== 'published') return <p>{s.title}</p>;
     return (
-        <a href={s.url} target="_blank" rel="noreferrer" className={`flex items-start gap-1.5 underline decoration-[var(--fg-3)] underline-offset-2 hover:decoration-current ${touch ? 'min-h-11 py-2' : ''}`}>
+        <Button variant="ghost" size="xs" labelClassName="contents" href={s.url} target="_blank" rel="noreferrer" className={`flex h-auto w-full items-start justify-start gap-1.5 whitespace-normal px-1.5 py-1 text-left text-[length:inherit] font-normal underline decoration-[var(--fg-3)] underline-offset-2 hover:decoration-current ${touch ? 'min-h-11 py-2' : ''}`}>
             <span className="min-w-0 flex-1">{s.title}<span className={`block ${MUTED}`}>{s.publisher}</span></span>
             <Icon name="external-link" size="xs" className="mt-0.5 shrink-0" />
-        </a>
+        </Button>
     );
 }
