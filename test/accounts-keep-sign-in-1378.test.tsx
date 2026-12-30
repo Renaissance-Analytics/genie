@@ -22,7 +22,7 @@ import { TakeOverHost } from '../src/main/take-over-host.js';
 import { TakeOverService } from '../src/main/take-over-service.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
-import { UsageReadAgain } from '../src/renderer/components/UsageFailureNote.js';
+import { UsageLine, UsageReadAgain } from '../src/renderer/components/UsageFailureNote.js';
 
 /**
  * AN ACCOUNT THAT IS NOT IN USE KEEPS ITS SIGN-IN (Tynn #1378). Genie runs Claude Code in an account's folder to read its usage. Claude Code
@@ -1088,7 +1088,9 @@ describe('the log and the card', () => {
         const drawn = renderToStaticMarkup(<AccountsSettings snapshot={snapshot} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} now={T0} />);
         expect(drawn.match(/data-account-usage-again/g)).toHaveLength(1);
         expect(drawn).not.toMatch(/refused this account|Sign in again/);
-        expect(readFileSync('src/renderer/components/AccountsChip.tsx', 'utf8')).toContain("{account.usage?.state === 'again' ? <UsageReadAgain /> : null}");
+        // The panel's cards say it on the same line (Tynn #1591).
+        expect(readFileSync('src/renderer/components/AccountsChip.tsx', 'utf8')).toContain('<UsageLine usage={account.usage} ');
+        expect(renderToStaticMarkup(<UsageLine usage={{ state: 'again', at: T0 }} provider="claude" />).match(/data-account-usage-again/g)).toHaveLength(1);
     });
 });
 
