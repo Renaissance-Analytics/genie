@@ -352,9 +352,9 @@ export class InboxStore {
     }
 
     /** The mail is closed: the last copy for older versions within its limit, then the database. Nothing is written after. */
-    async close(limitMs?: number): Promise<void> {
+    async close(limitMs?: number, standsMs?: number): Promise<void> {
         this.#endAgain();
-        await this.#copier?.stop(limitMs);
+        await this.#copier?.stop(limitMs, standsMs);
         this.#db?.close();
     }
 

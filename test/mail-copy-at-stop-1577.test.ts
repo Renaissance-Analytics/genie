@@ -1,0 +1,107 @@
+/**
+ * A CLEAN STOP FINISHES THE COPY OF THE MAIL (Tynn #1577). It gave up after 3 s: on a slow disk the copy was not there, and mail that
+ * only the copy could bring back was gone. It waits while the copy goes on, gives up on one that stands still, and has a longest time
+ * in all, which the launcher's patience with a stopping Genie is above: an update that stops Genie never ends it in the middle.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mintAgentId } from '../src/core/identity.js';
+import { InboxStore } from '../src/main/inbox-store.js';
+import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_STANDS_MS } from '../src/main/mail-copy.js';
+import { rmHome } from './helpers/mail.js';
+
+let home: string; let said: string[];
+const [a, b] = [mintAgentId(), mintAgentId()];
+const at = (name: string): string => join(home, 'runtime', 'inbox', name);
+beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'mail-1577-')); said = []; });
+afterEach(async () => { await rmHome(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+/** The product's own worker, on a disk that behaves as `disk` says. */
+const open = (disk = ''): Promise<InboxStore> => InboxStore.open(home, () => '2026-12-26T12:00:00.000Z', () => null, { say: (l) => { said.push(l); }, copy: { quietMs: 3_600_000, longestMs: 3_600_000, startWorker: (source, workerData) => new Worker(`${disk}\n${source}`, { eval: true, workerData: workerData as object }) } });
+const WAIT = 'const wait0 = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }; const fs0 = require("node:fs");';
+/** To say that a file is kept takes this long. */
+const slowToKeep = (ms: number): string => `${WAIT} const sync0 = fs0.fsyncSync; fs0.fsyncSync = (fd) => { wait0(${ms}); sync0(fd); };`;
+/** Each piece that is written takes this long. */
+const slowToWrite = (ms: number): string => `${WAIT} const write0 = fs0.writeSync; fs0.writeSync = (...of) => { wait0(${ms}); return write0(...of); };`;
+/** Another program holds the file for this long. */
+const heldFor = (ms: number): string => `${WAIT} const from0 = ${Date.now()}, rename0 = fs0.renameSync; fs0.renameSync = (...of) => { if (Date.now() < from0 + ${ms}) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return rename0(...of); };`;
+const send = (on: InboxStore, text: string) => on.send({ from: a as never, to: b as never, text });
+const copied = (): string[] => (JSON.parse(readFileSync(at('mail.json'), 'utf8')) as { messages: Array<{ text: string }> }).messages.map((m) => m.text);
+const took = async (what: () => Promise<unknown>): Promise<number> => { const from = Date.now(); await what(); return Date.now() - from; };
+
+describe('a clean stop', () => {
+    it('on a disk slower than 3 s: the copy is there, and mail comes back from it when the database is damaged', async () => {
+        const store = await open(slowToKeep(3_500));
+        await send(store, 'in the copy');
+        await store.close();
+        expect(existsSync(at('mail.json'))).toBe(true);
+        const bytes = readFileSync(at('mail.db'));
+        writeFileSync(at('mail.db'), Buffer.concat([Buffer.from('not a database at all'), bytes.subarray(21)]));
+        const back = await open();
+        expect(back.all().map((m) => m.text)).toEqual(['in the copy']);
+        await back.close();
+    }, 30_000);
+
+    it('waits for longer than it would for one that stands still, while the copy goes on', async () => {
+        const store = await open(slowToWrite(400));
+        for (let i = 0; i < 6; i += 1) await send(store, `${i} `.padEnd(1_100_000, 'x'));
+        expect(await took(() => store.close(20_000, 1_500))).toBeGreaterThan(1_500);
+        expect(copied()).toHaveLength(6);
+        expect(said.join()).not.toContain('not ready');
+    }, 40_000);
+
+    it('gives up on one that stands still, says so, and leaves the copy before as it was', async () => {
+        const first = await open(); await send(first, 'before'); await first.close();
+        const store = await open(slowToKeep(20_000)); await send(store, 'after');
+        expect(await took(() => store.close(20_000, 500))).toBeLessThan(5_000);
+        expect(copied()).toEqual(['before']);
+        expect(said.join()).toContain('stood still for 500 ms');
+    }, 30_000);
+
+    it('has a longest time in all, also for one that goes on', async () => {
+        const store = await open(slowToWrite(300));
+        for (let i = 0; i < 12; i += 1) await send(store, `${i} `.padEnd(1_100_000, 'x'));
+        expect(await took(() => store.close(1_500, 1_000))).toBeLessThan(3_000);
+        expect(existsSync(at('mail.json'))).toBe(false);
+        expect(said.join()).toContain('not ready within 1500 ms');
+    }, 40_000);
+
+    it('another program holds the file for longer than one try: it is tried again', async () => {
+        const store = await open(heldFor(4_000)); await send(store, 'in the copy');
+        await store.close();
+        expect(copied()).toEqual(['in the copy']);
+    }, 30_000);
+
+    it('it is held all the time: no longer than for one that stands still, and it says why', async () => {
+        const store = await open(heldFor(3_600_000)); await send(store, 'in the copy');
+        expect(await took(() => store.close(20_000, 3_000))).toBeLessThan(8_000);
+        expect(existsSync(at('mail.json'))).toBe(false);
+        expect(said.join()).toContain('EPERM');
+    }, 30_000);
+
+    it('CONTROL: a failure that waiting does not mend is not tried again', async () => {
+        const store = await open('const fs0 = require("node:fs"); fs0.fsyncSync = () => { throw Object.assign(new Error("ENOSPC: no space left on device, fsync"), { code: "ENOSPC" }); };');
+        await send(store, 'in the copy');
+        expect(await took(() => store.close(20_000, 5_000))).toBeLessThan(2_500);
+        expect(said.filter((l) => l.includes('ENOSPC'))).toHaveLength(1);
+    }, 30_000);
+});
+
+describe('an update stops Genie', () => {
+    const source = (...path: string[]): string => readFileSync(join(__dirname, '..', ...path), 'utf8');
+    it('the longest the copy may take is well below what the launcher gives a step that does not move', () => {
+        const stall = Number(/DEFAULT: StopBounds = StopBounds [{] stall: Duration::from_secs[(]([0-9]+)[)]/.exec(source('native', 'launcher', 'src', 'host.rs'))?.[1]) * 1_000;
+        expect(stall).toBeGreaterThan(0);
+        expect(MAIL_COPY_STANDS_MS).toBeLessThan(MAIL_COPY_AT_STOP_MS);
+        expect(MAIL_COPY_AT_STOP_MS + 10_000).toBeLessThanOrEqual(stall);
+    });
+    it('it is a step of its own, so that time is counted from where it begins', () => {
+        const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close();');
+        expect(close).toBeGreaterThan(0);
+        expect([...host.slice(0, close).matchAll(/stopping[.]step[(]'([a-z ]+)'/g)].at(-1)![1]).toBe('mail');
+    });
+});

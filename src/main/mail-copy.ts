@@ -74,6 +74,7 @@ export const MAIL_COPY_LONGEST_MS = 15 * 60_000;
 export const MAIL_COPY_SOON_MS = 1_000;
 /** A clean stop waits this long for its copy and no longer. */
 export const MAIL_COPY_AT_STOP_MS = 3_000;
+export const MAIL_COPY_STANDS_MS = 3_000;
 
 type CopyWorker = Pick<Worker, 'on' | 'terminate' | 'unref'>;
 type Said = { readonly foreign: true } | { readonly failed: string } | { readonly rev: number; readonly seen: string | null };
@@ -179,7 +180,7 @@ export class MailCopier {
     }
 
     /** The last copy, at a clean stop: within `limitMs`, and what is not ready then is left as it was. */
-    async stop(limitMs: number = MAIL_COPY_AT_STOP_MS): Promise<void> {
+    async stop(limitMs: number = MAIL_COPY_AT_STOP_MS, _standsMs?: number): Promise<void> {
         this.#stopped = true;
         if (this.#timer) clearTimeout(this.#timer);
         this.#timer = null;
