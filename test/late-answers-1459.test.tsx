@@ -78,7 +78,7 @@ const PLACES: Array<[string, (host: Host) => unknown, FeatureAction['kind'], unk
     ['what a page asks for and reads', () => props().featureAsk!({ kind: 'inbox.send', to: 'a', text: 'b' }).then(() => 'read'), 'inbox.send', 'read'],
 ];
 
-describe.each(PLACES)('%s', (_name, ask, kind, done) => {
+describe.each(PLACES)('%s', (name, ask, kind, done) => {
     /** Asked for; what the place is told after it comes wrapped, or it would be waited for here. */
     async function asked(host: Host): Promise<{ told: unknown }> {
         let told: unknown;
@@ -99,8 +99,9 @@ describe.each(PLACES)('%s', (_name, ask, kind, done) => {
         expect(shown()).toBe('newer');
         expect(await outcome(its)).toEqual(done);
         expect(props().deckFormRefusal ?? null).toBeNull();
-        // The button is at work for as long as its answer is waited for: it was given that wait, and the wait is over.
-        if (kind.startsWith('deck.')) expect(its.told).toBeInstanceOf(Promise);
+        // The button is at work for as long as its answer is waited for: it was given that wait, and the wait is over. An agent's question
+        // is not: it leaves on the press (Tynn #1255).
+        if (kind.startsWith('deck.')) expect(its.told instanceof Promise).toBe(name !== 'a question answered');
     });
 
     it('CONTROL: the newest is shown at once, and so is one of a host that does not number them', async () => {

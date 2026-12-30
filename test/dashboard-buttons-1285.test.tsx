@@ -232,6 +232,7 @@ describe('what waits on the person', () => {
         await board(waiting([old('q9')], { onDismissStale: h.ask }));
         expect([state(STALE), find(STALE)?.dataset.deckStale]).toEqual([WORKS, '1']);
         await h.answer(NO);
-        expect([state(STALE), find(STALE)?.textContent, refusal()]).toEqual([FREE, 'Dismiss all stale (1)', NO.reason]);
+        // Its words for a wide page, and after them the short ones for a narrow page: one of them is shown.
+        expect([state(STALE), find(STALE)?.textContent, refusal()]).toEqual([FREE, 'Dismiss all stale (1) 1stale', NO.reason]);
     });
 });

@@ -226,7 +226,7 @@ describe('the window is wired to it', () => {
     });
 
     it('the answer to one of Genie’s own items goes back to its button (Tynn #1285)', () => {
-        expect(app).toMatch(/return \(resolvedBridge\?\.features \?\? NO_FEATURES\)\.act\(\{ kind: 'deck\.answer', item, optionId,/);
+        expect(app).toMatch(/return shownHost\.act\(\{ kind: 'deck\.answer', item, optionId,/);
         expect(app).not.toContain('setDeckBusy');
     });
 });
