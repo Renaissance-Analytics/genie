@@ -288,7 +288,7 @@ describe('one door', () => {
     it('and genie-host gives it to each of them', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(host).toMatch(/new SessionEngineServer\(\{\s*startSession: \(record, cwd, how\) => startAgent\(/);
-        expect(host).toMatch(/startSession: startAgent,\s*tynnSync:/);
+        expect(host).toMatch(/startSession: startAgent,\s*stopForPerson: \(id\) => comesBack\.stopForPerson\(id\),\s*tynnSync:/);
         expect(host).toMatch(/wireHostMailWake\(\{[^}]*startSession: startAgent, starting: aboutToStart/);
         expect(host).toMatch(/const sessions = \{[^}]*start: startAgent \};\s*const nudgeWake = hostAgentWake\(\{ host: sessions, starting: aboutToStart/);
         expect(host).toMatch(/hostTynnRecovery\(\{[^]*?start: startAgent,/);
