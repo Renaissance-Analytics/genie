@@ -85,7 +85,7 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
     });
 
-    it('a count is its number, up to 99+: its words are its title and a reader\'s, and it has the same place whatever it is, or is not (Tynn #1555)', () => {
+    it('a count is its number, up to 99+: its words are its title and a reader\'s, and it has the same place whatever it is, or is not (Tynn #1611)', () => {
         const many = (n: number) => dom(html({ cues: cuesOf(Array.from({ length: n }, (_, i): NewCue => ({ id: `x${i}`, kind: 'replied', workspaceId: 'orbitapi', agentId: 'a1', who: 'atlas', detail: 'Replied', at: at(1000 - i) })), []) }, board({ waiting: waitingOf({ items: [] }) })));
         const places = (root: ParentNode) => [...root.querySelectorAll('[data-dashboard-tab] [data-tab-place]')].map((e) => e.className);
         const none = many(0);
@@ -104,11 +104,15 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(activity!.split(' ')).not.toContain('hidden');
     });
 
-    it('what needs him is told from what is new without its title and without its colour: it has a hand, what is new has none (Tynn #1555)', () => {
+    it('what needs him is told from what is new without its title and without its colour: it has a hand, what is new has none (Tynn #1611)', () => {
         const root = dom(html({}, board()));
         expect(root.querySelector('[data-activity-needs] svg')).not.toBeNull();
         expect(root.querySelector('[data-activity-new] svg')).toBeNull();
         expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
+        // One ground each: with two, the style sheet's order picked the grey one and it looked like what is new.
+        const grounds = (name: string) => root.querySelector(`[data-activity-${name}]`)!.className.split(' ').filter((c) => c.startsWith('bg-'));
+        expect(grounds('needs')).toEqual(['bg-[color-mix(in_srgb,var(--warning)_18%,transparent)]']);
+        expect(grounds('new')).toEqual(['bg-[var(--bg-2)]']);
     });
 
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {

@@ -67,8 +67,8 @@ describe('a session starts on what Tynn has', () => {
 it('genie-host starts no session past it', () => {
     const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
     expect(host.split('host.start(').length - 1, 'the one inside agentStart').toBe(1);
-    expect(host).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => host\.start\(record, cwd, how\)/);
+    expect(host).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => comesBack\.startedHere\(record\.id, how\?\.why, \(\) => host\.start\(record, cwd, how\)\)/);
     expect(host).toMatch(/new SessionEngineServer\(\{\s*startSession:/);
     expect(host).toMatch(/wireHostMailWake\(\{[^}]*startSession: startAgent/);
-    expect(host).toMatch(/startSession: startAgent,\s*tynnSync:/);
+    expect(host).toMatch(/startSession: startAgent,\s*stopForPerson: \(id\) => comesBack\.stopForPerson\(id\),\s*tynnSync:/);
 });
