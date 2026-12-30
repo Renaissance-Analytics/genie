@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { workspaceFolderName } from '../core/add-workspace.js';
+import { samePath } from './claude-settings-follow.js';
 import type { GitAuth } from './git-ports.js';
 
 /**
@@ -16,8 +17,9 @@ interface Tick { readonly step: ProvisionStep; readonly status: 'running' | 'don
 
 export interface AssignedProject { readonly id: string; readonly name: string; readonly slug: string }
 interface Assignment extends AssignedProject { readonly cloneUrl: string | null; readonly reason: string | null; readonly ownerSlug: string | null }
-/** One this machine was given. `away`: taken off it again; the folder is still there. */
-interface Kept { readonly id: string; readonly path: string; readonly away?: true }
+/** One this machine was given. `leaving`: being put away, which may stop half way. `away`: taken off it again; the folder is still there. */
+interface Kept { readonly id: string; readonly path: string; readonly leaving?: true; readonly away?: true }
+interface Listed { readonly id: string; readonly path: string; readonly asleep?: boolean }
 export type Done = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface AssignedWorkspacesPorts {
@@ -30,10 +32,10 @@ export interface AssignedWorkspacesPorts {
     readonly git: {
         /** The repository alone. */
         clone(url: string, into: string, auth: GitAuth): Promise<void>;
-        /** The repositories in it, and theirs. */
-        submodules(path: string, auth: GitAuth): Promise<void>;
-        /** The addresses its `.gitmodules` names. */
-        submoduleUrls(path: string): Promise<readonly string[]>;
+        /** The repositories directly in one, by their folder in it, with the address its `.gitmodules` gives each. */
+        submodulesIn(path: string): Promise<readonly { readonly path: string; readonly url: string }[]>;
+        /** Clone those, and not the ones in them. */
+        checkoutSubmodules(path: string, auth: GitAuth): Promise<void>;
     };
     readonly folders: {
         exists(path: string): Promise<boolean>;
@@ -46,10 +48,12 @@ export interface AssignedWorkspacesPorts {
         discard(path: string): Promise<void>;
     };
     readonly genie: {
-        workspaces(): readonly { readonly id: string; readonly path: string }[];
+        workspaces(): readonly Listed[];
         add(id: string, path: string): Promise<void>;
         /** End what runs in it and take it off the list; its folder is not touched. */
         putAway(id: string): Promise<Done>;
+        /** Wake one that sleeps. */
+        wake(id: string): Promise<Done>;
     };
     /** Run `fn` after `ms`; answers a cancel. */
     readonly schedule: (fn: () => void, ms: number) => () => void;
@@ -66,6 +70,9 @@ export const BUSY_RETRY_MS = 60_000;
 /** Tynn refuses a longer message, and the whole report with it. */
 export const MESSAGE_MAX = 500;
 const CUT = '…';
+/** What Genie lists a folder as. */
+const idAt = (path: string): string => basename(path).replace(/[.]agi$/i, '');
+const nameTaken = (id: string): string => `There is already a workspace named ${id} on this machine.`;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -87,6 +94,21 @@ function parseAssignment(raw: unknown): Assignment | null {
 /** The GitHub account an address names, as it is written there; null for any other place. */
 export function githubOwnerIn(url: string): string | null {
     return /^(?:https:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)github\.com[/:]([^/:]+)\/[^/]/i.exec(url.trim())?.[1] ?? null;
+}
+
+/** The address of a repository named beside another (`../api.git`), as git makes it from the other's. */
+export function besideAddress(parent: string, url: string): string {
+    if (!/^[.][.]?[/]/.test(url)) return url;
+    let base = parent.replace(/[/]+$/, ''), rest = url, by = '/';
+    for (;;) {
+        if (rest.startsWith('./')) { rest = rest.slice(2); continue; }
+        if (!rest.startsWith('../')) return base + by + rest;
+        rest = rest.slice(3);
+        const slash = base.lastIndexOf('/'), at = slash >= 0 ? slash : base.lastIndexOf(':');
+        if (at < 0) return url;
+        by = slash >= 0 ? '/' : ':';
+        base = base.slice(0, at);
+    }
 }
 
 /**
@@ -194,34 +216,55 @@ export class AssignedWorkspaces {
         for (const w of wanted) if (!this.#stopped) await this.#ensure(w);
     }
 
+    /**
+     * This project's workspace in Genie's list. What was kept of it says where to look first; whose a folder is, only the
+     * folder says: another project may have its place and its name by now.
+     */
+    async #find(projectId: string, kept: Kept | undefined): Promise<Listed | null> {
+        const listed = this.#p.genie.workspaces();
+        const was = kept && listed.find((x) => x.id === kept.id);
+        if (was) {
+            const names = await this.#p.folders.projectOf(was.path);
+            if (names === projectId || (names === null && samePath(was.path, kept.path))) return was;
+        }
+        for (const x of listed) if (x !== was && await this.#p.folders.projectOf(x.path) === projectId) return x;
+        return null;
+    }
+
     async #putAway(projectId: string, kept: Kept): Promise<void> {
-        if (this.#p.genie.workspaces().some((w) => w.id === kept.id)) {
-            const done = await this.#p.genie.putAway(kept.id).catch((error: unknown): Done => ({ ok: false, reason: said(error) }));
-            if (!done.ok) { this.#p.log(`assigned workspaces: ${kept.id} was taken off this machine and could not be put away yet: ${done.reason}`); return; }
+        const listed = await this.#find(projectId, kept);
+        if (listed !== null) {
+            await this.#keep(projectId, { id: listed.id, path: listed.path, leaving: true });
+            const done = await this.#p.genie.putAway(listed.id).catch((error: unknown): Done => ({ ok: false, reason: said(error) }));
+            if (!done.ok) { this.#p.log(`assigned workspaces: ${listed.id} was taken off this machine and could not be put away yet: ${done.reason}`); return; }
         }
         this.#told.delete(projectId);
         this.#unsaid.delete(projectId);
-        await this.#keep(projectId, { id: kept.id, path: kept.path, away: true });
-        this.#p.log(`assigned workspaces: ${kept.id} was taken off this machine; its folder is still at ${kept.path}`);
+        const { id, path } = listed ?? kept;
+        await this.#keep(projectId, { id, path, away: true });
+        this.#p.log(`assigned workspaces: ${id} was taken off this machine; its folder is still at ${path}`);
     }
 
     async #ensure(w: Assignment): Promise<void> {
         const rung = this.#rung.delete(w.id);
         const kept = this.#kept.get(w.id);
-        if (kept && !kept.away) {
-            if (this.#p.genie.workspaces().some((x) => x.id === kept.id)) return this.#here(w.id, rung);
-            // Someone took it off Genie's list on this machine: it stays off until it is assigned again.
-            if (!rung) return;
-        }
-        for (const x of this.#p.genie.workspaces()) {
-            if (await this.#p.folders.projectOf(x.path) !== w.id) continue;
-            await this.#keep(w.id, { id: x.id, path: x.path });
-            return this.#here(w.id, true);
-        }
+        const settled = kept !== undefined && !kept.away && !kept.leaving;
         const failed = this.#failed.get(w.id);
-        if (failed && !rung && this.#p.now() < failed.next) return;
+        const listed = await this.#find(w.id, kept);
+        // Someone took it off Genie's list on this machine: it stays off until it is assigned again.
+        if (listed === null && settled && !rung) return;
+        if (listed !== null && settled && !rung && !failed && listed.id === kept.id) return this.#here(w.id, false);
+        if (listed === null && failed && !rung && this.#p.now() < failed.next) return;
         try {
-            await this.#bring(w, kept);
+            if (listed === null) await this.#bring(w, kept);
+            else {
+                // Put to sleep to be taken off, and given back since: there is only what is awake.
+                if (listed.asleep === true) {
+                    const woken = await this.#p.genie.wake(listed.id).catch((error: unknown): Done => ({ ok: false, reason: said(error) }));
+                    if (!woken.ok) throw new Stopped('agent_config', `It sleeps on this machine and could not be woken: ${woken.reason}`);
+                }
+                await this.#keep(w.id, { id: listed.id, path: listed.path });
+            }
         } catch (error) {
             if (error instanceof NotNow) {
                 this.#soon = true;
@@ -247,28 +290,38 @@ export class AssignedWorkspaces {
     /** Its folder, from before or cloned now, and then the workspace in Genie. */
     async #bring(w: Assignment, kept: Kept | undefined): Promise<void> {
         await this.#tell(w.id, { step: 'received', status: 'done' });
-        let path = kept && await this.#p.folders.exists(kept.path) ? kept.path : null;
+        let path = kept && await this.#mayUse(kept.path, w.id) ? kept.path : null;
         if (path === null) {
             const place = await this.#place(w);
             path = place.path;
             if (!place.mine) await this.#clone(w, path);
         }
         await this.#tell(w.id, { step: 'agent_config', status: 'running' });
+        // Before it is named in that folder: a folder that is refused is left as it was.
+        const id = idAt(path);
+        if (this.#nameTaken(id)) throw new Stopped('agent_config', nameTaken(id));
         const linked = await this.#p.folders.link(path, w);
         if (!linked.ok) throw new Stopped('agent_config', linked.reason);
-        const id = basename(path).replace(/\.agi$/i, '');
-        if (this.#p.genie.workspaces().some((x) => x.id === id)) throw new Stopped('agent_config', `There is already a workspace named ${id} on this machine.`);
         await this.#p.genie.add(id, path);
         await this.#keep(w.id, { id, path });
         await this.#tell(w.id, { step: 'agent_config', status: 'done' });
     }
 
-    /** A folder for it: its own name, or with its owner's in front when another project has that one. `mine`: this project is in it already. */
+    #nameTaken(id: string): boolean { return this.#p.genie.workspaces().some((x) => x.id === id); }
+
+    /** The folder it had: still its own, or one that names no project and is no workspace of Genie's. */
+    async #mayUse(path: string, projectId: string): Promise<boolean> {
+        if (!await this.#p.folders.exists(path)) return false;
+        const names = await this.#p.folders.projectOf(path);
+        return names === projectId || (names === null && !this.#p.genie.workspaces().some((x) => samePath(x.path, path)));
+    }
+
+    /** A folder for it: its own name, or with its owner's in front when that one is taken. `mine`: this project is in it already. */
     async #place(w: Assignment): Promise<{ path: string; mine: boolean }> {
         const paths = [w.slug, ...(w.ownerSlug ? [`${w.ownerSlug}-${w.slug}`] : [])].map((name) => join(this.#p.parent, workspaceFolderName(name)));
         for (const path of paths) if (await this.#p.folders.exists(path) && await this.#p.folders.projectOf(path) === w.id) return { path, mine: true };
-        for (const path of paths) if (!await this.#p.folders.exists(path)) return { path, mine: false };
-        throw new Stopped('cloning', `${paths[0]} is already there and holds something else. Genie left it as it is.`);
+        for (const path of paths) if (!await this.#p.folders.exists(path) && !this.#nameTaken(idAt(path))) return { path, mine: false };
+        throw new Stopped('cloning', await this.#p.folders.exists(paths[0]!) ? `${paths[0]} is already there and holds something else. Genie left it as it is.` : nameTaken(idAt(paths[0]!)));
     }
 
     /** Beside its place first, and moved there whole: a clone that stopped half way is never taken for a workspace. */
@@ -290,9 +343,16 @@ export class AssignedWorkspaces {
             await this.#tell(w.id, { step, status: 'done' });
             step = 'submodules';
             await this.#tell(w.id, { step, status: 'running' });
-            urls = [url, ...await this.#p.git.submoduleUrls(part)];
-            access = gitAccess(credentials, urls);
-            await this.#p.git.submodules(part, access);
+            // Level by level: which repositories are in one is known once it is here, and each may be another account's.
+            for (const levels = [{ at: part, url }]; levels.length > 0;) {
+                const { at, url: parent } = levels.shift()!;
+                const inside = (await this.#p.git.submodulesIn(at)).map((sub) => ({ at: join(at, sub.path), url: besideAddress(parent, sub.url) }));
+                if (inside.length === 0) continue;
+                urls = inside.map((sub) => sub.url);
+                access = gitAccess(credentials, urls);
+                await this.#p.git.checkoutSubmodules(at, access);
+                levels.push(...inside);
+            }
             // Named before it is in its place, so that a folder there always says whose it is.
             const linked = await this.#p.folders.link(part, w);
             if (!linked.ok) throw new Error(linked.reason);
@@ -301,7 +361,8 @@ export class AssignedWorkspaces {
         } catch (error) {
             await this.#p.folders.discard(part).catch((e: unknown) => this.#p.log(`assigned workspaces: ${part} could not be removed: ${said(e)}`));
             const without = [...new Set(urls.map(githubOwnerIn).filter((o): o is string => o !== null && !access.covers(o)))];
-            const hint = without.length > 0 ? ` Tynn gave this machine no access to the GitHub repositories of ${without.join(', ')}: Tynn’s GitHub app must be installed there.` : '';
+            // What is known: Tynn also answers without a token it could not make just then.
+            const hint = without.length > 0 ? ` Tynn gave no access to ${without.map((o) => `${o}’s`).join(' and ')} repositories. If its GitHub app is installed there, this is tried again by itself.` : '';
             throw new Stopped(step, said(error) + hint);
         }
     }
@@ -347,7 +408,7 @@ export class AssignedWorkspaces {
             return;
         }
         for (const [projectId, k] of Object.entries(isRecord(raw) && isRecord(raw.workspaces) ? raw.workspaces : {})) {
-            if (isRecord(k) && typeof k.id === 'string' && typeof k.path === 'string') this.#kept.set(projectId, { id: k.id, path: k.path, ...(k.away === true ? { away: true as const } : {}) });
+            if (isRecord(k) && typeof k.id === 'string' && typeof k.path === 'string') this.#kept.set(projectId, { id: k.id, path: k.path, ...(k.leaving === true ? { leaving: true as const } : {}), ...(k.away === true ? { away: true as const } : {}) });
         }
     }
 }

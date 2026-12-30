@@ -175,7 +175,7 @@ export class MachineSignIn {
 
 const REPORT_RETRY_MS = [15_000, 60_000, 300_000, 3_600_000] as const;
 
-/** Tynn is told one yes or no about this machine, and again until it has taken it. First of them: whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. */
+/** Tynn is told whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. What was not taken is said again later; a change meanwhile does not wait for that. */
 export class RemoteAccessReport {
     readonly #p: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule };
     #said: string | null = null;
@@ -211,10 +211,3 @@ export class RemoteAccessReport {
         });
     }
 }
-
-/**
- * THIS MACHINE IS SET UP (Tynn #1569), told the same way: once it has signed in to Tynn by itself its owner can reach it, and
- * Tynn shares it with nobody before that. The sign-ins of its agents are the owner's to give later (Tynn #1571).
- */
-export const setupReport = (ports: { readonly machine: () => { readonly workstationId: string } | null; readonly say: (complete: boolean) => Promise<boolean>; readonly schedule: Schedule }): RemoteAccessReport =>
-    new RemoteAccessReport({ workstationId: () => ports.machine()?.workstationId ?? null, on: () => true, say: (_id, complete) => ports.say(complete), schedule: ports.schedule });

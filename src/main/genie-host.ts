@@ -245,8 +245,7 @@ import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { HostContacts } from './host-contacts.js';
-import { openAssignedWorkspaces } from './assigned-workspaces-host.js';
-import type { AssignedWorkspaces, Done } from './assigned-workspaces.js';
+import { startAssignedWorkspaces } from './assigned-workspaces-host.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -367,7 +366,7 @@ import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { startMachineStatus } from './managed-status.js';
 import { recordShutdown } from './shutdown-record.js';
-import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, setupReport } from './managed-machine.js';
+import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
 import { APPROVAL_SWEEP_MS, ApprovalQueue, SWITCH_ANSWERS } from './approval-queue.js';
@@ -4321,30 +4320,14 @@ async function main(): Promise<void> {
             .catch((error: unknown) => say(`clone ${workspace.id} could not be restored: ${error instanceof Error ? error.message : String(error)}`));
     };
     /*
-     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569), and says there that it is set up.
-     * After the watch below, so that what a clone brings (its flows, processes and tabs) is restored as for any other.
+     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569). It opens once the contacts have, so after
+     * the watch below: what a clone brings (its flows, processes and tabs) is restored as for any other.
      */
-    let assignedNow: AssignedWorkspaces | null = null;
-    if (managed) void Promise.all([contactsOpening, tynnOpening]).then(async ([contacts, account]) => {
-        if (contacts === null) return;
-        const line = (text: string): void => { say(text); lifecycleLog(text); };
-        const setUp = setupReport({
-            machine: () => (account.status().signedIn ? managed : null),
-            say: async (complete) => { const { status } = await contacts.call('POST', '/setup-status', { complete }); return status >= 200 && status < 300; },
-            schedule: inMs,
-        });
-        account.onChange(() => setUp.check());
-        setUp.check();
-        const menu = (what: 'hibernate' | 'remove') => async (id: string): Promise<Done> => (phoneApi ? await phoneApi.invoke(`workspaces.${what}`, [id]) as Done : { ok: false, reason: 'Genie is still starting' });
-        const assigned = await openAssignedWorkspaces({
-            home, tynnHost: TYNN_HOST, call: contacts.call, registry: phoneRegistry,
-            defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
-            hibernate: menu('hibernate'), remove: menu('remove'), schedule: tynnTimer, log: line,
-        });
-        assignedNow = assigned;
-        assigned.listen(contacts.channel);
-        await assigned.look();
-    }).catch((error: unknown) => say(`the assigned workspaces could not open: ${error instanceof Error ? error.message : String(error)}`));
+    const assignedNow = managed ? startAssignedWorkspaces({
+        home, tynnHost: TYNN_HOST, contacts: contactsOpening, registry: phoneRegistry,
+        defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
+        menu: () => phoneApi, schedule: tynnTimer, log: (line) => { say(line); lifecycleLog(line); },
+    }) : null;
     watchNewWorkspaces({ workspaceStates: () => hostRegistry.workspaceStates(), subscribe: (listener) => phoneRegistry.subscribe(() => listener()) }, restoreWorkspaceClone);
     // The person's yes (Tynn #756, PR9b): what waited for it is restored now, by the same restore (it leaves what is already here alone).
     hostingStack?.trust.onTrusted?.((id) => restoreWorkspaceClone(id));
