@@ -332,6 +332,26 @@ describe('a review, from Run to its report', () => {
         expect(at(`${card()} [data-action="run-review"]`)!.textContent).toBe('Run again');
     });
 
+    it('one that Genie stopped under says so at the next start, opens no report, and Run again runs it', async () => {
+        const first = await genie();
+        await runs(first);
+        await press(first);
+        await first.runs.flushed();
+        await act(async () => { root!.unmount(); }); root = null;
+        const next = await genie();
+        await runs(next);
+        await until('it says so', () => at(`${card()} [data-review-ended="interrupted"]`) !== null);
+        expect(at(`${card()} [data-review-ended]`)!.textContent).toMatch(/Genie stopped while it was under way.*no report/);
+        expect(all('[data-run-end]').map((r) => r.getAttribute('data-run-end'))).toEqual(['interrupted']);
+        expect(at(`${card()} [data-review-running]`)).toBeNull();
+        expect(at('[data-action="open-report"]')).toBeNull();
+        expect(at(`${card()} [data-action="run-review"]`)!.textContent).toBe('Run again');
+        await press(next);
+        next.reply('wren', one);
+        await until('its report', () => at(`${card()} [data-action="open-report"]`) !== null);
+        expect(all('[data-run-end]').map((r) => r.getAttribute('data-run-end'))).toEqual(['report', 'interrupted']);
+    });
+
     it('the history says how each ended, a run without a report with its reason, and opens a report', async () => {
         const g = await genie();
         await runs(g);

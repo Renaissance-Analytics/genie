@@ -10,6 +10,7 @@ import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
+import { GOES_ON } from './bring-back.js';
 import { toolsBackWords } from './mcp-wait.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
@@ -337,11 +338,29 @@ function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
     return out;
 }
 
+/**
+ * What Genie told an agent so that it goes on (Tynn #1537): the words are the agent's, so they are in the line of the same run that says
+ * it goes on, whichever came first. `line`: that notice's row, with the words; `inside`: the messages that are in one.
+ */
+function toldToGoOn(rows: readonly TimedEvent[], discarded: (id: string) => boolean): { readonly line: ReadonlyMap<string, string>; readonly inside: ReadonlySet<string> } {
+    const line = new Map<string, string>(), inside = new Set<string>();
+    let says: string | null = null, told: { readonly id: string; readonly text: string } | null = null;
+    for (const { id, event: e } of rows) {
+        if (e.kind === 'run') { says = null; told = null; continue; }
+        if (e.kind === 'notice' && e.chat === true && e.message.endsWith(GOES_ON)) says = id;
+        else if (e.kind === 'message' && e.behind !== undefined && !(e.pending && discarded(e.pending.id))) told = { id, text: e.text };
+        else continue;
+        if (says !== null && told !== null) { line.set(says, told.text); inside.add(told.id); }
+    }
+    return { line, inside };
+}
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
     const ofTools = toolLines(detail.rows);
+    const goesOn = toldToGoOn(detail.rows, (id) => deliveries.get(id) === 'discarded');
     const nothing = unaskedNothing(detail.rows, detail.session?.running === true && detail.session.turnState === 'working');
     const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
@@ -367,6 +386,12 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             out.push({ id: row.id, who: 'system', from: '', text: e.foldedAs, delivered: true, at: row.at, carried: e.text });
             continue;
         }
+        if (e.kind === 'message' && e.behind !== undefined) {
+            lastWasThink = false;
+            if (goesOn.inside.has(row.id) || (e.pending && deliveries.get(e.pending.id) === 'discarded')) continue;
+            out.push({ id: row.id, who: 'system', from: '', text: e.behind, delivered: true, at: row.at, carried: e.text });
+            continue;
+        }
         if (asked !== null && (e.kind === 'think' || (e.kind === 'message' && e.speaker === 'agent'))) {
             if (e.text.trim() === '') continue;
             if (e.kind === 'message' && asked.reply !== null && continuesReply(e, asked.reply)) asked.parts.pop();
@@ -389,7 +414,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         if (e.kind === 'notice' && e.chat === true) {
             const text = ofTools.has(row.id) ? ofTools.get(row.id)! : e.message;
             if (text === null) continue;
-            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
+            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }), ...(goesOn.line.has(row.id) ? { carried: goesOn.line.get(row.id)! } : {}) });
             continue;
         }
         // A helper's end, said once (Tynn #1426).
@@ -669,18 +694,18 @@ export function mailSubject(text: string): string {
  * it is not (the session sees it only when the agent calls `receive`), so the person's FTQ answer never reached the chat
  * at all (the owner, beta.33: "I did not see the msg post from answering the FTQ appear").
  */
-export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string } | undefined; readonly outbound?: { readonly stationName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
+export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string; readonly agentName?: string } | undefined; readonly outbound?: { readonly stationName?: string; readonly agentName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
     // BOTH ENDS NAMED WHERE THE REGISTRY IS (Tynn #621): the chat's own rows are one workspace's agents, and a sender outside
     // them (Genie's own agent, an agent of another workspace, an app) was shown as its raw id.
     // An agent on another machine, the owner's or another person's (Tynn #1268), is its address with that machine's name.
-    const away = (id: string, stationName: string | undefined): string | null => {
+    const away = (id: string, at: { readonly stationName?: string; readonly agentName?: string } | undefined): string | null => {
         const station = readPeer(id)?.station;
-        return station === undefined ? null : outsideSender({ from: id, origin: { station, stationName: stationName ?? station } });
+        return station === undefined ? null : outsideSender({ from: id, origin: { station, stationName: at?.stationName ?? station, agentName: at?.agentName } });
     };
-    const named = (id: string, stationName?: string, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id) ?? away(id, stationName));
+    const named = (id: string, at?: { readonly stationName?: string; readonly agentName?: string }, app?: { readonly label: string }): string | null => (id === 'human' ? null : app?.label ?? nameOf(id) ?? away(id, at));
     return messages.map((m) => {
-        const fromName = named(m.from, m.origin?.stationName, m.app);
-        const toName = named(m.to, m.outbound?.stationName);
+        const fromName = named(m.from, m.origin, m.app);
+        const toName = named(m.to, m.outbound);
         return { id: m.id, from: m.from, to: m.to, text: m.text, sentAt: m.sentAt, readAt: m.readAt,
             ...(fromName !== null ? { fromName } : {}), ...(toName !== null ? { toName } : {}),
             ...(m.deliveryRefusal ? { deliveryRefusal: m.deliveryRefusal } : {}),

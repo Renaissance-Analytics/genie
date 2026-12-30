@@ -105,6 +105,12 @@ export function isPeer(participant: string): boolean {
     return readPeer(participant) !== null;
 }
 
+/** One in a message, as it was called then: a contact's agent is kept by its id, and its name with the message (Tynn #1556). */
+export function peerShown(participant: string, at?: { readonly agentName?: string | undefined; readonly stationName?: string | undefined } | undefined): string | null {
+    const p = readPeer(participant);
+    return p ? `${at?.agentName ?? `${p.name}@${p.workspace}`}@${at?.stationName ?? p.station}` : null;
+}
+
 /** A remote participant as the person and agents read it: `name@workspace@station`. `null` for anyone else. */
 export function peerLabel(participant: string, stations: readonly StationRow[]): string | null {
     const p = readPeer(participant);

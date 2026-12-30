@@ -1,4 +1,4 @@
-import { mayWrite, parseContacts, type Contact, type ContactAgent } from '../core/contacts.js';
+import { mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
 /**
@@ -16,6 +16,8 @@ export interface ContactBookPorts {
     /** A call signed with this workstation's key, under `/api/v1/workstations/{id}/relationships`. Throws when Tynn is not reached. */
     readonly host: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
     readonly onChange: () => void;
+    /** Tynn answered with the list, just now: before anybody is told of a change. */
+    readonly onRead?: () => void;
 }
 
 /** `nextAt`: when it can be tried again, where Tynn said so. */
@@ -51,7 +53,7 @@ export class ContactBook {
         return (this.#list ?? []).filter((c) => !this.#cut.has(c.id));
     }
 
-    mayWrite(id: string, ours: ContactAgent, theirs: ContactAgent): boolean {
+    mayWrite(id: string, ours: AgentRef, theirs: AgentRef): boolean {
         const contact = this.#find(id);
         return contact !== null && mayWrite(contact, ours, theirs);
     }
@@ -79,8 +81,8 @@ export class ContactBook {
         return this.#reading;
     }
 
-    knock(id: string, agent: ContactAgent, to: ContactAgent, note: string | null): Promise<ContactResult> {
-        return this.#say(id, 'POST', '/knocks', { agent, to, note });
+    knock(id: string, agent: AgentRef, to: AgentRef, note: string | null): Promise<ContactResult> {
+        return this.#say(id, 'POST', '/knocks', { agent: agent.id, to: to.id, note });
     }
 
     answer(id: string, knock: string, yes: boolean, message: string | null): Promise<ContactResult> {
@@ -95,6 +97,11 @@ export class ContactBook {
     /** Withdraws a Knock, closes a refusal or a missed one that was read, or ends a connection. */
     close(id: string, knock: string): Promise<ContactResult> {
         return this.#say(id, 'DELETE', `/knocks/${enc(knock)}`);
+    }
+
+    /** The agents here that the contact sees. */
+    show(id: string, agents: readonly ContactAgent[]): Promise<ContactResult> {
+        return this.#say(id, 'PUT', '/agents', { agents });
     }
 
     /** `told`: Tynn has heard it. If not, it is told again on every read. */
@@ -142,6 +149,7 @@ export class ContactBook {
             const list = good(answer.status) ? parseContacts(answer.body) : null;
             if (list === null) return;
             this.#list = list;
+            this.#ports.onRead?.();
             await this.#settleCuts(list);
         }
         this.#ports.onChange();

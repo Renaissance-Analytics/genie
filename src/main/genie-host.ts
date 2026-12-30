@@ -277,7 +277,7 @@ import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
-import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
+import { reviewSessionFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
@@ -341,6 +341,7 @@ import { RemoteBrowsers } from './remote-browsers.js';
 import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
+import { ContactMail } from './contact-mail.js';
 import { GuestMailHost } from './guest-mail-host.js';
 import { GuestMailVisitor } from './guest-mail-visitor.js';
 import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
@@ -1672,6 +1673,8 @@ async function main(): Promise<void> {
     let hostContactsNow: HostContacts | null = null;
     /** The switch; a cloud workstation is reached no other way, so there it is always on. */
     const remoteOn = (): boolean => managed !== null || settings.snapshot().remote_access === true;
+    /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
+    let contactMailNow: ContactMail | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
         managed: managed !== null,
         account: () => tynnAccountNow,
@@ -1695,6 +1698,8 @@ async function main(): Promise<void> {
             attach: (transport) => remoteHub.add(transport),
             onStatus,
             onRemoved: () => { void relayHostService.removed(workstationId); },
+            // Mail of a contact's workstation (Tynn #1556): only by a relationship this one has now.
+            knowsContact: (relationship, station) => hostContactsNow?.book.contacts().some((c) => c.id === relationship && c.workstationId === station && c.stands) ?? false,
             // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
             restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
@@ -1760,9 +1765,10 @@ async function main(): Promise<void> {
         tooOld: HOST_TYNN_TOO_OLD,
         socket: (url) => dialTynnSocket(url, TYNN_HOST),
         schedule: tynnTimer,
-        onChange: () => featureChanged(),
+        onChange: () => { featureChanged(); contactMailNow?.changed(); },
+        agents: () => hostRegistry.ownAgents(),
         log: say,
-    }).then(async (contacts) => { hostContactsNow = contacts; await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
+    }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store === 'registry') contacts.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -1824,6 +1830,25 @@ async function main(): Promise<void> {
     };
     const guestMail = new GuestMailHost({ ...guestMailPorts, hostName: hostname() });
     const visitMail = new GuestMailVisitor(guestMailPorts);
+    // MAIL WITH THE AGENTS OF OTHER PEOPLE'S WORKSTATIONS (Tynn #1556), both ways, by the relationships Tynn lists: this host's
+    // own key asks for the pass, so it goes on with no window open and nobody signed in.
+    const contactMail = new ContactMail({
+        ...guestMailPorts,
+        contacts: { known: () => hostContactsNow?.book.known() ?? false, fresh: () => hostContactsNow?.fresh() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => { await hostContactsNow?.book.refresh(); } },
+        link: async (contact) => {
+            if (!hostContactsNow) throw new Error('the contacts are not open yet');
+            const pop = PopKeypair.generate();
+            let grant: Awaited<ReturnType<HostContacts['mailGrant']>>;
+            try { grant = await hostContactsNow.mailGrant(contact.id, pop.publicJwk); } catch (error) { pop.discard(); throw error; }
+            if (grant.workstationId !== contact.workstationId) { pop.discard(); throw new Error('Tynn named another workstation than the contact’s'); }
+            const opened = await openRelayMember({ socket: (url) => deviceSocket(url), relayUrl: grant.relayEndpoint, workstationId: grant.workstationId, grant: grant.token, hostPublicKey: grant.hostPublicKey, pop });
+            if (!opened.ok) throw new Error(opened.reason);
+            // The workstation's own name stays here: they know it by the name it has in Tynn.
+            return stationLinkOver(opened.transport, { label: 'contact', build });
+        },
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+    });
+    contactMailNow = contactMail;
     bootStep('marketplace and gapps', stepAt);
     // THE SETTINGS, AS MAIN'S OWN CLIENT WATCHES THEM (Tynn #998, 2g-4b1): the whole data, then each change, on settings.watch.
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
@@ -1869,6 +1894,7 @@ async function main(): Promise<void> {
         hostName: hostname(),
         // Mail between the owner's workstations: here from the first call (the review of #2180, finding 1).
         crossStation,
+        contactMail,
         guestMail,
         transport: remoteHub,
         build,
@@ -4041,7 +4067,7 @@ async function main(): Promise<void> {
                 driver: async (record, cwd, id) => {
                     const account = accounts.activeFor(record.provider), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
                     if (read?.ok === false) throw new Error(read.reason);
-                    return reviewDriverFor(record, cwd, id, { account, accountKey: read?.key, ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) });
+                    return reviewSessionFor(record, cwd, id, account, hostRegistry.listAgents().filter((a) => a.workspaceId === record.workspaceId && a.id !== record.id), read?.key, say);
                 },
             });
             void reviews.sweep();
@@ -4287,11 +4313,12 @@ async function main(): Promise<void> {
     crossStation.start();
     guestMail.start();
     visitMail.start();
+    contactMail.start();
     mcp = startHostMcp({
         crossStation: {
-            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller)])).flat(),
+            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller), contactMail.peers(caller)])).flat(),
             // Another person's agent first (Tynn #1268): null = that address is not one.
-            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
+            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? (await contactMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
         toolCalls,
         stores: stores.stores,
@@ -4591,6 +4618,7 @@ async function main(): Promise<void> {
             files?.close();
             issueWatch.stop();
             assignedNow?.stop();
+            contactMail.stop();
             hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');
@@ -4650,7 +4678,7 @@ async function main(): Promise<void> {
     // With GENIE_HOST_IDLE_MS=0 there is no idle exit at all (P10.1c), so no clock.
     if (IDLE_MS !== null) {
         setInterval(() => {
-            const step = hostIdleStep({ agents: host.count, windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), IDLE_MS);
+            const step = hostIdleStep({ agents: host.count + (hostContactsNow?.connections() ?? 0), windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), IDLE_MS);
             lastBusy = step.lastBusy;
             if (step.exit) void shutdown(`idle ${Math.round(IDLE_MS / 1000)} s with nothing held and no window`);
         }, Math.min(30_000, Math.max(1_000, Math.floor(IDLE_MS / 4)))).unref?.();

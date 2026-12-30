@@ -18,7 +18,7 @@ import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../co
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { askedLine, askWords, backIn, BringBack, GO_ON, lostWords, mergeCut, nothingToAsk, toldLine } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -3270,6 +3270,8 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
+                    goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
@@ -3295,6 +3297,16 @@ export class SessionHost {
         this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
+    }
+
+    /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
+    #tellToGoOn(agentId: AgentId, entry: Running, name: string): void {
+        const { session } = entry;
+        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
+        // A provider's command goes alone, so nothing can go above it.
+        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
+        try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); }
+        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); }
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
@@ -3497,6 +3509,14 @@ export class SessionHost {
         this.#promptActions.set(agentId, tail);
         void tail.then(() => { if (this.#promptActions.get(agentId) === tail) this.#promptActions.delete(agentId); });
         return result;
+    }
+
+    /** Resolves when nothing is left in any agent's line (`#inOrder`), or after `ms`, whichever is first. */
+    async #decidedWithin(ms: number): Promise<void> {
+        let late = false, timer: ReturnType<typeof setTimeout> | undefined;
+        const over = new Promise<void>((resolve) => { timer = setTimeout(() => { late = true; resolve(); }, ms); });
+        while (this.#promptActions.size > 0 && !late) await Promise.race([Promise.all(this.#promptActions.values()), over]);
+        clearTimeout(timer);
     }
 
     /** The panel's "still on / stays on" count changed: its windows read the accounts again. A listener's failure is its own. */
@@ -4359,12 +4379,16 @@ export class SessionHost {
      * after the stop returns; a wait that begins right after the stop has already looked, and the reply is lost with
      * the process. Measured in Electron on omarchy-test (2026-10-21): a thread write not awaited before the quit
      * proceeded reached the file 0 times in 20, and left the thread's lock file behind every time.
+     *
+     * And for what is still being decided about a stopped agent's messages (`#inOrder`, Tynn #1578): that is written after
+     * the stop too, by no session, so `settled()` does not know of it. It may read a chat that does not answer: bounded the
+     * same, and the next start decides it then.
      */
     async drained(exitWithinMs: number): Promise<void> {
         // Stops still reading, reaping or verifying (Genie's asynchronous tree, genie#1201): a quit before their kill would
         // leave the provider behind. Bounded by the caller's own wait.
         await Promise.all([...this.#ending.values()].map((e) => e.catch(() => undefined)));
-        await Promise.all([...this.#stopped].filter((s) => s.exit === null).map((s) => s.exitedWithin(exitWithinMs)));
+        await Promise.all([this.#decidedWithin(exitWithinMs), ...[...this.#stopped].filter((s) => s.exit === null).map((s) => s.exitedWithin(exitWithinMs))]);
         await this.settled();
     }
 
