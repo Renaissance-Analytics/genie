@@ -173,6 +173,8 @@ try {
     if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
     await uncover(g.host);
     await go(p, 'genie://dashboard');
+    // None of them runs, and the Dashboard lists those only when asked to.
+    await click(p, '[data-dashboard-filter="stopped"]', 60_000);
     check(await click(p, `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`, 60_000) && await until(async () => (await text(p, '[data-chat]'))?.includes('front-desk'), 20_000), '0-an-agent-is-open-as-a-person-opens-it');
 
     // ── THE LIST ──
