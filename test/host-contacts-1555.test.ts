@@ -433,11 +433,86 @@ describe('the contacts of a running host', () => {
         h.world.lists['ws-1'] = [{ ...row('r1'), agents: [] }, { ...row('r2'), rights: rights(true), agents: plain(['front-desk', 'shop'], ['writer', 'atlas']) }];
         await h.contacts.look();
         await settle();
-        expect(await h.contacts.show('r1', ['agent-writer', 'agent-nobody'])).toEqual({ ok: true });
+        expect(await h.contacts.show('r1', ['agent-writer', 'agent-nobody'], [])).toEqual({ ok: true });
         expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['writer', null]) }]);
         // Where the contact visits, what was given says it.
-        expect(await h.contacts.show('r2', [])).toMatchObject({ ok: false });
+        expect(await h.contacts.show('r2', [], [])).toMatchObject({ ok: false });
         expect(h.told).toHaveLength(1);
+    });
+
+    describe('one that cannot be seen here for a moment, while the person changes another', () => {
+        /** `till` is on the contact's list and not found here; `front-desk` and `writer` are. */
+        async function away() {
+            const h = await host();
+            h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+            h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null], ['till', null]) }];
+            await h.contacts.look();
+            await settle();
+            expect(h.told).toEqual([]);
+            return h;
+        }
+        const names = (h: Awaited<ReturnType<typeof host>>) => (h.told.at(-1)!.agents as Array<{ name: string }>).map((a) => a.name).sort();
+
+        it('stays: nobody took it off', async () => {
+            const h = await away();
+            expect(await h.contacts.show('r1', ['agent-front-desk', 'agent-writer'], [])).toEqual({ ok: true });
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            // The other is here and not ticked: it goes at once.
+            expect(await h.contacts.show('r1', [], ['agent-front-desk'])).toEqual({ ok: true });
+            expect(names(h)).toEqual(['till']);
+        });
+        it('one that is here and not ticked goes at once, also when the page does not name it', async () => {
+            const h = await away();
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['till', 'writer']);
+        });
+        it('still gone after five minutes: it leaves', async () => {
+            const h = await away();
+            h.world.now += CONTACTS_RECHECK_MS - 1;
+            await h.contacts.show('r1', ['agent-front-desk'], []);
+            expect(names(h)).toEqual(['front-desk', 'till']);
+            h.world.now += 1;
+            await h.contacts.show('r1', ['agent-front-desk'], []);
+            expect(names(h)).toEqual(['front-desk']);
+        });
+        it('first missed by the change itself: the five minutes begin there', async () => {
+            const h = await away();
+            h.here.agents = [mine('writer', 'atlas')];
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['front-desk', 'till', 'writer']);
+            h.world.now += CONTACTS_RECHECK_MS;
+            await h.contacts.show('r1', ['agent-writer'], []);
+            expect(names(h)).toEqual(['writer']);
+        });
+        it('taken off by the person just as it went: it goes at once, and does not come back with it', async () => {
+            const h = await away();
+            await h.contacts.show('r1', ['agent-front-desk'], ['agent-till']);
+            expect(names(h)).toEqual(['front-desk']);
+        });
+    });
+
+    it('an agent taken off while another contact is being told is not brought back by the list from before', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', null]) }, { ...row('r2'), agents: plain(['front-desk', null], ['writer', null]) }];
+        await h.contacts.look();
+        await settle();
+        const named = [{ id: 'agent-front-desk', name: 'reception', workspace: null }];
+        let go = () => {};
+        h.world.hold = new Promise<void>((done) => { go = done; });
+        // Renamed: both contacts are to be told, and Tynn is slow over the first.
+        h.here.agents = [{ ...mine('reception', 'shop'), id: 'agent-front-desk' }, mine('writer', 'atlas')];
+        h.contacts.agentsChanged();
+        await settle();
+        expect(h.told.map((t) => t.path)).toEqual(['ws-1/relationships/r1/agents']);
+        const off = h.contacts.show('r2', ['agent-front-desk'], ['agent-writer']);
+        await settle();
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: named }, { ...row('r2'), agents: named }];
+        h.world.hold = null;
+        go();
+        expect(await off).toEqual({ ok: true });
+        await settle();
+        expect(h.told.filter((t) => t.path.includes('/r2/')).map((t) => t.agents)).toEqual([named]);
     });
 
     it('one that was away for a moment keeps its place', async () => {

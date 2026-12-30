@@ -50,7 +50,7 @@ it('every call of the page reaches the host as it was made, and its answer comes
     const yes = { link: TOKEN, on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] } as const;
     const got = {
         read: await mine.read(true), invite: await mine.invite(invite), withdraw: await mine.withdraw('rel_9'), open: await mine.open(TOKEN), accept: await mine.accept(yes),
-        decline: await mine.decline(TOKEN), change: await mine.change('rel_1', { askEachVisit: true }), show: await mine.show('rel_1', ['agent_1']), cut: await mine.cut('rel_1'),
+        decline: await mine.decline(TOKEN), change: await mine.change('rel_1', { askEachVisit: true }), show: await mine.show('rel_1', ['agent_1'], ['agent_2']), cut: await mine.cut('rel_1'),
     };
     expect(got).toEqual(answers);
     expect(Object.keys(got).map((name) => `contacts.${name}`).sort()).toEqual([...CONTACTS_METHODS].sort());

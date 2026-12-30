@@ -295,8 +295,8 @@ describe('one relationship', () => {
     });
     it('shows the agents that were picked', async () => {
         const { api, show } = page();
-        await api.show('rel_1', ['agent_2']);
-        expect(show).toHaveBeenCalledWith('rel_1', ['agent_2']);
+        await api.show('rel_1', ['agent_2'], ['agent_1']);
+        expect(show).toHaveBeenCalledWith('rel_1', ['agent_2'], ['agent_1']);
     });
     it('while the agents here cannot be read, nobody is invited or accepted with none by mistake', async () => {
         const { api, asked } = page({}, { own: null });
@@ -308,7 +308,7 @@ describe('one relationship', () => {
 
 describe('who is answered', () => {
     const here: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
-    const args: Readonly<Record<string, unknown[]>> = { 'contacts.read': [true], 'contacts.invite': [{ role: 'client' }], 'contacts.open': [TOKEN], 'contacts.accept': [{ link: TOKEN, on: 'yours', whole: true }], 'contacts.decline': [TOKEN], 'contacts.withdraw': ['rel_9'], 'contacts.change': ['rel_1', { askEachVisit: true }], 'contacts.show': ['rel_1', []], 'contacts.cut': ['rel_1'] };
+    const args: Readonly<Record<string, unknown[]>> = { 'contacts.read': [true], 'contacts.invite': [{ role: 'client' }], 'contacts.open': [TOKEN], 'contacts.accept': [{ link: TOKEN, on: 'yours', whole: true }], 'contacts.decline': [TOKEN], 'contacts.withdraw': ['rel_9'], 'contacts.change': ['rel_1', { askEachVisit: true }], 'contacts.show': ['rel_1', [], []], 'contacts.cut': ['rel_1'] };
     it('this machine’s own window, and nobody else', async () => {
         const { api, asked, book } = page(), answers = contactsOwnAnswers(() => api);
         expect(Object.keys(args).sort()).toEqual([...CONTACTS_METHODS].sort());
@@ -321,7 +321,7 @@ describe('who is answered', () => {
     });
     it('what it cannot read is refused, never filled in', async () => {
         const { api, asked, book, show } = page(), answers = contactsOwnAnswers(() => api);
-        for (const [method, bad] of [['contacts.invite', [{ role: 'king' }]], ['contacts.invite', [null]], ['contacts.accept', [{ link: TOKEN }]], ['contacts.change', ['rel_1', {}]], ['contacts.change', ['rel_1', { askEachVisit: 'yes' }]], ['contacts.show', ['rel_1', [1]]], ['contacts.cut', [null]], ['contacts.withdraw', ['']]] as const) {
+        for (const [method, bad] of [['contacts.invite', [{ role: 'king' }]], ['contacts.invite', [null]], ['contacts.accept', [{ link: TOKEN }]], ['contacts.change', ['rel_1', {}]], ['contacts.change', ['rel_1', { askEachVisit: 'yes' }]], ['contacts.show', ['rel_1', [1], []]], ['contacts.show', ['rel_1', [], [1]]], ['contacts.show', ['rel_1', []]], ['contacts.cut', [null]], ['contacts.withdraw', ['']]] as const) {
             expect(await answers[method]!([...bad], here), `${method} ${JSON.stringify(bad)}`).toMatchObject({ ok: false });
         }
         expect([asked.length, book.cut.mock.calls.length, show.mock.calls.length]).toEqual([0, 0, 0]);

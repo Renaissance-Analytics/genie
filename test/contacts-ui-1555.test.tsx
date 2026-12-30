@@ -353,7 +353,21 @@ describe('one relationship', () => {
         const { api } = await into('rel_1');
         expect([choice('front-desk').checked, choice('docs-writer').checked]).toEqual([true, false]);
         await choose('docs-writer');
-        expect(api.show).toHaveBeenCalledWith('rel_1', ['agent_1', 'agent_2']);
+        expect(api.show).toHaveBeenLastCalledWith('rel_1', ['agent_1', 'agent_2'], []);
+    });
+    it('what is taken off is said as taken off, and one that is not listed now is neither', async () => {
+        const { api } = await into('rel_1', {}, () => view({ contacts: [{ ...mara, ours: [...mara.ours, { id: 'agent_9', name: 'till', workspace: null }] }, tobias] }));
+        await choose('front-desk');
+        expect(api.show).toHaveBeenLastCalledWith('rel_1', [], ['agent_1']);
+    });
+    it('"none of your agents" is not said while they see one that is not listed now', async () => {
+        await into('rel_1', {}, () => view({ contacts: [{ ...mara, ours: [{ id: 'agent_9', name: 'till', workspace: null }] }, tobias] }));
+        expect(q('[data-agents-none]')).toBeNull();
+        expect(choice('front-desk').checked).toBe(false);
+    });
+    it('and is said once they see none', async () => {
+        await into('rel_1', {}, () => view({ contacts: [{ ...mara, ours: [] }, tobias] }));
+        expect(words(q('[data-agents-none]'))).toBe('They see none of your agents.');
     });
     it('Cut asks once, says that it cannot be undone, and only then cuts', async () => {
         const { api } = await into('rel_1');
