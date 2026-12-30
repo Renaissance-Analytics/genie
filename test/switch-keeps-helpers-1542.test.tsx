@@ -177,6 +177,44 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         return id;
     };
 
+    /** Claude Code's list of what runs in the background: one the agent waits for in its own turn is not in it. */
+    const list = (...tasks: { id: string; type: string }[]) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'tasks' }, _meta: { 'particle.academy/background_tasks': tasks.map(({ id, type }) => ({ taskId: id, taskType: type, description: `Work ${id}` })) } });
+    it.each([
+        ['waited for', 'nothing else', false, false], ['waited for', 'a command of its own that ends meanwhile', false, true],
+        ['in the background', 'nothing else', true, false], ['in the background', 'a command of its own that ends meanwhile', true, true],
+    ] as const)('in the middle of the agent’s own turn, with a helper %s and %s: it is not cut, and the agent moves once the helper is done', async (_how, _beside, background, beside) => {
+        fake();
+        const w = world(), id = w.start(), agent = { id: SUB.id, type: 'local_agent' }, watch = { id: 'bsh1', type: 'local_bash' };
+        w.host.prompt(id, 'work', 'you');
+        await comes(() => w.runs[0]!.prompts.length > 0);
+        const { events } = w.runs[0]!;
+        events.onUpdate?.(says('I look into it.'));
+        if (beside) { for (const u of shell) events.onUpdate?.(u); events.onUpdate?.(list(watch)); }
+        events.onUpdate?.(call('toolu_sub', 'Agent', 'other', { description: SUB.description, run_in_background: background }));
+        events.onUpdate?.(task({ event: 'started', taskId: SUB.id, toolUseId: 'toolu_sub', taskType: 'local_agent', description: SUB.description, ambient: false, isBackgrounded: background }));
+        if (background) { events.onUpdate?.(list(...(beside ? [watch] : []), agent)); events.onUpdate?.(called('toolu_sub')); events.onUpdate?.(says('It works on that.')); }
+        await step(2_000);
+        w.switchTo(w.B);
+        const held = { helpers: 1, commands: beside ? 1 : 0, until: null };
+        expect(goes(w, id)).toEqual(held);
+        await step(5_000);
+        if (beside) {
+            events.onUpdate?.(task({ event: 'ended', taskId: 'bsh1', toolUseId: 'toolu_sh', status: 'completed', summary: 'Done.' }));
+            events.onUpdate?.(list(...(background ? [agent] : [])));
+        }
+        await step(40_000);
+        expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
+        expect(goes(w, id)).toEqual({ helpers: 1, commands: 0, until: null });
+        events.onUpdate?.(SUB_OVER);
+        if (background) events.onUpdate?.(list());
+        else events.onUpdate?.(called('toolu_sub'));
+        events.onUpdate?.(says('The helper is done.'));
+        await comes(() => w.of(id).length === 2);
+        expect(w.of(id).map((r) => r.account)).toEqual([w.A.label, w.B.label]);
+        // It was done: nothing of it is asked for again.
+        expect(w.said(w.of(id)[1])).not.toContain(SUB.id);
+    });
+
     it('a helper is not cut: the switch is taken at once, what holds it is said, and the agent moves with its next work once the helper is done', async () => {
         fake();
         const w = world(), id = await with_(w, subagent);

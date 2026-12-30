@@ -318,6 +318,67 @@ describe('the person’s own message sent mid-reply', () => {
     });
 });
 
+describe('what an agent has in the background is known at once, also in the middle of its reply (Tynn #1542)', () => {
+    const helper = (payload: Record<string, unknown>) => ({ ...notice('task'), _meta: { 'particle.academy/task': { taskId: 'h1', toolUseId: 'toolu_h1', taskType: 'local_agent', description: 'Fix the links', ambient: false, ...payload } } });
+    const ROWS: Record<string, Record<string, unknown>> = {
+        'a helper that starts': helper({ event: 'started' }),
+        'one that is done': helper({ event: 'ended', status: 'completed' }),
+        'the list of what runs': { ...notice('background tasks'), _meta: { 'particle.academy/background_tasks': [{ taskId: 'h1', taskType: 'local_agent', description: 'Fix the links' }] } },
+    };
+    it.each(Object.entries(ROWS))('%s: there before the reply goes on, which stays one, live, on the phone and after a restart', async (_name, row) => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        const before = s.live.length;
+        s.emit(row);
+        expect(s.live.slice(before).map((r) => r.event.kind)).toEqual(['notice']);
+        s.emit(chunk(B, 'm1'));
+        expect(s.bubbles()).toEqual([WHOLE]);
+        expect(s.phone().filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
+    });
+
+    it.each(Object.entries(ROWS))('%s, in the middle of a thought: the same, and the thought reads as one, with no break in its words', async (_name, row) => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('Weighing the opt'));
+        const before = s.live.length;
+        s.emit(row);
+        expect(s.live.slice(before).map((r) => r.event.kind)).toEqual(['notice']);
+        s.emit(thought('ions, then the '));
+        s.emit(row);
+        s.emit(thought('next step.'));
+        const whole = ['thinking: Weighing the options, then the next step.'];
+        expect(s.chat().filter((l) => l.startsWith('thinking'))).toEqual(whole);
+        expect(s.phone().filter((l) => l.startsWith('thinking'))).toEqual(whole);
+        s.emit(chunk('Done.', 'm1'));
+        s.emit(thought('Another one.'));
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('thinking'))).toEqual([...whole, 'thinking: Another one.']);
+    });
+
+    it('two thoughts with only such a row between them, the first of them over, stay two', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('One.'));
+        s.emit(mine('t1'));
+        s.emit(ROWS['a helper that starts']!);
+        s.emit(thought('Two.'));
+        expect(s.chat().filter((l) => l.startsWith('thinking')).join('|')).not.toContain('One.Two.');
+    });
+
+    it('that it works on, and a helper’s own calls, still wait for the reply: they come all the time and change nothing', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        const before = s.live.length;
+        s.emit(helper({ event: 'progress' }));
+        s.emit(theirs('t1'));
+        expect(s.live).toHaveLength(before);
+    });
+});
+
 describe('every row Genie writes itself', () => {
     /** Each kind of row Genie writes, by what makes the session write it. */
     type S = ReturnType<typeof open>;

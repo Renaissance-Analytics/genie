@@ -64,8 +64,10 @@ function genie(options: { slow?: boolean } = {}) {
     const host = new SessionHost({
         userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
-        driverFor: (record) => ({ events }) => {
+        driverFor: (record) => ({ events, shellLines }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
+            // As the real one does: Genie knows how this run was launched, and so what a new setting changes.
+            shellLines?.launch();
             let running = false;
             const run = { id: record.id, prompts: [] as string[], events, exit: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
             runs.push(run);
@@ -139,8 +141,10 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
         void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
         await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
         void g.drain.begin('upgrade', () => undefined);
-        expect(await g.host.promptWith(atlas.id, 'rename the folder', [])).toEqual({ ok: true });
+        // It is written down behind what the old run had not read, which is looked at once that run has ended.
+        const sent = g.host.promptWith(atlas.id, 'rename the folder', []);
         g.letItEnd();
+        expect(await sent).toEqual({ ok: true });
         await g.host.ended(atlas.id);
         await wait(700);
         expect(g.of(atlas.id)).toHaveLength(1);

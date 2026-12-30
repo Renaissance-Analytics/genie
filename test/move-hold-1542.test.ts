@@ -35,6 +35,17 @@ describe('what holds a move', () => {
         expect(held(rows, 211)).toBeNull();
     });
 
+    it('a helper the agent waits for is in no list of the provider’s, and holds it all the same', () => {
+        const rows = [helper(-5, 'a', { backgrounded: false }), live(-4, 'b')];
+        expect(held(rows, 0)).toEqual({ helpers: 2, commands: 0, until: null });
+        rows.push(live(5));
+        expect(held(rows, 6)).toEqual({ helpers: 1, commands: 0, until: null });
+        // Its end is what counts for a command that came after the switch, not that list.
+        rows.push(over(20, 'a'), command(21, 'c'));
+        expect(held(rows, 49)).toEqual({ helpers: 0, commands: 1, until: at(50) });
+        expect(held(rows, 50)).toBeNull();
+    });
+
     it('a helper that shows no step for 30 minutes holds it no longer, and it is known when to look again', () => {
         const rows = [helper(-5, 'a'), step(10, 'a')];
         expect(moveHold(rows, T0, at(39))).toEqual({ hold: { helpers: 1, commands: 0, until: null }, next: at(40) });
