@@ -61,6 +61,7 @@ export const ENGINE_METHODS = [
     'engine.resolvePrompt',
     'engine.recordOwed',
     'engine.deliverOwed',
+    'engine.deliverKept',
     'engine.forgetShown',
     'engine.ended',
     'engine.settled',

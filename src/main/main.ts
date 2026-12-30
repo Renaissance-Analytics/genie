@@ -1912,9 +1912,9 @@ async function boot(): Promise<void> {
                 if (resume) await engine.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
                 throw new Error(started.reason);
             }
-            // A start that was refused has no session to take the resume prompt: it is KEPT as owed, and the agent's
-            // Restart delivers it (genie#1238). It used to be dropped, and the interrupted work with it.
-            if (resume && !(await engine.prompt(record.id, RESUME_AFTER_RESTART, 'genie'))) await engine.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
+            // What was held over the restart goes first (Tynn #1535), then the word to go on, which is kept as owed when no
+            // session takes it, and the agent's Restart delivers it (genie#1238).
+            await engine.deliverKept(record.id, resume ? { text: RESUME_AFTER_RESTART, by: 'genie' } : undefined);
         },
         log: lifecycleLog,
     });
