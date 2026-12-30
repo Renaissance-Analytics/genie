@@ -61,7 +61,7 @@ export function PairPin({ pin, pinEnded, pairUrl, now, devices = [], onAction }:
         );
     }
     if (!ended) return null;
-    const replaces = pin ? null : (ended.replaces ?? null);
+    const replaces = pin ? pin.replaces : ended.replaces;
     return (
         <div data-pin-ended={ended.reason} className="basis-full">
             <div data-pair-slot="ended" className={SLOT}>
