@@ -31,6 +31,7 @@ import {
     ACCOUNTS_METHODS,
     ACTIVITY_LOG_EVENT,
     COMPLIANCE_EVENT,
+    DEPLOY_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
     PINS_EVENT,
@@ -200,7 +201,7 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     // The answer to an elevation's password prompt (Tynn #973): only the connection that was asked may answer (its broker).
     'elevation.answer',
     // A council's decisions, members and rules (Tynn #867).
-    'councils.act',
+    'councils.act', 'deploy.ask', 'deploy.act',
     // What is pinned for this host's person (Tynn #1611).
     'pins.act',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
@@ -1817,7 +1818,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -2094,7 +2095,7 @@ export class RemoteHost {
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
         if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
-        if (channel === COMPLIANCE_EVENT) return payload;
+        if (channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return payload;
         return NOT_SENT;
     }
 
@@ -2120,7 +2121,7 @@ export class RemoteHost {
         // That the activity history changed (Tynn #1139): a signal with no rows; its read answers only this workspace's.
         if (channel === ACTIVITY_LOG_EVENT) return payload;
         // A review of its own workspace went on (Tynn #520).
-        if (channel === COMPLIANCE_EVENT) return (payload as { workspaceId?: unknown } | null)?.workspaceId === workspaceId ? payload : NOT_SENT;
+        if (channel === COMPLIANCE_EVENT || channel === DEPLOY_EVENT) return (payload as { workspaceId?: unknown } | null)?.workspaceId === workspaceId ? payload : NOT_SENT;
         return NOT_SENT;
     }
 }

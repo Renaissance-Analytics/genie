@@ -65,7 +65,7 @@ export function deployRuleBook(file: string, audit: Pick<DeployAudit, 'append'>)
                 if (wanted === null) return { ok: false, reason: 'This is not a rule Genie knows.' } as const;
                 const all = read();
                 if (all === null) return { ok: false, reason: NOT_READ } as const;
-                try { await audit.append({ actor: { kind: 'person' }, action: 'rules', result: `was ${JSON.stringify(at(all, place) ?? {})}, is ${JSON.stringify(wanted)}`, target: keyOf(place) }); } catch { return { ok: false, reason: 'Genie could not write this down, so the rule is as it was.' } as const; }
+                try { await audit.append({ actor: { kind: 'person' }, action: 'rules', result: `was ${JSON.stringify(at(all, place) ?? {})}, is ${JSON.stringify(wanted)}`, target: keyOf(place), workspaceId: place.workspaceId }); } catch { return { ok: false, reason: 'Genie could not write this down, so the rule is as it was.' } as const; }
                 const others = all.filter((k) => keyOf(k.place) !== keyOf(place));
                 mkdirSync(dirname(file), { recursive: true });
                 writeFileSync(`${file}.tmp`, JSON.stringify({ rules: Object.keys(wanted).length === 0 ? others : [...others, { place, own: wanted }] }, null, 2), { mode: 0o600 });

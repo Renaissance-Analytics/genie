@@ -95,6 +95,9 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
+    // Deployment (Tynn #883): this host has none, and says so the same both ways.
+    'deploy.page': ['work'], 'deploy.place': ['work', 'place-1'], 'deploy.costs': ['work', 'acc-1'], 'deploy.logs': ['work', 'place-1', null, null], 'deploy.record': ['work'],
+    'deploy.ask': ['work', { ask: 'services', accountId: 'acc-1' }], 'deploy.act': ['work', { do: 'reject', planId: 'plan-1' }],
     // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
     'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
     'access.lockMachine': [], 'access.letIn': ['000000'], 'access.remove': [], 'access.addAgain': [],

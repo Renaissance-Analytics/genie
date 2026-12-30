@@ -24,6 +24,9 @@ export interface AuditRecord {
     readonly result: string;
     readonly accountId?: string;
     readonly target?: string;
+    /** The workspace it was done in, and what the place was called then: a place that is gone is still named (Tynn #883). */
+    readonly workspaceId?: string;
+    readonly name?: string;
     readonly planHash?: string;
     readonly approvalId?: string;
     readonly requestId?: string;
@@ -109,6 +112,11 @@ export class DeployAudit {
             throw error;
         }
         return text.split('\n').filter((line) => line.trim().length > 0);
+    }
+
+    /** Every line as it stands, for the person's own copy. Null: it cannot be read, or a line of it is none of Genie's. */
+    async read(): Promise<(AuditRecord & { readonly at: string })[] | null> {
+        try { await this.#tail; return (await this.#lines()).map((line) => JSON.parse(line) as AuditRecord & { readonly at: string }); } catch { return null; }
     }
 
     async #lastHash(): Promise<string> {

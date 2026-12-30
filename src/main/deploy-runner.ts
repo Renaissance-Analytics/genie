@@ -192,7 +192,7 @@ export class DeployRunner {
         if (!target.adopted) return no('Genie made this service itself. Its rules say what agents may do.');
         // It is stopped whether or not that can be written down: it only takes a right away.
         this.#ports.targets.update(targetId, { managed: false, managedSince: null });
-        await this.#ports.audit.append({ actor: { kind: 'person' }, action: 'manage', result: 'stopped', accountId: target.accountId, target: targetId }).catch((error: unknown) => this.#ports.log(`deploy: its record was not written: ${words(error)}`));
+        await this.#ports.audit.append({ actor: { kind: 'person' }, action: 'manage', result: 'stopped', accountId: target.accountId, target: targetId, workspaceId, name: target.name }).catch((error: unknown) => this.#ports.log(`deploy: its record was not written: ${words(error)}`));
         this.#ports.changed();
         return { ok: true };
     }
@@ -445,8 +445,9 @@ export class DeployRunner {
     }
 
     async #record(item: DeployItem, actor: AuditActor, action: string, result: string, approvalId: string | null = null, requestId?: string): Promise<boolean> {
+        const name = this.#ports.targets.get(item.targetId)?.name;
         try {
-            await this.#ports.audit.append({ actor, action, result, accountId: item.plan.target.accountId, target: item.targetId, planHash: item.plan.hash, ...(approvalId === null ? {} : { approvalId }), ...(requestId === undefined ? {} : { requestId }) });
+            await this.#ports.audit.append({ actor, action, result, accountId: item.plan.target.accountId, target: item.targetId, workspaceId: item.workspaceId, ...(name === undefined ? {} : { name }), planHash: item.plan.hash, ...(approvalId === null ? {} : { approvalId }), ...(requestId === undefined ? {} : { requestId }) });
             return true;
         } catch (error) {
             this.#ports.log(`deploy ${item.id}: its record was not written: ${words(error)}`);

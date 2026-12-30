@@ -1,4 +1,5 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
+import type { Acted, DeployAnswer, DeployBridge, PageReply } from '../core/deploy-page.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
 import type { ActivityCleared } from '../core/activity-log.js';
@@ -12,7 +13,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, DEPLOY_EVENT, LOCAL_EVENTS, PINS_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type DeployEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -714,6 +715,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             run: (id, flow, given) => answer<RunReply>('compliance.run', id, flow, ...(given === undefined ? [] : [given])),
             stop: (id, run) => answer<RunReply>('compliance.stop', id, run),
             onRuns: (listener) => on(local ? LOCAL_EVENTS.compliance : COMPLIANCE_EVENT, (p) => { listener((p as ComplianceEvent).workspaceId); }),
+        },
+        // Deployment (Tynn #883): the host's, for every client. A key goes there inside `act`, and nothing brings one back.
+        deploy: {
+            page: (id) => answer<PageReply>('deploy.page', id),
+            place: (id, place) => answer<Awaited<ReturnType<DeployBridge['place']>>>('deploy.place', id, place),
+            costs: (id, account) => answer<Awaited<ReturnType<DeployBridge['costs']>>>('deploy.costs', id, account),
+            logs: (id, place, deployId, after) => answer<Awaited<ReturnType<DeployBridge['logs']>>>('deploy.logs', id, place, deployId, after),
+            record: (id) => answer<Awaited<ReturnType<DeployBridge['record']>>>('deploy.record', id),
+            ask: (id, question) => answer<DeployAnswer>('deploy.ask', id, question),
+            act: (id, act) => answer<Acted>('deploy.act', id, act),
+            onChange: (listener) => on(local ? LOCAL_EVENTS.deploy : DEPLOY_EVENT, (p) => { listener((p as DeployEvent).workspaceId); }),
         },
         ...(local ? {
             accountRetry: (agentId: string) => answer<{ ok: true } | { ok: false; reason: string }>('accountRetry', agentId),

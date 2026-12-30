@@ -284,6 +284,11 @@ import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
 import { reviewSessionFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
+import { listenForAnswer } from './deploy-loopback.js';
+import { DeployPageHost } from './deploy-page-host.js';
+import { deployOwnAnswers } from './deploy-protocol.js';
+import type { ProviderAdapter } from './deploy-provider.js';
+import { workspaceRepos } from './workspace-repos.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
@@ -1208,6 +1213,8 @@ async function main(): Promise<void> {
     });
     /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
     let councilPageNow: CouncilPage | null = null;
+    let deployPageNow: DeployPageHost | undefined;
+    const deployChanges = new Set<(workspaceId: string) => void>();
     const accountChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
@@ -1952,7 +1959,9 @@ async function main(): Promise<void> {
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
-                ...complianceOwnAnswers(compliance) },
+                ...complianceOwnAnswers(compliance),
+                // Where each workspace runs (Tynn #883), and what the person does there.
+                ...deployOwnAnswers(() => deployPageNow, (context) => featureCallers.presentation(context)?.openExternal ?? null) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
@@ -1960,6 +1969,8 @@ async function main(): Promise<void> {
             pins: { onChange: (listener) => pins.onChange(listener) },
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,
+            // ...and that something of a workspace's deployments changed (Tynn #883), the same way.
+            deployments: { onChange: (listener) => { deployChanges.add(listener); return () => { deployChanges.delete(listener); }; } },
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -3274,8 +3285,9 @@ async function main(): Promise<void> {
         log: say,
     });
     // DEPLOYMENT (Tynn #874): the plans that wait are on the Deck, and its `answer` is handed to the features' deck alone, as the councils' is.
+    const deployAdapters: readonly ProviderAdapter[] = [];
     const deployment = deployHost({
-        home, keychain, adapters: [], log: say,
+        home, keychain, adapters: deployAdapters, log: say,
         agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
         tell: async (to, { key, subject, level, text }) => {
             const source = { kind: 'genie', id: 'deployment', name: 'Deployment', workspaceId: hostRegistry.anyAgent(to)?.workspaceId ?? '' } as const;
@@ -3321,7 +3333,13 @@ async function main(): Promise<void> {
     host.subscribe((id) => { void tynnApprovals.seen(hostRegistry.find(id)?.name); });
     complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
-    deployment.onChange(() => phoneRegistry.touch());
+    const deploymentsChanged = (): void => { phoneRegistry.touch(); for (const { id } of hostRegistry.listWorkspaces()) for (const listener of [...deployChanges]) listener(id); };
+    deployment.onChange(deploymentsChanged);
+    deployPageNow = new DeployPageHost({
+        deployment, adapters: deployAdapters, listen: listenForAnswer, changed: deploymentsChanged,
+        workspaces: () => hostRegistry.listWorkspaces().filter((w) => w.asleep !== true).map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })),
+        repos: async (id) => { const at = hostRegistry.workspace(id)?.path; return at === undefined ? [] : workspaceRepos(at); },
+    });
     councilPageNow = new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => councilOwner(tynnAccountNow),
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),

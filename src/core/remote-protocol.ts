@@ -73,6 +73,13 @@ export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'com
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
 
 /**
+ * DEPLOYMENT (Tynn #883): a workspace's places and how each is; what they cost, their logs and the record, for who may see the whole host;
+ * what a provider is asked before there is a plan, and what the person does, with full control of the host (main/deploy-protocol.ts).
+ */
+export const DEPLOY_METHODS = ['deploy.page', 'deploy.place', 'deploy.costs', 'deploy.logs', 'deploy.record', 'deploy.ask', 'deploy.act'] as const;
+export type DeployMethod = (typeof DEPLOY_METHODS)[number];
+
+/**
  * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292): Settings > Network > Who has access, and nothing else, asks these. Every one is
  * `local`: this machine's own window. No other machine's window, phone or guest has them, whatever control it has, and no agent
  * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
@@ -300,6 +307,7 @@ export const REMOTE_METHODS = [
     ...COUNCILS_METHODS,
     ...PINS_METHODS,
     ...COMPLIANCE_METHODS,
+    ...DEPLOY_METHODS,
     ...ACCESS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
@@ -365,7 +373,9 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // That something was pinned, changed or taken off (Tynn #1611): every window of this machine reads the pins again.
     pins: 'local-pins',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
-    compliance: 'local-compliance' } as const;
+    compliance: 'local-compliance',
+    // That something of a workspace's deployments changed (Tynn #883): the window that shows them reads them again.
+    deploy: 'local-deploy' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
@@ -381,6 +391,10 @@ export const ACCOUNTS_EVENT = 'accounts';
 /** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
 export const COMPLIANCE_EVENT = 'compliance';
 export interface ComplianceEvent { readonly workspaceId: string }
+
+/** That something of `workspaceId`'s deployments changed (Tynn #883), to another machine's window or a phone. A signal: what is so now is read. */
+export const DEPLOY_EVENT = 'deploy';
+export interface DeployEvent { readonly workspaceId: string }
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -623,6 +637,14 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    // Deployment (Tynn #883): how it is, is a read; asking a provider with the person's sign-in, and all that is done, a write with full control.
+    'deploy.page': 'read',
+    'deploy.place': 'read',
+    'deploy.costs': 'read',
+    'deploy.logs': 'read',
+    'deploy.record': 'read',
+    'deploy.ask': 'write',
+    'deploy.act': 'write',
     'access.read': 'local',
     'access.newLink': 'local',
     'access.endLink': 'local',
@@ -649,7 +671,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
 export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
-export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
+export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'deploy.page', 'deploy.place', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 
 export type AuthRequest =
     | { kind: 'pin'; code: string; label?: string }

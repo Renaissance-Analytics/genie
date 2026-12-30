@@ -37,6 +37,8 @@ export interface DeployHost {
     readonly deck: DeployDeck;
     readonly desk: DeployDesk;
     readonly forAgents: DeployForAgents;
+    /** What was done, for the person's own copy (Tynn #883). */
+    readonly record: Pick<DeployAudit, 'append' | 'read'>;
     onChange(listener: () => void): () => void;
     stop(): void;
 }
@@ -76,7 +78,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     });
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter, newestCommit });
     return {
-        desk, forAgents: { desk, audit, rulesFor: (target) => rules.rulesFor(target) },
+        desk, record: audit, forAgents: { desk, audit, rulesFor: (target) => rules.rulesFor(target) },
         accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, rulesFor: (target) => rules.rulesFor(target), agentId: ports.agentId }),
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
         stop: () => runner.close(),

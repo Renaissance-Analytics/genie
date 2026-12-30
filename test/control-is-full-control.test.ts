@@ -29,10 +29,10 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
-        'compliance.reviews', 'compliance.report', 'compliance.guides',
+        'compliance.reviews', 'compliance.report', 'compliance.guides', 'deploy.page', 'deploy.place',
     ],
     'OCVR-': [
-        'features.snapshot', 'councils.overview', 'councils.proposal', 'pins.list',
+        'features.snapshot', 'councils.overview', 'councils.proposal', 'pins.list', 'deploy.costs', 'deploy.logs', 'deploy.record',
     ],
     'OC--W': [
         'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'prompt', 'resolvePrompt', 'addAgent', 'answerApproval',
@@ -54,7 +54,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'workspaces.tynnBoardAction', 'workspaces.tynnPage', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction',
         'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'logins.design', 'accounts.switch', 'logins.provider', 'crashReport.draft',
         'crashReport.send', 'providers.chooseProgram', 'files.openExternal', 'files.reveal', 'host.mkdir', 'features.act', 'elevation.answer',
-        'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act',
+        'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act', 'deploy.ask', 'deploy.act',
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',

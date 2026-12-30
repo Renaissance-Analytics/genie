@@ -185,7 +185,9 @@ describe('the capability table', () => {
         // 237 with an API key for an account (Tynn #1452): a write, for the host's owner alone.
         expect(capabilityOf('accounts.keepKey')).toBe('write');
         // 239 with what is pinned for the person (Tynn #1611): `pins.list` (a read) and `pins.act` (a write).
-        expect(REMOTE_METHODS.length).toBe(239);
+        // 246 with Deployment (Tynn #883): how it is and what it costs are reads, asking a provider and acting are writes.
+        expect(REMOTE_METHODS.length).toBe(246);
+        for (const [m, is, ofWorkspace] of [['deploy.page', 'read', true], ['deploy.place', 'read', true], ['deploy.costs', 'read', false], ['deploy.logs', 'read', false], ['deploy.record', 'read', false], ['deploy.ask', 'write', false], ['deploy.act', 'write', false]] as const) expect([m, capabilityOf(m), WORKSPACE_SCOPED_METHODS.includes(m)]).toEqual([m, is, ofWorkspace]);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);

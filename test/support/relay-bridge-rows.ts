@@ -225,6 +225,16 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('compliance.run', 'allow', ['tynn', 'builtin:gap-review'], [['fancy', 'builtin:gap-review']]),
         row('compliance.stop', 'allow', ['tynn', 'run-1'], [['fancy', 'run-1']]),
     ],
+    // Deployment (Tynn #883): how the shared workspace's places are; never what they cost, their logs, or a change.
+    deployment: [
+        row('deploy.page', 'allow', ['tynn'], [['fancy']]),
+        row('deploy.place', 'allow', ['tynn', 'place-1'], [['fancy', 'place-1']]),
+        row('deploy.costs', 'refuse', ['tynn', 'acc-1']),
+        row('deploy.logs', 'refuse', ['tynn', 'place-1', null, null]),
+        row('deploy.record', 'refuse', ['tynn']),
+        row('deploy.ask', 'refuse', ['tynn', { ask: 'services', accountId: 'acc-1' }]),
+        row('deploy.act', 'refuse', ['tynn', { do: 'reject', planId: 'plan-1' }]),
+    ],
     inbox: [
         // A file to one of ITS agents, by id; another workspace's agent, or a name the host would resolve anywhere, is not.
         row('inbox.sendFile', 'allow', [A, 'hi', 'a.txt', 'aGk='], [[B, 'hi', 'a.txt', 'aGk='], ['bolt@fancy', 'hi', 'a.txt', 'aGk='], ['bolt', 'hi', 'a.txt', 'aGk=']]),
