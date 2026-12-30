@@ -58,33 +58,64 @@ function heard(c: Case, Rule: new (ports: AgentWaitsPorts) => { read(id: string)
     return out;
 }
 /** The same through the look at everybody: who is told what, who goes on, what each page says. One that is told works from then on, now and then ends its turn, and is not told of the same again. */
-function done(c: Case, Rule: new (ports: AgentWaitsPorts) => { check(): void; words(id: string): string | null }, seed: number, log: (line: string) => void): string[] {
-    let now = NOW;
-    const roll = dice(seed), at = new Map(c.at), told = new Set<string>(), out: string[] = [], key = (id: string, w: Wait): string => `${id} ${w.on!} ${w.mail ?? w.since}`;
-    const waits = (id: string): readonly Wait[] => c.waits(id, now).map((w) => (w.on !== null && told.has(key(id, w)) ? { ...w, told: true } : w));
-    const w = new Rule({ now: () => now, schedule: () => () => undefined, waiters: () => c.waiters.filter((id) => at.get(id) === 'rests'), waits, helper: (id) => at.get(id)!, busy: (id) => at.get(id) === 'works', name: (id) => id,
-        tell: (id, text) => { out.push(`${id} told ${text}`); at.set(id, 'works'); return true; }, markTold: (id, x) => { told.add(key(id, x)); }, resume: (id) => { out.push(`${id} goes on`); }, log });
-    for (let i = 0; i < LOOKS; i += 1) {
-        w.check();
-        out.push(c.ids.map((id) => w.words(id) ?? '-').join(' / '));
-        for (const id of c.waiters) if (at.get(id) === 'works' ? roll() < 0.6 : roll() < 0.05) at.set(id, at.get(id) === 'works' ? 'rests' : 'works');
-        now += REST_MS;
+class World {
+    readonly #c: Case; readonly #roll: () => number; readonly #idle: number;
+    readonly at: Map<string, HelperAt>; readonly told = new Set<string>(); readonly log: string[] = []; readonly rule: { check(): void; words(id: string): string | null };
+    #now = NOW; #out: string[] = [];
+    constructor(c: Case, Rule: new (ports: AgentWaitsPorts) => { check(): void; words(id: string): string | null }, seed: number) {
+        this.#c = c; this.#roll = dice(seed); this.#idle = seed % 2 === 0 ? 0 : 0.05; this.at = new Map(c.at);
+        const at = this.at, out = (line: string): void => { this.#out.push(line); };
+        this.rule = new Rule({ now: () => this.#now, schedule: () => () => undefined, waiters: () => c.waiters.filter((id) => at.get(id) === 'rests'), waits: (id) => this.waits(id), helper: (id) => at.get(id)!, busy: (id) => at.get(id) === 'works', name: (id) => id,
+            tell: (id, text) => { out(`${id} told ${text}`); at.set(id, 'works'); return true; }, markTold: (id, w) => { this.told.add(this.#key(id, w)); }, resume: (id) => { out(`${id} goes on`); }, log: (line) => { this.log.push(line); } });
     }
-    return out;
+    #key(id: string, w: Wait): string { return `${id} ${w.on!} ${w.mail ?? w.since}`; }
+    waits(id: string): readonly Wait[] { return this.#c.waits(id, this.#now).map((w) => (w.on !== null && this.told.has(this.#key(id, w)) ? { ...w, told: true } : w)); }
+    /** One look: what was said, and what each page says after it. */
+    look(): { said: string[]; words: string[] } { this.#out = []; this.rule.check(); return { said: this.#out, words: this.#c.ids.map((id) => this.rule.words(id) ?? '-') }; }
+    /** Two minutes, in which some begin and end a turn; `still` = nobody does. */
+    pass(still = false): void {
+        if (!still) for (const id of this.#c.waiters) if (this.at.get(id) === 'works' ? this.#roll() < 0.6 : this.#roll() < this.#idle) this.at.set(id, this.at.get(id) === 'works' ? 'rests' : 'works');
+        this.#now += REST_MS;
+    }
+    /** `id` and everybody it waits for, itself or through others. */
+    tangle(id: string): Set<string> { const all = new Set([id]); for (const x of all) for (const w of this.waits(x)) if (w.on !== null && !w.onlyWhileItWorks) all.add(w.on); return all; }
+}
+/** Both rules over the same case until they part. `out` = one more was let go; `sooner` = the old rule would have told one of that tangle later on, had nothing changed; `other` = anything else. */
+function part(c: Case, seed: number): { how: 'same' | 'out' | 'sooner' | 'other'; look: number; said: boolean; lines: string[] } {
+    const was = new World(c, AgentWaitsAsItWas, seed), is = new World(c, AgentWaits, seed);
+    let said = false;
+    for (let i = 1; i <= 2 * LOOKS; i += 1) {
+        const a = was.look(), b = is.look();
+        said ||= a.said.length > 0;
+        if (JSON.stringify(a) !== JSON.stringify(b)) {
+            const more = b.said.slice(a.said.length), id = more[0]?.split(' ')[0] ?? '', at = c.ids.indexOf(id);
+            const oneMore = more.length === 1 && JSON.stringify(b.said.slice(0, -1)) === JSON.stringify(a.said) && a.words[at] !== '-' && b.words[at] === '-' && a.words.every((w, k) => k === at || w === b.words[k]);
+            if (!oneMore) return { how: 'other', look: i, said, lines: is.log };
+            const tangle = was.tangle(id);
+            for (let k = 0; k < 8 * c.ids.length; k += 1) { was.pass(true); const later = was.look(); if (later.said.some((x) => tangle.has(x.split(' ')[0]!))) return { how: 'sooner', look: i, said, lines: is.log }; }
+            return { how: 'out', look: i, said, lines: is.log };
+        }
+        was.pass(); is.pass();
+    }
+    return { how: 'same', look: 0, said, lines: is.log };
 }
 
-describe('the answers are those of before', () => {
+describe('the answers are those of before, but where nobody was ever told', () => {
     for (const [kind, make] of [['waits from mail', byMail], ['any waits', any]] as const) it(kind, () => {
-        const CASES = 40_000, differ: string[] = [], lines: string[] = [];
-        let said = 0, circles = 0, n = 0;
+        const CASES = 40_000, n = { same: 0, out: 0, sooner: 0, other: 0 }, first: Record<'sooner' | 'other', string[]> = { sooner: [], other: [] }, lines: string[] = [], asked: string[] = [];
+        let said = 0, circles = 0;
         for (let seed = 1; seed <= CASES; seed += 1) {
-            const c = make(seed * 7_919), was = heard(c, AgentWaitsAsItWas), is = heard(c, AgentWaits), did = done(c, AgentWaitsAsItWas, seed, () => undefined), does = done(c, AgentWaits, seed, (line) => { lines.push(line); });
-            said += Number(did.some((x) => x.includes(' told '))); circles += Number(was.at(-1)!.some((x) => x.includes(' circle ')));
-            if (JSON.stringify(was) !== JSON.stringify(is) || JSON.stringify(did) !== JSON.stringify(does)) { n += 1; if (differ.length < 5) differ.push(c.show); }
+            const c = make(seed * 7_919), was = heard(c, AgentWaitsAsItWas), is = heard(c, AgentWaits), p = part(c, seed);
+            said += Number(p.said); circles += Number(was.at(-1)!.some((x) => x.includes(' circle '))); lines.push(...p.lines);
+            if (JSON.stringify(was) !== JSON.stringify(is)) asked.push(c.show);
+            n[p.how] += 1;
+            if (p.how === 'sooner' || p.how === 'other') first[p.how].push(`look ${p.look}: ${c.show}`);
         }
-        console.log(`SEEN ${kind}: ${CASES} cases, ${n} differ, somebody told in ${said}, a circle in ${circles}, another rule in ${lines.length}`);
-        expect([said > CASES / 10, circles > 100], 'the cases have something to say').toEqual([true, true]);
-        expect(differ).toEqual([]);
+        console.log(`SEEN ${kind}: ${CASES} cases: ${n.same} the same, ${n.out} let go where the old rule never told anybody, ${n.sooner} sooner than the old rule, ${n.other} otherwise different; somebody told before that in ${said}, a circle in ${circles}, another rule in ${lines.length}`);
+        for (const how of ['sooner', 'other'] as const) for (const line of first[how].sort((x, y) => x.length - y.length).slice(0, 5)) console.log(`CASE ${how}, ${kind}: ${line}`);
+        expect([said > CASES / 10, circles > 100, n.out > 100], 'the cases have something to say').toEqual([true, true, true]);
+        expect(asked, 'one asked about alone').toEqual([]);
+        expect({ sooner: n.sooner, other: n.other }).toEqual({ sooner: 0, other: 0 });
         expect(lines, 'the first rule decided them all').toEqual([]);
     }, 1_500_000);
 });

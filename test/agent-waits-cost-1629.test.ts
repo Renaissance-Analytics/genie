@@ -164,16 +164,18 @@ describe('a tangle does not end with everybody quiet', () => {
     });
     it('fourteen that all wait for each other', () => { const w = world(all(14)); expect(heard(w)).toBeLessThanOrEqual(LOOKS); expect(w.log).toHaveLength(1); });
     it('any tangle of fourteen on a ring, some waits told before', () => {
-        const roll = dice(11), after: number[] = [];
+        const roll = dice(11), after: Array<{ looks: number; rule: 'first' | 'second'; show: string }> = [];
         let second = 0;
         for (let i = 0; i < 400; i += 1) {
             const full = 0.1 + roll() * 0.8, told = roll() * 0.6;
             const w = world(new Map([...all(14)].map(([id, waits], me) => [id, waits.filter((x) => x.on === A((me + 1) % 14) || roll() < full).map((x) => ({ ...x, since: NOW - Math.floor(roll() * 9_000) * 1_000, told: roll() < told })).sort(() => roll() - 0.5)])));
-            after.push(heard(w));
+            const show = [...w.graph].map(([id, waits]) => `${id} -> ${waits.map((x) => `${x.on!}${x.told ? ' told' : ''}`).join(', ')}`).join('; '), looks = heard(w);
+            after.push({ looks, rule: w.log.length > 0 ? 'second' : 'first', show });
             second += Number(w.log.length > 0);
         }
-        console.log(`MEASURED tangles of fourteen: ${second} of 400 by the second rule, one hears after ${Math.max(...after)} looks at most`);
+        console.log(`MEASURED tangles of fourteen: ${second} of 400 by the second rule, one hears after ${Math.max(...after.map((a) => a.looks))} looks at most`);
         expect(second).toBeGreaterThan(200);
-        expect(Math.max(...after)).toBeLessThanOrEqual(LOOKS);
+        expect(after.length - second, 'the first rule decided some').toBeGreaterThan(10);
+        expect(after.filter((a) => a.looks > LOOKS).map((a) => `${a.rule} rule, ${a.looks} looks: ${a.show}`)).toEqual([]);
     });
 });

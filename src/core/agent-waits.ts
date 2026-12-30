@@ -242,7 +242,7 @@ export class AgentWaits {
     #timer: (() => void) | null = null;
     /** The second rule decides. */
     #second = false;
-    /** Since when each has waited only for agents that wait or rest themselves, under the second rule. */
+    /** Since when each has waited only for agents that wait or rest themselves. */
     readonly #stuck = new Map<string, number>();
 
     constructor(ports: AgentWaitsPorts) { this.#ports = ports; }
@@ -463,7 +463,7 @@ export class AgentWaits {
     }
 
     /**
-     * NOBODY LEFT WHO COULD GO ON (Tynn #1629). In a tangle each may be quiet because another one hears first, and that one because of a
+     * NOBODY LEFT WHO COULD GO ON (Tynn #1629). By either rule each in a tangle may be quiet because another one hears first, and that one because of a
      * third, for good. Whoever has waited only for such as wait or rest themselves, for as long as the rests of all of them take one after
      * the other, is let go: of those the one that waits longest, one at a look.
      */
@@ -484,7 +484,7 @@ export class AgentWaits {
             }
         }
         for (const id of live) for (const up of ups.get(id) ?? []) live.add(up);
-        const stuck = quiet.filter((id) => !live.has(id));
+        const stuck = quiet.filter((id) => !live.has(id) && this.#helper(id, look) === 'rests');
         for (const id of [...this.#stuck.keys()]) if (!stuck.includes(id)) this.#stuck.delete(id);
         /** Everybody it waits for, itself or through others; itself only if they wait for it. */
         const reach = (id: string): Set<string> => { const r = new Set(on.get(id)); for (const x of r) for (const y of on.get(x)!) r.add(y); return r; };
@@ -521,8 +521,8 @@ export class AgentWaits {
             this.#kept.delete(id);
         };
         for (const id of look.waiters) hears(id, this.#read(id, look));
-        const out = this.#second ? this.#wayOut([...words.keys()], look) : null;
-        if (out === null) { if (!this.#second) this.#stuck.clear(); } else { words.delete(out.id); hears(out.id, out.hears); }
+        const out = this.#wayOut([...words.keys()], look);
+        if (out !== null) { words.delete(out.id); hears(out.id, out.hears); }
         const before = this.#words;
         this.#words = words;
         for (const id of new Set([...before.keys(), ...words.keys()])) if (before.get(id) !== words.get(id)) this.#ports.changed?.(id);
