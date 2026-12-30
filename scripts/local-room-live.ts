@@ -42,6 +42,13 @@ if (server === 'ollama') {
     same('the pick makes the name', await timed('pick', () => room().prepare(model, WANT)), { ok: true, name: own, context: WANT });
     same('the person\'s models are as they were', Object.fromEntries(Object.entries(await tags()).filter(([n]) => n !== own)), before);
     same('before a turn it is loaded with the room', await timed('first load', () => room().beforeTurn(own)), { ok: true, name: own, context: WANT });
+    // The same model under a name of the person's, with the same room: loaded once, and listed under that name only.
+    await call(`${at}/api/generate`, 'POST', { model: own, stream: false, keep_alive: 0 }); await wait(3_000);
+    await call(`${at}/api/create`, 'POST', { model: 'theirs:latest', from: model, parameters: { num_ctx: WANT }, stream: false });
+    await call(`${at}/api/generate`, 'POST', { model: 'theirs:latest', stream: false });
+    same('the person has the same loaded under a name of theirs', await timed('shared', () => room().beforeTurn(own)), { ok: true, name: own, context: WANT });
+    console.log('loaded then', show(await loaded()));
+    await call(`${at}/api/generate`, 'POST', { model: 'theirs:latest', stream: false, keep_alive: 0 }); await call(`${at}/api/delete`, 'DELETE', { model: 'theirs:latest' }); await wait(3_000);
     await call(`${at}/api/generate`, 'POST', { model: own, prompt: 'Say hello.', stream: false, options: { num_ctx: 4_096, num_predict: 3 } });
     console.log('another program asked for 4,096', show(await loaded()));
     same('and again after another program shrank it', await timed('load again', () => room().beforeTurn(own)), { ok: true, name: own, context: WANT });

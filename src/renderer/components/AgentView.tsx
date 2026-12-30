@@ -70,7 +70,7 @@ import { ChipsRow } from './ChipsRow.js';
 import { AgentPulse } from './AgentPulse.js';
 import { activityChips } from '../../core/session-timeline.js';
 import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js';
-import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
+import { comingBack, findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { ApprovalHoldContext } from '../approval-hold.js';
@@ -638,6 +638,9 @@ function AgentViewBody({
     const prepared = useStreamPrep(rows);
     const calls = useCallsNow(session, agent.fidelity);
     const activity = prepared.rows;
+    // What a message Genie keeps waits for (Tynn #1612); the same object while it says the same.
+    const { switchTo = null, starts = false } = comingBack(session) ?? {};
+    const nextRun = useMemo(() => (switchTo === null && !starts ? undefined : { switchTo, starts }), [switchTo, starts]);
     // THE PROCESS-ENDED BLOCK (the board's error state): only when the session failed; the engine's own words.
     const ended = processEnded(session, activity, log);
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
@@ -1167,12 +1170,13 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} deliveries={prepared.deliveries} coming={nextRun} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
                                     prepared={prepared}
                                     calls={calls}
+                                    coming={nextRun}
                                     range={helped ? null : range}
                                     findQuery={helped ? '' : findQuery}
                                     lanes={helped ? null : lanes}

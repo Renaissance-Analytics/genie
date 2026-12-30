@@ -221,7 +221,9 @@ describe('the workspace\'s Settings: palette plus a custom colour', () => {
         const pink = findAll(tree, (p) => p['data-ws-color-option'] === PINK)[0]!;
         (pink.onClick as () => void)();
         const custom = findAll(tree, (p) => p.type === 'color')[0]!;
-        (custom.onChange as (e: { target: { value: string } }) => void)({ target: { value: '#123456' } });
+        const input = Object.assign(new EventTarget(), { value: '#123456' });
+        (custom.ref as (el: unknown) => void)(input);
+        input.dispatchEvent(new Event('change'));
         expect(set).toEqual([PINK, '#123456']);
     });
 

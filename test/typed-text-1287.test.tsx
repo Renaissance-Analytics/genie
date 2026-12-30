@@ -2,8 +2,10 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { workspacePress } from '../src/core/feature-press.js';
 import { charterLines, rulesFor, workflowLines, type CouncilAction, type CouncilCard } from '../src/core/council-page.js';
 import type { CouncilSettings } from '../src/core/council-settings.js';
+import type { TabsState } from '../src/core/workspace-tabs.js';
 import { AppInboxCard, type AppInboxCardProps } from '../src/renderer/components/AppInboxCard.js';
 import { AppWakeCapControl } from '../src/renderer/components/AppWakeCapControl.js';
 import { CouncilSettingsPage } from '../src/renderer/components/CouncilSettings.js';
@@ -177,25 +179,30 @@ describe('a form lets go of its words once the host said yes', () => {
 
     it('a tab’s new name: a no keeps the field with it, a yes closes it; Escape sends nothing', async () => {
         const gates = [gate(), gate()]; let n = 0;
-        const onRename = vi.fn((_name: string) => gates[n++]!.answer);
-        await draw(<DesignedTab tab={{ id: 't', name: 'Desk', layout: 'single', cells: [null] } as never} renderPanel={() => null} onLayout={() => {}} onPlace={() => {}} onClear={() => {}} onRemove={() => {}} onRename={onRename} />);
+        const names = (tabs: TabsState) => tabs.tabs.map((one) => one.name);
+        const onSave = vi.fn((_tabs: TabsState) => gates[n++]!.answer), desk = { tabs: [{ id: 't', name: 'Desk', layout: 'single', cells: [null] }] } as unknown as TabsState;
+        const shows = (tabs: TabsState) => draw(<DesignedTab tab={tabs.tabs[0]!} tabs={tabs} press={workspacePress('workspace.setting', 'w1', 'workspace_tabs')} renderPanel={() => null} onSave={onSave} />);
+        await shows(desk);
         await press('[data-action="rename-tab"]');
         await type('[data-tab-name]', 'Work');
         await key('[data-tab-name]', 'Enter');
         // Enter, then the field losing the cursor: one name, sent once.
         await act(async () => { at('[data-tab-name]').blur(); });
-        expect(onRename).toHaveBeenCalledExactlyOnceWith('Work');
+        expect(onSave).toHaveBeenCalledTimes(1);
+        expect(names(onSave.mock.calls[0]![0])).toEqual(['Work']);
+        expect(at('[data-tab-name]').value).toBe('Work');
         await gates[0]!.settle(NO);
         expect(at('[data-tab-name]').value).toBe('Work');
-        expect(said()).toContain('The disk is full.');
+        expect(at('[data-action-refused]').textContent).toContain('The disk is full.');
         await key('[data-tab-name]', 'Enter');
         await gates[1]!.settle({ ok: true });
+        await shows(onSave.mock.calls[1]![0]);
         expect(has('[data-tab-name]')).toBe(false);
         await press('[data-action="rename-tab"]');
         await type('[data-tab-name]', 'Other');
         await key('[data-tab-name]', 'Escape');
         expect(has('[data-tab-name]')).toBe(false);
-        expect(onRename).toHaveBeenCalledTimes(2);
+        expect(onSave).toHaveBeenCalledTimes(2);
     });
 
     it('a repo to add: a no keeps its name and folder, a yes empties them', async () => {

@@ -5,7 +5,7 @@ import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
@@ -81,6 +81,8 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** That something was pinned, changed or taken off (Tynn #1611): each client reads the pins again. */
+    readonly pins?: { onChange(listener: () => void): () => void };
     /** That the accounts changed (Tynn #1285): a window on another machine reads them again; this machine's windows hear it as an action. */
     readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
@@ -128,13 +130,14 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             // The activity history (Tynn #1139), from the start too: that it changed, to every window, which reads it again.
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
+            const offPins = ports.pins?.onChange(() => { revision += 1; listener(PINS_EVENT, { revision }); listener(LOCAL_EVENTS.pins, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
             // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
             let accountsRevision = 0;
             const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offPins?.(); offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
@@ -161,6 +164,8 @@ export interface RemoteAccessStatus {
     readonly locked: boolean;
     /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
     readonly neverLocks?: boolean;
+    /** Remote access cannot be turned off here (Tynn #1567): a machine nobody sits at. Absent = the setting decides. */
+    readonly alwaysOn?: boolean;
     /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
     readonly machineLock?: MachineLockView;
     /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
@@ -203,6 +208,8 @@ export interface RemoteAccessHostOptions {
     readonly contactMail?: ContactMailPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
     readonly guestMail?: GuestMailPort;
+    /** The host's lifecycle log: a window that does not read what was sent to it (Tynn #1629). */
+    readonly log?: (line: string) => void;
 }
 
 export class RemoteAccessHost {
@@ -236,6 +243,7 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
+            ...(options.log ? { log: options.log } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.contactMail ? { contactMail: options.contactMail } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
@@ -245,7 +253,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {

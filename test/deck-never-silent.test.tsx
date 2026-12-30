@@ -82,7 +82,7 @@ describe('the person sees the reason on that item', () => {
 
     it('the window keeps every Deck refusal for its item: dismiss, dismiss all and the one-click answer included', () => {
         const shell = readFileSync('src/renderer/Shell.tsx', 'utf8');
-        expect(shell).toMatch(/const dismissQuestion = \(item: DeckItem, notes: string\[\]\): void => deckAct\(item\.id, \{ kind: 'deck\.dismiss', item, notes \}, answerGoing\(item\.id\)\);/);
+        expect(shell).toMatch(/const dismissQuestion = \(item: DeckItem, notes: string\[\]\): Promise<void> => deckAct\(item\.id, \{ kind: 'deck\.dismiss', item, notes \}, answerGoing\(item\.id\)\);/);
         expect(shell.match(/onDismiss: dismissQuestion,/g)).toHaveLength(2);
         expect(shell).toMatch(/onDismissStale: \(ids\) => deckAct\('deck:stale', \{ kind: 'deck\.dismissStale', ids \}\),/);
         expect(shell).toMatch(/onDismissOlder: scoped \? undefined : \(olderThanMs\) => deckAct\('deck:older', \{ kind: 'deck\.dismissOlder', olderThanMs \}\),/);
