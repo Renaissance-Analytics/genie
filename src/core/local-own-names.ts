@@ -16,4 +16,17 @@ export type Look = readonly string[] | null;
 /** So far apart are the two looks: a model that is fetched anew can be away for a moment. */
 export const APART_MS = 120_000;
 
-export const afterLook = (own: readonly OwnName[], _look: Look, _busy: ReadonlySet<string>, _now: number): { readonly own: readonly OwnName[]; readonly remove: readonly string[] } => ({ own, remove: own.map((o) => o.name) });
+export function afterLook(own: readonly OwnName[], look: Look, busy: ReadonlySet<string>, now: number): { readonly own: readonly OwnName[]; readonly remove: readonly string[] } {
+    if (look === null) return { own, remove: [] };
+    const there = new Set(look), remove: string[] = [];
+    const next = own.map((o): OwnName => {
+        if (there.has(o.original)) return o.missingSince === null ? o : { ...o, missingSince: null };
+        // Genie's own name stands in the same list. A list without it (empty while Ollama starts) proves nothing about the original.
+        if (!there.has(o.name)) return o;
+        // A clock that was set back must not count as time that went by.
+        if (o.missingSince === null || now < o.missingSince) return { ...o, missingSince: now };
+        if (now - o.missingSince >= APART_MS && !busy.has(o.name)) remove.push(o.name);
+        return o;
+    });
+    return { own: next, remove };
+}
