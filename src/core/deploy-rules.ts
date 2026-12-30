@@ -39,6 +39,12 @@ export const USUAL: DeployRules = {
 /** When the rules cannot be read: nothing goes alone, for nobody knows what the person had said. */
 export const ASK_ALWAYS: DeployRules = USUAL;
 
+/** The same rules, in whatever order they were written down. */
+export function sameRules(a: OwnRules, b: OwnRules): boolean {
+    const flat = ({ deeds, notKnown, over }: OwnRules): string => JSON.stringify([DEEDS.map((d) => deeds?.[d] ?? null), notKnown ?? null, over ? [over.amount.amount, over.amount.currency, over.then] : null]);
+    return flat(a) === flat(b);
+}
+
 /** From the widest to the closest: the closest that says something holds. */
 export function rulesFrom(own: readonly (OwnRules | undefined)[]): DeployRules {
     return own.reduce<DeployRules>((now, next) => ({ deeds: { ...now.deeds, ...next?.deeds }, notKnown: next?.notKnown ?? now.notKnown, over: next?.over ?? now.over }), USUAL);

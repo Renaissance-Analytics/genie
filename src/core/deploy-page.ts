@@ -32,7 +32,7 @@ export interface PagePlace {
     readonly provider: CloudName;
     readonly name: string;
     readonly environment: string | null;
-    /** `name`: as the workspace names it, else the end of its address. */
+    /** `name` and `url`: as the workspace has them, so the rules of a repository are found by its address; else its own address and the end of it. */
     readonly repo: { readonly name: string; readonly url: string; readonly branch: string; readonly folder: string | null } | null;
     /** It is at the provider. */
     readonly made: boolean;
@@ -52,7 +52,8 @@ export type PageWay =
     | { readonly how: 'browser'; readonly allows: string }
     | { readonly how: 'tool'; readonly allows: string }
     | { readonly how: 'key'; readonly allows: string; readonly pageUrl: string; readonly scopes: readonly string[] };
-export interface PageProvider { readonly provider: CloudName; readonly ways: readonly PageWay[] }
+/** `variables`: one sentence where the provider keeps them otherwise than a person would think. */
+export interface PageProvider { readonly provider: CloudName; readonly ways: readonly PageWay[]; readonly variables: string | null }
 /** A sign-in under way in the browser, or how the last one ended. */
 export type PageConnecting =
     | { readonly state: 'waiting'; readonly provider: CloudName }
@@ -128,6 +129,9 @@ export interface NewPlace {
     readonly name: string;
     readonly environment: string;
     readonly kind: ServiceKind;
+    /** The commands that build and start it. Null: as the provider finds them itself. */
+    readonly build: string | null;
+    readonly start: string | null;
     readonly fields: Readonly<Record<string, string>>;
     /** Settings and passwords its code reads. They go to the provider with the plan, and are held in memory only until then. */
     readonly variables: Readonly<Record<string, string>>;
@@ -145,7 +149,8 @@ export type DeployAct =
     | { readonly do: 'destroy'; readonly placeId: string; readonly ids: readonly string[] }
     | { readonly do: 'approve'; readonly planId: string; readonly typed: readonly string[]; readonly manage: boolean }
     | { readonly do: 'reject'; readonly planId: string }
-    | { readonly do: 'rules'; readonly for: RulesOf; readonly own: OwnRules };
+    /** `was`: what the window showed as set there. When it is another by now, nothing is set. */
+    | { readonly do: 'rules'; readonly for: RulesOf; readonly was: OwnRules; readonly own: OwnRules };
 /** `says`: what the person has to know of it. `planId`: it waits for their yes. `accountId`: the account it was about. */
 export type Acted = Said<{ readonly says?: string; readonly pageUrl?: string | null; readonly planId?: string; readonly accountId?: string }>;
 
@@ -163,6 +168,21 @@ export interface DeployBridge {
 }
 
 /* ---------- in words ---------- */
+
+/** "a/b" for "/a/b/": how a folder is typed does not make it another. */
+export const folderWords = (folder: string | null): string => (folder ?? '').trim().replaceAll('\\', '/').replace(/^(?:[.]?[/])+|[/]+$/g, '');
+/** One that runs this folder of this repository now. */
+export const runsHere = (service: FoundService, repo: string, folder: string): boolean => service.repo !== null && service.repo.url === repo && folderWords(service.repo.folder) === folderWords(folder);
+
+/** The lines of a settings file (`NAME=value`), as somebody pastes them. What is no such line is left out. */
+export function settingLines(text: string): [string, string][] {
+    return text.split(/\r?\n/).flatMap((line): [string, string][] => {
+        const [, name, raw] = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line) ?? [];
+        if (name === undefined || raw === undefined) return [];
+        const quoted = /^(["'])(.*)\1$/.exec(raw);
+        return [[name, quoted ? quoted[2]! : raw.replace(/\s+#.*$/, '')]];
+    });
+}
 
 export interface PlaceState { readonly light: Light; readonly says: string; readonly failed: SeenDeploy | null; readonly down: boolean }
 const isGoing = (d: SeenDeploy | undefined): boolean => d?.state === 'waiting' || d?.state === 'building';

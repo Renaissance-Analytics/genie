@@ -153,9 +153,10 @@ import { filesOf, keepFilesWith, letFilesGo, unsavedIn } from './kept-files.js';
 import { deviceFiles } from './kept-files-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
+import { DeployTab } from './components/DeployPage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
 import type { Surface } from '../core/rail-view.js';
-import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobilePinned, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileDeployment, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobilePinned, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -1178,6 +1179,14 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (view.kind === 'pinned') {
         return <OnlyLookProvider reason={lookWords}><PinsContext.Provider value={pinned}><MobilePinned workspaces={snapshot.workspaces} reconnecting={reconnecting} onBack={() => { window.history.back(); }} /></PinsContext.Provider></OnlyLookProvider>;
     }
+    if (view.kind === 'deployment') {
+        const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
+        return (
+            <OnlyLookProvider reason={lookWords}><MobileDeployment workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
+                <DeployTab bridge={bridge.deploy} workspaceId={view.workspaceId} touch />
+            </MobileDeployment></OnlyLookProvider>
+        );
+    }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
         const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'Changes to this machine are blocked.' : null;
@@ -1211,6 +1220,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             workspaces={snapshot.workspaces}
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
             onSelectWorkspace={(workspaceId) => { window.history.replaceState(null, '', `${window.location.pathname}${mobileHash({ kind: 'home', workspaceId })}`); setHash(window.location.hash); }}
+            onOpenDeployment={(workspaceId) => go({ kind: 'deployment', workspaceId })}
             onOpenCompliance={(workspaceId) => go({ kind: 'compliance', workspaceId })}
             onOpenFiles={(workspaceId) => go({ kind: 'files', workspaceId, path: '' })}
             onOpenCouncils={(route) => go(councilsOnPhone(route))}
@@ -2965,6 +2975,7 @@ function DesktopApp({ bridge }: AppProps) {
             onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
+            deployment={resolvedBridge?.deploy}
             compliance={resolvedBridge?.compliance}
             onAnswerCompliance={remote.state?.connected === true && !hasFullControl(remote.state) ? undefined : (item, optionId) => answerWaiting(shownHost, item, optionId)}
             tynnBoard={tynnBoardHost}

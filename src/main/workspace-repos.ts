@@ -25,3 +25,8 @@ export async function workspaceRepos(folder: string, git: ReadGit = gitRead, mem
 
 /** The workspace's repository at this address, however the address is spelled. */
 export const repoAt = (repos: readonly PageRepo[], url: string): PageRepo | null => { const key = repositoryKey(url); return repos.find((r) => r.url !== null && key !== null && repositoryKey(r.url) === key) ?? null; };
+/** How the page names it: as the workspace has it, else by its own address and the end of it. */
+export function repoNamed(repos: readonly PageRepo[], url: string): { readonly name: string; readonly url: string } {
+    const mine = repoAt(repos, url);
+    return { name: mine?.name ?? url.replace(/[/]+$/, '').replace(/[.]git$/, '').split(/[/:]/).at(-1)!, url: mine?.url ?? url };
+}

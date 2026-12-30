@@ -31,7 +31,7 @@ describe('the tab in the strip', () => {
         const state = parseTabs(SAVED);
         const strip = tabStrip(state, [{ id: 'a1', name: 'atlas' }], { tynn: true, github: true, storage: true });
         expect(strip.map((t) => (t.kind === 'designed' || t.kind === 'agent' ? t.name : t.kind)))
-            .toEqual(['dashboard', 'files', 'artboard', 'atlas', 'Zebra', 'Ops', 'tynn', 'github', 'storage', 'compliance', 'add', 'settings']);
+            .toEqual(['dashboard', 'files', 'artboard', 'atlas', 'Zebra', 'Ops', 'tynn', 'github', 'storage', 'deployment', 'compliance', 'add', 'settings']);
         expect(serializeTabs(state)).toBe(SAVED);
     });
 

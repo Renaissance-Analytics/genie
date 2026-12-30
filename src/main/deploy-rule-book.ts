@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
-import { ASK_ALWAYS, readOwnRules, rulesFrom, type DeployRules, type OwnRules, type RuleName } from '../core/deploy-rules.js';
+import { ASK_ALWAYS, readOwnRules, rulesFrom, sameRules, type DeployRules, type OwnRules, type RuleName } from '../core/deploy-rules.js';
 import type { Approver } from './deploy-approval.js';
 import type { DeployAudit } from './deploy-audit.js';
 import { repositoryKey } from './deploy-branch.js';
@@ -22,8 +22,8 @@ export interface RuleBook {
     setAt(target: Parameters<RuleBook['rulesFor']>[0], rule: RuleName): RulePlace | null;
     /** What was set at this place itself; null: the rules cannot be read. */
     own(place: RulePlace): OwnRules | null;
-    /** `own` with nothing in it: this place is as the wider one again. */
-    set(place: RulePlace, own: OwnRules, by: Approver): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+    /** `own` with nothing in it: this place is as the wider one again. `was`: what the person saw there; refused once it is another, so an older window puts nothing back. */
+    set(place: RulePlace, own: OwnRules, by: Approver, was?: OwnRules): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
 }
 
 const NOT_READ = 'Genie cannot read the deployment rules, so agents ask for everything.';
@@ -65,13 +65,14 @@ export function deployRuleBook(file: string, audit: Pick<DeployAudit, 'append'>)
             return places.find((place) => has(at(all, place))) ?? null;
         },
         own: (place) => { const all = read(); return all === null ? null : at(all, place) ?? {}; },
-        set: (place, own, by) => {
+        set: (place, own, by, was) => {
             const mine = last.then(async () => {
                 if (by.kind !== 'person') return { ok: false, reason: 'Only the person changes the deployment rules.' } as const;
                 const wanted = readOwnRules(own);
                 if (wanted === null) return { ok: false, reason: 'This is not a rule Genie knows.' } as const;
                 const all = read();
                 if (all === null) return { ok: false, reason: NOT_READ } as const;
+                if (was !== undefined && !sameRules(was, at(all, place) ?? {})) return { ok: false, reason: 'These rules were changed somewhere else just now. This is how they are; set it again if you still want it.' } as const;
                 try { await audit.append({ actor: { kind: 'person' }, action: 'rules', result: `was ${JSON.stringify(at(all, place) ?? {})}, is ${JSON.stringify(wanted)}`, target: keyOf(place), workspaceId: place.workspaceId }); } catch { return { ok: false, reason: 'Genie could not write this down, so the rule is as it was.' } as const; }
                 const others = all.filter((k) => keyOf(k.place) !== keyOf(place));
                 mkdirSync(dirname(file), { recursive: true });

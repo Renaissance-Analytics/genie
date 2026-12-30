@@ -38,9 +38,9 @@ export function readQuestion(v: unknown): DeployQuestion | null {
 
 function readPlace(v: unknown): NewPlace | null {
     if (!isFields(v)) return null;
-    const { accountId, repo, branch, folder, serviceId, name, environment, kind, fields, variables } = v;
-    return isText(accountId) && isText(repo) && isText(branch) && isTextOrNull(folder) && isTextOrNull(serviceId) && isText(name) && isText(environment) && isKind(kind) && isTextByName(fields) && isTextByName(variables)
-        ? { accountId, repo, branch, folder, serviceId, name, environment, kind, fields, variables } : null;
+    const { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } = v;
+    return isText(accountId) && isText(repo) && isText(branch) && isTextOrNull(folder) && isTextOrNull(serviceId) && isText(name) && isText(environment) && isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && isTextByName(variables)
+        ? { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } : null;
 }
 function readRulesOf(v: unknown): RulesOf | null {
     if (!isFields(v)) return null;
@@ -64,7 +64,7 @@ export function readAct(v: unknown): DeployAct | null {
         case 'destroy': return isText(placeId) && areTexts(v.ids) && v.ids.length > 0 ? { do: v.do, placeId, ids: v.ids } : null;
         case 'approve': return isText(planId) && areTexts(v.typed) && typeof v.manage === 'boolean' ? { do: v.do, planId, typed: v.typed, manage: v.manage } : null;
         case 'reject': return isText(planId) ? { do: v.do, planId } : null;
-        case 'rules': { const of = readRulesOf(v.for), own = readOwnRules(v.own); return of === null || own === null ? null : { do: v.do, for: of, own }; }
+        case 'rules': { const of = readRulesOf(v.for), own = readOwnRules(v.own), was = readOwnRules(v.was); return of === null || own === null || was === null ? null : { do: v.do, for: of, was, own }; }
         default: return null;
     }
 }

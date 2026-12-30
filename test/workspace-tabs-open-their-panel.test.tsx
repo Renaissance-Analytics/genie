@@ -81,14 +81,14 @@ const BODY: Record<string, string> = {
 
 describe('the strip with everything on (COUNTED)', () => {
     it('draws 9 views: Dashboard, Files, ArtBoard, the designed tab, Tynn, GitHub, Storage, Compliance, Settings', () => {
-        expect(stripValues()).toEqual(['home', 'files', 'artboard', 'tab:tab-1', 'tynn', 'github', 'storage', 'compliance', 'settings']);
+        expect(stripValues()).toEqual(['home', 'files', 'artboard', 'tab:tab-1', 'tynn', 'github', 'storage', 'deployment', 'compliance', 'settings']);
         // Every one has a body to look for: a new tab kind fails here until its body is named.
         for (const v of stripValues()) expect(BODY[v], v).toBeDefined();
     });
 });
 
 describe('a tab survives the window address', () => {
-    it.each(['artboard', 'storage', 'compliance'])('%s: the route read back is the same view, not the Dashboard', (view) => {
+    it.each(['artboard', 'storage', 'deployment', 'compliance'])('%s: the route read back is the same view, not the Dashboard', (view) => {
         const r = throughTheAddress(view);
         expect(r.surface).toBe('workspace');
         expect(r.surface === 'workspace' ? r.view : null).toBe(view);

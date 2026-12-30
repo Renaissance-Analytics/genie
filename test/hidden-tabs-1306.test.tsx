@@ -81,7 +81,7 @@ describe('the strip', () => {
 
     it('lists each by its name, an agent with its state, in the strip’s order', () => {
         draw(); open();
-        expect(listed().map((el) => el.getAttribute('data-hidden-tab'))).toEqual(['artboard', 'agent:a0', 'agent:a1', 'agent:a2', 'agent:a3', 'compliance', 'add', 'settings']);
+        expect(listed().map((el) => el.getAttribute('data-hidden-tab'))).toEqual(['artboard', 'agent:a0', 'agent:a1', 'agent:a2', 'agent:a3', 'deployment', 'compliance', 'add', 'settings']);
         expect(listed().map((el) => el.textContent)).toEqual(['ArtBoard', 'release-manageridle', 'docs-writeridle', 'api-reviewerwaiting', 'test-runneridle', 'Compliance', 'New tab', 'Settings']);
     });
 

@@ -118,6 +118,7 @@ export interface MobileShellProps {
     onOpenCouncils?: ((route: string) => void) | undefined;
     /** What is pinned for the person (Tynn #1611): a button with its own count, where the host shows its pins. */
     onOpenPinned?: (() => void) | undefined;
+    onOpenDeployment?: ((workspaceId: string) => void) | undefined;
     onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
@@ -169,7 +170,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenDeployment, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -202,12 +203,18 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 
             <main data-mobile-scroll className={`${SCROLL} flex flex-col gap-3 px-4 pt-3 ${SAFE_BOTTOM}`}>
                 {keep ? <MobileKeep {...keep} /> : null}
-                {selectedWorkspace !== null && (onOpenFiles || onOpenCompliance) ? (
+                {selectedWorkspace !== null && (onOpenFiles || onOpenDeployment || onOpenCompliance) ? (
                     <div className="flex flex-wrap gap-2">
                         {onOpenFiles ? (
                             <Button size="xs" labelClassName="contents" type="button" data-action="open-files" onClick={() => onOpenFiles(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
                                 <Icon name="folder-open" size="sm" />
                                 Files in {wsLabel(selectedWorkspace)}
+                            </Button>
+                        ) : null}
+                        {onOpenDeployment ? (
+                            <Button size="xs" labelClassName="contents" type="button" data-action="open-deployment" onClick={() => onOpenDeployment(selectedWorkspace)} className={`${BUTTON} flex items-center gap-2`}>
+                                <Icon name="rocket" size="sm" />
+                                Deployment
                             </Button>
                         ) : null}
                         {onOpenCompliance ? (
@@ -801,6 +808,21 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     {!startHere ? null : <HostButton action="agent.start" of={detail.agent.id} during={detail.session?.startedAt} size="xs" color="blue" type="button" data-action="start-agent" run={onStart} className={`w-full min-h-11 ${unsent ? 'mt-2 ' : ''}${PRIMARY}`}>Start {detail.agent.name}</HostButton>}
                 </footer>
             ) : null}
+        </div>
+    );
+}
+
+/** Where a workspace's repositories run, on the phone (Tynn #883): the same page on a screen of its own. */
+export function MobileDeployment({ workspaceName, onBack, reconnecting = false, children }: { workspaceName: string; onBack: () => void; reconnecting?: boolean; children: ReactNode }) {
+    return (
+        <div data-mobile-deployment="" className={SCREEN}>
+            <header className={`flex shrink-0 flex-wrap items-center gap-x-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className="py-1 pr-2 text-sm text-[var(--fg-3)]">← back</Button>
+                <h1 className="text-sm font-semibold">Deployment</h1>
+                <span className="min-w-0 truncate text-sm text-[var(--fg-3)]">{workspaceName}</span>
+            </header>
+            {reconnecting ? <Reconnecting /> : null}
+            <main data-mobile-scroll className={`${SCROLL} ${SAFE_BOTTOM}`}>{children}</main>
         </div>
     );
 }

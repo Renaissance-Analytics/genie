@@ -86,6 +86,8 @@ import { CouncilsSurface } from './components/CouncilsPage.js';
 import { councilWaitingHere } from '../core/council-deck.js';
 import { ASK_FOR_COUNCIL, isCouncilRoute } from '../core/council-page.js';
 import { ComplianceTab, type ComplianceBodyProps } from './components/CompliancePage.js';
+import { DeployTab } from './components/DeployPage.js';
+import { saveBytes } from './save-bytes.js';
 import { Reading } from './components/compliance-parts.js';
 import { KeptPlace, KeptTabs, ShownContext } from './kept-tabs.js';
 import { waitingHere } from '../core/compliance-view.js';
@@ -332,6 +334,8 @@ export interface ShellProps {
     /** Read one image a sent message kept, from the host (Tynn #642): the chat's pills (messages are drawn only in the chat). */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** What applies in a workspace (Tynn #518): the host's, in this window or another machine's. */
+    /** Where a workspace's repositories run (Tynn #883): the machine's this window shows. */
+    deployment?: GenieBridge['deploy'] | undefined;
     compliance?: GenieBridge['compliance'] | undefined;
     /** What waits before it is saved there, answered on the page (Tynn #519); absent = not this person's to decide. */
     onAnswerCompliance?: ComplianceBodyProps['onAnswerWaiting'];
@@ -504,6 +508,8 @@ const PANEL_NAME: Record<DockPanel, string> = { chat: 'chat', files: 'file panel
 /** What a read-only workspace share's chat says where the composer would be (Tynn #690). */
 const READ_ONLY_CHAT = { kind: 'blocked' as const, reason: 'You have read-only access to this workspace: you can follow its agents, not message them.' };
 
+/** Which of a workspace's kept tabs: its Compliance goes by the workspace alone. */
+const DEPLOYMENT_OF = 'deployment:';
 /** Why Compliance takes no answer here, before its own words. */
 export const COMPLIANCE_LOOKS: Readonly<Record<OnlyLook, string>> = { link: 'This link only reads.', view: 'This window only watches.', locked: 'Changes to this machine are blocked.' };
 
@@ -611,6 +617,7 @@ function ShellBody({
     readCommits,
     loadToolOutput,
     loadAttachment,
+    deployment,
     compliance,
     onAnswerCompliance,
     tynnBoard,
@@ -939,11 +946,24 @@ function ShellBody({
         setChatInsert({ agentId, seq: insertSeq.current, pill: { id: `ask-${insertSeq.current}`, text, label }, focus: true });
         onChatAgent(agentId);
     };
+    /** Whom a workspace's tab can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first. */
+    const agentToAsk = (workspaceId: string) => {
+        const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
+        return snapshot.agents.find((a) => a.id === whom);
+    };
+    /** One workspace's Deployment tab (Tynn #883). */
+    const deploymentOf = (workspaceId: string) => {
+        const agent = agentToAsk(workspaceId);
+        return (
+            <ErrorBoundary surface="Deployment" resetKeys={[workspaceId]}>
+                <DeployTab bridge={deployment} workspaceId={workspaceId} ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the deploy') } : undefined}
+                    onSave={(name, text) => saveBytes(name, [new TextEncoder().encode(text)])} />
+            </ErrorBoundary>
+        );
+    };
     /** One workspace's Compliance tab (Tynn #1290). */
     const complianceOf = (workspaceId: string) => {
-        // Whom it can ask: the agent the chat is with when it is of that workspace, else the workspace's default, else its first.
-        const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
-        const agent = snapshot.agents.find((a) => a.id === whom);
+        const agent = agentToAsk(workspaceId);
         return (
             <ErrorBoundary surface="Compliance" resetKeys={[workspaceId]}>
                 <ComplianceTab
@@ -1214,7 +1234,7 @@ function ShellBody({
                 <div ref={toastPage} data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <PageFootContext.Provider value={foot}>
                 <OnPageContext.Provider value={tell}>
-                <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
+                <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id.replace(DEPLOYMENT_OF, '')) !== null} draw={(id) => (id.startsWith(DEPLOYMENT_OF) ? deploymentOf(id.slice(DEPLOYMENT_OF.length)) : complianceOf(id))}>
                 <main className="min-w-0 flex-1 overflow-auto">
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
@@ -1483,6 +1503,7 @@ function ShellBody({
                             workspace={workspaceFor(parsed.workspaceId)!}
                             terminals={shownTerminals}
                             readOnly={readOnly}
+                            deployment={<KeptPlace id={`${DEPLOYMENT_OF}${parsed.workspaceId}`} />}
                             compliance={<KeptPlace id={parsed.workspaceId} />}
                             files={files}
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}

@@ -12,7 +12,7 @@ import type { CostReading, ProviderAdapter, Want } from './deploy-provider.js';
 import type { Proposed } from './deploy-runner.js';
 import type { RulePlace } from './deploy-rule-book.js';
 import type { KeptTarget } from './deploy-targets.js';
-import { repoAt } from './workspace-repos.js';
+import { repoAt, repoNamed } from './workspace-repos.js';
 
 /**
  * THE DEPLOYMENT TAB'S HALF ON THE HOST (Tynn #883). What it shows is what the desk, the runner and the rule book say; it decides nothing.
@@ -88,7 +88,7 @@ export class DeployPageHost {
             page: {
                 places: mine.map((t): PagePlace => ({
                     id: t.id, accountId: t.accountId, provider: t.provider, name: t.name, environment: t.environment, made: t.service !== null,
-                    repo: t.repo === null ? null : { name: repoAt(repos, t.repo.url)?.name ?? t.repo.url.replace(/[/]+$/, '').replace(/[.]git$/, '').split(/[/:]/).at(-1)!, url: t.repo.url, branch: t.repo.branch, folder: t.repo.folder },
+                    repo: t.repo === null ? null : { ...repoNamed(repos, t.repo.url), branch: t.repo.branch, folder: t.repo.folder },
                     managed: t.adopted && t.managed && t.managedSince ? { since: t.managedSince.at, by: whoWords(t.managedSince.by) } : null,
                     unmanaged: t.adopted && !t.managed, working: items.some((i) => i.targetId === t.id && i.state === 'running'),
                 })),
@@ -99,7 +99,7 @@ export class DeployPageHost {
                     return { id: item.id, placeId: item.targetId, at: item.at, title: deployTitle(read, item.by.kind === 'person' ? null : whoWords(item.by), item.cleans !== null), said: item.said, mine: item.by.kind === 'person', view: deployPlanView(read, now) };
                 }),
                 ended,
-                providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })) })),
+                providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })), variables: a.variables ?? null })),
                 workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine), problem: accounts.problem(),
             },
         };
@@ -149,8 +149,8 @@ export class DeployPageHost {
     async ask(workspaceId: string, q: DeployQuestion): Promise<DeployAnswer> {
         const { desk } = this.#ports.deployment;
         if (q.ask === 'services') {
-            const found = await desk.found(workspaceId, q.accountId);
-            return found.ok ? { ok: true, services: found.services.map((s) => ({ id: s.ref.id, name: s.ref.name, environment: s.environment, live: s.lastDeploy !== null, repo: s.repo })) } : found;
+            const [found, repos] = await Promise.all([desk.found(workspaceId, q.accountId), this.#ports.repos(workspaceId)]);
+            return found.ok ? { ok: true, services: found.services.map((s) => ({ id: s.ref.id, name: s.ref.name, environment: s.environment, live: s.lastDeploy !== null, repo: s.repo === null ? null : { ...s.repo, url: repoNamed(repos, s.repo.url).url } })) } : found;
         }
         if (q.ask === 'fields') { const read = await desk.fields(workspaceId, q.accountId, q.kind, q.picked); return read.ok ? { ok: true, fields: read.fields } : read; }
         const read = await desk.choices(workspaceId, q.accountId, { field: q.field, picked: q.picked });
@@ -209,7 +209,7 @@ export class DeployPageHost {
             }
             case 'rules': {
                 const place = this.#rulePlace(workspaceId, act.for);
-                return place === null ? no(NOT_HERE) : rules.set(place, act.own, PERSON);
+                return place === null ? no(NOT_HERE) : rules.set(place, act.own, PERSON, act.was);
             }
         }
     }
@@ -233,13 +233,13 @@ export class DeployPageHost {
     }
 
     async #add(workspaceId: string, place: NewPlace): Promise<Acted> {
-        const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, fields, variables } = place;
+        const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } = place;
         const made: Said<{ readonly target: KeptTarget; readonly asItWas?: boolean }> = serviceId === null ? desk.add(workspaceId, { accountId, name, environment, repo, branch, folder }) : await desk.adopt(workspaceId, accountId, serviceId, { repo, branch, folder });
         if (!made.ok) return made;
         const env = Object.keys(variables).map((variable) => ({ name: variable, mark: '', secret: true }));
         // One that runs this repository already is only deployed; anything else has to become it.
-        const want = serviceId !== null && made.asItWas === true && env.length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
-            : desk.beWant(workspaceId, made.target.id, { kind, build: null, start: null, fields, resources: [], env });
+        const want = serviceId !== null && made.asItWas === true && env.length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
+            : desk.beWant(workspaceId, made.target.id, { kind, build, start, fields, resources: [], env });
         const done = want.ok ? await this.#propose(workspaceId, made.target.id, want.want, variables) : want;
         // What could not even be planned leaves nothing in the list; the person mends the form and asks again.
         if (!done.ok) targets.remove(made.target.id);

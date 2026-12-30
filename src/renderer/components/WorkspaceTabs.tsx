@@ -64,13 +64,14 @@ export interface WorkspaceTabsProps {
  * selected one's tooltip also carries the path (the owner on beta.64: no path column eating space). A tab you designed and
  * an agent's tab keep their names. `icon: null` = drawn by its logo (Tynn: logos over words). Registered in icons.ts.
  */
-export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn' | 'github' | 'storage' | 'compliance' | 'settings', { readonly label: string; readonly icon: string | null }>> = {
+export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn' | 'github' | 'storage' | 'deployment' | 'compliance' | 'settings', { readonly label: string; readonly icon: string | null }>> = {
     home: { label: 'Dashboard', icon: 'layout-dashboard' },
     files: { label: 'Files', icon: 'folder-tree' },
     artboard: { label: 'ArtBoard', icon: 'palette' },
     tynn: { label: 'Tynn', icon: null },
     github: { label: 'GitHub', icon: 'github' },
     storage: { label: 'Storage', icon: 'hard-drive' },
+    deployment: { label: 'Deployment', icon: 'rocket' },
     compliance: { label: 'Compliance', icon: 'scale' },
     settings: { label: 'Settings', icon: 'settings' },
 };
