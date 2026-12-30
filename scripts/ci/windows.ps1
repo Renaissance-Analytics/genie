@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -510,6 +510,7 @@ function Row-sound-cues { Need-Build; Need-TestMachine; Run 'sound-cues-cdp' { n
 function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-maximize-cdp' { node scripts/question-maximize-cdp.mjs } }
 # Tynn #1104: the question window's content fills the window at small, default, large and maximized sizes.
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
+function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp' { node scripts/file-at-line-cdp.mjs } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -844,7 +845,7 @@ function Ceiling([string]$name) {
         { $_ -in 'spawn-host', 'app-stopped' } { return 120 }
         { $_ -in 'no-pty', 'smoke', 'layout', 'local-door-break', 'local-door', 'gapp-open', 'trust-step' } { return 360 }
         'accounts-popover' { return 540 }
-        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
+        { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'deck-card' { return 480 }
