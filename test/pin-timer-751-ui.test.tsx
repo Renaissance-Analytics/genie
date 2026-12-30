@@ -109,7 +109,7 @@ describe('when it lapses', () => {
     it('New PIN pressed before the host has said that the PIN is over (this window’s clock is ahead): still a Re-pair of the same device', async () => {
         const actions: FeatureAction[] = [];
         host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-        const draw = (replaces?: string) => act(() => root!.render(<PairPin pin={{ code: '482913', expiresAt: T0, ...(replaces ? { replaces } : {}) }} pinEnded={null} pairUrl="https://host.invalid/pair" now={T0 + 1_000} onAction={async (a) => { actions.push(a); }} />));
+        const draw = (replaces?: string) => act(() => root!.render(<PairPin pin={{ code: '482913', expiresAt: T0, ...(replaces ? { replaces } : {}) }} pinEnded={null} pairUrl="https://host.invalid/pair" now={T0 + 1_000} onAction={(a) => { actions.push(a); }} />));
         const press = () => act(async () => { host!.querySelector<HTMLElement>('[data-action="new-pin"]')!.click(); });
         draw('dev_old'); await press();
         draw(); await press();
