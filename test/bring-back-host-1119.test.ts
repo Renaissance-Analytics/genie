@@ -785,14 +785,38 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         });
 
         /** What Genie says of the turn it is in gives the agent no work: ended there, it stood still, and the chat said that it goes on (the review of #1537). */
-        it.each(['you', 'timeout'] as const)('a call of the first turn is ended (%s): it is told of that, and still to go on, once', async (cause) => {
+        const hangs = (w: World) => {
+            w.say({ sessionUpdate: 'tool_call', toolCallId: 'hangs', name: 'Bash', title: 'Bash', status: 'pending' }, { sessionUpdate: 'tool_call_update', toolCallId: 'hangs', status: 'in_progress', rawInput: { command: 'bash look.sh' } });
+            w.child();
+        };
+
+        it.each(['you', 'timeout'] as const)('a call of the first turn is ended (%s): it is told of that and to go on, in one message, as what waits is', async (cause) => {
             const w = busy();
             await w.restart();
             await asked(w);
-            w.say({ sessionUpdate: 'tool_call', toolCallId: 'hangs', name: 'Bash', title: 'Bash', status: 'pending' }, { sessionUpdate: 'tool_call_update', toolCallId: 'hangs', status: 'in_progress', rawInput: { command: 'bash look.sh' } });
-            w.child();
+            hangs(w);
             expect(await w.host.stopToolCall(record.id, 'hangs', cause)).toEqual({ ok: true, ended: 1 });
-            expect(await asked(w, 2)).toContain('Genie ended your tool call');
+            expect(w.last().prompts).toHaveLength(1);
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next).toContain('Genie ended your tool call');
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('a call of a first turn of more than a minute is ended: told of that in the turn, and to go on once it is over', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.minute();
+            hangs(w);
+            expect(await w.host.stopToolCall(record.id, 'hangs', 'timeout')).toEqual({ ok: true, ended: 1 });
+            expect(await asked(w, 2)).toMatch(/^Genie ended your tool call/);
             w.say(says(gone));
             w.endTurn();
             expect(await asked(w, 3)).toMatch(GO_ON);
@@ -810,7 +834,10 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             w.host.prompt(record.id, 'Your turn has been silent.', 'genie', { aside: true });
             w.say(says(gone));
             w.endTurn();
-            await asked(w, 3);
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next.endsWith('Your turn has been silent.')).toBe(true);
+            w.endTurn();
             await later();
             expect(told(w)).toBe(1);
         });
