@@ -143,7 +143,10 @@ describe('the contacts of a running host', () => {
         };
         const reads = () => asked.filter((a) => a.startsWith('GET') && a.endsWith('/relationships')).length;
         const ids = () => contacts.book.contacts().map((c) => c.id);
-        return { contacts, world, asked, told, here, sockets, timers, live, reads, ids, changes: () => changes };
+        // The host's own look, set as it opens and again by each look. By its length alone it is not known: a socket's deadline is as long.
+        let own = timers[0]!;
+        const look = () => { own.off = true; own.fn(); own = timers.at(-1)!; expect(own).toMatchObject({ ms: CONTACTS_WAKE_LOOK_MS, off: false }); };
+        return { contacts, world, asked, told, here, sockets, timers, live, look, reads, ids, changes: () => changes };
     }
 
     it('reads them at once, and again when it is live and at each push', async () => {
@@ -224,7 +227,7 @@ describe('the contacts of a running host', () => {
         expect(h.contacts.fresh()).toBe(true);
         h.world.now += 2 * 60_000;
         const before = h.reads();
-        h.timers.filter((t) => !t.off && t.ms === CONTACTS_WAKE_LOOK_MS).at(-1)!.fn();
+        h.look();
         await settle();
         expect(h.reads()).toBeGreaterThan(before);
         expect(h.contacts.fresh()).toBe(true);
@@ -237,9 +240,7 @@ describe('the contacts of a running host', () => {
         const before = h.reads();
         for (let i = 0; i < 8; i += 1) {
             h.world.now += CONTACTS_WAKE_LOOK_MS + 500;
-            const t = h.timers.filter((x) => !x.off && x.ms === CONTACTS_WAKE_LOOK_MS).at(-1)!;
-            t.off = true;
-            t.fn();
+            h.look();
         }
         await settle();
         expect([h.reads(), h.contacts.fresh()]).toEqual([before, true]);
