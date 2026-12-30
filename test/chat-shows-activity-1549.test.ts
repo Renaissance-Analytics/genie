@@ -57,6 +57,13 @@ describe('the end of the chat, from the message to the answer', () => {
     });
 });
 
+// A message sent while its helpers hold the move goes to the process it is in (Tynn #1542): that is no switch, however long they work.
+it('a message to an agent whose helpers hold its move is being sent, not waiting for the switch', () => {
+    const held = { label: 'Home', movesTo: { label: 'Work', holds: { helpers: 2, commands: 0, until: null } } } as unknown as Session['account'];
+    expect(thread(rowsUpTo(1), session({ account: held })).activity).toEqual({ words: 'Sending', since: WRITTEN });
+    expect(thread(rowsUpTo(1), session({ account: { ...held!, restarting: true } as unknown as Session['account'] })).activity?.words).toBe('Switching to Work');
+});
+
 /** What the chat's end or the line above it says for a message with no answer; `null` = nothing: the person sees an agent that does nothing. */
 const says = (rows: Row[], s: Session | null): string | null => {
     const t = thread(rows, s as Session);
