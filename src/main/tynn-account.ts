@@ -1,3 +1,4 @@
+import { MACHINE_SCOPE } from './managed-machine.js';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
 import { isUnchecked, TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
@@ -53,6 +54,8 @@ export interface TynnAccountPorts {
     readonly genieVersion?: string;
     /** Genie too old for Tynn (Tynn #1106): this host's one latch, which the relay's own Tynn calls write too. */
     readonly tooOld?: TynnTooOldLatch;
+    /** A machine that signs in by itself (Tynn #1567): its account takes that sign-in only, with exactly a machine's rights, and no code. */
+    readonly machine?: true;
 }
 
 /** How long a verdict of /api/meta stands before a refused call asks again (a Tynn may be upgraded under Genie). */
@@ -125,6 +128,9 @@ const UNREACHABLE = 'Tynn could not be reached. Check your connection and try ag
 export const unreachableThroughMessage = (proxy: string): string => `Tynn could not be reached through the proxy ${proxy}, the one this computer's settings name. Your sign-in is kept. Check that proxy, or the proxy settings.`;
 export const NO_KEYRING_FOR_TYNN = 'Genie needs a keyring to keep your sign-in safe, and this computer has none running. Set one up in the card above, then sign in again.';
 const REQUIRED_SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'];
+/** Said where a person would sign a cloud workstation in or out. */
+const SIGNS_ITSELF_IN = 'This workstation signs in to Tynn by itself. No code is needed here.';
+const SIGNED_OUT_IN_TYNN = 'This workstation signs in to Tynn by itself. Sign it out on its page in Tynn.';
 const tokenValid = (s: unknown): s is string => typeof s === 'string' && /^gpk_[0-9A-HJKMNP-TV-Z]{26}\.[a-f0-9]{64}$/i.test(s);
 interface Credential { readonly token: string; readonly host: string; readonly userId: string; readonly scopes: readonly string[] }
 /** Names one sign-in without telling its key: closed once, that one is not said again. */
@@ -260,6 +266,11 @@ export class TynnAccount implements TynnAccountPort {
         return this.#tooOldLatch.current() ?? tooOld;
     }
 
+    /** The rights a sign-in must have here: a person's, at least; a machine's, exactly. */
+    #enough(scopes: readonly unknown[]): boolean {
+        return this.#ports.machine ? scopes.length === 1 && scopes[0] === MACHINE_SCOPE : REQUIRED_SCOPES.every((s) => scopes.includes(s));
+    }
+
     /** Genie's private store, unless the ports name another. */
     get #store(): PrivateCredentialStore { return this.#ports.credentials ?? PRIVATE_CREDENTIAL_STORE; }
 
@@ -291,7 +302,7 @@ export class TynnAccount implements TynnAccountPort {
             if (Array.isArray(data.usedCodes)) this.#usedCodes = data.usedCodes.filter((s): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)).slice(-8);
             if (typeof data.ended === 'string' && /^[0-9a-f]{12}$/.test(data.ended)) this.#ended = data.ended;
             const scopes = data.scopes;
-            if (data.state !== 'signed-in' || typeof data.userId !== 'string' || !Array.isArray(scopes) || !REQUIRED_SCOPES.every((s) => scopes.includes(s))) return;
+            if (data.state !== 'signed-in' || typeof data.userId !== 'string' || !Array.isArray(scopes) || !this.#enough(scopes)) return;
             this.#savedUser = data.userId;
             const read = await this.#ports.secrets.get(PAIRING);
             if (read.kind === 'value' && tokenValid(read.value)) this.#credential = { token: read.value, host: this.host(), userId: data.userId, scopes: scopes.filter((s): s is string => typeof s === 'string') };
@@ -490,7 +501,25 @@ export class TynnAccount implements TynnAccountPort {
         return { url };
     }
 
-    signIn(input: string): Promise<SignInResult> { return this.#serial(() => this.#signIn(input)).catch((error: unknown) => ({ ok: false, reason: whyNot(error) })); }
+    /**
+     * THE SIGN-IN A MACHINE ASKED FOR ITSELF (Tynn #1567; managed-machine.ts): kept as a person's is, so a restart asks for no
+     * other, and confirmed with Tynn before it counts.
+     */
+    machineSignedIn(issued: { readonly token: string; readonly scopes: readonly string[]; readonly userId: string }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+        return this.#serial(async () => {
+            if (!this.#ports.machine) return { ok: false as const, reason: 'This computer is signed in to Tynn by its person.' };
+            if (!tokenValid(issued.token) || !this.#enough(issued.scopes)) return { ok: false as const, reason: 'Tynn answered with a sign-in that is not a workstation’s own' };
+            await this.#prepareStorage();
+            const credential: Credential = { token: issued.token, host: this.host(), userId: issued.userId, scopes: issued.scopes };
+            await this.#persist(credential);
+            this.#retry?.cancel(); this.#retry = null;
+            this.#credential = credential; this.#savedUser = credential.userId;
+            await this.#whoami();
+            return this.status().signedIn ? { ok: true as const } : { ok: false as const, reason: 'Tynn did not confirm the sign-in it had just given' };
+        }).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }));
+    }
+
+    signIn(input: string): Promise<SignInResult> { if (this.#ports.machine) return Promise.resolve({ ok: false, reason: SIGNS_ITSELF_IN }); return this.#serial(() => this.#signIn(input)).catch((error: unknown) => ({ ok: false, reason: whyNot(error) })); }
     async #signIn(input: string): Promise<SignInResult> {
         const code = signInCodeFrom(input);
         if (code === null) return { ok: false, reason: 'That is not a Tynn sign-in code. Paste the code Tynn shows after you sign in — 64 letters and digits.' };
@@ -534,7 +563,7 @@ export class TynnAccount implements TynnAccountPort {
         }
     }
 
-    signOut(): Promise<SignOutResult> { return this.#serial<SignOutResult>(async () => {
+    signOut(): Promise<SignOutResult> { if (this.#ports.machine) return Promise.resolve({ ok: true, revoked: false, reason: SIGNED_OUT_IN_TYNN }); return this.#serial<SignOutResult>(async () => {
         const credential = this.#credential;
         this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#settled(); this.#set(null, this.host(), null);
         await this.#persist(null);

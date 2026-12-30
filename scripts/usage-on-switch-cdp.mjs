@@ -14,7 +14,8 @@
  *   U3 a few seconds later Main shows ITS OWN 7d window (shot 02); the probe ran in the default home, its own default model, no history
  *   U5 "Check usage now" on Aux reads Aux at once (shot 04)
  *   U6 (Tynn #1248) its call runs for longer than 30 seconds, so it is ended and atlas moves by itself, on its thread: the banner goes,
- *      the header says On Main, the chat says each step, and it carries on with no message from the person (shot 05)
+ *      the header says On Main, the chat says each step, and it carries on with no message from the person (shot 05). Nothing
+ *      in the panel moves when the banner goes (Tynn #1591)
  *   U7 Switch back to Aux, whose folder cannot lead to the chats (a file is in the way): atlas does nothing, so it switches with its next
  *      message (Tynn #1480); given one, it STAYS on Main and says why, in its
  *      header, its chat line and the panel (shots 06, 07), never "switching"
@@ -38,6 +39,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { callFunction } from './cdp-call.mjs';
+import { stayed, stayFrom } from './account-cards-stay.mjs';
 import { codeLiteral } from './code-literal.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/usage-on-switch-1084'), PORT = 9391, INSPECT = 9392, sessions = [], checks = [];
@@ -200,7 +202,15 @@ try {
     check('U3b', Boolean(mainProbe) && !mainProbe.args.includes('--model') && mainProbe.args.includes('--max-turns') && mainProbe.args.includes('--no-session-persistence') && mainProbe.args[mainProbe.args.indexOf('--tools') + 1] === '', 'the probe ran in the default home, on its own default model, one turn, no tools, nothing kept', mainProbe?.args.join(' '));
     await shot('02-a-few-seconds-later');
 
-    // U5: Check usage now on Aux.
+    const call = async (fn, ...args) => {
+        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+        if (frame?.error) throw new Error(frame.error.message);
+        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
+        return frame?.result?.result?.value;
+    };
+    // U5: Check usage now on Aux. From here on it is measured whether anything in the panel moves.
+    const goes = await call((sel) => Boolean(document.querySelector(sel)), `${POP} [data-accounts-still-on]`);
+    await call(stayFrom, POP, 'section[data-account]');
     const auxBefore = calls().filter((c) => c.probe && c.dir === auxDir).length;
     check('U5a', await press(`${POP} [data-account="${AUX}"] [data-action="check-usage"]`), 'Aux has Check usage now');
     const auxReading = await maybe('Aux reading', () => page.evaluate(`Boolean(document.querySelector(${q(`${POP} [data-account="${AUX}"] [data-account-usage-reading]`)}))`), 5_000);
@@ -211,8 +221,9 @@ try {
 
     // U6: atlas moves by itself.
     const moved = await maybe('atlas on Main', () => page.evaluate(`!document.querySelector(${q(`${POP} [data-accounts-still-on]`)}) && document.querySelector('[data-agent-runs-on="${MAIN}"]')?.textContent.trim() === 'On Main'`), 90_000);
-    const onMain = await text('[data-agent-runs-on]');
+    const stood = await call(stayed), onMain = await text('[data-agent-runs-on]');
     check('U6b', moved, 'atlas moved to Main: the banner is gone and the header says On Main', onMain);
+    check('U6f', goes && moved && stood.frames > 20 && stood.measured > 3 && stood.moved.length === 0, 'the banner went by itself, and no card and no button of one has moved for it (Tynn #1591)', { goes, ...stood });
     await maybe('atlas relaunched', async () => calls().some((c) => !c.probe && c.args.includes('--resume')), 60_000);
     const relaunch = calls().find((c) => !c.probe && c.args.includes('--resume') && c.args[c.args.indexOf('--resume') + 1] === SESSION);
     check('U6c', relaunch !== undefined && relaunch.dir === null, 'on its own thread (--resume), in the default home', relaunch ? `${relaunch.dir} ${relaunch.args.join(' ')}` : JSON.stringify(calls().filter((c) => !c.probe).map((c) => [c.dir, c.args.slice(0, 6).join(' ')])));
@@ -223,12 +234,6 @@ try {
     await click(CHIP); await sleep(300);
     await shot('05-on-main-by-itself');
 
-    const call = async (fn, ...args) => {
-        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
-        if (frame?.error) throw new Error(frame.error.message);
-        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
-        return frame?.result?.result?.value;
-    };
     const focusOn = (field) => { const f = document.querySelector(field); f?.focus(); return Boolean(f) && document.activeElement === f; };
     const pressSend = (button) => { const b = document.querySelector(button); if (!b || b.disabled) return false; b.click(); return true; };
     const say = async (words) => {

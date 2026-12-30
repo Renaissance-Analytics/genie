@@ -41,6 +41,10 @@ describe('GENIE_HOST_IDLE_MS', () => {
         expect(hostIdleMs('0')).toBeNull();
     });
 
+    it.each([undefined, '0', '5000', '600000'])('a cloud workstation (%s): never, whatever it says; nobody is there to start it again (Tynn #1567)', (raw) => {
+        expect(hostIdleMs(raw, true)).toBeNull();
+    });
+
     it('unset: ten minutes, as today (CONTROL)', () => {
         expect(DEFAULT_HOST_IDLE_MS).toBe(600_000);
         expect(hostIdleMs(undefined)).toBe(600_000);

@@ -21,6 +21,8 @@ export interface RemoteAccessView {
     locked(): boolean;
     /** A cloud machine, which is never locked (Tynn #1323). */
     neverLocks?(): boolean;
+    /** Remote access cannot be turned off there (Tynn #1567). */
+    alwaysOn?(): boolean;
     /** This machine is locked at Tynn (Tynn #1351). */
     machineLock?(): MachineLockView | null;
     /** genie-host knows `askLock` (Tynn #1355). */
@@ -80,6 +82,7 @@ export class RemoteAccessReplica implements RemoteAccessView {
     unavailable(): string | null { return this.#status.unavailable; }
     locked(): boolean { return this.#status.locked; }
     neverLocks(): boolean { return this.#status.neverLocks === true; }
+    alwaysOn(): boolean { return this.#status.alwaysOn === true; }
     machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
     asksLock(): boolean { return this.#status.asksLock === true; }
     activePin(): { code: string; expiresAt: number; replaces?: string | undefined } | null { return this.#status.pin; }
