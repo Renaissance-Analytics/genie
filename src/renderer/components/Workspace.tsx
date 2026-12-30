@@ -53,6 +53,7 @@ import type { TerminalPaneProps } from './TerminalPane.js';
 import { workspaceFileOf } from '../../core/terminal-links.js';
 import { FilesElsewhere } from './FilesElsewhere.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
+import { HostChoice, isNo } from './HostChoice.js';
 import { reattachWithState, type ReattachState } from '../reattach.js';
 import { ReattachBanner } from './ReattachBanner.js';
 import { PanelHostContext, PluginPane, type PluginPanelView } from './PluginPane.js';
@@ -62,6 +63,7 @@ import { ArtBoardPanel } from './ArtBoardPanel.js';
 import { useArtboardWaiting } from '../artboard-waiting.js';
 import type { AgentRow } from '../../core/dashboard-view.js';
 import { folderNotFound } from '../../core/dashboard-view.js';
+import { workspacePress } from '../../core/feature-press.js';
 import type { WorkspaceView } from '../../core/route.js';
 import { workspaceDashboard } from '../../core/workspace-dashboard.js';
 import type { DeckItem } from '../../core/deck.js';
@@ -105,12 +107,12 @@ export interface WorkspaceOpsProps {
     /** The files with edits that are lost with it (Tynn #1360); `null` = Genie could not look. */
     readonly unsavedFiles?: readonly string[] | null | undefined;
     readonly lastOutcome: string | null;
-    readonly onHibernate: () => void;
-    readonly onWake: () => void;
+    readonly onHibernate: () => unknown;
+    readonly onWake: () => unknown;
     /** Move the whole workspace to a new folder or disk (Tynn #1133); absent = this Genie's host cannot. */
     readonly move?: MoveWorkspaceOps | undefined;
     readonly onPreviewRemove: () => void;
-    readonly onConfirmRemove: () => void;
+    readonly onConfirmRemove: () => unknown;
     readonly onCancelRemove: () => void;
     /** Share it through Tynn (Tynn #839; Genie 1's "Share workspace…"); absent = this Genie cannot (a remote guest, no Tynn). */
     readonly onShare?: (() => void) | undefined;
@@ -118,9 +120,9 @@ export interface WorkspaceOpsProps {
     readonly repos?: {
         readonly list: readonly RepoEntry[] | null;
         /** "Remove stale lock" on a red repo chip (the board's fix). */
-        readonly onRemoveLock?: ((slug: string) => void) | undefined;
+        readonly onRemoveLock?: ((slug: string) => unknown) | undefined;
         readonly onAdd: (input: { name: string; path: string }) => unknown;
-        readonly onRemove: (slug: string) => void;
+        readonly onRemove: (slug: string) => unknown;
         readonly onOpen: (path: string) => void;
     } | undefined;
     /** Ops projects (§6.1): which other workspaces this one governs; absent = not offered. */
@@ -128,7 +130,7 @@ export interface WorkspaceOpsProps {
         readonly children: readonly string[];
         /** `name` is what the checkbox says; the id is what is sent back. */
         readonly candidates: readonly { id: string; name?: string | undefined }[];
-        readonly onSet: (childIds: string[]) => void;
+        readonly onSet: (childIds: string[]) => unknown;
     } | undefined;
     /**
      * Its DEFAULT AGENT (Genie 1's dropdown; the owner, 2026-10-19): one of THIS workspace's agents, or none — the agent an
@@ -137,7 +139,7 @@ export interface WorkspaceOpsProps {
     readonly defaultAgent?: {
         readonly agents: readonly { readonly id: string; readonly name: string }[];
         readonly current: string | null;
-        readonly onSet: (agentId: string | null) => void;
+        readonly onSet: (agentId: string | null) => unknown;
     } | undefined;
     /**
      * Its COLOUR (genie#1300): project.json `appearance.color`, picked from the palette or a custom colour. `current: null`
@@ -145,7 +147,7 @@ export interface WorkspaceOpsProps {
      */
     readonly color?: {
         readonly current: string | null;
-        readonly onSet: (color: string) => void;
+        readonly onSet: (color: string) => unknown;
     } | undefined;
     /** Its default for MCP servers, which its agents inherit (Tynn #628). Absent = not offered. */
     readonly mcp?: {
@@ -158,7 +160,7 @@ export interface WorkspaceOpsProps {
         /** Keys this workspace overrides (the workstation value differs). */
         readonly overridden: readonly string[];
         readonly onSet: (key: string, value: boolean | string) => unknown;
-        readonly onReset: (key: string) => void;
+        readonly onReset: (key: string) => unknown;
     } | undefined;
     /**
      * ITS AGENT ROSTER (agent management parity item 2; Genie 1's workspace roster): Registered, and On disk only with
@@ -173,11 +175,9 @@ export interface WorkspaceOpsProps {
     readonly agentFiles?: {
         readonly report: AgentFilesReport | null;
         readonly results: readonly SyncResult[] | null;
-        /** Sync now was clicked and has not answered yet (Tynn #1238). */
-        readonly syncing: boolean;
         /** Why the last Sync now did not run; null = it ran, or none was asked. */
         readonly problem: string | null;
-        readonly onSync: () => void;
+        readonly onSync: () => unknown;
     } | undefined;
     /**
      * APPS AND SCRIPTS (genie#1345): this workspace's sites, processes and script keys that may report to its agents, and
@@ -211,7 +211,7 @@ export interface WorkspaceProps {
     /** Each agent's activity feed, pushed by the host (beta.33 item 10): the lanes' heartbeat, plan and feed. Absent = none yet. */
     feeds?: Readonly<Record<string, ActivityFeed>> | undefined;
     /** Start a stopped agent from its lane. Absent = no Start is offered. */
-    onStartAgent?: ((agentId: string) => void) | undefined;
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** The panels ENABLED plugins contribute (§4.6 `+plugin`); absent or empty = no `+plugin`. */
     pluginPanels?: readonly PluginPanelView[] | undefined;
     /** The ArtBoard item a link points at (the route's `item=`): the ArtBoard tab opens on it, decided or not (Tynn #739). */
@@ -255,8 +255,8 @@ export interface WorkspaceProps {
     filesPopped?: boolean | undefined;
     /** What its files window has unsaved and waits for the person about (Tynn #1312). */
     filesWaiting?: readonly string[] | undefined;
-    onPopOutFiles?: (() => void) | undefined;
-    onBringBackFiles?: (() => void) | undefined;
+    onPopOutFiles?: (() => unknown) | undefined;
+    onBringBackFiles?: (() => unknown) | undefined;
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
     /** The strip's starting state — for tests that render tabs server-side. Defaults to empty. */
@@ -335,7 +335,15 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     const tabsRaw = ops?.settings?.values?.['workspace_tabs'];
     const designed = parseTabs(typeof tabsRaw === 'string' ? tabsRaw : '{"tabs":[]}');
     const canDesign = !looking && Boolean(ops?.settings && ops.settings.values !== null);
-    const saveTabs = (next: TabsState): unknown => ops?.settings?.onSet('workspace_tabs', serializeTabs(next));
+    // What is saved with nothing to press, a panel placed, a split dragged, a field left: why not is said at the top (Tynn #1285).
+    const [notSaved, setNotSaved] = useState<string | null>(null);
+    useEffect(() => { setNotSaved(null); }, [workspace.id]);
+    const keep = (key: string, value: string): void => {
+        void (async () => ops?.settings?.onSet(key, value))().then((r) => { setNotSaved(isNo(r) ? String((r as { reason?: unknown }).reason ?? 'It was not saved.') : null); }, (error: unknown) => { setNotSaved(error instanceof Error ? error.message : String(error)); });
+    };
+    const saveTabs = (next: TabsState): void => { keep('workspace_tabs', serializeTabs(next)); };
+    /** One of its settings, as one piece of work. */
+    const saving = (key: string) => workspacePress('workspace.setting', workspace.id, key);
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
     // (the setting's round trip has not come back yet), never on the same stale tabs.
     // A panel no longer in these tabs closes its page; the layer keeps the rest, on screen or not.
@@ -352,7 +360,13 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         tabsBase.current = { raw: tabsBase.current.raw, state: next };
         saveTabs(next);
     };
-    const [designNotice, setDesignNotice] = useState<string | null>(null);
+    /** The designed tab being removed: once it is gone, whoever is still on it goes to the dashboard, and never reads that it is missing. */
+    const [leavingTab, setLeavingTab] = useState<string | null>(null);
+    const goneFrom = leavingTab !== null && view === `tab:${leavingTab}` && !designed.tabs.some((t) => t.id === leavingTab);
+    useEffect(() => { if (goneFrom) { setLeavingTab(null); onViewChange?.('home'); } }, [goneFrom]);
+    /** Where the person is now, for an answer that comes later. `null`: not in this workspace any more. */
+    const viewNow = useRef<string | null>(view);
+    useEffect(() => { viewNow.current = view; return () => { viewNow.current = null; }; }, [view]);
     // THE WORKSPACE DASHBOARD (q_09d1f4a0): what waits on you, the work in flight, the last finished — no file changes.
     // THE WORKSPACE DASHBOARD (beta.33 item 10): a lane per agent — heartbeat, plan, now, its own waiting-on-you, its live
     // feed. The minute tick slides the heartbeat while nothing is pushed.
@@ -453,7 +467,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     const gridRef = useRef<HTMLDivElement | null>(null);
     const startDrag = (index: number, axis: 'columns' | 'rows') => (e: ReactPointerEvent<HTMLDivElement>) => {
         const el = gridRef.current;
-        const set = looking ? undefined : ops?.settings?.onSet;
+        const set = looking || !ops?.settings ? undefined : keep;
         if (!el || !set) return;
         const total = axis === 'columns' ? el.clientWidth : el.clientHeight;
         const start = axis === 'columns' ? e.clientX : e.clientY;
@@ -479,8 +493,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 {ops?.settings && !looking ? (
                     <div data-layout-control className="flex items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
                         {/* A choice of one, so a react-fancy MultiSwitch (a radio group, the mode in use checked), not four Buttons (Tynn #1115). */}
-                        <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
-                            onValueChange={(m) => ops.settings!.onSet('panel_layout', m)} className="[&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0 [&_[role=radio]]:text-[10px] [&_[role=radio]]:uppercase [&_[role=radio]]:tracking-wide" />
+                        <HostChoice {...saving('panel_layout')} value={layout} run={(m) => ops.settings!.onSet('panel_layout', m)}>{({ change, busy }) => <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} disabled={busy} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
+                            onValueChange={change} className="[&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0 [&_[role=radio]]:text-[10px] [&_[role=radio]]:uppercase [&_[role=radio]]:tracking-wide" />}</HostChoice>
                     </div>
                 ) : null}
                 {state.terminals.map((t) => {
@@ -737,12 +751,12 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                             <Icon name="circle-alert" className="h-3 w-3 shrink-0" />
                             <span className="truncate">{chip.label}</span>
                         </span>
-                        {chip.fix && !looking ? <Button size="xs" type="button" data-action="remove-stale-lock" data-repo-slug={r.slug} onClick={() => ops.repos?.onRemoveLock?.(r.slug)} className="shrink-0 whitespace-nowrap rounded-md border border-[var(--border-2)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{chip.fix}</Button> : null}
+                        {chip.fix && !looking ? <HostButton {...workspacePress('workspace.unlock-repo', workspace.id, r.slug)} size="xs" type="button" data-action="remove-stale-lock" data-repo-slug={r.slug} run={() => ops.repos?.onRemoveLock?.(r.slug)} className="shrink-0 whitespace-nowrap rounded-md border border-[var(--border-2)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{chip.fix}</HostButton> : null}
                     </span>
                 );
             }) : null}
             <span data-bar-actions="" className="flex shrink-0 items-center">
-                {onOpenScratchTerminal ? <ScratchTerminalButton open={onOpenScratchTerminal} /> : null}
+                {onOpenScratchTerminal ? <HostButton action="terminal.open" of={workspace.id} during="bar" variant="ghost" size="xs" icon="square-terminal" type="button" data-action="open-scratch-terminal" run={onOpenScratchTerminal} aria-label="Terminal" title="Terminal: a throwaway one in its own window; closing the window ends it" className={BAR_ACTION} /> : null}
                 {ops && !looking ? <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="remove-workspace" aria-label="Remove from Genie" title="Remove from Genie…" onClick={ops.onPreviewRemove} className={BAR_ACTION}><Icon name="trash-2" size="xs" /></Button> : null}
             </span>
         </>
@@ -773,7 +787,9 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 artboardWaiting={artboardWaiting}
                 // Files is the open files (`?files=`); any other tab is a view, and choosing it leaves the files (Shell).
                 onView={(v) => { if (v === 'files') { if (!filesInline) onTogglePanel?.(); } else onViewChange?.(v as WorkspaceView); }}
-                onAdd={() => { const made = addTab(designed); saveTabs(made.state); onViewChange?.(`tab:${made.id}`); }}
+                // Opened once it is saved: until then there is no tab to show.
+                onAdd={async () => { const made = addTab(designed), answer = await ops?.settings?.onSet('workspace_tabs', serializeTabs(made.state)); if (!isNo(answer)) onViewChange?.(`tab:${made.id}`); return answer; }}
+                workspaceId={workspace.id}
                 onOpenAgent={(id) => onOpenAgent?.(id)}
                 onShare={looking ? undefined : ops?.onShare}
                 trailing={barEnd}
@@ -785,9 +801,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {ops?.asleep ? (
                 <p data-asleep className="shrink-0 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-5 py-2 text-xs text-[var(--fg-2)]">
                     {workspace.name ?? workspace.id} is hibernating: nothing starts here until {looking ? 'it is woken' : 'you wake it'}. It stays asleep through restarts and upgrades.
-                    {looking ? null : <Button size="xs" type="button" icon="play" data-action="wake-from-banner" onClick={ops.onWake} className="ml-2">Wake</Button>}
+                    {looking ? null : <HostButton {...workspacePress('workspace.wake', workspace.id)} size="xs" type="button" icon="play" data-action="wake-from-banner" run={ops.onWake} className="ml-2">Wake</HostButton>}
                 </p>
             ) : null}
+            {notSaved !== null ? <p data-not-saved="" role="alert" className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--danger)]">{notSaved}</p> : null}
             {ops?.lastOutcome && !(missing && ops.lastOutcome === folderNotFound(workspace.path)) ? <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p> : null}
             {ops?.removePreview && !looking ? (
                 <div data-remove-confirm className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs">
@@ -797,8 +814,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     </p>
                     <LostEdits paths={ops.unsavedFiles} />
                     <div className="mt-2 flex gap-2">
-                        <Button size="xs" color="red" type="button" data-action="confirm-remove" onClick={ops.onConfirmRemove} className="rounded-lg px-3 py-1.5 text-xs">Remove from Genie</Button>
-                        <Button size="xs" type="button" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
+                        <HostButton {...workspacePress('workspace.remove', workspace.id)} size="xs" color="red" type="button" data-action="confirm-remove" run={ops.onConfirmRemove} className="rounded-lg px-3 py-1.5 text-xs">Remove from Genie</HostButton>
+                        <Button size="xs" type="button" data-action="cancel-remove" onClick={ops.onCancelRemove} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
                     </div>
                 </div>
             ) : null}
@@ -838,7 +855,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                         <div className="text-[var(--fg-3)]">Marks this workspace and its agents everywhere. Saved in project.json.</div>
                                     </div>
                                     <div data-setting-control="" className="ml-auto flex max-w-full shrink-0 items-center justify-end gap-2">
-                                        <WorkspaceColorPicker current={ops.color.current} onSet={ops.color.onSet} />
+                                        <HostChoice {...saving('colour')} value={ops.color.current ?? ''} run={(v) => ops.color!.onSet(v)}>{({ change, busy }) => <WorkspaceColorPicker current={ops.color!.current} busy={busy} onSet={change} />}</HostChoice>
                                     </div>
                                 </li>
                             ) : null}
@@ -850,7 +867,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                     </div>
                                     <div data-setting-control="" className={SETTING_CONTROL}>
                                         {/* The first or only agent IS the default (Tynn #1015): one of the agents, never "None" while there are any. */}
-                                        <Select data-default-agent="" aria-label="Default agent" list={ops.defaultAgent.agents.length > 0 ? ops.defaultAgent.agents.map((a) => ({ value: a.id, label: a.name })) : [{ value: '', label: 'None' }]} value={ops.defaultAgent.current ?? ops.defaultAgent.agents[0]?.id ?? ''} onValueChange={(v) => ops.defaultAgent!.onSet(v === '' ? null : v)} />
+                                        {((value: string) => <HostChoice {...saving('default agent')} value={value} run={(v) => ops.defaultAgent!.onSet(v === '' ? null : v)}>{({ change, busy }) => <Select data-default-agent="" aria-label="Default agent" list={ops.defaultAgent!.agents.length > 0 ? ops.defaultAgent!.agents.map((a) => ({ value: a.id, label: a.name })) : [{ value: '', label: 'None' }]} value={value} disabled={busy} onValueChange={change} />}</HostChoice>)(ops.defaultAgent.current ?? ops.defaultAgent.agents[0]?.id ?? '')}
                                     </div>
                                 </li>
                             ) : null}
@@ -866,13 +883,13 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                         </div>
                                         <div data-setting-control="" className={SETTING_CONTROL}>
                                         {def.type === 'boolean' ? (
-                                            <Switch checked={value === true} onCheckedChange={(checked) => ops.settings!.onSet(def.key, checked)} aria-label={def.label} />
+                                            <HostChoice {...saving(def.key)} value={value === true} run={(on) => ops.settings!.onSet(def.key, on)}>{({ change, busy }) => <Switch checked={value === true} disabled={busy} onCheckedChange={change} aria-label={def.label} />}</HostChoice>
                                         ) : def.type === 'enum' ? (
-                                            <Select value={String(value)} list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} onValueChange={(v) => ops.settings!.onSet(def.key, v)} aria-label={def.label} />
+                                            <HostChoice {...saving(def.key)} value={String(value)} run={(v) => ops.settings!.onSet(def.key, v)}>{({ change, busy }) => <Select value={String(value)} disabled={busy} list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} onValueChange={change} aria-label={def.label} />}</HostChoice>
                                         ) : (
-                                            <input type="text" defaultValue={String(value)} onBlur={(e) => ops.settings!.onSet(def.key, e.target.value)} className="w-full min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
+                                            <input type="text" defaultValue={String(value)} onBlur={(e) => keep(def.key, e.target.value)} className="w-full min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
                                         )}
-                                        {overridden ? <Button size="xs" type="button" data-action="ws-setting-reset" data-ws-key={def.key} onClick={() => ops.settings!.onReset(def.key)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]" title="Drop this workspace's override; the workstation value applies again">reset</Button> : null}
+                                        {overridden ? <HostButton {...saving(def.key)} during="reset" size="xs" type="button" data-action="ws-setting-reset" data-ws-key={def.key} run={() => ops.settings!.onReset(def.key)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]" title="Drop this workspace's override; the workstation value applies again">reset</HostButton> : null}
                                         </div>
                                     </li>
                                 );
@@ -933,7 +950,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
                                     <span className="ml-auto flex shrink-0 items-center gap-3">
                                         <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
-                                        {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                        {!r.host ? <HostButton {...workspacePress('workspace.remove-repo', workspace.id, r.slug)} size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} run={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</HostButton> : null}
                                     </span>
                                 </li>
                             ))}
@@ -943,11 +960,11 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 </section>
             ) : null}
             {/* Also with its folder gone: it reads and writes nothing there, and a person must be able to put the workspace away. */}
-            {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
+            {onScreen === 'settings' && ops ? <HibernateCard workspaceId={workspace.id} asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
             {settingsShown && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {settingsShown && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {settingsShown && ops?.agentFiles ? (
-                <AgentFilesCard {...ops.agentFiles} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
+                <AgentFilesCard {...ops.agentFiles} workspaceId={workspace.id} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
             {settingsShown && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
@@ -958,19 +975,22 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     {ops.governs.candidates.length === 0 ? (
                         <p className="mt-1 text-[var(--fg-3)]">No other workspaces to govern.</p>
                     ) : (
+                        // The list is saved whole, so one change at a time.
+                        <HostChoice {...saving('governs')} value={[...ops.governs.children]} run={(ids) => ops.governs!.onSet(ids)}>{({ change, busy }) => (
                         <ul className="mt-1 flex flex-wrap gap-3">
-                            {ops.governs.candidates.map((c) => {
+                            {ops.governs!.candidates.map((c) => {
                                 const on = ops.governs!.children.includes(c.id);
                                 return (
                                     <li key={c.id}>
                                         <label className="flex items-center gap-1.5">
-                                            <input type="checkbox" data-govern-child={c.id} checked={on} onChange={(e) => ops.governs!.onSet(e.target.checked ? [...ops.governs!.children, c.id] : ops.governs!.children.filter((id) => id !== c.id))} />
+                                            <input type="checkbox" data-govern-child={c.id} checked={on} disabled={busy} onChange={(e) => change(withOne(ops.governs!.children, c.id, e.target.checked))} />
                                             <span>{c.name ?? c.id}</span>
                                         </label>
                                     </li>
                                 );
                             })}
                         </ul>
+                        )}</HostChoice>
                     )}
                 </section>
             ) : null}
@@ -982,8 +1002,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     {filesWaiting ? <span data-files-waiting="" role="status" className="text-[var(--warning)]">{waitingWords(filesWaiting)}</span> : <span>{workspace.name} files are open in their own window.</span>}
                     <span data-files-window-route="" className="font-mono text-[11px] text-[var(--fg-4)]">{`genie://files/${workspace.id}`}</span>
                     {/* A second pop-out of a window already open FOCUSES it (`FilesWindows.popOut` re-opens the route): that is the board's `Focus window`. */}
-                    {onPopOutFiles ? <Button size="xs" type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</Button> : null}
-                    <Button size="xs" color="blue" type="button" data-action="bring-back-files" onClick={() => onBringBackFiles?.()} className="rounded-md px-2 py-0.5">Bring back</Button>
+                    {onPopOutFiles ? <HostButton action="files.window" of={workspace.id} during="bar" size="xs" type="button" data-action="focus-files-window" run={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</HostButton> : null}
+                    <HostButton action="files.bring-back" of={workspace.id} size="xs" color="blue" type="button" data-action="bring-back-files" run={() => onBringBackFiles?.()} className="rounded-md px-2 py-0.5">Bring back</HostButton>
                 </div>
             ) : null}
             {/* FILES — ITS OWN TAB (beta.35 #41; the owner: the panel docked beside the dashboard was "garbage"): the tree
@@ -1022,6 +1042,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {onScreen.startsWith('tab:') ? (() => {
                 const tab = designed.tabs.find((t) => `tab:${t.id}` === view);
                 if (!tab) {
+                    if (goneFrom) return null;
                     return (
                         <div data-designed-tab-missing="" className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-[var(--fg-3)]">
                             <p>This tab is not in {label} any more.</p>
@@ -1033,13 +1054,17 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     <ErrorBoundary surface={tab.name || 'This tab'} resetKeys={[tab.id]}>
                     <DesignedTab
                         tab={tab}
-                        notice={designNotice}
+                        tabs={designed}
                         looking={looking}
-                        onLayout={(l) => { const r = setLayout(designed, tab.id, l); setDesignNotice(r.dropped.length > 0 ? `${r.dropped.length} panel${r.dropped.length === 1 ? '' : 's'} did not fit the new grid and ${r.dropped.length === 1 ? 'was' : 'were'} removed` : null); saveTabs(r.state); }}
-                        onPlace={(cell, p) => saveTabs(placePanel(designed, tab.id, cell, p))}
-                        onClear={(cell) => saveTabs(clearCell(designed, tab.id, cell))}
-                        onRename={(name) => saveTabs(renameTab(designed, tab.id, name))}
-                        onRemove={() => { saveTabs(removeTab(designed, tab.id)); onViewChange?.('home'); }}
+                        press={saving('workspace_tabs')}
+                        onSave={async (next, removed) => {
+                            if (removed) setLeavingTab(tab.id);
+                            let saved = false;
+                            try { const answer = await ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); saved = !isNo(answer); return answer; } finally {
+                                // Left at the yes: once it is off the list its address is no page, and the window would go to Genie's own Dashboard.
+                                if (removed) { setLeavingTab(null); if (saved && viewNow.current === `tab:${tab.id}`) onViewChange?.('home'); }
+                            }
+                        }}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.
                             if (p.kind === 'terminal') {
@@ -1099,50 +1124,23 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     );
 }
 
-/**
- * THE HEADER'S TERMINAL BUTTON (Tynn story #378; the owner: "Add a terminal button to the left of the Files button in the
- * workspace header that opens a new window with a terminal in it"). Each click opens another window. While it opens the
- * button is busy; the window appearing is the success; a failure is said beside it, with Retry.
- */
-function ScratchTerminalButton({ open }: { open: () => Promise<{ ok: true } | { ok: false; reason: string }> }) {
-    const [busy, setBusy] = useState(false);
-    const [failed, setFailed] = useState<string | null>(null);
-    const go = (): void => {
-        setBusy(true);
-        void open().then(
-            (r) => { setBusy(false); setFailed(r.ok ? null : r.reason); },
-            (error: unknown) => { setBusy(false); setFailed(error instanceof Error ? error.message : String(error)); },
-        );
-    };
-    return (
-        <span className="flex min-w-0 shrink items-center gap-1.5">
-            {failed !== null ? (
-                <span data-scratch-terminal-error="" role="alert" className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--danger)]">
-                    <span className="min-w-0 truncate" title={failed}>{failed}</span>
-                    <Button size="xs" type="button" data-action="open-scratch-terminal-retry" onClick={go} disabled={busy} className="shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]">Retry</Button>
-                </span>
-            ) : null}
-            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="open-scratch-terminal" loading={busy} onClick={go} aria-label="Terminal" title="Terminal: a throwaway one in its own window; closing the window ends it" className={BAR_ACTION}>
-                <Icon name="square-terminal" size="xs" />
-            </Button>
-        </span>
-    );
-}
+/** The list with this one on it, or without it. */
+const withOne = (list: readonly string[], id: string, on: boolean): string[] => (on ? [...list, id] : list.filter((other) => other !== id));
 
 /**
  * HIBERNATE, ON SETTINGS (Tynn #945). It left the bar (the owner, 2026-11-20: the bar is Terminal, Share and Clean up), and
  * sits here with what it does said in full: every agent is asked for a handoff, then everything here stops until woken.
  * Asleep, the same card wakes it (and the asleep banner offers Wake on every view).
  */
-function HibernateCard({ asleep, onHibernate, onWake }: { asleep: boolean; onHibernate: () => void; onWake: () => void }) {
+function HibernateCard({ workspaceId, asleep, onHibernate, onWake }: { workspaceId: string; asleep: boolean; onHibernate: () => unknown; onWake: () => unknown }) {
     return (
         <section data-ws-card="hibernate" className="flex items-center gap-3 border-b border-[var(--border-1)] px-6 py-4 text-sm">
             <h2 className="text-sm font-semibold">{asleep ? 'Hibernating' : 'Hibernate'}</h2>
             <span className="text-[var(--fg-4)]">{asleep ? 'Nothing starts here until you wake it. Waking starts its agents and services again.' : 'Ask every agent here for a handoff, then stop everything; nothing starts again until you wake it, through restarts and upgrades too.'}</span>
             <span className="ml-auto" />
             {asleep
-                ? <Button data-action="wake" size="sm" icon="play" onClick={onWake}>Wake</Button>
-                : <Button data-action="hibernate" size="sm" icon="moon" onClick={onHibernate}>Hibernate</Button>}
+                ? <HostButton {...workspacePress('workspace.wake', workspaceId)} data-action="wake" size="sm" icon="play" run={onWake}>Wake</HostButton>
+                : <HostButton {...workspacePress('workspace.hibernate', workspaceId)} data-action="hibernate" size="sm" icon="moon" run={onHibernate}>Hibernate</HostButton>}
         </section>
     );
 }

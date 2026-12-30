@@ -14,6 +14,7 @@ import { MAIL_TOOLS } from './mcp-tools-mail.js';
 import { MORE_TOOLS } from './mcp-tools-more.js';
 import { PAGES_TOOLS } from './mcp-tools-pages.js';
 import { pluginToolOffer } from './mcp-tools-plugins.js';
+import { PIN_TOOLS } from './mcp-tools-pin.js';
 import { PROCESS_TOOLS } from './mcp-tools-processes.js';
 import { WORKSPACE_TABS_TOOLS } from './mcp-tools-workspace-tabs.js';
 import { PLAYWRIGHT_TOOLS } from './mcp-tools-playwright.js';
@@ -31,10 +32,10 @@ import { PERSON_ONLY_TOOLS } from '../core/gapp-grants.js';
 export const BUILTIN_PACKAGE_ID = 'ai.genie.core';
 const BUILTIN_VERSION = '2.0.0';
 
-/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, then `computerLoad`, Tynn #1439, last). */
+/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, then `computerLoad`, Tynn #1439, then `pin`, Tynn #1611, last). */
 export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     ...GENIE_TOOLS, ...MORE_TOOLS, ...ATTENTION_TOOLS, ...HOSTING_TOOLS, ...PROCESS_TOOLS, ...FLOWS_TOOLS, ...MAIL_TOOLS,
-    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS, ...COMPUTER_LOAD_TOOLS,
+    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS, ...COMPUTER_LOAD_TOOLS, ...PIN_TOOLS,
 ];
 
 /** A package as it is handed to `Catalog.register`: plain data, validated there. */

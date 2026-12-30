@@ -12,7 +12,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { FILES_ELSEWHERE, NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -49,6 +49,7 @@ import type { LockedOut } from '../core/machine-lock.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
+import type { PinAnswer, PinsView } from '../core/pins.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import type { SoundCues } from '../core/sound-cues.js';
 
@@ -667,6 +668,17 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             subscribe: (onChange) => {
                 let live = true;
                 const off = on(local ? LOCAL_EVENTS.councils : COUNCILS_EVENT, () => { if (live) onChange(); });
+                queueMicrotask(() => { if (live) onChange(); });
+                return () => { live = false; off(); };
+            },
+        },
+        // What is pinned for the host's person (Tynn #1611). A host that does not show them (an older one, a link to one workspace) is none.
+        pins: {
+            list: async () => { const r = await call('pins.list'); return r.ok && r.value !== null && Array.isArray((r.value as PinsView).pins) ? (r.value as PinsView) : null; },
+            act: (action) => answer<PinAnswer>('pins.act', action),
+            subscribe: (onChange) => {
+                let live = true;
+                const off = on(local ? LOCAL_EVENTS.pins : PINS_EVENT, () => { if (live) onChange(); });
                 queueMicrotask(() => { if (live) onChange(); });
                 return () => { live = false; off(); };
             },
