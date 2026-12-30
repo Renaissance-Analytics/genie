@@ -102,6 +102,8 @@ const SKIP = IGNORED_NAMES;
 const OUTSIDE = 'that path is outside the workspace; Genie opens nothing there';
 const CHANGES_OUTSIDE = 'that path is outside the workspace; Genie changes nothing there';
 const taken = (full: string): Promise<boolean> => access(full).then(() => true, () => false);
+/** Without the name: who asked for it says that. */
+const thereAlready = async (full: string): Promise<string> => `a ${await stat(full).then((s) => s.isDirectory(), () => false) ? 'folder' : 'file'} of that name is there already`;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class FilesHost {
@@ -366,7 +368,7 @@ export class FilesHost {
     async create(workspaceId: string, path: string, kind: 'file' | 'folder'): Promise<FileOpResult> {
         const t = this.#target(workspaceId, path);
         if (!t.ok) return t;
-        if (await taken(t.full)) return { ok: false, reason: `${t.rel} already exists` };
+        if (await taken(t.full)) return { ok: false, reason: await thereAlready(t.full) };
         try {
             if (kind === 'folder') await makeFolders(t.root, t.full);
             else {
@@ -376,7 +378,7 @@ export class FilesHost {
             }
             return { ok: true, path: t.rel };
         } catch (error) {
-            return { ok: false, reason: (error as NodeJS.ErrnoException).code === 'EEXIST' ? `${t.rel} already exists` : messageOf(error) };
+            return { ok: false, reason: (error as NodeJS.ErrnoException).code === 'EEXIST' ? await thereAlready(t.full) : messageOf(error) };
         }
     }
 
