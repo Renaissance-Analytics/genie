@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ASSIGNED_RECHECK_MS, BUSY_RETRY_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
-import { openAssignedWorkspaces } from '../src/main/assigned-workspaces-host.js';
-import { gitCloneAlone, gitSubmodules, gitSubmoduleUrls, gitRun, type GitAuth } from '../src/main/git-ports.js';
-import { setupReport } from '../src/main/managed-machine.js';
+import { ASSIGNED_RECHECK_MS, besideAddress, BUSY_RETRY_MS, CLONE_RETRY_MS, fitMessage, gitAccess, githubOwnerIn, MESSAGE_MAX, type AssignedWorkspaces } from '../src/main/assigned-workspaces.js';
+import { openAssignedWorkspaces, startAssignedWorkspaces } from '../src/main/assigned-workspaces-host.js';
+import { gitCheckoutSubmodules, gitCloneAlone, gitRun, gitSubmodulesIn, GIT_STALL, type GitAuth } from '../src/main/git-ports.js';
 
 /**
  * WHAT TYNN ASSIGNS TO A CLOUD WORKSTATION IS THERE (Tynn #1569): cloned with its repositories and listed, each step told to
@@ -37,13 +36,14 @@ function machine() {
     const git = {
         cloned: [] as Array<{ url: string; into: string; auth: GitAuth }>,
         withRepos: [] as GitAuth[],
-        urls: ['git@github.com:Pier/api.git'],
+        /** The repositories each folder of the clone names, by that folder. */
+        repos: { '': [{ path: 'repos/api', url: 'git@github.com:Pier/api.git' }] } as Record<string, Array<{ path: string; url: string }>>,
         fails: null as null | { at: 'clone' | 'submodules'; error: Error },
         during: null as null | (() => void | Promise<void>),
     };
     const menu: string[] = [];
     const log: string[] = [];
-    let refuses: string | null = null;
+    let refuses: string | null = null, keepsList: string | null = null, sleeps: string | null = null;
     let timers: Array<{ fn: () => void; ms: number }> = [];
     let it: AssignedWorkspaces | null = null;
     const heard = new Map<string, (data: unknown) => void>();
@@ -51,6 +51,9 @@ function machine() {
     const m = {
         tynn, listed, git, menu, log, dir: join(dir, 'workspaces'),
         refuse: (why: string | null) => { refuses = why; },
+        /** Asleep, and then not taken off the list. */
+        refuseRemove: (why: string | null) => { keepsList = why; },
+        refuseWake: (why: string | null) => { sleeps = why; },
         steps: (id = 'p-harbour') => tynn.ticks.filter((t) => t.workspaceId === id).map((t) => `${t.step} ${t.status}`),
         async start() {
             it?.stop();
@@ -74,7 +77,8 @@ function machine() {
                 registry: { listWorkspaces: () => listed, addWorkspace: async (w) => { listed.push({ id: w.id, path: w.path }); } },
                 defaultEnvFile: () => '',
                 hibernate: async (id) => { menu.push(`hibernate ${id}`); if (refuses !== null) return { ok: false, reason: refuses }; listed.find((w) => w.id === id)!.asleep = true; return { ok: true }; },
-                remove: async (id) => { menu.push(`remove ${id}`); listed.splice(listed.findIndex((w) => w.id === id), 1); return { ok: true }; },
+                remove: async (id) => { menu.push(`remove ${id}`); if (keepsList !== null) return { ok: false, reason: keepsList }; listed.splice(listed.findIndex((w) => w.id === id), 1); return { ok: true }; },
+                wake: async (id) => { menu.push(`wake ${id}`); if (sleeps !== null) return { ok: false, reason: sleeps }; delete listed.find((w) => w.id === id)!.asleep; return { ok: true }; },
                 schedule: (fn, ms) => { const t = { fn, ms }; timers.push(t); return () => { timers = timers.filter((x) => x !== t); }; },
                 log: (line) => { log.push(line); },
                 git: {
@@ -85,12 +89,14 @@ function machine() {
                         if (git.fails?.at === 'clone') throw git.fails.error;
                         await writeFile(join(into, 'project.json'), '{"name":"As cloned","kept":1}');
                     },
-                    submoduleUrls: async () => git.urls,
-                    submodules: async (path, auth) => {
+                    submodulesIn: async (path) => git.repos[relative(git.cloned.at(-1)!.into, path).replaceAll('\\', '/')] ?? [],
+                    checkoutSubmodules: async (path, auth) => {
                         git.withRepos.push(auth);
                         if (git.fails?.at === 'submodules') throw git.fails.error;
-                        await mkdir(join(path, 'repos', 'api'), { recursive: true });
-                        await writeFile(join(path, 'repos', 'api', 'index.ts'), 'export {};');
+                        for (const sub of git.repos[relative(git.cloned.at(-1)!.into, path).replaceAll('\\', '/')] ?? []) {
+                            await mkdir(join(path, sub.path), { recursive: true });
+                            await writeFile(join(path, sub.path, 'index.ts'), 'export {};');
+                        }
                     },
                 },
             });
@@ -287,6 +293,162 @@ describe('its folder', () => {
     });
 });
 
+/** Which folder is whose is read from the folder each time, never from what was written down about it. */
+describe('whose folder it is', () => {
+    const OTHER = { ...HARBOUR, workspaceId: 'p-other', projectId: 'p-other', name: 'Other harbour', ownerSlug: 'mast', cloneUrl: 'https://github.com/Mast/harbour.agi.git' };
+    const project = async (path: string) => ((await manifest(path)).tynn as { projectId: string }).projectId;
+
+    it('its folder gone and the place taken by another project of that name: it gets one of its own, and the other keeps its', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        await m.look();
+        await rm(join(m.dir, 'harbour.agi'), { recursive: true, force: true });
+        m.tynn.assigned = [OTHER];
+        await m.look();
+        expect(m.listed).toEqual([{ id: 'harbour', path: join(m.dir, 'harbour.agi') }]);
+
+        m.tynn.assigned = [OTHER, HARBOUR];
+        await m.ring('workspace.assigned', { projectId: 'p-harbour' });
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour', 'quay-harbour']);
+        expect(await project(join(m.dir, 'harbour.agi'))).toBe('p-other');
+        expect(await project(join(m.dir, 'quay-harbour.agi'))).toBe('p-harbour');
+        await m.look();
+
+        // Taking it off puts away its own, and not the other.
+        m.tynn.assigned = [OTHER];
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+        expect(m.menu.slice(2)).toEqual(['hibernate quay-harbour', 'remove quay-harbour']);
+    });
+
+    it('its folder gone and replaced while it was still assigned: not called ready in the other’s, nor is the other put away', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        const path = join(m.dir, 'harbour.agi');
+        await writeFile(join(path, 'project.json'), JSON.stringify({ tynn: { projectId: 'p-other' } }));
+        const told = m.steps().length;
+        await m.ring('workspace.assigned', { projectId: 'p-harbour' });
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour', 'quay-harbour']);
+        expect(await project(path)).toBe('p-other');
+        expect(m.steps().slice(told)).toContain('cloning running');
+        m.tynn.assigned = [];
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+    });
+
+    it('a folder that names no project but is another workspace of Genie’s: left as it is, not even named', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        await m.look();
+        const path = join(m.dir, 'harbour.agi');
+        await writeFile(join(path, 'project.json'), '{"name":"Mine"}');
+        m.listed.push({ id: 'mine', path });
+        m.tynn.assigned = [HARBOUR];
+        await m.ring('workspace.assigned', { projectId: 'p-harbour' });
+        expect(await manifest(path)).toEqual({ name: 'Mine' });
+        expect(m.listed.map((w) => w.id)).toEqual(['mine', 'quay-harbour']);
+    });
+
+    it('its own folder, which names no project any more: used, and named again', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        await m.look();
+        const path = join(m.dir, 'harbour.agi');
+        await writeFile(join(path, 'project.json'), '{"name":"As cloned"}');
+        m.tynn.assigned = [HARBOUR];
+        await m.look();
+        expect(m.listed).toEqual([{ id: 'harbour', path }]);
+        expect(await project(path)).toBe('p-harbour');
+        expect(m.git.cloned).toHaveLength(1);
+    });
+
+    it('a workspace elsewhere has its name: seen before anything is cloned or named', async () => {
+        const m = machine();
+        m.listed.push({ id: 'harbour', path: join(dir, 'elsewhere', 'harbour') });
+        await m.start();
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour', 'quay-harbour']);
+        m.listed.push({ id: 'orchard', path: join(dir, 'elsewhere', 'orchard') }, { id: 'quay-orchard', path: join(dir, 'elsewhere', 'quay-orchard') });
+        m.tynn.assigned = [HARBOUR, ORCHARD];
+        await m.look();
+        expect(m.git.cloned).toHaveLength(1);
+        expect(m.tynn.ticks.at(-1)).toMatchObject({ workspaceId: 'p-orchard', status: 'error', message: 'There is already a workspace named orchard on this machine.' });
+        expect(await readdir(m.dir)).toEqual(['quay-harbour.agi']);
+    });
+});
+
+describe('one that sleeps when it is assigned again', () => {
+    it('put to sleep and not taken off the list: woken before it is called ready', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        m.refuseRemove('its list is busy');
+        await m.look();
+        expect(m.listed[0]!.asleep).toBe(true);
+        const told = m.steps().length;
+        // Also when this Genie was started again in between.
+        await m.start();
+        m.tynn.assigned = [HARBOUR];
+        m.refuseRemove(null);
+        await m.look();
+        expect(m.menu.at(-1)).toBe('wake harbour');
+        expect(m.listed).toEqual([{ id: 'harbour', path: join(m.dir, 'harbour.agi') }]);
+        expect(m.steps().slice(told)).toEqual(['ready done']);
+    });
+
+    it('that cannot be woken: not called ready, says why, and is tried again', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        m.refuseRemove('its list is busy');
+        await m.look();
+        const told = m.steps().length;
+        m.tynn.assigned = [HARBOUR];
+        m.refuseWake('its folder is locked');
+        await m.look();
+        expect(m.steps().slice(told)).toEqual(['agent_config error']);
+        expect(m.tynn.ticks.at(-1)!.message).toContain('its folder is locked');
+        m.refuseWake(null);
+        await m.look();
+        expect(m.steps().slice(told)).toEqual(['agent_config error', 'ready done']);
+    });
+
+    it('put away and half taken off when this Genie ended: brought back without a push', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [];
+        m.refuseRemove('its list is busy');
+        await m.look();
+        m.listed.length = 0;
+        m.tynn.assigned = [HARBOUR];
+        await m.start();
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+        expect(m.git.cloned).toHaveLength(1);
+    });
+
+    it('that its person put to sleep here, still assigned: is left asleep', async () => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.listed[0]!.asleep = true;
+        await m.look();
+        await m.connect();
+        expect(m.menu).toEqual([]);
+        expect(m.listed[0]!.asleep).toBe(true);
+    });
+});
+
 describe('one that cannot be cloned', () => {
     it.each(['clone', 'submodules'] as const)('at its %s: Tynn hears which step and why, and nothing half made stays', async (at) => {
         const m = machine();
@@ -340,7 +502,7 @@ describe('one that cannot be cloned', () => {
         m.git.fails = { at: 'submodules', error: new Error('fatal: could not read Username') };
         await m.start();
         await m.look();
-        expect(m.tynn.ticks.at(-1)!.message).toMatch(/could not read Username.*GitHub repositories of Pier:/s);
+        expect(m.tynn.ticks.at(-1)!.message).toBe('fatal: could not read Username Tynn gave no access to Pier’s repositories. If its GitHub app is installed there, this is tried again by itself.');
     });
 
     it.each([429, 503, 0])('while Tynn is too busy to give the access (%s): waits a minute and is not called a failure', async (status) => {
@@ -373,6 +535,20 @@ describe('one that cannot be cloned', () => {
         expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
     });
 
+    it('for which Tynn answered without the access: says only that, and it is tried again by itself', async () => {
+        const m = machine();
+        m.tynn.credentials = [{ owner: 'quay', token: null, error: 'could_not_mint' }];
+        m.git.fails = { at: 'clone', error: new Error('fatal: could not read Username') };
+        await m.start();
+        await m.look();
+        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. If its GitHub app is installed there, this is tried again by itself.');
+        expect(m.tynn.ticks.at(-1)!.message).not.toMatch(/must be installed/);
+        m.git.fails = null;
+        const now = Date.now;
+        try { Date.now = () => now() + CLONE_RETRY_MS[0] + 1_000; await m.look(); } finally { Date.now = now; }
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+    });
+
     it('that Tynn refuses the access to: tried without, and the reason said', async () => {
         const m = machine();
         m.tynn.access = 403;
@@ -380,7 +556,7 @@ describe('one that cannot be cloned', () => {
         await m.start();
         await m.look();
         expect(m.git.cloned).toHaveLength(1);
-        expect(m.tynn.ticks.at(-1)!.message).toMatch(/GitHub repositories of Quay:/);
+        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. If its GitHub app is installed there');
     });
 });
 
@@ -421,26 +597,6 @@ describe('what Tynn hears', () => {
         const fitted = fitMessage(`${'🌊'.repeat(700)}fatal: the reason`);
         expect(Array.from(fitted)).toHaveLength(MESSAGE_MAX);
         expect(fitted.endsWith('fatal: the reason')).toBe(true);
-    });
-
-    it('that the machine is set up, once it has signed in, and again until Tynn takes it', async () => {
-        const said: boolean[] = [];
-        let signedIn = false, takes = false, later: (() => void) | null = null;
-        const report = setupReport({ machine: () => (signedIn ? { workstationId: 'ws-1' } : null), say: async (complete) => { said.push(complete); return takes; }, schedule: (_ms, fn) => { later = fn; return () => {}; } });
-        const settle = () => new Promise((r) => setTimeout(r, 0));
-        report.check();
-        await settle();
-        expect(said).toEqual([]);
-        signedIn = true;
-        report.check();
-        await settle();
-        expect(said).toEqual([true]);
-        takes = true;
-        later!();
-        await settle();
-        report.check();
-        await settle();
-        expect(said).toEqual([true, true]);
     });
 });
 
@@ -524,7 +680,7 @@ describe('the access to its repositories', () => {
         await m.look();
         const keys = (auth: GitAuth) => auth.config.map(([k]) => k);
         expect(keys(m.git.cloned[0]!.auth).filter((k) => k.startsWith('http.'))).toEqual(['http.https://github.com/Quay/.extraheader']);
-        expect(keys(m.git.withRepos[0]!).filter((k) => k.startsWith('http.'))).toEqual(['http.https://github.com/Quay/.extraheader', 'http.https://github.com/Pier/.extraheader']);
+        expect(keys(m.git.withRepos[0]!).filter((k) => k.startsWith('http.'))).toEqual(['http.https://github.com/Pier/.extraheader']);
         expect(m.git.withRepos[0]!.config).toContainEqual(['url.https://github.com/Pier/.insteadOf', 'git@github.com:Pier/']);
         expect(JSON.stringify(m.git.withRepos[0]!.config)).not.toContain(Buffer.from('x-access-token:ghs_unused').toString('base64'));
         const basic = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
@@ -535,6 +691,43 @@ describe('the access to its repositories', () => {
             expect(text).not.toContain(TOKEN);
             expect(text).not.toContain(basic);
         }
+    });
+
+    it('reaches the repositories in a repository in it: each level is read, and gets the access for the accounts it names', async () => {
+        const m = machine();
+        m.tynn.credentials = [{ owner: 'quay', token: TOKEN }, { owner: 'pier', token: 'ghs_second' }, { owner: 'mast', token: 'ghs_third' }];
+        m.git.repos = {
+            '': [{ path: 'repos/api', url: 'git@github.com:Pier/api.git' }, { path: 'repos/docs', url: '../docs.git' }],
+            'repos/api': [{ path: 'vendor/sail', url: 'https://github.com/Mast/sail.git' }, { path: 'vendor/own', url: '../own.git' }],
+            'repos/api/vendor/sail': [{ path: 'rope', url: '../../Pier/rope.git' }],
+        };
+        await m.start();
+        await m.look();
+        const owners = m.git.withRepos.map((a) => a.config.map(([k]) => /^http[.]https:\/\/github[.]com\/([^/]+)\//.exec(k)?.[1]).filter((o) => o !== undefined).sort());
+        expect(owners).toEqual([['Pier', 'Quay'], ['Mast', 'Pier'], ['Pier']]);
+        expect(existsSync(join(m.dir, 'harbour.agi', 'repos', 'api', 'vendor', 'sail', 'rope', 'index.ts'))).toBe(true);
+        expect(m.steps().at(-1)).toBe('ready done');
+    });
+
+    it('one deeper down without it: says whose', async () => {
+        const m = machine();
+        m.git.repos['repos/api'] = [{ path: 'vendor/sail', url: 'https://github.com/Mast/sail.git' }];
+        m.tynn.credentials = [{ owner: 'quay', token: TOKEN }, { owner: 'pier', token: 'ghs_second' }];
+        const push = m.git.withRepos.push.bind(m.git.withRepos);
+        m.git.withRepos.push = (...a) => { const n = push(...a); if (n === 2) m.git.fails = { at: 'submodules', error: new Error('fatal: could not read Username') }; return n; };
+        await m.start();
+        await m.look();
+        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Mast’s repositories.');
+        expect(m.listed).toEqual([]);
+    });
+
+    it('a repository named beside another is the one git means', () => {
+        expect(besideAddress('https://github.com/Quay/a.git', '../b.git')).toBe('https://github.com/Quay/b.git');
+        expect(besideAddress('https://github.com/Quay/a.git', '../../Pier/b.git')).toBe('https://github.com/Pier/b.git');
+        expect(besideAddress('https://github.com/Quay/a', './b')).toBe('https://github.com/Quay/a/b');
+        expect(besideAddress('git@github.com:Quay/a.git', '../b.git')).toBe('git@github.com:Quay/b.git');
+        expect(besideAddress('git@github.com:Quay/a.git', '../../Pier/b.git')).toBe('git@github.com:Pier/b.git');
+        expect(besideAddress('https://github.com/Quay/a.git', 'git@github.com:Pier/b.git')).toBe('git@github.com:Pier/b.git');
     });
 
     it('goes to GitHub and nowhere that only looks like it', () => {
@@ -562,8 +755,8 @@ describe('with git itself', () => {
         const auth: GitAuth = { config: [[`url.${slash(whole)}.insteadOf`, 'https://example.invalid/ada/whole.git'], [`url.${slash(sub)}.insteadOf`, 'https://example.invalid/ada/sub.git'], ['protocol.file.allow', 'always'], ['http.https://example.invalid/.extraheader', `AUTHORIZATION: basic ${TOKEN}`]], secrets: [TOKEN] };
         await gitCloneAlone('https://example.invalid/ada/whole.git', into, auth);
         expect(await readdir(join(into, 'repos', 'sub'))).toEqual([]);
-        expect(await gitSubmoduleUrls(into)).toEqual(['https://example.invalid/ada/sub.git']);
-        await gitSubmodules(into, auth);
+        expect(await gitSubmodulesIn(into)).toEqual([{ path: 'repos/sub', url: 'https://example.invalid/ada/sub.git' }]);
+        await gitCheckoutSubmodules(into, auth);
         expect(await readFile(join(into, 'repos', 'sub', 'sub.txt'), 'utf8')).toBe('from the submodule');
         for (const config of [join(into, '.git', 'config'), join(into, '.git', 'modules', 'repos', 'sub', 'config')]) {
             const text = await readFile(config, 'utf8');
@@ -571,7 +764,11 @@ describe('with git itself', () => {
             expect(text).not.toContain(TOKEN);
             expect(text).not.toContain('insteadOf');
         }
-        expect(await gitSubmoduleUrls(sub)).toEqual([]);
+        expect(await gitSubmodulesIn(sub)).toEqual([]);
+        // One that `.gitmodules` names and the repository does not hold is none: only what git itself has there is gone into.
+        await gitRun(into, ['config', '-f', '.gitmodules', 'submodule.out.path', '../whole']);
+        await gitRun(into, ['config', '-f', '.gitmodules', 'submodule.out.url', 'https://example.invalid/ada/out.git']);
+        expect((await gitSubmodulesIn(into)).map((x) => x.path)).toEqual(['repos/sub']);
     }, 60_000);
 
     it('a private one without access fails in words, and waits for nobody', async () => {
@@ -580,4 +777,104 @@ describe('with git itself', () => {
         expect(error!.message).toContain('***');
         expect(error!.message).not.toContain(secret);
     }, 30_000);
+
+    describe('a connection that stands still', () => {
+        const limit = { ...GIT_STALL };
+        beforeEach(() => { GIT_STALL.ms = 3_000; GIT_STALL.everyMs = 200; });
+        afterEach(() => { Object.assign(GIT_STALL, limit); });
+        /** What git runs for an SSH address: a program of ours. */
+        const ssh = async (body: string): Promise<GitAuth> => {
+            const file = join(dir, 'ssh.mjs');
+            await writeFile(file, `import { appendFileSync, writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid));\n${body}\n`);
+            return { config: [['core.sshCommand', `"${slash(process.execPath)}" "${slash(file)}"`], ['ssh.variant', 'simple']], secrets: [] };
+        };
+        const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+        it('is ended with all it started, in words, and does not hold up the next', async () => {
+            const from = Date.now();
+            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', join(dir, 'still'), await ssh('setInterval(() => {}, 1000);')).then(() => null, (e: Error) => e);
+            expect(error!.message).toMatch(/nothing arrived for .*so Genie ended it/);
+            expect(Date.now() - from).toBeGreaterThanOrEqual(3_000);
+            expect(Date.now() - from).toBeLessThan(25_000);
+            const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+            for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
+            expect(alive(pid)).toBe(false);
+            await rm(join(dir, 'still'), { recursive: true, force: true, maxRetries: 5 });
+        }, 60_000);
+
+        it('one that goes on arriving is not cut, however long it takes', async () => {
+            const into = join(dir, 'slow');
+            const from = Date.now();
+            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', into, await ssh(`let n = 0; const t = setInterval(() => { appendFileSync(${JSON.stringify(join(into, '.git', 'arriving'))}, 'x'.repeat(1000)); if (++n > 24) { clearInterval(t); console.error('the end of it'); process.exit(1); } }, 300);`)).then(() => null, (e: Error) => e);
+            expect(Date.now() - from).toBeGreaterThan(6_000);
+            expect(error!.message).toContain('the end of it');
+        }, 60_000);
+    });
+});
+
+/** What genie-host does with it, over the contacts' line to Tynn and the menu its phone door answers. */
+describe('in the running host', () => {
+    function host(over: { invoke?: null } = {}) {
+        const calls: string[] = [], heard: string[] = [], listed: Array<{ id: string; path: string; asleep?: boolean }> = [];
+        let assigned: unknown[] = [];
+        let open!: (contacts: never) => void;
+        const contacts = new Promise<never>((done) => { open = done; });
+        const it = startAssignedWorkspaces({
+            home: join(dir, 'genie'), tynnHost: HOST, parent: join(dir, 'workspaces'), contacts,
+            registry: { listWorkspaces: () => listed, addWorkspace: async (w) => { listed.push({ id: w.id, path: w.path }); } },
+            defaultEnvFile: () => '',
+            menu: () => (over.invoke === null ? null : { invoke: async (method: string, args: readonly unknown[]) => { calls.push(`${method} ${JSON.stringify(args)}`); if (method === 'workspaces.hibernate') listed[0]!.asleep = true; if (method === 'workspaces.wake') delete listed[0]!.asleep; if (method === 'workspaces.remove') listed.length = 0; return { ok: true }; } }),
+            schedule: () => () => {}, log: () => {},
+            git: { clone: async (_url, into) => { await mkdir(into, { recursive: true }); }, submodulesIn: async () => [], checkoutSubmodules: async () => {} },
+        });
+        return {
+            it, calls, heard, listed, assign: (next: unknown[]) => { assigned = next; },
+            open: () => open({ channel: { on: (event: string) => { heard.push(event); }, onLive: () => { heard.push('live'); } }, call: async (method: string, path: string) => { calls.push(`${method} ${path}`); return { status: 200, body: path === '/workspaces' ? { workspaces: assigned } : path === '/git-credential' ? { credentials: [] } : null }; } } as never),
+            openNone: () => open(null as never),
+        };
+    }
+    it('waits for the contacts, hears their channel, and uses the workspace’s own menu', async () => {
+        const h = host();
+        h.assign([HARBOUR]);
+        expect(h.calls).toEqual([]);
+        h.open();
+        await h.it.opened;
+        expect(h.heard.sort()).toEqual(['live', 'workspace.assigned', 'workspace.unassigned']);
+        expect(h.listed.map((w) => w.id)).toEqual(['harbour']);
+        h.assign([]);
+        await h.it.look();
+        expect(h.calls.filter((c) => c.startsWith('workspaces.'))).toEqual(['workspaces.hibernate ["harbour"]', 'workspaces.remove ["harbour"]']);
+        h.assign([HARBOUR]);
+        h.listed.push({ id: 'harbour', path: join(dir, 'workspaces', 'harbour.agi'), asleep: true });
+        await h.it.look();
+        expect(h.calls).toContain('workspaces.wake ["harbour"]');
+        expect(h.calls.some((c) => c.includes('setup-status'))).toBe(false);
+        h.it.stop();
+    });
+    it('while Genie is still starting its menu: nothing is put away, and it is tried again', async () => {
+        const h = host({ invoke: null });
+        h.assign([HARBOUR]);
+        h.open();
+        await h.it.opened;
+        h.assign([]);
+        await h.it.look();
+        expect(h.listed.map((w) => w.id)).toEqual(['harbour']);
+        h.it.stop();
+    });
+    it('that ends before the contacts are open, or has none: asks nothing', async () => {
+        const ended = host();
+        ended.it.stop();
+        ended.open();
+        await ended.it.opened;
+        const none = host();
+        none.openNone();
+        await none.it.opened;
+        expect([ended.calls, ended.heard, none.calls]).toEqual([[], [], []]);
+    });
+    it('is started by genie-host on a cloud workstation only, and ended with it', async () => {
+        const source = await readFile(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(source).toMatch(/const assignedNow = managed \? startAssignedWorkspaces\(\{[^]*?contacts: contactsOpening[^]*?menu: \(\) => phoneApi/);
+        expect(source).toMatch(/assignedNow\?\.stop\(\);/);
+        expect(source).not.toContain('setup-status');
+    });
 });
