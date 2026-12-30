@@ -194,6 +194,15 @@ describe('the fixed window: outside it, update-only', () => {
         expect(c.closed()).toBe(false);
     });
 
+    it('a cloud workstation outside the client’s window: it says that its update is started on tynn.ai', async () => {
+        const client = serve({ protocol: { ...HOST, schema: '2026.09.01', minSchema: '2026.08.02', capabilities: [...HOST.capabilities, 'updated-on-tynn@1'] } }).connect({ protocol: CLIENT });
+        const ready = await client.ready;
+        expect(ready.ok).toBe(false);
+        expect((ready as { reason: string }).reason).toMatch(/2026[.]09[.]01.*[.] An update of this cloud workstation is started on tynn[.]ai[.]$/);
+        expect(client.state().hostUpdate).toMatchObject({ onTynn: true, compatible: false });
+        expect(client.bridge.updates.onTynn?.()).toBe(true);
+    });
+
     it('a host outside the client’s window: the client is not connected, says why, and can still trigger the host update', async () => {
         const asked: string[] = [];
         const host = serve({ protocol: { ...HOST, schema: '2026.09.30', minSchema: '2026.08.31' }, requestUpdate: async (who) => { asked.push(who.label); return { started: true, reason: 'the launcher is updating alphar' }; } });
