@@ -103,6 +103,9 @@ describe('what the person let pass', () => {
         const at = folder(), repo = repository({ 'a.txt': CANARY }), look = keyLook(at, undefined, repo.env), found = await looked(at, repo, canary);
         look.letPass('ws-1', found);
         expect(await looked(at, repo, canary)).toEqual(found);
+        // Not even where the file of what was let pass says so.
+        writeFileSync(join(at, 'keys-let-pass.json'), JSON.stringify({ 'ws-1': ['own'] }));
+        expect(await looked(at, repo, canary)).toEqual(found);
     });
 
     it('a file that cannot be read lets nothing pass', async () => {
