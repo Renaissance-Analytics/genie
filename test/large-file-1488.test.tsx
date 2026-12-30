@@ -63,7 +63,8 @@ async function panel(first: Over) {
         at, area, said, opened,
         show: async (next: Over) => { await act(async () => { set(next); }); if (!next.watching) await opened(); },
         type: async (whole: string, from: number, to = from) => { await act(async () => { const t = area(); t.value = whole; t.setSelectionRange(from, to); t.dispatchEvent(new Event('input', { bubbles: true })); }); },
-        colours: () => host.querySelectorAll('[data-fancy-code-panel] code span').length > 0,
+        /** The coloured pieces; the package also keeps empty spans there, which hold the room of what is not drawn. */
+        colours: () => host.querySelectorAll('[data-fancy-code-panel] code span[style*="color"]').length > 0,
         marks: () => host.querySelectorAll('[data-diff]').length,
         line: () => at('[data-file-large]')?.textContent ?? null,
     };
@@ -122,6 +123,13 @@ describe('what is left out above a size, and the line that says so', () => {
         expect(p.line()).toBe('Typing is slow in a file this large.');
         const looking = await panel({ path: 'a.txt', text, edit: undefined });
         expect(looking.line()).toBeNull();
+    });
+
+    it('IT SAYS SO FROM THE SIZE AT WHICH IT IS SLOW (Tynn #1528): a key takes 0.25 s at 2 MB, and 0.35 s at 3 MB', async () => {
+        const slow = await panel({ path: 'a.txt', text: 'x'.repeat(3_000_000) });
+        expect(slow.line()).toBe('Typing is slow in a file this large.');
+        const quick = await panel({ path: 'a.txt', text: 'x'.repeat(2_000_000) });
+        expect(quick.line()).toBeNull();
     });
 });
 

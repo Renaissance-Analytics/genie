@@ -99,7 +99,7 @@ import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import { TynnTooOldContext, useTynnTooOldFocusRecheck, type TynnTooOldView } from './components/TynnTooOldNotice.js';
 import type { ProviderStatus } from './components/FeatureSurfaces.js';
-import { openFileRoute } from '../core/files-panel.js';
+import { filesRoute, openFileRoute } from '../core/files-panel.js';
 import { bindingsFrom } from '../core/hotkeys.js';
 import { comingOf, type WorkspaceFault } from '../core/dashboard-view.js';
 import { answeringFor, refusalFor, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
@@ -255,6 +255,8 @@ export interface ShellProps {
     /** NOT DRAWN since 2026-10-19 (the chat holds the side for good); the pin model is removed in its own cleanup row. */
     pinned: PinnedPanel | null;
     onNavigate: (route: string) => void;
+    /** How often the page already shown was asked for again: a link to a file at its line goes there once more (Tynn #1543). */
+    pageAsked?: number | undefined;
     /** What became of the message (core/chat-send.ts): the chat's composer keeps a failed one (react-fancy 5.70). */
     onSend: (agentId: string, text: string, attachments?: readonly Attachment[]) => void | Promise<ChatSendOutcome>;
     /**
@@ -540,6 +542,7 @@ export function Shell(props: ShellProps) {
 function ShellBody({
     look,
     route: askedRoute,
+    pageAsked,
     windowScope = WORKSTATION_SCOPE,
     address,
     snapshot,
@@ -1518,8 +1521,9 @@ function ShellBody({
                             onTogglePanel={() => onNavigate(formatRoute({ ...parsed, panel: parsed.panel === 'files' ? null : 'files' }))}
                             filesFile={parsed.file}
                             filesLine={parsed.line}
+                            filesLineAsked={pageAsked}
                             filesFilter={parsed.filter}
-                            onFilesRoute={(file, filter) => onNavigate(formatRoute({ ...parsed, panel: 'files', file, filter, detached: false }))}
+                            onFilesRoute={(file, filter) => onNavigate(filesRoute(parsed, file, filter))}
                             onOpenFile={(path, line) => onNavigate(openFileRoute(parsed.workspaceId, path, line))}
                             // The chat holds the side for good: a workspace's file panel shows inline (or pops out), never pinned.
                             filesPinned={false}

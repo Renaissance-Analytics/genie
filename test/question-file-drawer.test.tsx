@@ -58,6 +58,15 @@ describe('the drawer', () => {
         expect(html).toContain('data-action="question-drawer-close"');
     });
 
+    it('a file named with a line: the editor’s own panel fills the drawer and scrolls, and the line is marked (Tynn #1543)', () => {
+        const html = render({ existing: null, drawer: { path: 'src/a.ts', text: 'const a = 1;\n'.repeat(90), line: 60 } });
+        const drawer = html.slice(html.indexOf('data-question-drawer='));
+        expect(drawer).toContain('data-fancy-code-highlight-line="60"');
+        // Nothing around the panel scrolls in its place, and the panel takes the height that is there.
+        expect(drawer.slice(0, drawer.indexOf('data-fancy-code-panel'))).not.toMatch(/class="[^"]*\boverflow-auto\b/);
+        expect(/data-fancy-code-panel[^>]*class="([^"]*)"/.exec(drawer)![1]!.split(' ')).toEqual(expect.arrayContaining(['overflow-auto', 'min-h-0', 'flex-1']));
+    });
+
     it('a refusal reads as the drawer’s sentence (outside the workspace, binary, missing)', () => {
         const html = render({ existing: null, drawer: { path: '../x.md', error: 'that file is not in this workspace' } });
         expect(html).toMatch(/data-question-drawer-error[^>]*>that file is not in this workspace</);
