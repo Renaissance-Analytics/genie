@@ -502,7 +502,7 @@ describe('one that cannot be cloned', () => {
         m.git.fails = { at: 'submodules', error: new Error('fatal: could not read Username') };
         await m.start();
         await m.look();
-        expect(m.tynn.ticks.at(-1)!.message).toBe('fatal: could not read Username Tynn gave no access to Pier’s repositories. If its GitHub app is installed there, this is tried again by itself.');
+        expect(m.tynn.ticks.at(-1)!.message).toBe('fatal: could not read Username Tynn gave no access to Pier’s repositories. Install Tynn’s GitHub app there. If it is installed already, Genie tries again by itself.');
     });
 
     it.each([429, 503, 0])('while Tynn is too busy to give the access (%s): waits a minute and is not called a failure', async (status) => {
@@ -541,7 +541,7 @@ describe('one that cannot be cloned', () => {
         m.git.fails = { at: 'clone', error: new Error('fatal: could not read Username') };
         await m.start();
         await m.look();
-        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. If its GitHub app is installed there, this is tried again by itself.');
+        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. Install Tynn’s GitHub app there. If it is installed already, Genie tries again by itself.');
         expect(m.tynn.ticks.at(-1)!.message).not.toMatch(/must be installed/);
         m.git.fails = null;
         const now = Date.now;
@@ -556,7 +556,7 @@ describe('one that cannot be cloned', () => {
         await m.start();
         await m.look();
         expect(m.git.cloned).toHaveLength(1);
-        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. If its GitHub app is installed there');
+        expect(m.tynn.ticks.at(-1)!.message).toContain('Tynn gave no access to Quay’s repositories. Install Tynn’s GitHub app there. If it is installed already');
     });
 });
 
@@ -782,12 +782,14 @@ describe('with git itself', () => {
         const limit = { ...GIT_STALL };
         beforeEach(() => { GIT_STALL.ms = 3_000; GIT_STALL.everyMs = 200; });
         afterEach(() => { Object.assign(GIT_STALL, limit); });
-        /** What git runs for an SSH address: a program of ours. It gets its folder as an argument, never as code. */
-        const ssh = async (body: string): Promise<GitAuth> => {
+        /** What git runs for an SSH address: a program of ours. It gets its folders as arguments, never as code. */
+        const ssh = async (body: string, writes = dir): Promise<GitAuth> => {
             const file = join(dir, 'ssh.mjs');
-            await writeFile(file, `import { appendFileSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconst dir = process.argv[2];\nwriteFileSync(join(dir, 'pid'), String(process.pid));\n${body}\n`);
-            return { config: [['core.sshCommand', `"${slash(process.execPath)}" "${slash(file)}" "${slash(dir)}"`], ['ssh.variant', 'simple']], secrets: [] };
+            await writeFile(file, `import { appendFileSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconst [, , dir, writes] = process.argv;\nwriteFileSync(join(dir, 'pid'), String(process.pid));\n${body}\n`);
+            return { config: [['core.sshCommand', `"${slash(process.execPath)}" "${slash(file)}" "${slash(dir)}" "${slash(writes)}"`], ['ssh.variant', 'simple']], secrets: [] };
         };
+        /** Something arrives every 300 ms, for more than twice as long as a connection may stand still. */
+        const SLOWLY = 'let n = 0; const t = setInterval(() => { appendFileSync(join(writes, "arriving"), "x".repeat(1000)); if (++n > 24) { clearInterval(t); console.error("the end of it"); process.exit(1); } }, 300);';
         const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
         it('is ended with all it started, in words, and does not hold up the next', async () => {
@@ -805,10 +807,50 @@ describe('with git itself', () => {
         it('one that goes on arriving is not cut, however long it takes', async () => {
             const into = join(dir, 'slow');
             const from = Date.now();
-            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', into, await ssh('let n = 0; const t = setInterval(() => { appendFileSync(join(dir, "slow", ".git", "arriving"), "x".repeat(1000)); if (++n > 24) { clearInterval(t); console.error("the end of it"); process.exit(1); } }, 300);')).then(() => null, (e: Error) => e);
+            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', into, await ssh(SLOWLY, join(into, '.git'))).then(() => null, (e: Error) => e);
             expect(Date.now() - from).toBeGreaterThan(6_000);
             expect(error!.message).toContain('the end of it');
         }, 60_000);
+
+        /** A clone with one repository in it, `mid`, already here; `mid` has one in it, `leaf`, which is not. */
+        async function twoLevels(): Promise<{ mid: string; leafGit: string }> {
+            const leaf = join(dir, 'leaf'), mid = join(dir, 'mid'), whole = join(dir, 'top'), into = join(dir, 'deep');
+            const local = ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--quiet'];
+            for (const p of [leaf, mid, whole]) { await mkdir(p); await gitRun(p, ['init', '--quiet', '--initial-branch=main']); }
+            await writeFile(join(leaf, 'leaf.txt'), 'leaf');
+            await gitRun(leaf, ['add', '.']);
+            await gitRun(leaf, commit);
+            await gitRun(mid, [...local, slash(leaf), 'leaf']);
+            await gitRun(mid, ['config', '-f', '.gitmodules', 'submodule.leaf.url', 'ssh://git@example.invalid/ada/leaf.git']);
+            await gitRun(mid, ['add', '.']);
+            await gitRun(mid, commit);
+            await gitRun(whole, [...local, slash(mid), 'mid']);
+            await gitRun(whole, commit);
+            const auth: GitAuth = { config: [['protocol.file.allow', 'always']], secrets: [] };
+            await gitCloneAlone(slash(whole), into, auth);
+            await gitCheckoutSubmodules(into, auth);
+            return { mid: join(into, 'mid'), leafGit: join(into, '.git', 'modules', 'mid', 'modules', 'leaf') };
+        }
+
+        it('a repository in a repository in it that goes on arriving is not cut either: git keeps it in the first one’s folder', async () => {
+            const { mid, leafGit } = await twoLevels();
+            const from = Date.now();
+            const error = await gitCheckoutSubmodules(mid, await ssh(SLOWLY, leafGit)).then(() => null, (e: Error) => e);
+            expect(error!.message).toContain('the end of it');
+            expect(error!.message).not.toContain('nothing arrived');
+            expect(Date.now() - from).toBeGreaterThan(6_000);
+        }, 120_000);
+
+        it('and one there that stands still is ended', async () => {
+            const { mid } = await twoLevels();
+            const from = Date.now();
+            const error = await gitCheckoutSubmodules(mid, await ssh('setInterval(() => {}, 1000);')).then(() => null, (e: Error) => e);
+            expect(error!.message).toMatch(/nothing arrived for .*so Genie ended it/);
+            expect(Date.now() - from).toBeLessThan(25_000);
+            const pid = Number(await readFile(join(dir, 'pid'), 'utf8'));
+            for (let i = 0; i < 50 && alive(pid); i++) await new Promise((done) => setTimeout(done, 100));
+            expect(alive(pid)).toBe(false);
+        }, 120_000);
     });
 });
 
