@@ -34,7 +34,7 @@ interface AttachItem { readonly id: string; readonly title: string; readonly det
 interface AttachFacts {
     attach: AttachKind; keychainAnswers: boolean;
     tynn: { onRecord: boolean; held: boolean; signedIn: boolean }; github: { login: string | null; held: boolean };
-    agentKeys: { onRecord: number; missing: number }; workstation: { recordedId: string | null; held: boolean };
+    agentKeys: { needs: readonly { agentId: string; name: string; why: string | null }[] }; workstation: { recordedId: string | null; held: boolean };
     devices: Array<{ url: string; held: boolean }>; remade: { mailInboxes: number; proofKey: boolean };
     sites: number; engines: number; tynnWorkstationsUrl: string; notRemoved: string[];
 }
@@ -47,9 +47,9 @@ interface ReportModule {
 }
 type RegisterAgain = { ok: true; outcome: 'same' | 'new'; workstationId: string } | { ok: false; reason: string };
 interface AttachSources {
-    tynn: () => { onRecord: boolean; signedIn: boolean } | null; githubLogin: () => string | null; agentKeyIds: () => Promise<readonly string[]>;
+    tynn: () => { onRecord: boolean; signedIn: boolean } | null; githubLogin: () => string | null; agentKeys: () => Promise<readonly { agentId: string; publicId: string | null; name: string; state: string | null }[]>;
     workstation: () => Promise<{ id: string | null; secret: string }>; deviceUrls: () => readonly string[]; sites: () => number; engines: () => number; tynnWorkstationsUrl: string;
-    act: { tynnSignIn(): Promise<void>; githubSignIn(): Promise<void>; agentKeys(): Promise<{ ok: true; made: number } | { ok: false; reason: string }>; workstationRegister(): Promise<RegisterAgain> };
+    act: { tynnSignIn(): Promise<void>; githubSignIn(): Promise<void>; agentKey(id: string): Promise<{ ok: true; made: boolean } | { ok: false; reason: string }>; workstationRegister(): Promise<RegisterAgain> };
 }
 interface AttachHostInstance { noteProofKeyMade(): Promise<void>; wire(sources: AttachSources): Promise<void>; refresh(): Promise<void>; view(): readonly AttachItem[]; items(): DeckItem[]; onChange(l: () => void): () => void; answer(id: string, optionId: string): Promise<void> }
 interface AttachHostModule {
@@ -320,7 +320,7 @@ describe('what could not be restored, in items', () => {
         const tynn = attachDeckItem(items[0]!, 42);
         expect(tynn).toMatchObject({ id: items[0]!.id, source: 'genie', agentId: null, blocking: false, at: 42, title: 'Sign in to Tynn again', detail: items[0]!.detail });
         expect(tynn.answer).toEqual({ kind: 'inline', options: [{ id: 'tynn-sign-in', label: 'Open Tynn in your browser', tone: 'ok' }, { id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] });
-        const devices = attachDeckItem(items.find((i) => i.action === null)!, 42);
+        const devices = attachDeckItem(items.find((i) => i.id.endsWith(':devices'))!, 42);
         expect(devices.answer).toEqual({ kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] });
         expect(attachAnswer('dismiss')).toEqual({ kind: 'dismiss' });
         expect(attachAnswer('workstation-register')).toEqual({ kind: 'act', action: 'workstation-register' });

@@ -3909,7 +3909,7 @@ async function main(): Promise<void> {
         // The agents of this computer's open workspaces: one that sleeps is looked at when it wakes.
         agentKeys: async () => (await agentKeys.onRecord()).flatMap(({ agentId, publicId }) => {
             const agent = hostRegistry.find(agentId as AgentId);
-            return agent && hostRegistry.workspace(agent.workspaceId)?.asleep === false ? [{ agentId, publicId, name: agent.name, state: agentKeys.keyState(agentId) }] : [];
+            return agent ? [{ agentId, publicId, name: agent.name, state: agentKeys.keyState(agentId) }] : [];
         }),
         workstation: async () => ({ id: await workstationService.recorded(TYNN_HOST), secret: `workstation/${TYNN_HOST}` as const }),
         deviceUrls: () => deviceTokenStore(join(runtime, 'device-hosts.json'), keychain).hosts(),
@@ -3928,11 +3928,10 @@ async function main(): Promise<void> {
     });
     // An agent came or went or has another name, or a workspace fell asleep or woke: the agents' keys are counted again (Tynn #1616),
     // and what woke is looked at. The registry is written for much more than that.
-    const counted = () => hostRegistry.listAgents().filter((a) => hostRegistry.workspace(a.workspaceId)?.asleep === false);
-    const awake = new Map(counted().map((a) => [a.id, a.name] as const));
+    const awake = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const));
     stores.onEvent((event) => {
         if (event.store !== 'registry') return;
-        const now = new Map(counted().map((a) => [a.id, a.name] as const)), woke = [...now.keys()].some((id) => !awake.has(id));
+        const now = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const)), woke = [...now.keys()].some((id) => !awake.has(id));
         if (!woke && now.size === awake.size && [...now].every(([id, name]) => awake.get(id) === name)) return;
         awake.clear(); for (const [id, name] of now) awake.set(id, name);
         void attachHost.refresh();
