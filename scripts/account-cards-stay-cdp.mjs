@@ -166,6 +166,7 @@ try {
      * A REAL MOUSE CLICK on what the selector finds (the one with those words, when words are given): moved there, pressed, released. Cards
      * move as readings arrive, so it is pressed only when the mouse would reach it; false when it never would within 10 seconds.
      */
+    let missed = 0;
     const seen = () => page.call(() => ({ visibility: document.visibilityState, focus: document.hasFocus() }));
     const click = async (sel, words = null) => {
         const find = () => page.call((s, w) => {
@@ -176,7 +177,12 @@ try {
             return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
         }, sel, words);
         const at = await maybe(`a click on ${sel}`, async () => { const one = await find(); if (!one) return null; await sleep(120); const two = await find(); return two && two.x === one.x && two.y === one.y ? two : null; }, 10_000);
-        if (!at) { console.log(`NOT PRESSED ${sel}: ${JSON.stringify(await seen())}`); return false; }
+        if (!at) {
+            // What stands there instead, by its words, and a picture of it.
+            const there = await page.call((s) => { const el = document.querySelector(s); if (!el) return 'not there'; const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { disabled: el.disabled === true, box: [r.left, r.top, r.width, r.height].map(Math.round), hit: hit ? hit.outerHTML.slice(0, 300) : null }; }, sel);
+            console.log(`NOT PRESSED ${sel}: ${JSON.stringify({ ...await seen(), there })}`); await page.shot(`not-pressed-${++missed}`);
+            return false;
+        }
         const from = Date.now();
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
         // A page that is not in view takes no presses: said here, where it happens.
@@ -310,12 +316,15 @@ try {
         c = (await press(CLAUDE.main)) ? await now(CLAUDE.main, somebody) : null; says = await line(inPanel(CLAUDE.main));
         check(`${P}5`, c !== null && says?.lines === 1 && !says.cut, 'somebody else is: the longest badge', { says, card: c });
         await shots(`${w}-panel-5-main-somebody-else`);
-        // Gone again, found by the look a press on another card brings, not by a read of this one (criterion 2).
+        // Gone again, with no press on this card (criterion 2): everything asked is over, and more than 20 s later Lab's read brings the look that finds it.
+        const calls = () => { try { return readFileSync(join(claudeStub, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+        const readsOfMain = () => calls().filter((x) => x.probe && x.dir === null).length;
+        await sleep(21_000);
+        const readsThen = readsOfMain();
         main(0, null);
-        c = null;
-        for (let i = 0; i < 4 && c === null; i += 1) { await sleep(i === 0 ? 0 : 6_000); c = (await press(CLAUDE.main)) ? await a.when('nobody again', inPanel(CLAUDE.main), nobody, 10_000) : null; }
+        c = (await press(CLAUDE.lab)) ? await now(CLAUDE.main, nobody) : null;
         const back = await page.call((s) => document.querySelector(`${s} [data-usage-failure-next]`)?.textContent ?? null, inPanel(CLAUDE.main));
-        check(`${P}6`, c !== null && /Sign in to this account/.test(back ?? ''), "somebody else's sign-in is gone again: the card names the way back", { back, card: c });
+        check(`${P}6`, c !== null && readsOfMain() === readsThen && /Sign in to this account/.test(back ?? ''), "somebody else's sign-in is gone again, found with no press on the card: it names the way back", { back, reads: readsOfMain() - readsThen, card: c ?? await a.read(inPanel(CLAUDE.main)) });
         main(0.12);
         c = (await press(CLAUDE.main)) ? await now(CLAUDE.main, own(12)) : null;
         check(`${P}7`, c !== null, "Main's own sign-in again", c ?? await a.read(inPanel(CLAUDE.main)));

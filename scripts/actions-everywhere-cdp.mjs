@@ -126,7 +126,7 @@ try {
             const button = document.querySelector(sel), page = document.querySelector('[data-settings-providers]'), checking = document.querySelector('[data-tool-scan="checking"]') !== null;
             if (button && page) {
                 const at = { checking, top: Math.round((button.getBoundingClientRect().top - page.getBoundingClientRect().top) * 10) / 10 }, last = window.stood.at(-1);
-                if (last?.checking !== at.checking || last.top !== at.top) window.stood.push(at);
+                if (last?.checking !== at.checking || last.top !== at.top) window.stood.push({ ...at, rows: [...page.querySelectorAll('[data-settings-account]')].map((row) => `${Math.round(row.getBoundingClientRect().height)} ${row.textContent.slice(0, 200)}`) });
             }
         };
         new MutationObserver(look).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
