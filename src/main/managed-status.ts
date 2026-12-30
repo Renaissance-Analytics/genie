@@ -4,11 +4,10 @@ import type { Schedule } from './managed-machine.js';
 /**
  * HOW A CLOUD WORKSTATION IS, FOR THE PROGRAM THAT KEEPS IT (Tynn #1567): `<runtime>/workstation-status.json`, written by its host every
  * {@link MACHINE_STATUS_MS}, so that a host that hangs is seen by the file's age. It says nothing an agent wrote and no name.
+ * `machine.json` there is something else: the mark of which machine the files were made on (data-root.ts).
  * A person's own computer writes none: there the launcher and the window ask the host itself.
  */
 export const MACHINE_STATUS_MS = 10_000;
-/** In `runtime/`. A name of its own: `machine.json` is the mark of which machine the files there were made on (data-root.ts). */
-export const MACHINE_STATUS_FILE = 'workstation-status.json';
 
 export interface MachineStatusNow {
     /** The link to its owner's other machines (tynn-network.ts `RelayHostStatus`). */

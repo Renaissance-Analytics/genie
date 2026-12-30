@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { restoresAtBoot } from '../src/main/boot-restore-owner.js';
 import { classifyDataPath, MACHINE_MARK_FILE } from '../src/main/data-root.js';
-import { MACHINE_STATUS_FILE, MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
+import { MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '../src/main/managed-status.js';
 
 /*
  * A CLOUD WORKSTATION IS RESTARTED BY WHAT KEEPS IT (Tynn #1567): no launcher and no window is there. So its host records who
@@ -30,8 +30,8 @@ function rig(write?: (file: string, text: string) => Promise<void>) {
 
 describe('how the machine is, for the program that keeps it', () => {
     it('in a file of its own: the mark of which machine this is is not written over, or every restart would be taken for a move', () => {
-        expect(`runtime/${MACHINE_STATUS_FILE}`).not.toBe(MACHINE_MARK_FILE);
-        expect(classifyDataPath(`runtime/${MACHINE_STATUS_FILE}`)?.kind).toBe('machine');
+        expect('runtime/workstation-status.json').not.toBe(MACHINE_MARK_FILE);
+        expect(classifyDataPath('runtime/workstation-status.json')?.kind).toBe('machine');
     });
 
     it('written at once and again and again, with the time, so that one that hangs is seen to', async () => {
