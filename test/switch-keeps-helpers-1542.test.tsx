@@ -213,6 +213,38 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         expect(w.said(w.runs[0])).toContain('a command holds it for 30 minutes at the most, and helpers you start or continue from now on for 3 hours');
     });
 
+    const runsOn = (model: string) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'init' }, _meta: { 'particle.academy/model': model } });
+    /** The week of the account has room, that of one model has not. */
+    const opusSpent = () => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'Rate limit' }, _meta: { 'particle.academy/rate_limit': { status: 'allowed', rateLimitType: 'five_hour', resetsAtMs: Date.now() + 9e6, windows: { five_hour: { utilization: 0.3, resetsAtMs: Date.now() + 9e6 }, seven_day_opus: { utilization: 0.99, resetsAtMs: Date.now() + 9e7 } }, raw: {} } } });
+    it.each([['claude-sonnet-4-5', false], ['claude-opus-4-1', true]] as const)('the week of Opus is spent, and the agent runs on %s: it moves at once: %s', async (model, moves) => {
+        fake();
+        const w = world(), id = await with_(w, runsOn(model), subagent, opusSpent());
+        w.switchTo(w.B);
+        await step(60_000, () => w.runs.length === 2);
+        expect(w.runs.map((r) => r.account)).toEqual(moves ? ['Account 1', 'Account 2'] : ['Account 1']);
+        if (!moves) expect(goes(w, id)).toEqual({ helpers: 1, commands: 0, until: null });
+    });
+
+    it('switched, back, and 40 minutes later switched again: what is at work then holds it anew, with a new latest time', async () => {
+        fake();
+        const w = world(), id = await with_(w, ...shell);
+        w.switchTo(w.B);
+        await step(1 * MIN);
+        w.switchTo(w.A);
+        await step(20 * MIN);
+        // Started after the first switch, and before the second.
+        w.runs[0]!.events.onUpdate?.(subagent);
+        await step(20 * MIN);
+        w.switchTo(w.B);
+        const until = Date.now() + 30 * MIN;
+        expect(goes(w, id)).toEqual({ helpers: 1, commands: 1, until: null });
+        await step(2 * MIN);
+        w.runs[0]!.events.onUpdate?.(SUB_OVER);
+        expect(goes(w, id)).toEqual({ helpers: 0, commands: 1, until });
+        await step(20 * MIN);
+        expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
+    });
+
     it('a command holds it for 30 minutes; at work then, it moves and is asked to start the command again', async () => {
         fake();
         const w = world(), id = await with_(w, ...shell);

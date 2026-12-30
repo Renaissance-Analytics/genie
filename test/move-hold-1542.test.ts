@@ -122,6 +122,14 @@ describe('whether the old account has room for it', () => {
         expect(outOfRoom([w(0, -1)], T0)).toBe(false);
         expect(outOfRoom([], T0)).toBe(false);
     });
+    it('a window of a model the agent does not run on says nothing of its room; one of its own does, and so does any other while its model is not known', () => {
+        const spent = (window: string) => [w(80), { ...w(1), window }];
+        for (const model of ['claude-sonnet-4-5', 'claude-haiku-4-5[1m]']) expect(outOfRoom(spent('7d opus'), T0, model)).toBe(false);
+        for (const model of ['claude-opus-4-1', 'opus', null, 'a-model-of-another-name']) expect(outOfRoom(spent('7d opus'), T0, model)).toBe(true);
+        for (const window of ['7d', '5h', '7d oauth apps']) expect(outOfRoom(spent(window), T0, 'claude-sonnet-4-5')).toBe(true);
+        // Its own is looked at beside that one.
+        expect(outOfRoom([{ ...w(1), window: '7d opus' }, { ...w(2), window: '7d sonnet' }], T0, 'claude-sonnet-4-5')).toBe(true);
+    });
 });
 
 describe('when it moves', () => {
