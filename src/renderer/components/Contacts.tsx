@@ -166,7 +166,7 @@ function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void 
                 {contact.theirs.map((a) => {
                     const over = overWith(contact, a);
                     return <li key={a.id} data-contact-agent={a.id} className="grid grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-x-3 border-b border-[var(--border-1)] text-[13px] last:border-b-0 @min-[720px]:grid-cols-[minmax(0,12fr)_minmax(0,10fr)_minmax(0,5fr)_6rem]">
-                        <span className="flex min-h-[37px] min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={over ? 'truncate text-[var(--fg-3)]' : 'truncate'} title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`} title={a.workspace}>{a.workspace}</span> : null}</span>
+                        <span className="flex min-h-[37px] min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="flex min-w-0 flex-col @min-[560px]:flex-row @min-[560px]:items-center @min-[560px]:gap-2"><span className={`truncate ${over ? 'text-[var(--fg-3)]' : ''}`} title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`} title={a.workspace}>{a.workspace}</span> : null}</span></span>
                         <span data-place="with" className="hidden @min-[720px]:block" />
                         <span data-place="state" />
                         <span data-place="act" />
