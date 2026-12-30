@@ -111,12 +111,13 @@ export function wireHostMailWake(p: {
     // The host's one wake (hostAgentWake): a refusal is said in the log, and the notice waits.
     const start = p.startSession;
     const hostWake = hostAgentWake(start ? { ...p, host: { probe: (id) => p.host.probe(id), start: (record, cwd) => start(record, cwd) } } : p);
-    const wake = async (agentId: string): Promise<boolean> => {
-        const woke = await hostWake(agentId);
+    const wakeBy = (start: typeof hostWake) => async (agentId: string): Promise<boolean> => {
+        const woke = await start(agentId);
         if (woke.ok) return true;
         if (woke.reason !== 'no such agent' && woke.reason !== 'it has a session that is not running') p.log(woke.name ? `a notice for ${woke.name} waits: ${woke.reason}` : `a notice waits: ${woke.reason}`);
         return false;
     };
+    const { votes } = p, wake = wakeBy(hostWake), wakeForMail = votes ? wakeBy((id) => votes.starting(id, () => hostWake(id))) : wake;
     const offMail = wireInboxPush({
         inbox: p.inbox,
         host: p.host,
@@ -136,7 +137,7 @@ export function wireHostMailWake(p: {
             void p.inbox.recordDeliveryRefusal(agentId, mail.map((m) => m.id), refusal)
                 .catch((error: unknown) => p.log(`a mail refusal receipt could not be saved: ${error instanceof Error ? error.message : String(error)}`));
         },
-        wake,
+        wake: wakeForMail,
         cumulative: true,
         ...appMailPushPorts({
             modeOf: (agentId) => p.registry.find(agentId)?.mode,

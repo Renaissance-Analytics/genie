@@ -218,12 +218,19 @@ export class CouncilNotices {
             const mail = asking.receipt(`council:${council}:${open.seq}:${member}`);
             if (mail?.readAt) { if (waits) found.push({ member, at: mail.readAt }); continue; }
             if (early && !last) continue;
-            const because = asking.why(member), once = `${council}/${ref}/${open.round}/${member}`;
-            if (because === null && mail && !last && !this.#started.has(once)) {
+            const once = `${council}/${ref}/${open.round}/${member}`, starts = mail !== null && !last && !this.#started.has(once);
+            let because = asking.why(member);
+            if (because === 'places' && starts && asking.free) {
+                await this.#try(`no place could be made for ${this.#name(member)}`, async () => { if (await asking.free!(member)) because = asking.why(member); });
+            }
+            if (because === null && starts) {
                 this.#started.add(once);
                 let started = false;
                 await this.#try(`${this.#name(member)} could not be started for its vote on ${ref}`, async () => { started = await asking.start(member); });
                 if (started) continue;
+                // Somebody else had the place first: it is started when the next one is free.
+                because = asking.why(member);
+                if (because === 'places') this.#started.delete(once);
             }
             found.push({ member, because: because ?? 'not_taken' });
         }

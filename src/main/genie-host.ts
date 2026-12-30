@@ -216,6 +216,7 @@ import { GAppPreviews } from './gapp-previews.js';
 import { runV1FlowImport } from './v1-flows.js';
 import { moveScheduledTasksOutOfFlows } from './scheduled-tasks-move.js';
 import { startForWork } from './start-on-demand.js';
+import { VoteStarts } from './council-vote-starts.js';
 import { missingFolderRefusal, startRefusal } from './workspace-ops-host.js';
 import { agentCapFrom, HUMAN, inboxAgentPaused } from '../core/inbox.js';
 import { limitOf } from '../core/shell-limits.js';
@@ -3033,10 +3034,14 @@ async function main(): Promise<void> {
      */
     // The settings an older Genie kept in an AGENT.md are in project.json before the first agent of that workspace starts (Tynn #1370).
     const settingsMoves = new AgentSettingsMoves({ log: say });
+    // Who was started only for a vote (Tynn #1442): made with the councils' notices, below.
+    let voteStarts: VoteStarts | null = null;
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => comesBack.startedHere(record.id, how?.why, () => host.start(record, cwd, how)), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
+            // Written to while its session ends after a vote: it starts again once that is over.
+            await voteStarts?.over(id);
             const record = hostRegistry.find(id);
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
             await agentSettingsNow?.beforeStart(id);
@@ -3272,6 +3277,10 @@ async function main(): Promise<void> {
     // Who must vote and could not be started is started when a place is free (Tynn #1442), through the host's one wake.
     const councilWakes: HostWakePorts = { host: { probe: (id) => host.probe(id), start: startAgent }, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow };
     const wakeForVote = hostAgentWake(councilWakes);
+    const votesOnly = voteStarts = new VoteStarts({
+        host, store: () => councils.existing(), unread: (id) => own.inbox.unread(id as AgentId), asks: (id) => own.attention.pending().some((q) => q.agentId === id),
+        agent: (id) => hostRegistry.find(id), record: (id, line) => { activityRecorder.quiet(id, line); lifecycleLog(`${hostRegistry.find(id)?.name ?? id}: ${line}`); }, log: say,
+    });
     const councilNotices = new CouncilNotices({
         store: () => councils.existing(),
         owner: () => councilOwner(tynnAccountNow),
@@ -3281,7 +3290,7 @@ async function main(): Promise<void> {
         env: (workspaceId) => councils.env(workspaceId),
         send: councilMail, requests: askedTogether(councilRequests, memberChanges),
         remove: (council, member) => councils.desk.remove(council, member),
-        asking: { receipt: (key) => own.inbox.keptAs(key), why: hostCannotWake(councilWakes), start: async (id) => { const woke = await wakeForVote(id); return woke.ok && woke.started; } },
+        asking: { receipt: (key) => own.inbox.keptAs(key), why: hostCannotWake(councilWakes), start: async (id) => { const woke = await votesOnly.starting(id, () => wakeForVote(id)); return woke.ok && woke.started; }, free: (id) => votesOnly.free(id) },
         log: say,
     });
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
@@ -4044,6 +4053,9 @@ async function main(): Promise<void> {
             },
         }),
     });
+    // What a person does with an agent in any window or phone, so a session that was started for a vote stays (Tynn #1442).
+    const answers = phoneApi, answer = answers.invoke.bind(answers);
+    answers.invoke = (method, args, context) => { votesOnly.heard(method, args); return answer(method, args, context); };
     for (const listener of phoneReady) listener();
     // The tailnet listener starts only now (remote_access on): a phone that connects finds the host's own answers ready.
     void remoteSwitch.apply().catch((error: unknown) => say(`remote: ${error instanceof Error ? error.message : String(error)}`));
@@ -4376,7 +4388,7 @@ async function main(): Promise<void> {
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
-    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, votes: votesOnly, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
     void complianceAsking.resume();
