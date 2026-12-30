@@ -1,0 +1,282 @@
+import { secretFile } from './secret-files.js';
+import type { UnsavedFile } from './unsaved-files.js';
+
+/**
+ * WHAT IS TYPED IN A FILE AND NOT SAVED (Tynn #1360), kept on the computer where the person types until it is saved, discarded or
+ * typed back. One shelf for every panel, pane and window, and for every machine they show: a panel hands over what is unsaved in
+ * it, and the next one that shows the file takes it.
+ *
+ * A panel HOLDS what is typed in it. The same file typed in two panels is two edits, and neither replaces the other: a
+ * panel takes the newest nobody holds, and the other one comes once that is saved or discarded.
+ *
+ * What cannot be on disk is still held here for as long as Genie runs, and the panel is told why.
+ */
+export type NotKept = 'secret' | 'too-large' | 'full' | 'disk';
+
+/** The machine by its address ('' = this one), and the workspace on it. */
+export interface UnsavedPlace { readonly machine: string; readonly workspaceId: string }
+
+export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number }
+
+/** How it stands with a panel's files: which are not on disk and why, and which have another unsaved version waiting. */
+export interface ShelfAnswer {
+    readonly notKept: Readonly<Record<string, NotKept>>;
+    readonly others: readonly string[];
+}
+export interface ShelfTaken extends ShelfAnswer { readonly files: readonly UnsavedFile[] }
+
+/**
+ * How long after a key what is typed is handed over. Each time costs as much as the text and the read it was typed over are long, in
+ * the process every window waits for: a large file is written less often.
+ */
+export const UNSAVED_DELAY_MS = 300;
+const CHARS_A_PAUSE = 1_000_000;
+export const pauseAfter = (chars: number): number => Math.round(UNSAVED_DELAY_MS * Math.max(1, chars / CHARS_A_PAUSE));
+
+export interface UnsavedDisk {
+    /** On disk when it returns. False when the disk refused it: what was there before is still there. */
+    write(edit: UnsavedEdit): boolean;
+    /** The same without holding anybody up. `wanted`: asked right before it takes its place; a newer one may be there by then. */
+    writeSoon?(edit: UnsavedEdit, wanted: () => boolean): Promise<boolean>;
+    remove(id: string): void;
+}
+
+/** As much as a file that opens in the panel can have. */
+export const UNSAVED_FILE_CHARS = 8 * 1024 * 1024;
+export const UNSAVED_TOTAL_CHARS = 128 * 1024 * 1024;
+
+interface Held {
+    edit: UnsavedEdit;
+    panel: string | null;
+    /** The panel that let it go, which may still say something about it. */
+    last: string | null;
+    notKept: NotKept | null;
+    /** What of it is on disk, which may be an earlier text. */
+    written: UnsavedEdit | null;
+    /** The write that is out: one at a time, and the last text is the next. */
+    writing: Promise<void> | null;
+}
+
+export interface ShelfOptions {
+    readonly newId: () => string;
+    readonly now?: () => number;
+    readonly fileChars?: number;
+    readonly totalChars?: number;
+    /** Other pages write to the same disk: what is taken gets a name of its own, so two of them never write over each other. */
+    readonly shared?: boolean;
+}
+
+export const sizeOf = (f: UnsavedFile): number => f.text.length + f.read.text.length;
+
+export class UnsavedShelf {
+    readonly #held = new Map<string, Held>();
+    /** What the person let go while a panel still shows it: that text is not taken back from it, what is typed after it is. */
+    readonly #letGo = new Map<string, Map<string, string>>();
+    readonly #disk: UnsavedDisk;
+    readonly #options: ShelfOptions;
+
+    constructor(before: readonly UnsavedEdit[], disk: UnsavedDisk, options: ShelfOptions) {
+        this.#disk = disk;
+        this.#options = options;
+        for (const edit of before) {
+            // Written down before its name was known as a secret one.
+            const secret = secretFile(edit.path);
+            if (secret) disk.remove(edit.id);
+            this.#held.set(edit.id, { edit, panel: null, last: null, notKept: secret ? 'secret' : null, written: secret ? null : edit, writing: null });
+        }
+    }
+
+    /** What nobody holds of this workspace is this panel's from now on. `without`: files with unsaved edits in it already. */
+    take(at: UnsavedPlace, panel: string, which: { readonly only?: string | undefined; readonly without?: readonly string[] | undefined } = {}): ShelfTaken {
+        const newest = new Map<string, Held>();
+        for (const held of this.#in(at)) {
+            const { path } = held.edit;
+            if (held.panel !== null || (which.only !== undefined && path !== which.only) || which.without?.includes(path)) continue;
+            const other = newest.get(path);
+            if (other === undefined || held.edit.at > other.edit.at) newest.set(path, held);
+        }
+        for (const held of newest.values()) {
+            held.panel = panel;
+            // The same words twice are one edit.
+            for (const twin of this.#in(at)) if (twin !== held && twin.panel === null && twin.edit.path === held.edit.path && twin.edit.text === held.edit.text) this.#remove(twin);
+            if (this.#options.shared) this.#rename(held);
+        }
+        const files = [...newest.values()].map(({ edit: { path, text, read } }) => ({ path, text, read }));
+        return { files, ...this.#answer(at, panel) };
+    }
+
+    /** What changed in a panel: these are unsaved as they are now, and those are not any more. */
+    put(at: UnsavedPlace, panel: string, files: readonly UnsavedFile[], gone: readonly string[]): ShelfAnswer {
+        for (const file of files) this.#keep(at, panel, file);
+        for (const held of this.#in(at)) if (this.#isOf(held, panel) && gone.includes(held.edit.path)) this.#remove(held);
+        return this.#answer(at, panel);
+    }
+
+    /** The same while the window goes on: nobody waits for the disk but the answer. */
+    async putSoon(at: UnsavedPlace, panel: string, files: readonly UnsavedFile[], gone: readonly string[]): Promise<ShelfAnswer> {
+        const going = this.#in(at).filter((h) => this.#isOf(h, panel) && gone.includes(h.edit.path)).map((held) => ({ held, edit: held.edit }));
+        const writes = files.map((file) => this.#keep(at, panel, file, true));
+        // A renamed file has its new name on disk before the old one goes.
+        if (writes.some((w) => w !== null)) await Promise.all(writes);
+        for (const { held, edit } of going) if (held.edit === edit) this.#remove(held);
+        return this.#answer(at, panel);
+    }
+
+    /** A panel goes: this is all it had unsaved, and it holds nothing any more. A window that closes may say it twice. */
+    leave(at: UnsavedPlace, panel: string, files: readonly UnsavedFile[]): void {
+        const paths = files.map((f) => f.path);
+        this.put(at, panel, files, this.#in(at).filter((h) => h.panel === panel && !paths.includes(h.edit.path)).map((h) => h.edit.path));
+        this.#free((p) => p === panel);
+    }
+
+    /** Panels that are gone without a word: what they had handed over is free for the next. */
+    release(gone: (panel: string) => boolean): void {
+        this.#free(gone);
+        for (const panel of [...this.#letGo.keys()]) if (gone(panel)) this.#letGo.delete(panel);
+    }
+
+    /** The files with unsaved edits on a machine, or in one workspace of it. */
+    unsaved(machine: string, workspaceId?: string): string[] {
+        return [...new Set(this.#of(machine, workspaceId).map((h) => h.edit.path))].sort();
+    }
+
+    /** The person gave it up. */
+    letGo(machine: string, workspaceId?: string): void {
+        for (const held of this.#of(machine, workspaceId)) {
+            const shows = held.panel ?? held.last;
+            if (shows !== null) {
+                const of = this.#letGo.get(shows) ?? new Map<string, string>();
+                this.#letGo.set(shows, of.set(held.edit.path, held.edit.text));
+            }
+            this.#remove(held);
+        }
+    }
+
+    /** Genie goes: what is still on its way, or was refused, is written now. */
+    flush(): void {
+        for (const held of this.#held.values()) this.#store(held);
+    }
+
+    /** `soon`: answers with the write that is out, or `null` when there is none. */
+    #keep(at: UnsavedPlace, panel: string, file: UnsavedFile, soon = false): Promise<void> | null {
+        const given = this.#letGo.get(panel);
+        if (given?.get(file.path) === file.text) return null;
+        given?.delete(file.path);
+        const same = this.#in(at).filter((h) => h.edit.path === file.path);
+        // It let this go, and another panel has it now.
+        if (same.some((h) => h.last === panel && h.panel !== null && h.panel !== panel && h.edit.text === file.text)) return null;
+        const had = same.find((h) => this.#isOf(h, panel));
+        const as = had !== undefined && had.edit.text === file.text && had.edit.read.sha === file.read.sha ? had.edit : null;
+        const edit: UnsavedEdit = as ?? { id: had?.edit.id ?? this.#options.newId(), at: (this.#options.now ?? Date.now)(), machine: at.machine, workspaceId: at.workspaceId, path: file.path, text: file.text, read: file.read };
+        const held: Held = had ?? { edit, panel, last: null, notKept: null, written: null, writing: null };
+        held.edit = edit;
+        held.panel = panel;
+        this.#held.set(edit.id, held);
+        return this.#store(held, soon);
+    }
+
+    /** Why it may not be on disk. What is there of it then is the last that fitted: better than nothing. */
+    #refusal(held: Held): NotKept | null {
+        const { edit } = held, { fileChars = UNSAVED_FILE_CHARS, totalChars = UNSAVED_TOTAL_CHARS } = this.#options;
+        if (secretFile(edit.path)) return 'secret';
+        if (edit.text.length > fileChars) return 'too-large';
+        let others = 0;
+        for (const h of this.#held.values()) if (h !== held) others += h.writing !== null ? sizeOf(h.edit) : h.written !== null ? sizeOf(h.written) : 0;
+        return others + sizeOf(edit) > totalChars ? 'full' : null;
+    }
+
+    #store(held: Held, soon = false): Promise<void> | null {
+        if (held.written === held.edit) { held.notKept = null; return null; }
+        if (soon && this.#disk.writeSoon) return held.writing ??= this.#writeOut(held);
+        held.notKept = this.#refusal(held);
+        if (held.notKept !== null) return null;
+        if (this.#disk.write(held.edit)) held.written = held.edit; else held.notKept = 'disk';
+        return null;
+    }
+
+    /** Until what is on disk is what is held. Something written at once meanwhile, or given up, is not written over. */
+    async #writeOut(held: Held): Promise<void> {
+        try {
+            // Only once #store has it as the write that is out.
+            await Promise.resolve();
+            while (this.#held.get(held.edit.id) === held && held.written !== held.edit) {
+                held.notKept = this.#refusal(held);
+                if (held.notKept !== null) return;
+                const { edit, written } = held, wanted = () => this.#held.get(edit.id) === held && held.written === written;
+                const done = await this.#disk.writeSoon!(edit, wanted);
+                if (!wanted()) continue;
+                if (!done) { held.notKept = 'disk'; return; }
+                held.written = edit;
+            }
+        } finally { held.writing = null; }
+    }
+
+    #rename(held: Held): void {
+        if (held.written !== held.edit) return;
+        const was = held.edit, edit = { ...was, id: this.#options.newId() };
+        if (!this.#disk.write(edit)) return;
+        this.#disk.remove(was.id);
+        this.#held.delete(was.id);
+        held.edit = edit;
+        held.written = edit;
+        this.#held.set(edit.id, held);
+    }
+
+    #remove(held: Held): void {
+        this.#held.delete(held.edit.id);
+        if (held.written !== null || held.writing !== null) this.#disk.remove(held.edit.id);
+    }
+
+    #free(gone: (panel: string) => boolean): void {
+        for (const held of this.#held.values()) if (held.panel !== null && gone(held.panel)) { held.last = held.panel; held.panel = null; }
+    }
+
+    #isOf(held: Held, panel: string): boolean { return held.panel === panel || (held.panel === null && held.last === panel); }
+
+    #answer(at: UnsavedPlace, panel: string): ShelfAnswer {
+        const here = this.#in(at), mine = here.filter((h) => h.panel === panel);
+        return {
+            notKept: Object.fromEntries(mine.flatMap((h) => (h.notKept === null ? [] : [[h.edit.path, h.notKept]]))),
+            others: mine.map((h) => h.edit.path).filter((path) => here.some((h) => h.panel === null && h.edit.path === path)),
+        };
+    }
+
+    #in(at: UnsavedPlace): Held[] { return this.#of(at.machine, at.workspaceId); }
+    #of(machine: string, workspaceId?: string): Held[] {
+        return [...this.#held.values()].filter((h) => h.edit.machine === machine && (workspaceId === undefined || h.edit.workspaceId === workspaceId));
+    }
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+/** A file's unsaved text as it comes from a window or from the disk; `null` when it is none. */
+export function readUnsavedFile(raw: unknown): UnsavedFile | null {
+    const { path, text, read } = (typeof raw === 'object' && raw !== null ? raw : {}) as { path?: unknown; text?: unknown; read?: { text?: unknown; sha?: unknown } | null };
+    if (!isText(path) || path === '' || !isText(text) || typeof read !== 'object' || read === null || !isText(read.text) || !isText(read.sha)) return null;
+    return { path, text, read: { text: read.text, sha: read.sha } };
+}
+
+/** One edit as it was written down. */
+export function readUnsavedEdit(id: string, raw: unknown): UnsavedEdit | null {
+    const file = readUnsavedFile(raw);
+    const { machine, workspaceId, at } = (file === null ? {} : raw) as { machine?: unknown; workspaceId?: unknown; at?: unknown };
+    return file === null || !isText(machine) || !isText(workspaceId) || typeof at !== 'number' ? null : { ...file, id, machine, workspaceId, at };
+}
+
+/** Why an edit is not on disk: one short line in the file's tab. */
+export function notKeptWords(why: NotKept): string {
+    const lost = 'Your edits are not kept if Genie closes.';
+    switch (why) {
+        case 'secret': return `This file may hold secrets. ${lost}`;
+        case 'too-large': return `This file is too large. ${lost}`;
+        case 'full': return `There are too many unsaved edits. ${lost}`;
+        case 'disk': return `Genie could not write them down. ${lost}`;
+    }
+}
+
+const NAMED = 8;
+/** The files a question is about, by name; more than a few are counted. */
+export function namesOf(paths: readonly string[]): string {
+    const shown = paths.slice(0, NAMED).join(', ');
+    return paths.length > NAMED ? `${shown} and ${paths.length - NAMED} more` : shown;
+}
