@@ -8,6 +8,8 @@ import {
     LedgerRowCache,
     findRows,
     visibleRows,
+    waitsFor,
+    type ComingBack,
     type StreamFilter,
     type TimedEvent,
 } from '../../core/stream-view.js';
@@ -79,6 +81,8 @@ export interface StreamProps {
     live?: boolean | undefined;
     /** What the session says of calls without an end (core/call-state.ts); keep it stable. Absent = the ledger's word: running. */
     calls?: CallsNow | undefined;
+    /** What the agent's next run begins with (`comingBack`): what a kept message waits for; keep it stable. Absent = not known. */
+    coming?: ComingBack | undefined;
     /** The parked divider's words (`turn parked · waiting on you 0:42`) while an approval waits; `null` otherwise. */
     parked?: string | null | undefined;
     /** The stream cursor (`j`/`k`): the row it is on, or null. A focus, not the selection. */
@@ -105,7 +109,7 @@ export function initialFollowTail(at: string | null): boolean {
     return at === null;
 }
 
-export function Stream({ rows, prepared: given, range = null, lanes, only = null, at, selectedId, onSelect, diffs, agentName, root, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
+export function Stream({ rows, prepared: given, range = null, lanes, only = null, at, selectedId, onSelect, diffs, agentName, root, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, coming, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
     countRender('Stream');
     const [following, setFollowing] = useState(() => initialFollowTail(at));
     const [unseen, setUnseen] = useState(0);
@@ -143,7 +147,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
         // The same as activityRows → resolveThinkTokens → resolveTurnCosts, resolveToolDurations over every frame (BEFORE
         // the updates fold into their call), and each compaction's summarised turns over the WHOLE stream — as a fold.
         // The range, the find and the lanes pick among the FOLDED rows: a call that began in the range shows how it ended.
-        const { rows: withTokens, durations, summarised } = stream;
+        const { rows: withTokens, durations, summarised, deliveries } = stream;
         const mine = only === null ? withTokens : withTokens.filter((r) => r.event.kind === 'tool' && only.has(r.event.toolCallId));
         const all = visibleRows(findRows(rowsInRange(mine, range), findQuery), lanes);
         // Following Live: the last STREAM_LIVE_ROWS (+ pages asked for). Parked: where it was. A deep link: everything.
@@ -168,11 +172,13 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
                       ? { summarisedTurns: summarised.get(row.id), agentName, ...(row.event.phase === 'running' && !live ? { over: true } : {}) }
                       : row.event.kind === 'usage'
                         ? { agentName, onPlan }
-                        : { agentName };
+                        : row.event.kind === 'prompt_delivery'
+                          ? { agentName, waits: waitsFor(row, deliveries, coming) }
+                          : { agentName };
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, at, following, extra, live]);
+    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, coming, at, following, extra, live]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;

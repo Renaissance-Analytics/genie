@@ -77,7 +77,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts>; env?: () => Pr
     const service = new FlowsService();
     const folderOf = (id: string) => (id === 'shop' ? shop() : null);
     const runs = new ComplianceRuns({ file: join(home, 'runs.json') });
-    const compliance = new ComplianceHost({ folderOf, files: door, today: () => TODAY, flows: () => service.builtins(), runs, agentFor: () => ({ id: AGENT, name: 'atlas' }) });
+    const compliance = new ComplianceHost({ folderOf, files: door, today: () => TODAY, flows: () => service.builtins(), runs, agentFor: () => ({ id: AGENT, name: 'atlas', instead: null, cannot: null }) });
     const asking = new ComplianceAsking({ compliance, folderOf, attention, tell: async (_, text) => { mails.push(text); }, file: join(home, 'questions.json') });
     const agent = agentRecord({ id: AGENT, workspaceId: 'shop', provider: 'claude', name: 'atlas' });
     const prompts: string[] = [];
