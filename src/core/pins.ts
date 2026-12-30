@@ -80,7 +80,8 @@ export function pinFields(kind: 'info' | 'todo', given: { readonly title?: unkno
         return { title, text };
     }
     if (given.text !== undefined) return '`text` is for information; what is to be done goes in `steps`';
-    if (looksLikeQuestion(title)) return 'a question is never a to-do: ask it with ForceTheQuestion';
+    // "Do the DNS change" is an order; a question that begins the same way ends with its mark.
+    if (looksLikeQuestion(title) && !/^do [^?]*$/i.test(title)) return 'a question is never a to-do: ask it with ForceTheQuestion';
     if (given.steps !== undefined && !(Array.isArray(given.steps) && given.steps.every((s) => typeof s === 'string'))) return '`steps` is a list of texts, one for each step';
     // The number is the list's to give.
     const steps = given.steps === undefined ? before?.steps ?? [] : (given.steps as string[]).map((s) => s.trim().replace(/^[0-9]{1,2}[.)] +/, '')).filter((s) => s !== '');

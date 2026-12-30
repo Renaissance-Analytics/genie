@@ -76,6 +76,12 @@ describe('the host keeps them', () => {
         expect(logged).toHaveLength(1);
     });
 
+    it('a to-do may begin with Do; a question is still refused, with its mark or without', async () => {
+        const { store } = await rig();
+        expect(await store.add(A, 'todo', { ...TODO, title: 'Do the DNS change' })).toMatchObject({ ok: true });
+        for (const title of ['Do you want the DNS change?', 'Should I merge it', 'Which port']) expect(await store.add(A, 'todo', { ...TODO, title }), title).toMatchObject({ ok: false, reason: expect.stringContaining('ForceTheQuestion') });
+    });
+
     it('steps that are no list of texts make the file unreadable too, rather than break the page', async () => {
         const first = await rig();
         await first.added(A, 'todo', { title: 'Do it', steps: ['One'] });
