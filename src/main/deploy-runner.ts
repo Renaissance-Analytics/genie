@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
+import { KEYS_SHOWN, type KeysRead } from '../core/deploy-keys.js';
 import { billChange } from '../core/deploy-estimate.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
@@ -10,6 +11,7 @@ import { asReached, repositoryAt } from './deploy-branch.js';
 import { keptInBook } from './deploy-connect.js';
 import { approvalClass, canonicalJson, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Wish } from './deploy-provider.js';
+import type { KeyLook } from './deploy-keys.js';
 import type { AccountHandle, ProviderSessions } from './deploy-session.js';
 import type { RuleBook } from './deploy-rule-book.js';
 import type { KeptTarget, TargetBook } from './deploy-targets.js';
@@ -73,6 +75,7 @@ export interface RunnerPorts {
     readonly audit: Pick<DeployAudit, 'append'>;
     adapter(provider: CloudProvider): ProviderAdapter | null;
     readonly newestCommit: ApplyPorts['newestCommit'];
+    readonly keys: KeyLook;
     /** Where the items are kept. */
     readonly file: string;
     /** Something about the items changed. */
@@ -108,6 +111,13 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((r
     const timer = setTimeout(end, ms);
     signal.addEventListener('abort', end);
 });
+
+/** The sign-in in use stands in the repository: whoever reads that has the account. No press lets it pass. */
+function ownKeyFirst(keys: KeysRead | undefined, adapter: ProviderAdapter, how: string): PersonFirst[] {
+    const own = keys?.looked ? keys.found.filter((k) => k.own) : [], way = adapter.ways.find((w) => w.how === how);
+    if (own.length === 0) return [];
+    return [{ what: `The sign-in Genie uses here stands in ${own.map((k) => `${k.file}, line ${k.line}`).slice(0, KEYS_SHOWN).join('; ')}. Take it out, end it at the provider and connect the account again.`, pageUrl: way?.how === 'key' ? way.pageUrl : way?.how === 'browser' ? way.end?.pageUrl ?? null : null }];
+}
 
 /** The values that are secret, long enough to look for. */
 const secretsIn = (wish: Wish, values: Values, from: number): string[] =>
@@ -189,10 +199,18 @@ export class DeployRunner {
         if (!live.ok) return failed(live);
         const read = await sessions.call(adapter, handle, (s) => adapter.plan(s, wish, live.live), this.#stop.signal);
         if (!read.ok) return failed(read);
-        const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price)) });
+        const keys = read.plan.steps.length === 0 ? undefined : await this.#keysIn(wish, target, handle);
+        const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price)), keys });
         const text = canonicalJson(plan);
         if (secretsIn(wish, values, REFUSE_FROM).some((v) => text.includes(JSON.stringify(v).slice(1, -1)))) return no('This plan would show a secret value, so Genie did not make it.');
-        return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: read.plan.first, wish, target, adapter, account: handle, whose: account.identity.id };
+        return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: [...read.plan.first, ...ownKeyFirst(plan.keys, adapter, account.how)], wish, target, adapter, account: handle, whose: account.identity.id };
+    }
+
+    /** What is built is looked through; an older version that is live again and a deletion send nothing new. */
+    async #keysIn(wish: Wish, target: KeptTarget, account: AccountHandle): Promise<KeysRead | undefined> {
+        if (wish.kind !== 'be' && wish.kind !== 'deploy') return undefined;
+        const { keys, sessions } = this.#ports, commit = wish.kind === 'deploy' ? wish.commit : wish.spec.repo.commit ?? '', url = wish.kind === 'be' ? wish.spec.repo.url : repositoryAt(target.repo?.url ?? '') ?? '';
+        return keys.look({ workspaceId: target.workspaceId, url, commit, own: await sessions.ownTexts(account) });
     }
 
     /** The provider's own program has one sign-in, and the person may sign in there to another account at any time. Null: it is this one. */
@@ -273,6 +291,8 @@ export class DeployRunner {
             const posted = await this.#post(item, read, values, approvalId === null ? null : 'It changed since you approved it, and nothing was done. Look at it again.', item);
             return posted.kind === 'refused' ? this.#end(id, 'failed', posted.reason) : this.#drop(id);
         }
+        // The person saw these very ones and approved: they are not asked about again.
+        if (approvalId !== null) { try { this.#ports.keys.letPass(item.workspaceId, read.plan.keys); } catch (error) { this.#ports.log(`deploy ${id}: ${words(error)}`); } }
         this.#set(id, { plan: read.plan });
         await this.#steps({ ...item, plan: read.plan }, read, values, approvalId, actor);
     }

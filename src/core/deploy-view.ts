@@ -1,3 +1,4 @@
+import { keyLines, type KeysRead } from './deploy-keys.js';
 import { planPriceWords, estimateOf, sourceWords, stepPriceWords, type StepPrice } from './deploy-estimate.js';
 
 /**
@@ -36,11 +37,13 @@ export interface DeployPlanView {
     readonly sources: readonly string[];
     readonly pricesUrls: readonly string[];
     /** What only the person can do, at the provider's page. */
-    readonly first: readonly { readonly what: string; readonly pageUrl: string }[];
+    readonly first: readonly { readonly what: string; readonly pageUrl: string | null }[];
     /** What the provider's own trial run said. */
     readonly trial: string | null;
     /** Why it waits. */
     readonly why: string;
+    /** What looks like a key in it: file, line and kind. */
+    readonly keys: { readonly looked: boolean; readonly lines: readonly string[] } | null;
     /** The names to type before it can be approved: data that would be lost. */
     readonly type: readonly string[];
 }
@@ -61,6 +64,7 @@ export interface DeployPlanRead {
     readonly trial: string | null;
     readonly why: string;
     readonly type: readonly string[];
+    readonly keys?: KeysRead | undefined;
 }
 
 const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: string]>> = {
@@ -70,15 +74,15 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
 /** A deploy and a variable say what they are by themselves. */
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 
-export function deployPlanView({ target, steps, first, trial, why, type }: DeployPlanRead, now: number): DeployPlanView {
-    const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now);
+export function deployPlanView({ target, steps, first, trial, why, type, keys }: DeployPlanRead, now: number): DeployPlanView {
+    const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys);
     return {
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
         steps: steps.map(({ kind, resource, detail, loses, alsoMeans, price }) => ({
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
             price: stepPriceWords(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
-        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type,
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
     };
 }
 
@@ -97,5 +101,6 @@ export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | '
 export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
     ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').join('. ') })),
     { text: [view.price, ...view.sources].join('. ') },
+    ...(view.keys?.lines ?? []).map((text) => ({ text })),
     { text: view.why },
 ];

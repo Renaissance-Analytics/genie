@@ -60,7 +60,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
             <div className={`flex flex-col gap-3 ${bounded ? 'min-h-16 overflow-y-auto' : ''}`}>
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
                 {plan.first.map(({ what, pageUrl }) => (
-                    <p key={pageUrl + what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span><Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button></p>
+                    <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
                 ))}
                 {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
                 <p className={MUTED}>{plan.why}</p>
@@ -71,6 +71,13 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
                 {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
             </div>
             {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex shrink-0 items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
+            {/* An older host sends none. */}
+            {plan.keys ? (
+                <div data-deploy-keys={plan.keys.looked ? 'found' : 'not-looked'} className={`flex shrink-0 items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${plan.keys.looked ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
+                    <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
+                    <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
+                </div>
+            ) : null}
             {looking ? null : <>
                 {plan.type.map((name) => (
                     <label key={name} className="flex shrink-0 flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>

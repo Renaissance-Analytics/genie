@@ -51,6 +51,25 @@ function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, dep
 const view = (item: DeckItem, over: Partial<Parameters<typeof DeployPlanCardView>[0]> = {}) => <DeployPlanCardView item={item} plan={item.deploy!} onAnswer={() => {}} typed={{}} onType={() => {}} off={false} looking={false} {...over} />;
 const button = (html: string, option: string): string => new RegExp(`<button[^>]*data-approval-option="${option}"[^>]*>`).exec(html)?.[0] ?? '';
 
+describe('what looks like a key (Tynn #876)', () => {
+    const withKeys = (keys: DeployItem['plan']['keys']): DeckItem => {
+        const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore: true, adopted: false, managed: true } as const, steps = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))];
+        return deck(steps, { plan: makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] }, keys }) }).item();
+    };
+    it('stands beside the buttons with file, line and kind; also for a window that draws no card', () => {
+        const item = withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), html = renderToStaticMarkup(view(item)), line = 'config/live.yml, line 3: looks like a DigitalOcean token';
+        expect(html).toContain('data-deploy-keys="found"');
+        expect(markupText(html)).toContain(line);
+        expect(item.lines?.map((l) => l.text)).toContain(line);
+        expect(JSON.stringify(item)).not.toContain('the-mark');
+    });
+    it('that Genie could not look is said, and is no key', () => {
+        const html = renderToStaticMarkup(view(withKeys({ looked: false, reason: 'the repository could not be read.' })));
+        expect([html.includes('data-deploy-keys="not-looked"'), markupText(html).includes('could not look for keys'), html.includes('Approve only if')]).toEqual([true, true, false]);
+    });
+    it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
+});
+
 describe('what the person sees', () => {
     const { item } = deck();
     it.each<[string, (item: DeckItem) => string]>([

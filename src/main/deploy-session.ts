@@ -95,6 +95,20 @@ function isIn(answer: string, text: string): boolean {
 interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
 
 /** The repository and branch of an approved step that builds the newest commit, at a provider that takes none. */
+/** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
+function signInTexts(kept: string): string[] {
+    let all: unknown;
+    try { all = JSON.parse(kept); } catch { all = kept; }
+    if (all === null || typeof all !== 'object') return kept.length >= 12 ? [kept] : [];
+    const found = new Set<string>();
+    const look = (value: unknown, name: string): void => {
+        if (typeof value === 'string') { if (value.length >= 12 && /token|secret|key|password|access|refresh/i.test(name) && !/type|scope|url|expires|_?ids?$|_at$/i.test(name)) found.add(value); }
+        else if (value !== null && typeof value === 'object') for (const [key, item] of Object.entries(value)) look(item, Array.isArray(value) ? name : key);
+    };
+    look(all, '');
+    return [...found];
+}
+
 function branchOf(step: ProviderStep | null): { readonly url: string; readonly branch: string } | null | 'not-understood' {
     const wanted = step?.with;
     if (wanted === null || typeof wanted !== 'object' || !('repo' in wanted)) return null;
@@ -171,6 +185,16 @@ export class ProviderSessions {
     forget(accountId: string): void {
         this.#open.delete(accountId);
         this.#forgotten.set(accountId, (this.#forgotten.get(accountId) ?? 0) + 1);
+    }
+
+    /** Finds the account's own sign-in in a text. It says where, and the sign-in itself stays here. */
+    async ownTexts(account: AccountHandle): Promise<(text: string) => readonly number[]> {
+        const read = await account.kept.read().catch(() => null), kept = read?.ok ? read.kept : null, own = kept === null ? [] : signInTexts(kept);
+        return (text) => own.flatMap((secret) => {
+            const at: number[] = [];
+            for (let i = text.indexOf(secret); i !== -1; i = text.indexOf(secret, i + secret.length)) at.push(i);
+            return at;
+        });
     }
 
     /** The digest of an env var's value: the same value under the same name in the same account, and nothing else, gives the same mark. */
