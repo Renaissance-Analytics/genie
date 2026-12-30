@@ -8,6 +8,7 @@ import {
 } from '../core/council/index.js';
 import { CouncilLog, RecordedRefusal, type CouncilEvent, type LogCheck, type LogTables, type LogWrite } from './council-log.js';
 import type { MailRole } from '../core/council-mail.js';
+import type { Reading } from '../core/council-uses.js';
 import type { Keychain } from './keychain.js';
 import { NO_OWNER_CHECK, type OwnerAct, type OwnerProof, type OwnerProofs } from './owner-proof.js';
 
@@ -59,6 +60,8 @@ export interface CouncilPorts {
     /** Where a proof of who the owner is, is used up. Without it nobody approves alone. */
     readonly proofs?: Pick<OwnerProofs, 'spend'>;
     log?(line: string): void;
+    /** What the workspaces of these agents make and use (council-uses-host.ts, Tynn #1442). Without it Genie cannot tell of anyone. */
+    uses?(agents: readonly string[]): Promise<ReadonlyMap<string, Reading>>;
     /** Told after every change that is kept. */
     changed?(): void;
 }

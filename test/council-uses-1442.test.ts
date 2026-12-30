@@ -1,0 +1,181 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { readFolder, whoUses, type Reading } from '../src/core/council-uses.js';
+import { readUses } from '../src/main/council-uses-host.js';
+
+/* WHO USES A PACKAGE (Tynn #1442): Genie reads it from manifests and lockfiles, so nobody keeps a list. All names are made up. */
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
+const folder = (files: Record<string, unknown>, at = 'app'): Reading => readFolder(at, new Map(Object.entries(files).map(([n, v]) => [n, text(v)])));
+const uses = (r: Reading) => Object.fromEntries(r.uses.map((u) => [`${u.ecosystem}:${u.name}`, u.through === null ? u.file : `${u.file} through ${u.through}`]));
+function workspace(files: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'genie-uses-'));
+    dirs.push(dir);
+    for (const [name, v] of Object.entries(files)) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text(v)); }
+    return dir;
+}
+
+describe('npm', () => {
+    it('a direct dependency of any kind, by its manifest', () => {
+        const r = folder({ 'package.json': { name: 'shop', dependencies: { '@kit/button': '^2' }, devDependencies: { '@kit/lint': '*' }, peerDependencies: { '@kit/theme': '*' }, optionalDependencies: { '@kit/print': '*' } } });
+        expect(uses(r)).toEqual({ 'npm:@kit/button': 'app/package.json', 'npm:@kit/lint': 'app/package.json', 'npm:@kit/theme': 'app/package.json', 'npm:@kit/print': 'app/package.json' });
+        expect(r.makes).toEqual([expect.objectContaining({ ecosystem: 'npm', name: 'shop', file: 'app/package.json' })]);
+        expect(r.unread).toEqual([]);
+    });
+
+    it('one that came with another, by the lockfile, and which one it came with', () => {
+        const r = folder({
+            'package.json': { name: 'shop', dependencies: { '@kit/dialog': '^1' } },
+            'package-lock.json': { lockfileVersion: 3, packages: {
+                '': { name: 'shop', dependencies: { '@kit/dialog': '^1' } }, 'node_modules/@kit/dialog': { version: '1.0.0', dependencies: { '@kit/button': '^2' } },
+                'node_modules/@kit/button': { version: '2.0.0', dependencies: { 'tiny-colour': '1' } }, 'node_modules/@kit/dialog/node_modules/tiny-colour': { version: '1.0.0' },
+            } },
+        });
+        expect(uses(r)).toEqual({ 'npm:@kit/dialog': 'app/package.json', 'npm:@kit/button': 'app/package-lock.json through @kit/dialog', 'npm:tiny-colour': 'app/package-lock.json through @kit/dialog' });
+    });
+
+    it('the older lockfile, Yarn’s and pnpm’s', () => {
+        const manifest = { name: 'shop', dependencies: { '@kit/dialog': '^1' } }, both = (file: string) => ({ 'npm:@kit/dialog': 'app/package.json', 'npm:@kit/button': `app/${file} through @kit/dialog` });
+        expect(uses(folder({ 'package.json': manifest, 'package-lock.json': { lockfileVersion: 1, dependencies: { '@kit/dialog': { version: '1.0.0', requires: { '@kit/button': '^2' } }, '@kit/button': { version: '2.0.0' } } } }))).toEqual(both('package-lock.json'));
+        expect(uses(folder({ 'package.json': manifest, 'yarn.lock': '# yarn lockfile v1\n\n\n"@kit/button@^2", "@kit/button@^2.1":\n  version "2.1.0"\n\n"@kit/dialog@^1":\n  version "1.0.0"\n  dependencies:\n    "@kit/button" "^2"\n' }))).toEqual(both('yarn.lock'));
+        expect(uses(folder({ 'package.json': manifest, 'yarn.lock': '__metadata:\n  version: 8\n\n"@kit/button@npm:^2":\n  version: 2.1.0\n  resolution: "@kit/button@npm:2.1.0"\n\n"@kit/dialog@npm:^1":\n  version: 1.0.0\n  dependencies:\n    "@kit/button": "npm:^2"\n' }))).toEqual(both('yarn.lock'));
+        expect(uses(folder({ 'package.json': manifest, 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n  '@kit/button@2.0.0': {}\n  '@kit/dialog@1.0.0': {}\nsnapshots:\n  '@kit/button@2.0.0': {}\n  '@kit/dialog@1.0.0':\n    dependencies:\n      '@kit/button': 2.0.0\n" }))).toEqual(both('pnpm-lock.yaml'));
+    });
+});
+
+describe('Composer', () => {
+    it('direct, through another, and never the language itself', () => {
+        const r = folder({
+            'composer.json': { name: 'shop/site', require: { php: '^8.3', 'ext-json': '*', 'kit/Mail': '^1' }, 'require-dev': { 'kit/testing': '*' } },
+            'composer.lock': { packages: [{ name: 'kit/mail', require: { 'kit/queue': '^1', php: '^8' } }, { name: 'kit/queue' }], 'packages-dev': [{ name: 'kit/testing' }] },
+        });
+        expect(uses(r)).toEqual({ 'composer:kit/mail': 'app/composer.json', 'composer:kit/testing': 'app/composer.json', 'composer:kit/queue': 'app/composer.lock through kit/mail' });
+        expect(r.makes[0]).toMatchObject({ ecosystem: 'composer', name: 'shop/site' });
+    });
+});
+
+describe('PyPI', () => {
+    it('pyproject, its groups, and a lockfile', () => {
+        const r = folder({
+            'pyproject.toml': '[project]\nname = "Shop_Jobs"\ndependencies = ["kit-mail[async]>=1.0 ; python_version > \'3.9\'"]\n[project.optional-dependencies]\ndocs = ["Kit.Docs"]\n[dependency-groups]\ndev = ["kit_testing", {include-group = "docs"}]\n',
+            'uv.lock': 'version = 1\n[[package]]\nname = "kit-mail"\nversion = "1.0"\ndependencies = [{ name = "kit-queue" }]\n[[package]]\nname = "kit-queue"\nversion = "1.0"\n',
+        });
+        expect(uses(r)).toEqual({ 'pypi:kit-mail': 'app/pyproject.toml', 'pypi:kit-docs': 'app/pyproject.toml', 'pypi:kit-testing': 'app/pyproject.toml', 'pypi:kit-queue': 'app/uv.lock through kit-mail' });
+        expect(r.makes[0]).toMatchObject({ ecosystem: 'pypi', name: 'shop-jobs' });
+    });
+
+    it('Poetry, and a list of requirements', () => {
+        expect(uses(folder({
+            'pyproject.toml': '[tool.poetry]\nname = "jobs"\n[tool.poetry.dependencies]\npython = "^3.12"\nkit-mail = "^1"\n[tool.poetry.group.dev.dependencies]\nkit-testing = "*"\n',
+            'poetry.lock': '[[package]]\nname = "kit-mail"\nversion = "1.0"\n[package.dependencies]\nkit-queue = ">=1"\n[[package]]\nname = "kit-queue"\nversion = "1.0"\n',
+        }))).toEqual({ 'pypi:kit-mail': 'app/pyproject.toml', 'pypi:kit-testing': 'app/pyproject.toml', 'pypi:kit-queue': 'app/poetry.lock through kit-mail' });
+        expect(uses(folder({ 'requirements-dev.txt': '# tools\n-r requirements.txt\nKit.Mail==1.0 --hash=sha256:00\nkit_queue @ https://example.invalid/kit_queue.whl\n\n--index-url https://example.invalid\n' })))
+            .toEqual({ 'pypi:kit-mail': 'app/requirements-dev.txt', 'pypi:kit-queue': 'app/requirements-dev.txt' });
+    });
+
+    it('a setup.py alone is a program: it is not run, and Genie says it cannot tell', () => {
+        expect(folder({ 'setup.py': 'setup(install_requires=["kit-mail"])' }).unread).toEqual([{ file: 'app/setup.py', why: expect.stringContaining('program') }]);
+        expect(folder({ 'setup.py': 'setup()', 'pyproject.toml': '[project]\nname = "jobs"\ndependencies = []\n' }).unread).toEqual([]);
+    });
+});
+
+describe('what cannot be read is said, never taken for "does not use it"', () => {
+    it.each([['package.json', '{ "name": '], ['package-lock.json', '[]'], ['composer.lock', 'x'], ['pyproject.toml', '[project'], ['pnpm-lock.yaml', 'a: [']])('%s that is not one', (name, broken) => {
+        const r = folder({ [name]: broken });
+        expect(r.unread.map((u) => u.file)).toEqual([`app/${name}`]);
+        expect(r.unread[0]!.why).not.toBe('');
+    });
+    it('dependencies in no form a manifest has', () => {
+        expect(folder({ 'package.json': { name: 'shop', dependencies: ['@kit/button'] } }).unread.map((u) => u.file)).toEqual(['app/package.json']);
+    });
+    it('a hostile name does nothing', () => {
+        const r = folder({ 'package.json': '{"name":"__proto__","dependencies":{"__proto__":"1","constructor":"1"}}' });
+        expect(Object.getPrototypeOf(r)).toBe(Object.prototype);
+        expect(r.uses.map((u) => u.name).sort()).toEqual(['__proto__', 'constructor']);
+    });
+});
+
+describe('a workspace', () => {
+    it('all its repositories, wherever they are registered, and no installed package', async () => {
+        const dir = workspace({
+            'project.json': { name: 'shop', repos: [{ name: 'Site', slug: 'site', path: 'repos/site' }, { name: 'Jobs', slug: 'jobs', path: 'code/jobs' }] },
+            'repos/site/package.json': { name: 'site', dependencies: { '@kit/button': '^2' } }, 'repos/site/node_modules/@kit/hidden/package.json': { name: '@kit/hidden', dependencies: { '@kit/deep': '1' } },
+            'repos/site/packages/admin/package.json': { name: 'admin', dependencies: { '@kit/table': '1' } }, 'repos/site/vendor/kit/mail/composer.json': { name: 'kit/mail' },
+            'code/jobs/requirements.txt': 'kit-mail\n', 'repos/extra/composer.json': { name: 'shop/extra', require: { 'kit/queue': '1' } }, 'scratch/try/package.json': { name: 'try', dependencies: { '@kit/tried': '1' } },
+        });
+        const r = await readUses(dir);
+        expect(uses(r)).toEqual({ 'npm:@kit/button': 'repos/site/package.json', 'npm:@kit/table': 'repos/site/packages/admin/package.json', 'pypi:kit-mail': 'code/jobs/requirements.txt', 'composer:kit/queue': 'repos/extra/composer.json' });
+        expect(r.makes.map((m) => m.name).sort()).toEqual(['admin', 'shop/extra', 'site']);
+        expect(r.unread).toEqual([]);
+    });
+
+    it('one that is a repository itself', async () => {
+        expect(uses(await readUses(workspace({ 'package.json': { name: 'solo', dependencies: { '@kit/button': '1' } }, 'web/package.json': { name: 'web', dependencies: { '@kit/table': '1' } } }))))
+            .toEqual({ 'npm:@kit/button': 'package.json', 'npm:@kit/table': 'web/package.json' });
+    });
+
+    it('a repository that is not checked out, or a folder that is gone, cannot be read', async () => {
+        const dir = workspace({ 'project.json': { name: 'shop', repos: [{ name: 'Site', slug: 'site', path: 'repos/site' }, { name: 'Gone', slug: 'gone', path: 'repos/gone' }] } });
+        mkdirSync(join(dir, 'repos/site'), { recursive: true });
+        expect((await readUses(dir)).unread.map((u) => u.file).sort()).toEqual(['repos/gone', 'repos/site']);
+        expect((await readUses(join(dir, 'nowhere'))).unread).toHaveLength(1);
+    });
+
+    it('nothing outside the workspace is read, by a path or by a link', async () => {
+        const outside = workspace({ 'package.json': { name: 'private-thing', dependencies: { '@kit/secret': '1' } } });
+        const dir = workspace({ 'project.json': { name: 'shop', repos: [{ name: 'Out', slug: 'out', path: '../../etc' }, { name: 'Site', slug: 'site', path: 'repos/site' }] }, 'repos/site/package.json': { name: 'site' } });
+        symlinkSync(outside, join(dir, 'repos/site/linked'), 'junction');
+        symlinkSync(outside, join(dir, 'repos/linked'), 'junction');
+        const r = await readUses(dir);
+        expect(JSON.stringify(r)).not.toMatch(/secret|private-thing/);
+        expect(r.unread.map((u) => u.file)).toEqual(['../../etc']);
+    });
+
+    it('a limit that is reached is said, and it stops', async () => {
+        const dir = workspace({ 'package.json': { name: 'solo', dependencies: { '@kit/button': '1' } }, 'a/package.json': { name: 'a' }, 'b/package.json': { name: 'b' } });
+        expect((await readUses(dir, { bytes: 10 })).unread.map((u) => u.why).join()).toMatch(/larger/);
+        const few = await readUses(dir, { files: 1 });
+        expect(few.makes).toHaveLength(1);
+        expect(few.unread).toHaveLength(1);
+        expect((await readUses(dir, { folders: 1 })).unread).toHaveLength(1);
+        expect((await readUses(dir, { depth: 0 })).unread).toHaveLength(1);
+    });
+});
+
+describe('who a package concerns', () => {
+    const kit = () => new Map<string, Reading>([
+        ['maker', folder({ 'package.json': { name: '@kit/button' } }, 'button')],
+        ['dialog', folder({ 'package.json': { name: '@kit/dialog', dependencies: { '@kit/button': '^2' } } }, 'dialog')],
+        ['shop', folder({ 'package.json': { name: 'shop', dependencies: { '@kit/dialog': '^1' } } }, 'shop')],
+        ['jobs', folder({ 'requirements.txt': 'button\n' }, 'jobs')],
+        ['broken', folder({ 'package.json': '{' }, 'broken')],
+    ]);
+
+    it('its maker, who uses it, who uses it through a package of the council, and who cannot be read', () => {
+        const { because, strange } = whoUses(kit(), ['@kit/button']);
+        expect(strange).toEqual([]);
+        expect(because.get('maker')).toEqual([{ kind: 'makes', package: '@kit/button', file: 'button/package.json' }]);
+        expect(because.get('dialog')).toEqual([{ kind: 'uses', package: '@kit/button', file: 'dialog/package.json', through: null }]);
+        expect(because.get('shop')).toEqual([{ kind: 'uses', package: '@kit/button', file: 'shop/package.json', through: '@kit/dialog' }]);
+        expect(because.get('jobs')).toEqual([]);
+        expect(because.get('broken')).toEqual([{ kind: 'unread', file: 'broken/package.json', why: expect.any(String) }]);
+    });
+
+    it('a name nobody knows is given back, and one kind of package can be meant', () => {
+        expect(whoUses(kit(), ['@kit/buton', '@kit/button']).strange).toEqual(['@kit/buton']);
+        const { because } = whoUses(kit(), ['pypi:Button']);
+        expect(because.get('jobs')).toHaveLength(1);
+        expect(because.get('maker')).toEqual([]);
+        expect(whoUses(kit(), ['npm:button']).strange).toEqual(['npm:button']);
+    });
+
+    it('packages that need each other end', () => {
+        const ring = new Map([['a', folder({ 'package.json': { name: 'a', dependencies: { b: '1' } } }, 'a')], ['b', folder({ 'package.json': { name: 'b', dependencies: { a: '1' } } }, 'b')]]);
+        expect([...whoUses(ring, ['a']).because.values()].every((why) => why.length > 0)).toBe(true);
+    });
+});
