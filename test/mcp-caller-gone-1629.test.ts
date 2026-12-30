@@ -34,15 +34,11 @@ afterEach(async () => { await worker?.terminate(); worker = null; await server?.
 type Leaves = 'closes' | 'resets' | 'stays';
 /** The calls arrive while this thread is held; it goes on once each client has left or stays on. */
 async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string) {
-    const began: string[] = [], log: string[] = [], turns: number[] = [];
+    const began: string[] = [], log: string[] = [];
     const tool = (name: string): Registration => ({
         definition: new ToolDefinition(name, 'Does something', { type: 'object', properties: { name: { type: 'string' }, handoff: { type: 'string' }, terminalId: { type: 'string', 'x-mcp-header': 'TerminalId' } } }),
-        handler: (args: JsonObject, context) => {
+        handler: (args: JsonObject) => {
             began.push(String(args.name));
-            // How soon after its beginning a call hears that its caller is gone.
-            let n = 0;
-            const turn = (): void => { n += 1; if (context.signal?.aborted) turns.push(n); else if (n < 50) setImmediate(turn); };
-            setImmediate(turn);
             return { text: `ran ${String(args.name)}`, isError: false };
         },
     });
@@ -58,7 +54,6 @@ async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: 
     worker.postMessage('go');
     expect(Atomics.wait(flag, 0, 0, 20_000), 'the clients did what they should while this thread was held').not.toBe('timed-out');
     for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10));
-    console.log(`MEASURED ${accept}: began ${began.length} of ${calls.length}; word that the caller is gone after ${turns.join(', ') || 'no'} turns`);
     return { began, answered, log };
 }
 
