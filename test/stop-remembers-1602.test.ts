@@ -49,6 +49,8 @@ describe("the host's own stop", () => {
         const said: string[] = [];
         await recordBeforeStop({ ...genie().ports, markRunningAtQuit: () => Promise.reject(new Error('the disk is full')) }, (error) => { said.push(String(error)); });
         expect(said).toEqual(['Error: the disk is full']);
+        // The other list is on disk by then: Genie ends right after this.
+        expect((await onDisk()).interrupted).toEqual([working]);
     });
 
     it('a disk that does not answer is said, and Genie stops', async () => {
