@@ -189,8 +189,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
     });
 
     describe.each(PROVIDERS)('%s', (provider) => {
-        it.each<[string, (w: World, id: AgentId) => boolean]>([
-            ['a message of the person', (w, id) => w.host.promptWith(id, 'the next thing', [], 'you').ok],
+        it.each<[string, (w: World, id: AgentId) => boolean | Promise<boolean>]>([
+            ['a message of the person', async (w, id) => (await w.host.promptWith(id, 'the next thing', [], 'you')).ok],
             ["another agent's mail", (w, id) => w.host.deliver(id, 'the next thing', 'vega')],
             ['a step of a flow', (w, id) => w.host.deliverFlowPrompt(id, 'the next thing', 'genie', null) !== null],
             ['a job Genie runs at a time', (w, id) => w.host.prompt(id, 'the next thing', 'genie')],
@@ -202,7 +202,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await step(LONG_MS);
             expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
             waits(w, id);
-            expect(give(w, id)).toBe(true);
+            expect(await give(w, id)).toBe(true);
             await arrives(() => w.said(w.runs[1]), 'the next thing');
             await step(5_000);
             expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Account 1', THREAD], ['Account 2', THREAD]]);

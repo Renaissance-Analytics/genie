@@ -693,6 +693,8 @@ export class AgentSession {
     #ownTurn: 'none' | 'to come' | 'begun' = 'none';
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
     readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
+    /** The helpers' calls under way (Tynn #1535): a background helper's goes on past the end of its agent's turn, which forgets `#calls`. */
+    readonly #helperCalls = new Set<string>();
     /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
     #begun = false;
     /** When the provider last sent anything (Genie's own stamp; prism G-314's `lastFrameAt` is the same fact from the wire). */
@@ -2025,6 +2027,7 @@ export class AgentSession {
                     this.#exited = true;
                     this.#inTurn = false;
                     this.#calls.clear();
+                    this.#helperCalls.clear();
                     this.#queued = [];
                     this.#stopAskedBy = null;
                     // Kept as node reported it — the one fact about the END of the process Genie actually has.
@@ -2752,6 +2755,11 @@ export class AgentSession {
         return [...this.#calls.values()].filter((c) => c.open && !c.sub && c.label !== null).map((c) => ({ label: c.label!, command: c.command }));
     }
 
+    /** How many tool calls are under way, its own and its helpers' (Tynn #1535): ending the process now would cut them. */
+    get callsUnderWay(): number {
+        return this.#helperCalls.size + [...this.#calls.values()].filter((c) => c.open && !c.sub).length;
+    }
+
     /** A file edit is under way, the agent's own or a subagent's: ending the process now could leave a file half written. */
     get editing(): boolean {
         for (const c of this.#calls.values()) if (c.open && c.edit) return true;
@@ -2811,6 +2819,8 @@ export class AgentSession {
             edit: c?.edit === true || event.toolKind === 'edit',
             sub: event.parentToolCallId !== undefined,
         });
+        if (open && event.parentToolCallId !== undefined) this.#helperCalls.add(event.toolCallId);
+        else this.#helperCalls.delete(event.toolCallId);
     }
 
     /**
@@ -3650,7 +3660,10 @@ export class AgentSession {
         //
         // BEFORE ANY TURN OF THIS RUN has ended (a session only started reads idle now, not working), activity is shown as
         // working and opens no marker — what a started session always did: no turn is numbered that Genie cannot place.
-        const activity = event.kind === 'think' || event.kind === 'tool' || (event.kind === 'message' && event.speaker === 'agent');
+        //
+        // A BACKGROUND HELPER'S CALL IS NOT ITS AGENT'S (Tynn #1535): the helper goes on after the agent's reply has ended, so its
+        // calls opened a turn the provider never had, and an update waited for it and cut it.
+        const activity = event.kind === 'think' || (event.kind === 'tool' && event.parentToolCallId === undefined) || (event.kind === 'message' && event.speaker === 'agent');
         // Not announced here: this frame's own row (a reply, a thought, a tool call — every one of them a row, emitted
         // below in this same call) is pushed and already reads `working`. Announcing it as well was a second push per
         // first frame (genie#1418, batch B: session-host.test's push count).
@@ -3678,7 +3691,7 @@ export class AgentSession {
             }
         }
 
-        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) { this.#begun = true; this.#handed.openingRead(); }
+        if (activity && this.#inTurn) { this.#begun = true; this.#handed.openingRead(); }
 
         if (this.#besideTheOpen(event)) {
             this.#heldBeside.push(event);

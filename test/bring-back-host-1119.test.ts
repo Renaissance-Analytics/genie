@@ -9,7 +9,7 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { RateLimitGate } from '../src/core/rate-limit-gate.js';
 import { QUIET_MS, type DriverEvents, type SessionDriver, type SessionDriverFactory, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
-import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
+import { RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
 import { deferredDriverFactory } from '../src/main/deferred-driver.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -665,6 +665,42 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             expect(w.last().prompts).toHaveLength(2);
             expect(told(w)).toBe(0);
             expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        /** Genie was to stop and did not (Tynn #1535): who was stopped for it comes back in the same Genie, as genie-host does it. */
+        async function calledOff(w: World, interrupted: boolean) {
+            w.host.holdForShutdown();
+            w.host.endForShutdown(record.id);
+            await w.host.ended(record.id);
+            expect(w.host.prompt(record.id, 'what is new?', 'you')).toBe(true);
+            w.host.releaseAfterShutdown();
+            expect(w.host.start(record, dir, { why: 'called-off' })).toEqual({ ok: true });
+            await w.host.deliverKept(record.id, interrupted ? { text: RESUME_AFTER_CALLED_OFF, by: 'genie', turn: true } : undefined);
+            const request = await asked(w);
+            for (const id of [H1, H2]) expect(request).toContain(id);
+            // Genie never stopped, so it was not started again either.
+            expect(request).toContain('Genie stopped you for a restart that was called off, and started you again in a new Claude process.');
+            for (const text of ['what is new?', RESUME_AFTER_CALLED_OFF, 'Genie was started again']) expect(request).not.toContain(text);
+            w.say(says(gone));
+            w.endTurn();
+            await vi.waitFor(() => expect(w.last().prompts.join('|')).toContain('what is new?'), { timeout: 10_000 });
+            for (let i = 0; i < 3; i += 1) { w.endTurn(); await later(); }
+            return w.last().prompts.join('|');
+        }
+        const times = (all: string, text: string) => all.split(text).length - 1;
+
+        it('stopped in its turn for a restart that was called off: told that, once, and not also to go on; what a person wrote meanwhile goes once', async () => {
+            const w = busy();
+            w.host.prompt(record.id, 'the next thing', 'you');
+            w.say(says('I begin.'));
+            const all = await calledOff(w, true);
+            expect([times(all, RESUME_AFTER_CALLED_OFF), times(all, 'what is new?'), told(w)]).toEqual([1, 1, 0]);
+        });
+
+        it('stopped for it while only its helpers worked: told to go on, once, and nothing of a turn that was cut', async () => {
+            const w = busy();
+            const all = await calledOff(w, false);
+            expect([times(all, RESUME_AFTER_CALLED_OFF), times(all, 'what is new?'), told(w)]).toEqual([0, 1, 1]);
         });
 
         it('the same when that went into the first turn, because it took more than a minute', async () => {

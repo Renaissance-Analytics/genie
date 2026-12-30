@@ -1,0 +1,88 @@
+import type { AgentShutdownDrain, EndedAgent } from '../core/agent-shutdown-drain.js';
+import type { AgentId, AgentRecord } from '../core/identity.js';
+import type { StartRefused } from '../core/start-refused.js';
+import type { SessionHost } from './session-host.js';
+import type { Store } from './store.js';
+
+/**
+ * WHO WAS STOPPED BECAUSE IT WAS READY FOR AN UPDATE COMES BACK (Tynn #1535): on the lists of the restart from its stop on, and started
+ * here when the update is called off. A Stop of the person's in between takes it off again, and a start after that puts it back.
+ */
+export interface ComesBackPorts {
+    readonly host: Pick<SessionHost, 'endForShutdown' | 'endedForShutdown' | 'ended' | 'startedIds' | 'deliverKept' | 'notComingBack' | 'setReturns'>;
+    readonly lists: Pick<Store, 'addToAtQuit' | 'dropFromAtQuit'>;
+    readonly drain: () => Pick<AgentShutdownDrain, 'add' | 'drop'>;
+    readonly find: (id: string) => AgentRecord | null;
+    readonly start: (record: AgentRecord) => Promise<{ ok: true } | StartRefused>;
+    /** What an agent cut in a turn is told after an update that was called off. */
+    readonly goOn: string;
+    readonly say: (line: string) => void;
+    readonly log: (line: string) => void;
+    readonly changed: () => void;
+}
+
+const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export class ComesBack {
+    readonly #ports: ComesBackPorts;
+    #written: Promise<unknown> = Promise.resolve();
+
+    constructor(ports: ComesBackPorts) {
+        this.#ports = ports;
+        ports.host.setReturns((id, comes) => {
+            // Stopped by the person: no turn of it is to go on.
+            if (comes) { ports.drain().add({ id, interrupted: false }); this.#write(() => ports.lists.addToAtQuit(id, false)); }
+            else { ports.drain().drop(id); this.#write(() => ports.lists.dropFromAtQuit(id)); }
+            ports.changed();
+        });
+    }
+
+    /** The list is changed at once; a failure is said, and stops nothing. */
+    #write(change: () => Promise<void>): void {
+        this.#written = Promise.all([this.#written, change().catch((error: unknown) => { this.#ports.say(`who comes back after the shutdown could not be recorded: ${wordsOf(error)}`); })]);
+    }
+
+    /** What was put on the lists so far is on disk. */
+    async written(): Promise<void> { await this.#written; }
+
+    end(id: string, interrupted: boolean): void {
+        const { host, lists, log, changed } = this.#ports;
+        // On the lists first: whoever records this shutdown finds it there, and it comes back.
+        this.#write(() => lists.addToAtQuit(id, interrupted));
+        log(`${this.#name(id)} is ready for the shutdown and stopped now`);
+        host.endForShutdown(id as AgentId);
+        changed();
+    }
+
+    /** Called off: each comes back as after a restart, with what was held for it; one cut in a turn is told to go on. */
+    restart(ended: readonly EndedAgent[]): void {
+        for (const agent of ended) void this.#back(agent).catch((error: unknown) => {
+            const line = `${this.#name(agent.id)} did not start again after the shutdown was called off: ${wordsOf(error)}`;
+            this.#ports.say(line); this.#ports.log(line);
+        });
+    }
+
+    async #back({ id, interrupted }: EndedAgent): Promise<void> {
+        const { host, lists, drain, find, start, goOn } = this.#ports;
+        const record = find(id);
+        if (!record) return;
+        const then = interrupted ? { text: goOn, by: 'genie', turn: true as const } : undefined;
+        await host.ended(record.id);
+        // Stopped by the person meanwhile.
+        if (!host.endedForShutdown(record.id) && !host.startedIds().includes(record.id)) return;
+        const started = await start(record);
+        if (!host.startedIds().includes(record.id)) {
+            if (!host.endedForShutdown(record.id)) return;
+            // Another update began before it was up: it comes back with that one.
+            if (started.ok) { drain().add({ id, interrupted }); return; }
+            // It waits for something short, and starts by itself then, with what waited (`launchUnblocked`).
+            if (started.held) { await lists.dropFromAtQuit(id); await host.deliverKept(record.id, then); return; }
+            host.notComingBack(record.id);
+            throw new Error(started.reason);
+        }
+        await lists.dropFromAtQuit(id);
+        await host.deliverKept(record.id, then);
+    }
+
+    #name(id: string): string { return this.#ports.find(id)?.name ?? id; }
+}

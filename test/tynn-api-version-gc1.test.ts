@@ -390,6 +390,7 @@ describe('no Genie caller of Tynn forgets the header', () => {
         'main/tynn-account.ts': 'tynn',
         'main/crash-report-host.ts': 'tynn',
         'main/tynn-network.ts': 'tynn',
+        'main/host-contacts.ts': 'tynn', // signed with the workstation's key, nobody has to be signed in (Tynn #1555)
         'main/marketplace-client.ts': 'tynn',
         'main/marketplace-host.ts': 'tynn',
         'main/publish-plugin.ts': 'tynn',

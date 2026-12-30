@@ -5,6 +5,9 @@
 
 export const RESTORE_GAP_MS = 3_000;
 
+/** Told to an agent that was stopped for an update or a quit that was called off, in the middle of a turn (Tynn #1535). */
+export const RESUME_AFTER_CALLED_OFF = 'Genie stopped you for a restart that was called off, and started you again on the same conversation. Go on with what you were doing.';
+
 /**
  * WHAT A RESUMED AGENT IS TOLD (the owner, 2026-10-13): its turn was cancelled by a Genie shutdown — a quit or an
  * upgrade — and it is to carry on. Sent ONLY to an agent that was mid-turn when Genie went down.
