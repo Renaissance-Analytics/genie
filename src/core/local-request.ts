@@ -128,17 +128,16 @@ export function giveBack(line: string, groups: ReadonlyMap<string, ToolGroup>): 
     const start = line.indexOf('{');
     try { JSON.parse(line.slice(start)); } catch { return line; }
     const edits: Array<Part & { readonly text: string }> = [];
-    const look = (at: number): void => {
-        if (line[at] === '[') { for (const i of items(line, at)) look(i.from); return; }
-        if (line[at] !== '{') return;
-        const all = members(line, at), name = all.find((m) => m.key === 'name'), type = all.find((m) => m.key === 'type');
-        if (name && type && cut(line, type) === '"function_call"') {
-            const group = groups.get(JSON.parse(cut(line, name)) as string);
-            if (group) edits.push({ from: name.from, to: name.to, text: `${JSON.stringify(group.name)},"namespace":${JSON.stringify(group.namespace)}` });
-        }
-        for (const m of all) look(m.from);
-    };
-    look(start);
+    // Only where a call stands in Codex's protocol: "item" of an event, and "response.output" at the end. Going into everything
+    // would read what is nested over and over, and this runs in Genie's own process.
+    const inside = (at: Part | undefined, key: string): Member | undefined => (at && line[at.from] === '{' ? members(line, at.from).find((m) => m.key === key) : undefined);
+    const event: Part = { from: start, to: line.length }, item = inside(event, 'item'), output = inside(inside(event, 'response'), 'output');
+    for (const call of [...(item ? [item] : []), ...(output && line[output.from] === '[' ? items(line, output.from) : [])]) {
+        const name = inside(call, 'name'), type = inside(call, 'type');
+        if (!name || !type || cut(line, type) !== '"function_call"') continue;
+        const group = groups.get(JSON.parse(cut(line, name)) as string);
+        if (group) edits.push({ from: name.from, to: name.to, text: `${JSON.stringify(group.name)},"namespace":${JSON.stringify(group.namespace)}` });
+    }
     let out = line;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.text + out.slice(e.to);
     return out;
