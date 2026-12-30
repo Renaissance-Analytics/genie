@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { backIn, BringBack, type BringBackPorts } from '../src/core/bring-back.js';
+import { askWords, backIn, BringBack, mergeCut, type BringBackPorts } from '../src/core/bring-back.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { cutWork, keptCut, TEXT_KEPT, type CutWork } from '../src/core/cut-work.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
@@ -80,22 +80,23 @@ describe('the line of a restart, and a command that the helper wrote a little di
     /** What the line says after each of these came, the asking's own turn over. */
     const lines = (cut: CutWork, ...steps: Record<string, unknown>[][]): string[] => run(cut, [], steps).said;
     /** The same, and how often the agent was asked. `during`: what came in the turn of the asking, the helper's own start aside. */
-    function run(cut: CutWork, during: Record<string, unknown>[], steps: Record<string, unknown>[][] = []): { said: string[]; asks: number; open: string[] } {
-        const said: string[] = [], got: Record<string, unknown>[] = [];
-        let asks = 0;
+    function run(cut: CutWork, during: Record<string, unknown>[], steps: Record<string, unknown>[][] = [], second: Record<string, unknown>[] = []): { said: string[]; asks: number; words: string[]; open: string[]; left: CutWork } {
+        const said: string[] = [], got: Record<string, unknown>[] = [], words: string[] = [];
         let ended = 0;
         const ports = {
-            ready: () => true, ask: () => { asks += 1; }, release: () => undefined, releaseIntoTurn: () => undefined, say: (words: string) => { said.push(words); }, goesOn: () => false, goOn: () => undefined, letGo: () => undefined,
+            ready: () => true, ask: (text: string) => { words.push(text); }, release: () => undefined, releaseIntoTurn: () => undefined, say: (words: string) => { said.push(words); }, goesOn: () => false, goOn: () => undefined, letGo: () => undefined,
             keep: () => undefined, rows: () => rows(...got), turnsEnded: () => ended, lastEnd: () => 'replied', lastBegun: () => true, inTurn: () => false, later: () => () => undefined,
         } as unknown as BringBackPorts;
         const bring = new BringBack(cut, 'You were restarted.', ports);
         bring.step();
         got.push(helper(), ...during);
-        const open = bring.stillOpen().tasks.map((t) => t.id);
+        const left = bring.stillOpen();
         ended = 1;
         bring.step();
+        // Asked once more: `second` is what came in that turn.
+        if (words.length === 2) { got.push(...second); ended = 2; bring.step(); }
         for (const step of steps) { got.push(...step); bring.taskChanged(); }
-        return { said, asks, open };
+        return { said, asks: words.length, words, open: left.tasks.map((t) => t.id), left };
     }
 
     it('THE MEASURED CASE: it runs, so it counts as started again, also once the helper is done', () => {
@@ -186,13 +187,135 @@ describe('the line of a restart, and a command that the helper wrote a little di
             expect(lines(keptCut(cutOf(long('one'))), started('node build.mjs'), [over()])[0]).toContain('its helper started another command after the restart');
         });
 
-        it('the agent is not asked for it again, which would start it twice; if this process ends first, the next one still is told of it', () => {
+        it('the agent is not asked for it again, which would start it twice; if this process ends first, the next one is asked for the new one alone', () => {
             const kept = keptCut(cutWork(rows(...command('b1', long('one'), 'Run it in background', null)), 5_000));
             const got = run(kept, started(long('one'), null));
-            expect([got.asks, got.open]).toEqual([1, ['b1']]);
+            expect([got.asks, got.open]).toEqual([1, []]);
             expect(got.said).toEqual([NOT_CLEAR]);
             expect(run(kept, []).asks, 'CONTROL: with nothing started it is asked for once more').toBe(2);
         });
+    });
+
+    /** Begun in the foreground, and put in the background later: its call does not say so, and its text is not known. */
+    const later = (id: string, description: string, owner: string | null = H) => [
+        { sessionUpdate: 'tool_call', toolCallId: `toolu_${id}`, name: 'Bash', title: 'Bash', status: 'pending' },
+        { sessionUpdate: 'tool_call_update', toolCallId: `toolu_${id}`, status: 'in_progress', rawInput: { command: 'npm run dev', description } },
+        task({ event: 'started', taskId: id, toolUseId: `toolu_${id}`, taskType: 'local_bash', description, isBackgrounded: false, ...(owner === null ? {} : { parentTaskId: owner }) }),
+        task({ event: 'updated', taskId: id, patch: { isBackgrounded: true } }),
+    ];
+    const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+
+    /** The agent's own command, which it is asked for once more: that must not make it run twice. */
+    describe('the agent started its own command again in another form', () => {
+        const own = cutWork(rows(...command('b1', 'npm run dev', 'Run it in background', null)), 5_000);
+        const inFront = command('b2', 'cd /work/app && npm run dev', 'Run it in background', null);
+
+        it('with a folder in front: the second asking names what it started, and the line calls the old one neither lost nor started', () => {
+            const got = run(own, inFront);
+            expect(got.asks).toBe(2);
+            expect(got.words[0]).not.toContain('Since the restart you started');
+            expect(got.words[1]).toContain('Since the restart you started:\n- cd /work/app && npm run dev\n');
+            expect(got.words[1]).toMatch(/do not start it again/);
+            expect(got.words[1]).toContain('`- id: it runs`');
+            expect(got.said).toEqual(['Not clear: Run it in background (the agent started another command after the restart: cd /work/app && npm run dev).']);
+        });
+
+        it.each(['it runs', 'It runs already.', 'already running as b2'])('it says "%s": that is what the line says', (answer) => {
+            expect(run(own, inFront, [], [says(`- b1: ${answer}`)]).said)
+                .toEqual(['Not clear: Run it in background (the agent says that it runs, and it started after the restart: cd /work/app && npm run dev).']);
+        });
+
+        it('CONTROL: another reason is its reason', () => {
+            expect(run(own, inFront, [], [says('- b1: nobody needs it any more')]).said)
+                .toEqual(['Nothing that ran in the background before the restart was started again: Run it in background (nobody needs it any more).']);
+        });
+
+        it('CONTROL: it started nothing: nothing is named, and it is not started again', () => {
+            const got = run(own, []);
+            expect(got.asks).toBe(2);
+            expect(got.words[1]).not.toContain('Since the restart you started');
+            expect(got.said).toEqual(['Nothing that ran in the background before the restart was started again: Run it in background (the agent did not say why).']);
+        });
+
+        it('CONTROL: what a helper started is not said to be the agent\'s', () => {
+            const got = run(own, command('b2', 'npm run dev -- --port 1', 'Run it in background', H));
+            expect(got.words[1]).not.toContain('Since the restart you started');
+            expect(got.said[0]).toContain('the agent did not say why');
+        });
+
+        it('of many it names three and a number; the agent is told of each', () => {
+            const got = run(own, [1, 2, 3, 4, 5].flatMap((n) => command(`n${n}`, `bash other.sh ${n}`, 'Another', null)));
+            expect(got.said).toEqual(['Not clear: Run it in background (the agent started another command after the restart: bash other.sh 1; bash other.sh 2; bash other.sh 3 and 2 more).']);
+            for (const n of [1, 2, 3, 4, 5]) expect(got.words[1]).toContain(`- bash other.sh ${n}\n`);
+        });
+    });
+
+    describe('a new task whose command is not known', () => {
+        const SAME = 'a command with the same description was started after the restart, and what it runs is not known';
+
+        it('of the agent, with the same description: not asked for again, and not called lost', () => {
+            const got = run(cutWork(rows(...command('b1', 'npm run dev', 'Run it in background', null)), 5_000), later('b2', 'Run it in background', null));
+            expect(got.asks).toBe(1);
+            expect(got.said).toEqual([`Not clear: Run it in background (${SAME}).`]);
+        });
+
+        it('of the helper, with the same description', () => {
+            expect(lines(cutOf('npm run dev'), later('b2', 'Run it in background'), [over()])).toEqual([`Started again after the restart: 1 helper. Not clear: Run it in background (${SAME}).`]);
+        });
+
+        it('CONTROL: under another description it is only another one that was started', () => {
+            expect(run(cutWork(rows(...command('b1', 'npm run dev', 'Run it in background', null)), 5_000), later('b2', 'Watch the log', null)))
+                .toMatchObject({ asks: 2, said: ['Not clear: Run it in background (the agent started another command after the restart: Watch the log).'] });
+            expect(lines(cutOf('npm run dev'), later('b2', 'Watch the log'), [over()])[0]).toContain('its helper started another command after the restart: Watch the log');
+        });
+
+        it('CONTROL: where the old one is not known either, or alone is not, the same description still is enough', () => {
+            const unknown = cutWork(rows(...later('b1', 'Run it in background', null)), 5_000);
+            expect(unknown.tasks[0]).toMatchObject({ id: 'b1', command: null });
+            expect([...backIn(unknown, rows(...later('b2', 'Run it in background', null)))]).toEqual(['b1']);
+            expect([...backIn(unknown, rows(...command('b2', 'npm run dev', 'Run it in background', null)))]).toEqual(['b1']);
+        });
+    });
+
+    /** The next process is asked for what this one leaves: the new one runs, so it is cut with it, and the old one would come beside it. */
+    describe('the process ends before the line is written', () => {
+        const own = cutWork(rows(...command('b1', 'npm run dev', 'Run it in background', null)), 5_000);
+        const next = (during: Record<string, unknown>[]): CutWork => mergeCut(run(own, during).left, cutWork(rows(helper(), ...during), 5_000));
+
+        it('the new one was cut with it: the old one is not asked for beside it', () => {
+            expect(next(later('b2', 'Run it in background', null)).tasks.map((t) => t.id)).toEqual(['b2']);
+        });
+
+        it('the new one was over: the old one stays, with what is known of it', () => {
+            const cut = next([...later('b2', 'Run it in background', null), task({ event: 'ended', taskId: 'b2', status: 'completed', summary: 'done' })]);
+            expect(cut.tasks.map((t) => t.id)).toEqual(['b1']);
+            expect(askWords(cut, { why: 'You were restarted.' })).toContain('- b1: Run it in background, command: npm run dev. Known: a command with the same description was started after the restart, and what it runs is not known. It is over.');
+        });
+
+        it('the agent started another: both stay, and it is told of that, also once it was kept with the chat', () => {
+            const cut = keptCut(next(command('b2', 'cd /work/app && npm run dev', 'Run it in background', null)));
+            expect(cut.tasks.map((t) => t.id).sort()).toEqual(['b1', 'b2']);
+            const words = askWords(cut, { why: 'You were restarted.' });
+            expect(words).toContain('- b1: Run it in background, command: npm run dev. Known: you started another command after the restart: cd /work/app && npm run dev');
+            expect(words).toMatch(/start only one of the two/);
+        });
+
+        it('CONTROL: nothing was started: it is asked for as before', () => {
+            const cut = next([]);
+            expect(cut.tasks).toEqual(own.tasks);
+            expect(askWords(cut, { why: 'You were restarted.' })).not.toContain('Known');
+        });
+    });
+
+    it.each([
+        ['two lines and one', 'npm run build\nnpm test', 'npm run build npm test', false],
+        ['backticks inside, which run a command of their own', 'echo `date`', 'echo date', false],
+        ['CONTROL: backticks around the whole', '`npm test`', 'npm test', true],
+        ['CONTROL: backticks around the whole, and a full stop', '`npm test`.', 'npm test', true],
+        ['CONTROL: the same two lines, with spaces at an end', 'npm run build \nnpm test', 'npm run build\n  npm test', true],
+    ])('the same or not: %s', (_what, before, now, same) => {
+        expect(backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again'))).has('b1')).toBe(same);
+        expect(backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Again'))).has('b1')).toBe(same);
     });
 
     it('CONTROL: a helper that ended with nothing started finished without it', () => {
