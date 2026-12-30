@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_LAUNCHER_CLOSES, WHEN_THE_PERSON_CLOSES, answerOf, closeQuestion, type CloseAnswer, type CloseQuestionWords, type CloseTimes } from '../src/core/close-question.js';
+import { APPEARS_MS, CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_LAUNCHER_CLOSES, WHEN_THE_PERSON_CLOSES, answerOf, closeQuestion, type CloseAnswer, type CloseQuestionWords, type CloseTimes } from '../src/core/close-question.js';
 import type { AskedOfWindow, SavedInWindow } from '../src/core/unsaved-files.js';
 import type { UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { AskWindows, askInDialog, closePorts } from '../src/main/close-windows.js';
@@ -239,7 +239,7 @@ describe('the answers', () => {
     it('Enter and Esc keep Genie open', async () => {
         const seen: unknown[] = [];
         const show = (o: object) => { seen.push(o); return Promise.resolve({ response: 2 }); };
-        expect(await askInDialog(show, closeQuestion([], null), new AbortController().signal)).toBe('cancel');
+        expect(await askInDialog(show, closeQuestion([], null), new AbortController().signal, [])).toBe('cancel');
         expect(seen[0]).toMatchObject({ defaultId: 2, cancelId: 2 });
         expect([0, 1, 2, 7, -1].map(answerOf)).toEqual(['save', 'close', 'cancel', 'cancel', 'cancel']);
     });
@@ -258,7 +258,8 @@ describe('nothing waits for ever', () => {
     it.each([['an update', WHEN_AN_UPDATE_CLOSES, 12_000], ['the launcher', WHEN_THE_LAUNCHER_CLOSES, 8_000]] as const)('nobody answers and %s waits: it closes at its limit, and the log names the file', async (_who, times: CloseTimes, limit) => {
         const g = await waiting(); g.answers('nobody'); let may: boolean | null = null;
         void g.question.mayClose(times).then((m) => { may = m; });
-        await pass(limit - 1); expect(may).toBeNull();
+        // The time it says is time it can be read: it needs a moment to appear.
+        await pass(APPEARS_MS + limit - 1); expect(may).toBeNull();
         await pass(1); expect(may).toBe(true);
         expect(g.log).toEqual(['closing without an answer: .env not saved']);
         // No Cancel, which it could not keep; and it says how long there is.
@@ -288,11 +289,29 @@ describe('nothing waits for ever', () => {
     it.each([['launcher', WHEN_THE_LAUNCHER_CLOSES, 15_000], ['update', WHEN_AN_UPDATE_CLOSES, 20_000]] as const)('all of it, with a window that hangs, is over before the %s gives up on the window', async (_who, times: CloseTimes, end) => {
         const g = await waiting(() => HANGS); let may: boolean | null = null;
         // Save is pressed at the last moment, and that hangs too.
-        g.answers(async () => { await new Promise((r) => { setTimeout(r, times.answerMs! - 1); }); return 'save'; });
+        g.answers(async () => { await new Promise((r) => { setTimeout(r, APPEARS_MS + times.answerMs! - 1); }); return 'save'; });
         void g.question.mayClose(times).then((m) => { may = m; });
         await pass(end - 1_000);
         expect(may).toBe(true);
         expect(g.log).toEqual(['closing: .env was not saved: its window did not answer.']);
+    });
+
+    it('the time starts once the question was put up: showing a window that was minimised takes none of it', async () => {
+        const g = await waiting(); let running = -1;
+        g.answers(() => { running = vi.getTimerCount(); return HANGS; });
+        void g.question.mayClose(WHEN_THE_LAUNCHER_CLOSES); await pass(0);
+        expect([running, vi.getTimerCount()]).toEqual([0, 1]);
+    });
+
+    it('it is said which windows hold the edits, for the question to go over one of them', async () => {
+        const over: (readonly number[])[] = [], { shelf } = shelfRig();
+        const windows: AskWindows = new AskWindows(() => [{ id: 1, send: (_c, id) => { windows.answered(1, id, true); } }]);
+        const question = new CloseQuestion(closePorts({ windows, shelf, notSaved: () => {}, goneWithout: () => {}, log: () => {}, show: (_o, _front, holding) => { over.push(holding); return Promise.resolve({ response: 1 }); } }));
+        shelf.put(HERE, '7:p', [file('.env', 'KEY=1')], []); shelf.put(HERE, '9:p', [file('b/.env', 'KEY=1')], []);
+        // Of a page that is gone: no window has it.
+        shelf.leave(HERE, '4:p', [file('c/.env', 'KEY=1')]);
+        await question.mayClose(WHEN_AN_UPDATE_CLOSES);
+        expect(over).toEqual([[7, 9]]);
     });
 
     it('a save that hangs does not hold it up either', async () => {
@@ -403,6 +422,9 @@ describe('main asks at each way out', () => {
 
     it('the launcher and an update, with their limits; and the update where it is pressed', () => {
         expect(part('function closeForLauncher(', '\n}\n')).toContain('closing?.mayClose(WHEN_THE_LAUNCHER_CLOSES)');
+        // A question whose place another one took ends nothing: that other one is still to be answered.
+        expect(part('function closeForLauncher(', '\n}\n')).toContain('.catch(() => true).then((may) => { if (may) endClient(');
+        expect(part('replica.onInstalling(', '\n        });')).toMatch(/[.]catch\(\(\) => true\)[.]then\(\(may\) => \{\s+if \(!may\) return;/);
         expect(part('replica.onInstalling(', '\n        });')).toContain('closing?.mayClose(WHEN_AN_UPDATE_CLOSES)');
         expect(part("ipcMain.handle('genie:unsaved-files-may-install'", '\n    });')).toContain('closing?.mayClose(WHEN_THE_PERSON_CLOSES)');
         const bridge = readFileSync('src/renderer/bridge.ts', 'utf8');

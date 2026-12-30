@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_PERSON_CLOSES, type ClosePorts } from '../src/core/close-question.js';
+import { APPEARS_MS, CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_PERSON_CLOSES, type ClosePorts } from '../src/core/close-question.js';
 import { MainErrorBook, dismissMainError } from '../src/core/main-errors.js';
 import type { LostEdit, UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { LostEdits } from '../src/main/lost-edits.js';
@@ -194,7 +194,7 @@ describe('edits that were lost', () => {
 
     it('nobody answered: the next start names the files, until the person closes the line', async () => {
         const may = closing().mayClose(WHEN_AN_UPDATE_CLOSES);
-        await vi.advanceTimersByTimeAsync(WHEN_AN_UPDATE_CLOSES.answerMs!);
+        await vi.advanceTimersByTimeAsync(APPEARS_MS + WHEN_AN_UPDATE_CLOSES.answerMs!);
         expect(await may).toBe(true);
         expect(store().before()).toEqual({ paths: ['.env', 'report.docx'], at: now });
         // Not closed: again at each start.
@@ -218,7 +218,7 @@ describe('edits that were lost', () => {
 
     it('Genie did not close after all: nothing was lost', async () => {
         const question = closing(), may = question.mayClose(WHEN_AN_UPDATE_CLOSES);
-        await vi.advanceTimersByTimeAsync(WHEN_AN_UPDATE_CLOSES.answerMs!);
+        await vi.advanceTimersByTimeAsync(APPEARS_MS + WHEN_AN_UPDATE_CLOSES.answerMs!);
         await may;
         question.stays();
         expect(store().before()).toBeNull();
