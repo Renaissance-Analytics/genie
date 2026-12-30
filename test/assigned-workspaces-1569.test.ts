@@ -782,11 +782,11 @@ describe('with git itself', () => {
         const limit = { ...GIT_STALL };
         beforeEach(() => { GIT_STALL.ms = 3_000; GIT_STALL.everyMs = 200; });
         afterEach(() => { Object.assign(GIT_STALL, limit); });
-        /** What git runs for an SSH address: a program of ours. */
+        /** What git runs for an SSH address: a program of ours. It gets its folder as an argument, never as code. */
         const ssh = async (body: string): Promise<GitAuth> => {
             const file = join(dir, 'ssh.mjs');
-            await writeFile(file, `import { appendFileSync, writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid));\n${body}\n`);
-            return { config: [['core.sshCommand', `"${slash(process.execPath)}" "${slash(file)}"`], ['ssh.variant', 'simple']], secrets: [] };
+            await writeFile(file, `import { appendFileSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconst dir = process.argv[2];\nwriteFileSync(join(dir, 'pid'), String(process.pid));\n${body}\n`);
+            return { config: [['core.sshCommand', `"${slash(process.execPath)}" "${slash(file)}" "${slash(dir)}"`], ['ssh.variant', 'simple']], secrets: [] };
         };
         const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -805,7 +805,7 @@ describe('with git itself', () => {
         it('one that goes on arriving is not cut, however long it takes', async () => {
             const into = join(dir, 'slow');
             const from = Date.now();
-            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', into, await ssh(`let n = 0; const t = setInterval(() => { appendFileSync(${JSON.stringify(join(into, '.git', 'arriving'))}, 'x'.repeat(1000)); if (++n > 24) { clearInterval(t); console.error('the end of it'); process.exit(1); } }, 300);`)).then(() => null, (e: Error) => e);
+            const error = await gitCloneAlone('ssh://git@example.invalid/ada/a.git', into, await ssh('let n = 0; const t = setInterval(() => { appendFileSync(join(dir, "slow", ".git", "arriving"), "x".repeat(1000)); if (++n > 24) { clearInterval(t); console.error("the end of it"); process.exit(1); } }, 300);')).then(() => null, (e: Error) => e);
             expect(Date.now() - from).toBeGreaterThan(6_000);
             expect(error!.message).toContain('the end of it');
         }, 60_000);
