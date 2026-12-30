@@ -1813,6 +1813,7 @@ async function main(): Promise<void> {
         // Each window's own snapshot additions, on its connection only (its renderer notice).
         localSnapshot: (connectionId) => protocolTunnels.windowSnapshotOf(connectionId),
         hostErrors: (here) => hostErrors.items(here),
+        log: (line) => lifecycleLog(`host ${line}`),
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.

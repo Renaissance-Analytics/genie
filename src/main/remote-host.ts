@@ -58,7 +58,7 @@ import type { BlobOpener } from '../core/local-blobs.js';
 import { LocalBlobs } from './local-blobs.js';
 import type { PageOpener } from '../core/local-content.js';
 import { LocalUploads } from './local-uploads.js';
-import { LocalPages } from './local-pages.js';
+import { LocalPages, NoRoomError } from './local-pages.js';
 import { LocalFilesContent } from './local-files-content.js';
 
 import { lockedWords, noPairingWords, type MachineLockView } from '../core/machine-lock.js';
@@ -446,6 +446,7 @@ export class RemoteHost {
     /** Take over tickets not yet presented (Tynn #529 part A): by ticket, the window that asked and its terminal. */
     readonly #tickets = new Map<string, { parentId: string; terminalId: string; started: boolean; expiresAt: number; cancel: () => void }>();
     readonly #schedule: (ms: number, fn: () => void) => () => void;
+    readonly #log: (line: string) => void;
     #stopLocalAgents: (() => void) | null = null;
     #snapshotRevision = 0;
     #featuresRevision = 0;
@@ -460,7 +461,8 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff; log?: (line: string) => void }) {
+        this.#log = deps.log ?? (() => {});
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
@@ -1210,6 +1212,7 @@ export class RemoteHost {
     }
 
     async #call(connection: Connection, id: number, method: RemoteMethod | ControlMethod, args: unknown[]): Promise<WireMessage> {
+        connection.content?.heard(method.startsWith('blob.') || method.startsWith('page.') || method === 'content.release');
         const auth = connection.auth!;
         const ok = (value: unknown): WireMessage => ({ kind: 'result', id, ok: true, value });
         const refuse = (reason: string): WireMessage => ({ kind: 'result', id, ok: false, reason });
@@ -1673,7 +1676,7 @@ export class RemoteHost {
 
     #content(connection: Connection): LocalFilesContent {
         if (!this.#connections.has(connection.id)) throw new Error('the local content connection closed');
-        return connection.content ??= new LocalFilesContent({ now: this.#now, ...(this.#openBlob ? { openBlob: this.#openBlob } : {}), ...(this.#openPage ? { openPage: this.#openPage } : {}) });
+        return connection.content ??= new LocalFilesContent({ now: this.#now, ...(this.#openBlob ? { openBlob: this.#openBlob } : {}), ...(this.#openPage ? { openPage: this.#openPage } : {}), freed: () => { connection.agentPush?.roomFreed(); }, waiting: () => connection.agentPush?.waiting ?? 0, log: this.#log });
     }
 
     /**
@@ -1866,7 +1869,9 @@ export class RemoteHost {
         if (!source) return false;
         connection.agentPush ??= new AgentPush<LocalAgentDetail, unknown>({
             detailFor: (id) => source.detailFor(id),
-            send: (id, payload) => this.#sendLocalAgent(connection, id, payload),
+            send: (id, payload, read) => this.#sendLocalAgent(connection, id, payload, read),
+            room: () => connection.content?.room !== false,
+            failed: (error) => { console.warn(`[genie] an agent's detail could not be built for its window: ${error instanceof Error ? error.message : String(error)}`); },
             schedule: this.#schedule,
             now: this.#now,
         });
@@ -1876,13 +1881,15 @@ export class RemoteHost {
     }
 
     /** A patch inline; a full ledger or a huge row through a blob the window reads, so no frame reaches the door's cap. */
-    #sendLocalAgent(connection: Connection, agentId: string, payload: unknown): void {
+    #sendLocalAgent(connection: Connection, agentId: string, payload: unknown, read: () => void): 'sent' | 'held' | 'no-room' | 'failed' {
         try {
-            this.#send(connection, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.agent, payload: { agentId, payload: this.#content(connection).jsonResult(payload, 'an agent detail') } });
+            const content = this.#content(connection).jsonResult(payload, 'an agent detail', read);
+            this.#send(connection, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.agent, payload: { agentId, payload: content } });
+            return content === payload ? 'sent' : 'held';
         } catch (error) {
-            // Nothing it could apply was sent: it starts again from a whole ledger at the next interval.
+            // Never asked for again from here: that was one endless call into itself, with the whole detail built each time (Tynn #1629).
             console.warn(`[genie] an agent's detail could not be held for its window: ${error instanceof Error ? error.message : String(error)}`);
-            if (this.#connections.has(connection.id)) connection.agentPush?.watch(agentId, true);
+            return error instanceof NoRoomError ? 'no-room' : 'failed';
         }
     }
 

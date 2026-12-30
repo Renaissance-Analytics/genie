@@ -18,14 +18,23 @@ export function wireInboxChatUpdates(inbox: Pick<InboxApi, 'onMessagesChanged'>,
 export interface AgentPushPorts<D extends { readonly rows: readonly R[] }, R> {
     /** The agent's detail now; `null` = no such agent. */
     detailFor(agentId: string): D | null;
-    /** To the window, on the agent's own channel. */
-    send(agentId: string, payload: AgentPushPayload<Omit<D, 'rows'>, R>): void;
+    /**
+     * To the window, on the agent's own channel. `held` = it is large and lies there until the window has read it (`read`, also when it is
+     * given up or too old); `no-room` = too much lies there already; `failed` = it could not be sent.
+     */
+    send(agentId: string, payload: AgentPushPayload<Omit<D, 'rows'>, R>, read: () => void): 'sent' | 'held' | 'no-room' | 'failed' | void;
+    /** Whether one more large push can be taken now; asked before a refused one is built again. */
+    room?(): boolean;
+    /** It could not be built. */
+    failed?(error: unknown): void;
     schedule(ms: number, fn: () => void): () => void;
     now(): number;
 }
 
 /** At most this often per agent: twenty a second still reads as live text, and costs a fraction of a core. */
 export const AGENT_PUSH_INTERVAL_MS = 50;
+/** One that could not be built or sent is tried again after so long, the last of these from then on. */
+export const AGENT_PUSH_AGAIN_MS: readonly number[] = [1_000, 5_000, 30_000];
 
 /**
  * WHAT MAIN PUSHES TO THE WINDOW WHEN AN AGENT CHANGES (the owner, 2026-10-20: "severe UI lag like 3 seconds to show any
@@ -39,13 +48,26 @@ export const AGENT_PUSH_INTERVAL_MS = 50;
  *  - **coalesced** — at most one push per agent per `AGENT_PUSH_INTERVAL_MS`, the first at once and the last carrying the
  *    latest state (core/coalesce.ts);
  *  - **only the rows that changed** — a patch against the window's last push (core/agent-push-wire.ts), which the
- *    preload applies before the renderer sees a whole detail as it always has.
+ *    preload applies before the renderer sees a whole detail as it always has;
+ *  - **a large one is followed by the next only when the window has read it** (Tynn #1629): each took a place of the window's few, so one
+ *    busy agent took them all from a window that reads slowly. What changes meanwhile is one push after it;
+ *  - **one the window has no room for waits** (Tynn #1629): nothing is built for it until a place is free (`roomFreed`). Then the
+ *    one that waits longest goes first, as it stands at that moment, one for each turn of the loop;
+ *  - **one that failed is tried again by itself**, later each time, and the others go on.
  */
 export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
     readonly #ports: AgentPushPorts<D, R>;
     readonly #watched = new Set<string>();
     /** What the window holds per agent: the push it applied last. */
     readonly #held = new Map<string, HeldRows<R>>();
+    /** Whose large push lies unread, and whether it changed since. */
+    readonly #unread = new Map<string, boolean>();
+    /** Wait for a place, in the order they came. */
+    #waiting: string[] = [];
+    #next: (() => void) | null = null;
+    /** Failed the last time: how often in a row, and what ends the wait for the next try. */
+    readonly #failed = new Map<string, { times: number; cancel: () => void }>();
+    #stopped = false;
     #seq = 0;
     readonly #coalescer: Coalescer<string>;
 
@@ -59,31 +81,87 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
         // Either way the window holds nothing for it now: a patch would have nothing to apply to.
         this.#held.delete(agentId);
         this.#coalescer.forget(agentId);
+        this.#failed.get(agentId)?.cancel();
         if (!on) {
+            this.#failed.delete(agentId);
             this.#watched.delete(agentId);
+            if (this.#unread.has(agentId)) this.#unread.set(agentId, false);
+            this.#waiting = this.#waiting.filter((id) => id !== agentId);
             return;
         }
         this.#watched.add(agentId);
-        this.#coalescer.request(agentId);
+        // One that waits keeps its turn, and is sent whole then.
+        if (!this.#waiting.includes(agentId)) this.#coalescer.request(agentId);
+    }
+
+    /** How many wait for a place. */
+    get waiting(): number { return this.#waiting.length; }
+
+    /** A place is free in the window. */
+    roomFreed(): void {
+        if (this.#waiting.length === 0 || this.#next !== null) return;
+        this.#next = this.#ports.schedule(0, () => {
+            this.#next = null;
+            if (this.#waiting.length === 0 || this.#ports.room?.() === false) return;
+            this.#coalescer.request(this.#waiting.shift()!);
+            this.roomFreed();
+        });
+    }
+
+    /** Its large push was read, or went unread. Whoever waits for a place already has it first. */
+    #read(agentId: string): void {
+        const changed = this.#unread.get(agentId) === true;
+        this.#unread.delete(agentId);
+        if (!changed || !this.#watched.has(agentId)) return;
+        if (this.#waiting.length === 0) this.#coalescer.request(agentId);
+        else if (!this.#waiting.includes(agentId)) this.#waiting.push(agentId);
     }
 
     /** The agent changed. */
     changed(agentId: string): void {
-        if (this.#watched.has(agentId)) this.#coalescer.request(agentId);
+        if (this.#watched.has(agentId) && !this.#waiting.includes(agentId) && !this.#failed.has(agentId)) this.#coalescer.request(agentId);
     }
 
     /** Stop: nothing waiting is sent (a quit). */
     stop(): void {
+        this.#stopped = true;
+        for (const { cancel } of this.#failed.values()) cancel();
+        this.#failed.clear();
+        this.#next?.();
+        this.#next = null;
+        this.#waiting = [];
         this.#coalescer.stop();
     }
 
     #push(agentId: string): void {
         if (!this.#watched.has(agentId)) return;
+        if (this.#unread.has(agentId)) { this.#unread.set(agentId, true); return; }
+        const before = this.#held.get(agentId) ?? null;
+        let how: ReturnType<AgentPushPorts<D, R>['send']>;
+        try { how = this.#send(agentId, before); } catch (error) { how = 'failed'; this.#ports.failed?.(error); }
+        if (how === 'failed') return this.#again(agentId);
+        this.#failed.delete(agentId);
+        if (how === 'held') this.#unread.set(agentId, false);
+        if (how !== 'no-room') return;
+        // The window has nothing of this one: the next goes on from what it has.
+        if (before === null) this.#held.delete(agentId); else this.#held.set(agentId, before);
+        if (!this.#waiting.includes(agentId)) this.#waiting.push(agentId);
+    }
+
+    /** Whatever the window has of it, it begins anew, by itself and never at once. */
+    #again(agentId: string): void {
+        this.#held.delete(agentId);
+        if (this.#stopped) return;
+        const times = (this.#failed.get(agentId)?.times ?? 0) + 1;
+        this.#failed.set(agentId, { times, cancel: this.#ports.schedule(AGENT_PUSH_AGAIN_MS[Math.min(times, AGENT_PUSH_AGAIN_MS.length) - 1]!, () => this.#coalescer.request(agentId)) });
+    }
+
+    #send(agentId: string, before: HeldRows<R> | null): ReturnType<AgentPushPorts<D, R>['send']> {
         const payload = measureAgentRead(agentId, 'producer', () => {
             const detail = this.#ports.detailFor(agentId);
             const rows = detail?.rows ?? [];
             const seq = ++this.#seq;
-            const patch = rowsPatch(this.#held.get(agentId) ?? null, rows);
+            const patch = rowsPatch(before, rows);
             this.#held.set(agentId, heldRows(seq, rows));
             let rest: Omit<D, 'rows'> | null = null;
             if (detail !== null) {
@@ -92,6 +170,6 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
             }
             return { seq, detail: rest, rows: patch };
         });
-        measureAgentRead(agentId, 'send', () => this.#ports.send(agentId, payload));
+        return measureAgentRead(agentId, 'send', () => this.#ports.send(agentId, payload, () => this.#read(agentId)));
     }
 }
