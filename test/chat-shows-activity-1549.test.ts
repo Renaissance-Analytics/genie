@@ -64,6 +64,13 @@ it('a message to an agent whose helpers hold its move is being sent, not waiting
     expect(thread(rowsUpTo(1), session({ account: { ...held!, restarting: true } as unknown as Session['account'] })).activity?.words).toBe('Switching to Work');
 });
 
+// In an update nothing is sent and nothing moves (Tynn #1535): the message waits for Genie, not for the switch.
+it('a message while Genie waits to update says that, also where the agent is to move to another account', () => {
+    const moves = { label: 'Home', movesTo: { label: 'Work', withWork: true } } as unknown as Session['account'];
+    expect(thread(rowsUpTo(1), session({ account: moves, waitsForUpdate: true })).activity?.words).toBe('Waiting until Genie is back');
+    expect(thread(rowsUpTo(1), session({ account: moves })).activity?.words).toBe('Switching to Work');
+});
+
 /** What the chat's end or the line above it says for a message with no answer; `null` = nothing: the person sees an agent that does nothing. */
 const says = (rows: Row[], s: Session | null): string | null => {
     const t = thread(rows, s as Session);
