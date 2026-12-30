@@ -192,6 +192,8 @@ export class OwnPids {
         this.first.set(pid, created !== undefined ? created : this.identify(pid));
         return this;
     }
+    /** The number is known to be of another process of this run now: kept with that one's start. */
+    again(pid) { this.first.delete(pid); return this.add(pid); }
     has(pid) { return this.first.has(pid); }
     created(pid) { return this.first.get(pid); }
     /** Whether the process this run knew by `pid` has ended: no process has the pid, or another one does. Unread = not gone. */

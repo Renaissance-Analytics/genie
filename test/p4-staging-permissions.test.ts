@@ -138,7 +138,9 @@ describe.skipIf(process.platform !== 'win32')('actual off-thread staging ACL hel
         await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }).toBe(false);
         const path = join(root, 'after-restart'), file = await open(path, 'wx+', 0o600); await file.close(); await client.file(path); await acl(path);
         expect(client.diagnostics()).toMatchObject({ workerStarts: 1, helperStarts: 2 });
-        expect(client.diagnostics().helperPid).not.toBe(pid);
+        // A new one by the count of its starts, not by its number: Windows can give it the number of the one that was killed.
+        const now = client.diagnostics().helperPid;
+        expect(() => process.kill(now, 0), 'the helper that was started again is alive').not.toThrow();
     });
 
     it('a failed verifier refuses a real stage before content and cleanup leaves no file, then a healthy stage verifies', async () => {

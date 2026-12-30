@@ -1,10 +1,9 @@
 import { dirtyPaths, type Workbench } from './editor-workbench.js';
 
 /**
- * WHAT WAS TYPED IN THE FILE PANEL AND NOT SAVED, ON ITS WAY TO THE NEXT PANEL (Tynn #1312). A workspace's files are in the main
- * window or in one of their own, never in both, so when one goes its unsaved text goes along with the read it was typed over: the
- * save is still checked against that, and a file that changed meanwhile is a conflict and is not overwritten. A plugin's editor
- * keeps its document to itself, so that one cannot go along and is asked about.
+ * WHAT IS TYPED IN A FILE AND NOT SAVED, as a panel hands it over (Tynn #1312, #1360): with the read it was typed over, so the save is
+ * still checked against that, and a file that changed meanwhile is a conflict and is not overwritten. Text goes to the shelf
+ * (unsaved-shelf.ts). A plugin's editor keeps its document to itself, so that one cannot, and is asked about.
  */
 export interface UnsavedFile {
     readonly path: string;

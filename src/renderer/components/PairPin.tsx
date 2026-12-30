@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, QrCode } from '@particle-academy/react-fancy';
+import { QrCode } from '@particle-academy/react-fancy';
 import type { PinEnded } from '../../core/remote.js';
-import type { FeatureAction } from '../features.js';
+import { ActButton, type AskFeature } from './ActButton.js';
 
 /**
  * THE PIN ON THIS SCREEN, WITH ITS CLOCK (Tynn #751). A PIN lives two minutes; at the client call it ran out while the
@@ -25,7 +25,7 @@ export function PairPin({ pin, pinEnded, pairUrl, now, devices = [], onAction }:
     now?: number | undefined;
     /** The paired devices, for the name of the one it replaces. */
     devices?: readonly { readonly id: string; readonly label: string }[] | undefined;
-    onAction: (action: FeatureAction) => void;
+    onAction: AskFeature;
 }) {
     const [clock, setClock] = useState(() => now ?? Date.now());
     // A new render with a newer `now` (the window's own redraws) moves the clock forward, never back.
@@ -61,13 +61,13 @@ export function PairPin({ pin, pinEnded, pairUrl, now, devices = [], onAction }:
         );
     }
     if (!ended) return null;
-    const replaces = pin ? null : (ended.replaces ?? null);
+    const replaces = pin ? pin.replaces : ended.replaces;
     return (
         <div data-pin-ended={ended.reason} className="basis-full">
             <div data-pair-slot="ended" className={SLOT}>
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-1)] text-sm">
                     <span className="text-[var(--fg-2)]">{ended.reason === 'cancelled' ? 'Too many wrong tries' : 'PIN expired'}</span>
-                    <Button size="xs" type="button" data-action="new-pin" onClick={() => onAction(replaces ? { kind: 'remote.issuePin', replaces } : { kind: 'remote.issuePin' })}>New PIN</Button>
+                    <ActButton ask={replaces ? { kind: 'remote.issuePin', replaces } : { kind: 'remote.issuePin' }} onAction={onAction} size="xs" type="button" data-action="new-pin">New PIN</ActButton>
                 </div>
             </div>
         </div>
