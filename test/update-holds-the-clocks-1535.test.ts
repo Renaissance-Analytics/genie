@@ -70,6 +70,32 @@ describe('flows during an update', () => {
         expect(next.ran).toHaveLength(3);
     });
 
+    const minutely = { workspaceId: 'example', name: 'minutely', document: graph({ id: 't', kind: 'schedule_trigger', config: { cron: '* * * * *', timezone: 'UTC' } }, { id: 'l', kind: 'log', config: { message: 'x' } }), by: user, armed: true };
+    for (const how of ['is ended before its agents are back', 'is updated again before that'] as const) it(`a slot the new host ran is not run again by the one after it, when the new host ${how}`, async () => {
+        const h = hold(), old = await flows(h);
+        await old.store.create(minutely as never);
+        h.begin('upgrade');
+        until(utc(5, 6, 10));
+        old.scheduler.stop();
+        timers = [];
+        const h2 = hold(), second = await flows(h2);
+        until(utc(5, 7, 10));
+        await second.scheduler.settled();
+        expect(second.ran, 'CONTROL: the new host plans at once, before its agents are back').toEqual(['minutely:due']);
+        if (how === 'is updated again before that') h2.begin('upgrade');
+        second.scheduler.stop();
+        timers = [];
+        clock = utc(5, 7, 40);
+        const h3 = hold(), third = await flows(h3);
+        h3.back();
+        await third.scheduler.settled();
+        expect([...second.ran, ...third.ran]).toEqual(['minutely:due']);
+        // What comes due after that is due as ever.
+        until(utc(5, 8, 1));
+        await third.scheduler.settled();
+        expect(third.ran).toEqual(['minutely:due']);
+    });
+
     it('the update called off: what came due runs once, here', async () => {
         const h = hold(), f = await flows(h);
         await f.store.create({ workspaceId: 'example', name: 'minutely', document: graph({ id: 't', kind: 'schedule_trigger', config: { cron: '* * * * *', timezone: 'UTC' } }, { id: 'l', kind: 'log', config: { message: 'x' } }), by: user, armed: true });
@@ -163,5 +189,32 @@ describe('scheduled commands and nudges during an update', () => {
         await expect.poll(() => nudged).toEqual(['look at the build']);
         expect(started).toEqual([report.id]);
         next.s.stop();
+    });
+
+    it('one the new host ran is not run again by the host after it', async () => {
+        const nudged: string[] = [];
+        const sup = { start: (x: object) => ({ ...x, state: 'running' }), stop: () => true, forget: () => true, list: () => [], status: () => null, onChange: () => () => {} } as never;
+        const open = async (h: UpdateHold) => {
+            const book = await ProcessBook.open(dir, { supervisor: sup, envFor: () => ({}), asleep: () => false });
+            const s = new ProcessScheduler({ book, supervisor: sup, envFor: () => ({}), asleep: () => false, nudge: (_a, text) => { nudged.push(text); return true; }, now, schedule });
+            s.plan(); h.join(s);
+            return { book, s };
+        };
+        const h = hold(), old = await open(h);
+        await old.book.create({ workspaceId: 'ws', workspacePath: dir, folder: '', restart: 'never', name: 'look', command: '', schedule: { cron: '* * * * *', kind: 'agent-nudge', agent: 'atlas', prompt: 'look at the build' } } as never);
+        h.begin('upgrade');
+        until(utc(5, 6, 10));
+        old.s.stop(); timers = [];
+        const second = await open(hold());
+        until(utc(5, 7, 10));
+        await second.s.settled();
+        expect(nudged, 'CONTROL: the new host plans at once').toEqual(['look at the build']);
+        second.s.stop(); timers = [];
+        clock = utc(5, 7, 40);
+        const h3 = hold(), third = await open(h3);
+        h3.back();
+        await third.s.settled();
+        expect(nudged).toEqual(['look at the build']);
+        third.s.stop();
     });
 });
