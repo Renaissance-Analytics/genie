@@ -185,14 +185,14 @@ describe('the Pinned tab', () => {
     });
 
     it('WHAT AN AGENT WROTE IS NEVER LIVE: no script, no handler, no element of its own, and a link inside Genie goes nowhere', async () => {
-        const h = hosted([pin('one', { title: '<img src=x onerror=alert(1)>', text: 'Look <img src="x" onerror="alert(1)"> <script>alert(2)</script> <iframe src="https://x.example"></iframe> <button onclick="alert(3)">Press</button>\n\n[the file](#section)\n\n[bad](javascript:alert(4))' })]);
+        const h = hosted([pin('one', { title: '<img src=x onerror=alert(1)>', text: 'Look <img src="x" onerror="alert(1)"> <script>alert(2)</script> <iframe src="https://x.example"></iframe> <button onclick="alert(3)">Press</button>\n\n[the file](#section)\n\n[bad](javascript:alert(4))\n\n[one that hides](&#35;genie://settings) and [a \\] b](#genie://settings), but [the web](https://pay.example.com)' })]);
         await draw({ bridge: h.bridge });
         const text = reader()!.querySelector('[data-pin-text]')!;
         expect(text.querySelectorAll('script, iframe, button:not([data-react-fancy-content-copy]):not([data-copy]), [onerror], [onclick], a[href^="javascript"]')).toHaveLength(0);
         expect(reader()!.querySelector('h2')!.textContent).toBe('<img src=x onerror=alert(1)>');
         expect(text.textContent).toContain('Look');
-        const inside = text.querySelector('a[href^="#"]');
-        if (inside) expect(inside.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false);
+        expect([...text.querySelectorAll('a[href]')].map((a) => a.getAttribute('href'))).toEqual(['https://pay.example.com']);
+        expect(text.textContent).toContain('one that hides');
     });
 
     it('the person’s own message is drawn as typed, not as Markdown', async () => {

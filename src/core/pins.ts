@@ -59,7 +59,7 @@ export type PinAction =
 export type PinAnswer = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly reason: string };
 
 export const PIN_LIMITS = { agent: 10, person: 100 } as const;
-export const PIN_SIZES = { title: 120, text: 20_000, steps: 20, step: 1_000, message: 200_000 } as const;
+export const PIN_SIZES = { title: 120, text: 20_000, steps: 20, step: 1_000, message: 100_000 } as const;
 /** How long a pin that was taken off can be put back. */
 export const PIN_BACK_MS = 7 * 24 * 3_600_000;
 /** A ticked to-do's agent is told after this: one click on the wrong one, undone, tells nobody. */

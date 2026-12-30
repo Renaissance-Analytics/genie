@@ -33,7 +33,7 @@ const WHO: readonly PinnedWho[] = ['you', 'agent', 'peer', 'mail'];
 const no = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const text = (v: unknown): v is string => typeof v === 'string';
-const isPin = (v: unknown): v is Pin => { const p = v as Partial<Pin> | null; return typeof p === 'object' && p !== null && text(p.id) && text(p.title) && text(p.text) && text(p.agentId) && text(p.workspaceId) && typeof p.at === 'number' && typeof p.pinnedAt === 'number' && typeof p.rev === 'number' && typeof p.seen === 'number' && (p.kind === 'info' || p.kind === 'todo' || p.kind === 'message'); };
+const isPin = (v: unknown): v is Pin => { const p = v as Partial<Pin> | null; return typeof p === 'object' && p !== null && (p.steps === undefined || (Array.isArray(p.steps) && p.steps.every(text))) && text(p.id) && text(p.title) && text(p.text) && text(p.agentId) && text(p.workspaceId) && typeof p.at === 'number' && typeof p.pinnedAt === 'number' && typeof p.rev === 'number' && typeof p.seen === 'number' && (p.kind === 'info' || p.kind === 'todo' || p.kind === 'message'); };
 
 export class PinStore {
     readonly file: string;

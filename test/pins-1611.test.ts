@@ -76,6 +76,17 @@ describe('the host keeps them', () => {
         expect(logged).toHaveLength(1);
     });
 
+    it('steps that are no list of texts make the file unreadable too, rather than break the page', async () => {
+        const first = await rig();
+        await first.added(A, 'todo', { title: 'Do it', steps: ['One'] });
+        const file = join(dir, 'runtime', 'pins.json'), whole = JSON.parse(await readFile(file, 'utf8'));
+        expect((await rig()).store.list().pins).toHaveLength(1);
+        for (const steps of ['One', [1], { 0: 'One' }, null]) {
+            await writeFile(file, JSON.stringify({ ...whole, pins: [{ ...whole.pins[0], steps }] }));
+            expect((await rig()).store.list(), JSON.stringify(steps)).toMatchObject({ pins: [], problem: expect.stringContaining('left as it is') });
+        }
+    });
+
     it('A FULL LIST REFUSES THE NEW ONE, says what to do, and drops nothing: an agent’s own, and the person’s messages', async () => {
         const { store, added } = await rig();
         for (let i = 0; i < PIN_LIMITS.agent; i++) await added(A, 'info', { title: `Text ${i}`, text: 'x' });

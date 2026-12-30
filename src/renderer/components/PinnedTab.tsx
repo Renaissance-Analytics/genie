@@ -1,5 +1,5 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clockOrDay, shortDateTime } from '../../core/clock-words.js';
 import { holdPins, pinMark, stepsMarkdown, type HeldPin, type PinMark, type PinView } from '../../core/pins.js';
 import { Acts, OnlyLookLine, useOnlyLook } from '../only-look.js';
@@ -41,7 +41,7 @@ function From({ pin, inList = false, className = '' }: { pin: PinView; inList?: 
 
 function Mark({ mark }: { mark: PinMark | null }) {
     return mark === null ? null : (
-        <span data-pin-mark={mark} className={`shrink-0 rounded-full px-1.5 text-[10.5px] font-semibold leading-4 ${mark === 'withdrawn' ? 'bg-[var(--bg-2)] text-[var(--fg-2)] ring-1 ring-inset ring-[var(--border-2)]' : 'bg-[var(--accent)] text-white dark:text-zinc-900'}`}>{MARK[mark]}</span>
+        <span data-pin-mark={mark} className={`shrink-0 rounded-full px-1.5 text-[10.5px] font-semibold leading-4 ${mark === 'withdrawn' ? 'bg-[var(--bg-2)] text-[var(--fg-2)] ring-1 ring-inset ring-[var(--border-2)]' : 'bg-[var(--accent)] text-[var(--primary-fg)]'}`}>{MARK[mark]}</span>
     );
 }
 
@@ -58,6 +58,10 @@ export function PinnedTab({ hibernated, onPhone = false }: { hibernated: Readonl
     const pickedId = picked?.pin.id ?? null;
     // The one that opened by itself stays the one that is read, whatever comes.
     useEffect(() => { if (pickedId !== null && pickedId !== asked) setAsked(pickedId); }, [pickedId, asked]);
+
+    // A link to the web opens in the person's browser. Any other has nowhere to go from here, however it was written: it is words.
+    const read = useRef<HTMLElement>(null);
+    useLayoutEffect(() => { for (const a of read.current?.querySelectorAll('a[href]') ?? []) if (!/^(https?|mailto):/i.test(a.getAttribute('href')!)) a.removeAttribute('href'); });
 
     // SEEN is what lies open in a window somebody is at. Its mark stays until another one is picked: it says why it was opened.
     const marks = useRef(new Map<string, PinMark>());
@@ -95,7 +99,7 @@ export function PinnedTab({ hibernated, onPhone = false }: { hibernated: Readonl
                         const on = p.id === pickedId, kind = KIND[p.kind];
                         return (
                             <li key={p.id} className="border-b border-[var(--border-1)]">
-                                <Button type="button" variant="ghost" labelClassName="contents" data-pin={p.id} data-pin-kind={p.kind} data-pin-off={gone ? '' : undefined} aria-current={on ? 'true' : undefined} onClick={() => setAsked(p.id)}
+                                <Button type="button" variant="ghost" labelClassName="contents" data-pin={p.id} data-pin-kind={p.kind} data-pin-off={gone ? '' : undefined} aria-pressed={on} onClick={() => setAsked(p.id)}
                                     className={`grid h-auto w-full grid-cols-[22px_minmax(0,1fr)_auto] items-center justify-start gap-x-2 gap-y-0.5 rounded-none border-l-2 py-[9px] pl-4 pr-3 text-left ${on ? 'border-l-[var(--accent)] bg-[var(--bg-2)]' : 'border-l-transparent hover:bg-[var(--bg-1)]'}`}>
                                     <span role="img" aria-label={kind.words} title={kind.words} className={`flex justify-center ${gone ? 'text-[var(--success)]' : kind.tone}`}><Icon name={gone ? (ticks(p) ? 'check' : 'pin-off') : kind.icon} size="sm" /></span>
                                     <span data-pin-title="" title={p.title} className={`truncate text-[13px] font-medium ${gone ? 'text-[var(--fg-3)] line-through' : 'text-[var(--fg-1)]'}`}>{p.title}</span>
@@ -106,9 +110,7 @@ export function PinnedTab({ hibernated, onPhone = false }: { hibernated: Readonl
                         );
                     })}
                 </ul>
-                <article key={pin.id} data-pin-reader={pin.id} aria-label={pin.title} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-3.5"
-                    // A link inside Genie has nowhere to go from here; one to the web opens in the person's browser.
-                    onClick={(e) => { if ((e.target as Element).closest?.('a')?.getAttribute('href')?.startsWith('#')) e.preventDefault(); }}>
+                <article ref={read} key={pin.id} data-pin-reader={pin.id} aria-label={pin.title} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-3.5">
                     <h2 className={`text-base font-semibold [overflow-wrap:anywhere] ${off ? 'text-[var(--fg-3)] line-through' : ''}`}>{pin.title}</h2>
                     <div className="mt-2 flex min-h-[26px] flex-wrap items-center gap-2">
                         <From pin={pin} className="mr-auto" />
