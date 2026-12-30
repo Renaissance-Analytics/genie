@@ -17,6 +17,7 @@ import { clearOfEdges, useMoreBeside } from '../use-more-beside.js';
 import { useWidth } from '../use-width.js';
 import { CopyAnnounce } from './CopyText.js';
 import { HostButton } from './HostButton.js';
+import { PanelRefusal } from './PageRefusal.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
 import type { CopyState } from './ChatProse.js';
@@ -295,6 +296,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
+    /** Why a button of this file did not do it: in the flow, so nothing lies over another button. Under the tabs, or in the frame of a file that fills the window. */
+    const [said, setSaid] = useState<HTMLElement | null>(null);
+    const saidHere = <div ref={setSaid} data-file-said="" className="max-h-40 shrink-0 overflow-y-auto empty:hidden" />;
     const wordWrap = prefs?.wordWrap === true;
     // A large file is shown without what makes each key slow (Tynn #1488).
     const openKind = open?.ok ? resolveFileKind({ filename: open.path }) : null;
@@ -314,6 +318,8 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     useEscapeKey(() => { setOver(false); page.current?.querySelector<HTMLElement>('[data-action="toggle-tree"]')?.focus({ preventScroll: true }); }, folds && over);
     const tabList = useRef<HTMLDivElement | null>(null);
     const activePlugin = pluginTabs.find((p) => p.path === activePath) ?? null;
+    /** The open file is drawn in its frame, not a plugin's editor nor what is said in place of a file. */
+    const framed = open?.ok === true && !activePlugin && !opening && !held;
     const maySave = activePlugin ? activePlugin.dirty === true : edit !== undefined && open?.ok === true && edit.dirty && !edit.conflict;
     // The front file's tab is in view, also once Save takes some of the tabs' room.
     useEffect(() => {
@@ -495,7 +501,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 </span>
                             ) : null}
                             {maySave ? (
-                                <HostButton ref={saveButton} action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="save-file" busyWords="Saving…" run={() => (activePlugin ? activePlugin.onSave?.() : edit?.onSave())} className="ml-2 mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</HostButton>
+                                <HostButton ref={saveButton} refusedIn={said} action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="save-file" busyWords="Saving…" run={() => (activePlugin ? activePlugin.onSave?.() : edit?.onSave())} className="ml-2 mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</HostButton>
                             ) : null}
                         </span>
                     </div>
@@ -503,13 +509,13 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     {copied === 'failed' ? (
                         <p data-copy-path="failed" className="m-3 rounded-lg border border-[var(--danger)] p-2 text-xs">Copy failed: the path did not reach the clipboard.</p>
                     ) : null}
+                    {previewFull.full && framed ? null : saidHere}
                     {problems.length > 0 ? (
                         <div className="max-h-40 shrink-0 overflow-y-auto">
                             {problems.map((p) => (
-                                <div key={p.of} data-file-problem={p.of} role="alert" className="m-3 flex items-start gap-2 rounded-lg border border-[var(--danger)] p-2 text-xs">
+                                <PanelRefusal key={p.of} data-file-problem={p.of} action="file-problem-dismiss" onPutAway={() => onProblemRead?.(p.of)}>
                                     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{p.words}</span>
-                                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="file-problem-dismiss" aria-label="Dismiss" onClick={() => onProblemRead?.(p.of)} />
-                                </div>
+                                </PanelRefusal>
                             ))}
                         </div>
                     ) : null}
@@ -530,7 +536,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
                                 {edit.conflict.sha === null ? null : <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>}
-                                <HostButton action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="keep-mine" run={() => edit.onKeepMine()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</HostButton>
+                                <HostButton refusedIn={said} action="files.save" of={`${workspace.id}:${activePath ?? ''}`} size="xs" type="button" data-action="keep-mine" run={() => edit.onKeepMine()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</HostButton>
                                 <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{edit.conflict.sha === null ? 'Discard mine' : takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>
                             </div>
@@ -549,7 +555,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <div data-unreported-banner={open.path} className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-xs text-[var(--fg-3)]">
                                 <Icon name="eye-off" size="xs" />
                                 No agent reported this change
-                                {onShowDiff ? <HostButton action="files.show-diff" of={`${workspace.id}:${open.path}`} size="xs" type="button" data-action="show-diff" run={onShowDiff} className="ml-auto rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Show diff</HostButton> : null}
+                                {onShowDiff ? <HostButton refusedIn={said} action="files.show-diff" of={`${workspace.id}:${open.path}`} size="xs" type="button" data-action="show-diff" run={onShowDiff} className="ml-auto rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Show diff</HostButton> : null}
                             </div>
                         ) : null}
                         {/* Show diff: git's last commit against the open text — captioned as that, never as anyone's change. */}
@@ -595,6 +601,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                     </span>
                                     <PreviewFullButton full={previewFull.full} onToggle={previewFull.toggle} />
                                 </div>
+                                {previewFull.full ? saidHere : null}
                                 {/* THE EDITOR IS THE PANE (Tynn #840; Genie 1's genie#603): fancy-code's CodeEditor fills the column and
                                     its Panel is the one scroller. FileViewer was a content-high block — the editor shrank to its text and
                                     the space under it was dead, which read as "cannot edit". Media still opens in the viewer. */}

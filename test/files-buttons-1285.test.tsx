@@ -131,6 +131,12 @@ describe('saving', () => {
         expect(document.getElementById(find(SAVE)!.getAttribute('aria-describedby')!)?.textContent).toBe('The disk is full.');
         await click('[data-action="refusal-dismiss"]'); expect([find('[data-action-refused]'), find<HTMLElement>('[data-file-said]')!.childElementCount]).toEqual([null, 0]);
     });
+    it('it is not behind a file that fills the window', async () => {
+        const p = panel(); await dirty(p); await click('[data-action="preview-full"]'); await ctrlS(); await p.write.yes({ ok: false, reason: 'The disk is full.' });
+        expect([text('[data-preview-full="on"] [data-action-refused="files.save"] span'), document.querySelectorAll('[data-action-refused]').length]).toEqual(['The disk is full.', 1]);
+        await click('[data-action="preview-full"]');
+        expect([find('[data-preview-full] [data-action-refused]'), text('[data-file-said] [data-action-refused="files.save"] span')]).toEqual([null, 'The disk is full.']);
+    });
     it('why Keep mine did not write stands there too', async () => {
         const p = panel(); await dirty(p); await click(SAVE); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'theirs', sha: 'sha:t' } });
         await click(KEEP); await p.write.yes({ ok: false, reason: 'The disk is full.' }, 1);

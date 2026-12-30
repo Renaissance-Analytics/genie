@@ -35,8 +35,8 @@ import {
  * was not told. Pure logic lives in `core/files-panel.ts`; this file owns the filesystem and the ports.
  */
 
-/** Only what is not there may be written without looking (Tynn #1308). */
-const notSaved = (error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${error instanceof Error ? error.message : String(error)} Nothing was saved; you can try again.` });
+/** Only what is not there may be written without looking (Tynn #1308). Another try is offered where it can end differently. */
+const notSaved = (error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${error instanceof Error ? error.message : String(error)} Nothing was saved${error instanceof LeftAlone && error.stays ? '.' : '; you can try again.'}` });
 /** Not said to be as it was: it is written in place, and a full disk may have cut it short. */
 const notWritten = (full: string, error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${basename(full)} ${couldNotBe('written', full, error)}. You can try again.` });
 
@@ -246,7 +246,7 @@ export class FilesHost {
             const bytes = await bytesOf(full);
             onDisk = bytes === null ? null : bytes.toString('utf8');
             // Opened as text, each letter that is none is shown as a question mark, and would be saved as one.
-            if (bytes !== null && !Buffer.from(onDisk!, 'utf8').equals(bytes)) throw new LeftAlone(full, 'is not UTF-8 text');
+            if (bytes !== null && !Buffer.from(onDisk!, 'utf8').equals(bytes)) throw new LeftAlone(full, 'is not UTF-8 text', true);
         } catch (error) { return notSaved(error); }
         if (onDisk !== null && expectedSha !== null && shaOf(onDisk) !== expectedSha) {
             return { ok: false, reason: `${rel} changed on disk since you opened it; nothing was discarded — keep yours, take theirs, or merge`, conflict: { path: rel, onDisk, sha: shaOf(onDisk) } };
