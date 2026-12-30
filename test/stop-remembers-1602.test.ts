@@ -31,6 +31,16 @@ function genie() {
 const onDisk = async () => { const next = new Store(dir); return { running: await next.readRunningAtQuit(), interrupted: await next.readInterruptedAtQuit() }; };
 const none = (error: unknown): void => { throw error; };
 
+it('the check in the real app is a row on both systems, after the packages it starts Genie from', () => {
+    for (const [file, named, limit] of [['scripts/ci/linux.sh', /^row_stop-remembers\(\) .*need_tracks.*node scripts\/stop-remembers-cdp\.mjs/m, /stop-remembers\) echo \d+ ;;/], ['scripts/ci/windows.ps1', /^function Row-stop-remembers .*Need-Tracks.*node scripts\/stop-remembers-cdp\.mjs/m, /'stop-remembers' \{ return \d+ \}/]] as const) {
+        const text = readFileSync(file, 'utf8'), rows = text.slice(text.search(/^(?:ROWS=\(|\$Rows = @\()/m));
+        expect(text).toMatch(named);
+        expect(text).toMatch(limit);
+        expect(rows.indexOf('stop-remembers')).toBeGreaterThan(rows.indexOf('package-tracks'));
+        expect(rows.indexOf('stop-remembers')).toBeLessThan(rows.search(/^\)/m));
+    }
+});
+
 describe("the host's own stop", () => {
     it('keeps who ran and who was cut off in a turn; whoever the person had stopped stays stopped', async () => {
         await recordBeforeStop(genie().ports, none);
