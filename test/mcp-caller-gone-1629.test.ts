@@ -33,10 +33,10 @@ afterEach(async () => { await worker?.terminate(); worker = null; await server?.
 
 type Leaves = 'closes' | 'resets' | 'stays';
 /** The calls arrive while this thread is held; it goes on once each client has left or stays on. */
-async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves }>, accept: string) {
+async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string) {
     const began: string[] = [], log: string[] = [], turns: number[] = [];
-    const act: Registration = {
-        definition: new ToolDefinition('act', 'Does something', { type: 'object', properties: { name: { type: 'string' } } }),
+    const tool = (name: string): Registration => ({
+        definition: new ToolDefinition(name, 'Does something', { type: 'object', properties: { name: { type: 'string' }, handoff: { type: 'string' }, terminalId: { type: 'string', 'x-mcp-header': 'TerminalId' } } }),
         handler: (args: JsonObject, context) => {
             began.push(String(args.name));
             // How soon after its beginning a call hears that its caller is gone.
@@ -45,14 +45,14 @@ async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves }>, acce
             setImmediate(turn);
             return { text: `ran ${String(args.name)}`, isError: false };
         },
-    };
-    server = genieMcpServer({ registrations: [act], port: 0, log: (line: string) => { log.push(line); } });
+    });
+    server = genieMcpServer({ registrations: [tool('act'), tool('imDone')], port: 0, log: (line: string) => { log.push(line); } });
     const { url, token } = await server.start(), at = new URL(url), flag = new Int32Array(new SharedArrayBuffer(4));
-    const text = (name: string, id: number): string => {
-        const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'act', arguments: { name }, _meta: META } });
-        return `POST ${at.pathname} HTTP/1.1\r\nHost: ${at.host}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nAccept: ${accept}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+    const text = ({ name, tool: which = 'act', args = {}, headers = [] }: (typeof calls)[number], id: number): string => {
+        const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: which, arguments: { name, ...args }, _meta: META } });
+        return `POST ${at.pathname} HTTP/1.1\r\nHost: ${at.host}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\n${headers.map((h) => `${h}\r\n`).join('')}Accept: ${accept}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
     };
-    worker = new Worker(CLIENT, { eval: true, workerData: { port: Number(at.port), flag, calls: calls.map((c, i) => ({ ...c, text: text(c.name, i + 1) })) } });
+    worker = new Worker(CLIENT, { eval: true, workerData: { port: Number(at.port), flag, calls: calls.map((c, i) => ({ ...c, text: text(c, i + 1) })) } });
     const answered: string[] = [];
     await new Promise<void>((ready) => { worker!.on('message', (m: string) => { if (m === 'ready') ready(); else answered.push(m); }); });
     worker.postMessage('go');
@@ -75,4 +75,19 @@ describe('calls that came in while the host was held', () => {
             expect(r.answered).toEqual(['here']);
         });
     }
+});
+
+describe('who sends once and never looks at the answer', () => {
+    it('the word that a turn has ended is taken, though its sender has gone; other calls beside it are not begun', async () => {
+        const window = 'Mcp-Param-TerminalId: term_1', ended = 'Mcp-Param-Genie-Turn-End: 1';
+        const r = await held([
+            { name: 'hook', leaves: 'closes', tool: 'imDone', headers: [window, ended] },
+            { name: 'earlier hook', leaves: 'closes', tool: 'imDone', headers: [window] },
+            { name: 'handoff', leaves: 'closes', tool: 'imDone', args: { handoff: 'what is left' }, headers: [window] },
+            { name: 'session', leaves: 'closes', tool: 'imDone', headers: ['Mcp-Param-Genie-Session: key'] },
+            { name: 'other tool', leaves: 'closes', headers: [window, ended] },
+        ], '*/*');
+        expect([...r.began].sort()).toEqual(['earlier hook', 'hook']);
+        expect(r.log).toHaveLength(3);
+    });
 });

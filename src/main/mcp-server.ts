@@ -2,6 +2,7 @@ import { request as httpRequest } from 'node:http';
 import { LoopbackHttpTransport, Server, type ServerTransport } from '@particle-academy/prism-mcp-server';
 import { McpPortError, plainListenRefusal } from './mcp-listening.js';
 import { maskKeys } from '../core/account-key.js';
+import { SENDS_AND_GOES } from './mcp-callers.js';
 import type { Registration, ToolHandler } from './mcp-tools.js';
 
 /**
@@ -131,6 +132,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
             const begin: ToolHandler = (args, context) => r.handler(maskKeys(args), context);
             // NOTHING IS DONE FOR A CALLER THAT HAS GONE (Tynn #1629): it took its call for failed, and may have asked again or done without.
             const handler: ToolHandler = async (args, context) => {
+                if (SENDS_AND_GOES.some((s) => s.is(r.definition.name, args, context.headers ?? {}))) return begin(args, context);
                 const signal = context.signal;
                 for (let i = 0; signal && !signal.aborted && i < GONE_TURNS; i += 1) await new Promise<void>((next) => { setImmediate(next); });
                 if (!signal?.aborted) return begin(args, context);
