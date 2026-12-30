@@ -37,8 +37,8 @@ describe('genie-host.ts', () => {
         expect(host()).toMatch(/new WindowElevation\(\{[^]*?ask: [^\n]*\n\s*elevation: capabilities\.elevation,\n\s*\}\);/);
     });
 
-    it('the updater exists only on a host with a window: otherwise it says why, and its helper is never launched', () => {
-        expect(host()).toMatch(/new UpdatesService\(\{\s*\.\.\.\(capabilities\.window \? \{\} : \{ unavailable: NO_UPDATES_HERE \}\),/);
+    it('the updater exists only on a host with a window that is no cloud workstation: otherwise it says why, and its helper is never launched', () => {
+        expect(host()).toMatch(/new UpdatesService\(\{\s*\.\.\.\(managed \? \{ unavailable: UPDATED_ON_TYNN \} : capabilities\.window \? \{\} : \{ unavailable: NO_UPDATES_HERE \}\),/);
     });
 });
 

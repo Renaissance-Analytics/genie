@@ -47,7 +47,7 @@ function world(provider: Provider, options: { kept?: unknown; main?: boolean } =
     };
     const refused: RefusedSignIns = new RefusedSignIns({ load: () => options.kept, save: (ids) => { saved.push([...ids]); }, again: (id) => { probes.signedInAgain(id); }, changed: () => { look(); } });
     const ports = { accounts: () => list, describe: status, recordIdentity: async () => {}, changed: () => { look(); }, signedOut: refused };
-    const live = provider === 'codex' ? new CodexAccountsLive(ports) : new ClaudeAccountsLive({ ...ports, defaultDir: () => null });
+    const live = provider === 'codex' ? new CodexAccountsLive({ ...ports, defaultDir: () => null }) : new ClaudeAccountsLive({ ...ports, defaultDir: () => null });
     const probes: UsageProbes = new UsageProbes({
         read: async (a) => (a.id === B ? answer() : room(40)), canRead: (a) => (a.id === B ? cannot : null), lastReadingAt: () => null,
         begins: () => refused.mark(), signedOut: (a, by, since) => { refused.ended(a.id, by, since); void live.refresh(); },
@@ -355,8 +355,8 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
             expect(w.reads()).toBe(1);
         });
 
-        it('one whose usage was never read has the line too, and it goes when its own sign-in is back, or when nobody is there', async () => {
-            for (const [then, words] of [[ITS, 'signed in: no line'], [NOBODY, 'not signed in: no line']] as const) {
+        it('one whose usage was never read has the line too, and it goes when its own sign-in is back; with nobody there it names the way back', async () => {
+            for (const [then, words] of [[ITS, 'signed in: no line'], [NOBODY, `not signed in: ${USAGE_FAILURE.signedOut}`]] as const) {
                 const w = card(ELSE);
                 await w.live.refresh();
                 expect([w.shown(), w.reads()]).toEqual([ELSEWHERE, 0]);

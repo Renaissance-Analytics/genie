@@ -73,6 +73,14 @@ describe('the relay\'s Tynn calls, over genie-host\'s HTTPS client', () => {
         expect(empty.status).toBe(204);
     });
 
+    it('carries the methods its callers use, and no other', async () => {
+        calls.length = 0;
+        const send = relayFetchOver(strictSend(() => ({ status: 200, body: '{}' })));
+        for (const method of ['GET', 'POST', 'PUT']) await send('https://tynn.example.com/x', { method });
+        expect(calls.map((c) => c.init.method)).toEqual(['GET', 'POST', 'PUT']);
+        await expect(send('https://tynn.example.com/x', { method: 'DELETE' })).rejects.toThrow(/not DELETE/);
+    });
+
     it('genie-host builds the relay\'s fetch with relayFetchOver, never a cast', () => {
         const host = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         expect(host).toMatch(/relayFetchOver\(/);
