@@ -143,6 +143,16 @@ pub enum Step {
     Agents,
 }
 
+/// An update that ended: every part of Genie is the new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Updated {
+    Done,
+    /// The person stopped the host meanwhile, so the new one is started with Genie.
+    HostStopped,
+}
+
+const HOST_STOPPED: &str = "Genie's host is not running. Open Genie to start it.";
+
 /// An update that did not end as it was asked, and what is known of the Genie that is here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
@@ -197,13 +207,13 @@ pub fn open_genie(roots: &Roots, folder: Option<&Path>) -> Result<(), String> {
 }
 
 /// THE UPDATE, from the packages in `from`. `Err` says why it did not end as asked, and what is known of what is here now.
-pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(), Failed> {
+pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<Updated, Failed> {
     let (turn, new) = ready(roots, from, keys, folder, say).map_err(Failed::NotChanged)?;
     let before = state::read(&roots.state_file()).map_err(Failed::NotChanged)?;
     let mut launcher_is_new = false;
     let result = match turn {
         Turn::Running { build, started } => by_the_running_launcher(roots, &new, keys, &build, started, &mut launcher_is_new, say),
-        Turn::Ours(_place) => at_rest(roots, &new, folder, &mut launcher_is_new, say),
+        Turn::Ours(_place) => at_rest(roots, &new, folder, &mut launcher_is_new, say).map(|()| Updated::Done),
     };
     result.map_err(|stop| {
         let now = state::read(&roots.state_file()).ok();
@@ -342,7 +352,7 @@ fn failed_since(before: &Value, now: &Value, track: Track) -> Option<String> {
 /// WHAT RUNS NOW, by its own word (Tynn #1584): the launcher and the host that answer are the new ones. A host that ran while
 /// Genie was updated (`ran`) has to be there again. One that never did was stopped by the person, and stays so. One the person
 /// stopped after `since`, when the update began, is no host that failed.
-fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool, since: u64) -> Result<(), String> {
+fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool, since: u64) -> Result<Updated, String> {
     let t = Instant::now();
     loop {
         let (l, h) = (answering(roots).ok().flatten(), host::answering(roots));
@@ -351,11 +361,11 @@ fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool, s
         let launcher_is = is_new(&l, launcher);
         let host_is = host.map_or(true, |to| if ran { is_new(&h, to) } else { t.elapsed() >= IDLE });
         if launcher_is && host_is {
-            return Ok(());
+            return Ok(Updated::Done);
         }
         if t.elapsed() >= START_WAIT {
             if launcher_is && h.is_none() && host::stopped_since(roots, since) {
-                return Err("Genie's host is not running. Open Genie to start it.".to_string());
+                return Ok(Updated::HostStopped);
             }
             let what = match (launcher_is, l, h) {
                 (false, Some(build), _) => format!("the launcher that runs is still {build}."),
@@ -369,7 +379,7 @@ fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool, s
     }
 }
 
-fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], running: &str, started: bool, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
+fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], running: &str, started: bool, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<Updated, Stop> {
     let since = host::unix_ms();
     let of = |t: Track| new.iter().find(|(track, _)| *track == t).map(|(_, b)| b.as_str());
     let to = of(Track::Launcher).ok_or_else(|| known("this installer brings no launcher"))?;
@@ -409,7 +419,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[Verif
     let st = state::read(&roots.state_file())?;
     let due: Vec<(Track, &str)> = new.iter().filter(|(t, b)| *t != Track::Launcher && st.installed(t.as_str()).as_deref() != Some(b.as_str())).map(|(t, b)| (*t, b.as_str())).collect();
     if due.is_empty() {
-        return Ok(what_runs(roots, to, of(Track::Host), ran, since)?);
+        return what_runs(roots, to, of(Track::Host), ran, since).map_err(Stop::from);
     }
     let asked = ask_for_the_rest(roots, of(Track::Host))?;
     let t = Instant::now();
@@ -443,7 +453,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[Verif
         let left: Vec<&(Track, &str)> = due.iter().filter(|(t, b)| st.installed(t.as_str()).as_deref() != Some(*b)).collect();
         // The host is pointed at before it has come up, and goes back when it does not.
         if left.is_empty() && view.is_object() && !under_way {
-            return Ok(what_runs(roots, to, of(Track::Host), ran, since)?);
+            return what_runs(roots, to, of(Track::Host), ran, since).map_err(Stop::from);
         }
         if !at_rest_now || under_way {
             busy = Instant::now();
@@ -601,7 +611,7 @@ impl Run {
     pub fn mend(&self) -> Result<(), String> {
         self.hand.as_ref().map_or(Ok(()), |h| h.ask("folder", FOLDER_WAIT))
     }
-    pub fn update(&self, say: &mut dyn FnMut(Step)) -> Result<(), Failed> {
+    pub fn update(&self, say: &mut dyn FnMut(Step)) -> Result<Updated, Failed> {
         say(Step::Unpack(0));
         if self.damaged {
             self.mend().map_err(Failed::NotChanged)?;
@@ -613,12 +623,12 @@ impl Run {
             }
             None => self.from.clone(),
         };
-        update(&self.roots, &packages, &self.keys, self.folder.as_deref(), say)?;
+        let updated = update(&self.roots, &packages, &self.keys, self.folder.as_deref(), say)?;
         // Genie is the new one by now: its uninstaller of before works on it too, so this is said and no failure.
         if let Err(why) = self.mend() {
             self.log(&why);
         }
-        Ok(())
+        Ok(updated)
     }
     /// `<data root>/logs/installer.log`.
     pub fn log(&self, line: &str) {
@@ -732,9 +742,10 @@ pub fn agents_note(roots: &Roots, restarted: bool) -> &'static str {
 }
 
 /// `agents`: what is said of them once Genie is updated.
-pub fn ended(result: &Result<(), Failed>, to: &str, agents: &str) -> Value {
+pub fn ended(result: &Result<Updated, Failed>, to: &str, agents: &str) -> Value {
     match result {
-        Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": agents}),
+        Ok(Updated::HostStopped) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": HOST_STOPPED}),
+        Ok(Updated::Done) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": agents}),
         Err(Failed::NotChanged(why)) => json!({"screen": "failed", "title": "Genie was not updated", "lead": why, "note": "The Genie on this computer still works."}),
         Err(Failed::Unfinished { why, new }) => json!({"screen": "unfinished", "title": "The update did not finish", "lead": why, "note": where_it_is(new)}),
     }
@@ -753,8 +764,9 @@ pub fn silent(run: &Run) -> u8 {
                 }
             });
             match result {
-                Ok(()) => {
-                    run.said(&format!("Genie is updated to {to}."));
+                Ok(updated) => {
+                    let more = if updated == Updated::HostStopped { format!(" {HOST_STOPPED}") } else { String::new() };
+                    run.said(&format!("Genie is updated to {to}.{more}"));
                     DONE
                 }
                 Err(Failed::NotChanged(why)) => {

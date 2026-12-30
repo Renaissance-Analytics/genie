@@ -7,7 +7,7 @@ use common::live::{browser_package, fake_client_package, fake_host_package, inst
 use common::*;
 use genie_launcher::layout::{host_executable_name, launcher_executable_name, Roots, Track};
 use genie_launcher::local::LocalListener;
-use genie_launcher::over::{self, look, Failed, Found, Hand, Run, Step};
+use genie_launcher::over::{self, look, Failed, Found, Hand, Run, Step, Updated};
 use genie_launcher::release::{Version, BESIDE_PACKAGES, IN_HOST};
 use genie_launcher::state;
 use serde_json::{json, Value};
@@ -336,12 +336,12 @@ fn a_host_that_went_back_with_nothing_else_changed_is_the_genie_of_before() {
 
 /// A Genie that was not running and is started by the person when `moment` says so: what the installer asks of it, and how the
 /// update ended. `starting` is what a launcher does before it answers, which is `after` that.
-fn started_meanwhile(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Roots), after: Duration) -> (Result<(), Failed>, Vec<String>) {
+fn started_meanwhile(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Roots), after: Duration) -> (Result<Updated, Failed>, Vec<String>) {
     started_with(name, moment, starting, after, true)
 }
 
 /// `host`: its new host comes up.
-fn started_with(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Roots), after: Duration, host: bool) -> (Result<(), Failed>, Vec<String>) {
+fn started_with(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Roots), after: Duration, host: bool) -> (Result<Updated, Failed>, Vec<String>) {
     let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
     let from = carries(&base.join("new"), &key, NEW);
@@ -401,7 +401,7 @@ fn started_with(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Ro
 fn a_genie_started_once_all_is_unpacked_does_the_update_itself() {
     let (result, asked) = started_meanwhile("over-meanwhile", |s| s == Step::Unpack(100), |_| {}, Duration::ZERO);
     assert_eq!(asked, ["the launcher", "client browser host"]);
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
 }
 
 /// A Genie started since the question starts its host too: one that does not come up is said, also when none was ever seen.
@@ -430,7 +430,7 @@ fn a_genie_that_finds_its_place_taken_clears_nothing_away() {
 
 /// A launcher whose host is still starting changes itself only once that host is there: longer than the installer waits for one
 /// that does nothing. `moves`: the host's start goes on meanwhile. Otherwise what it said last stays as it is.
-fn a_launcher_whose_host_starts(name: &'static str, moves: bool) -> Result<(), Failed> {
+fn a_launcher_whose_host_starts(name: &'static str, moves: bool) -> Result<Updated, Failed> {
     let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
     let from = carries(&base.join("new"), &key, NEW);
@@ -472,7 +472,7 @@ fn a_launcher_whose_host_starts(name: &'static str, moves: bool) -> Result<(), F
 
 #[test]
 fn a_launcher_whose_host_is_still_starting_is_waited_for_and_the_update_goes_on() {
-    assert_eq!(a_launcher_whose_host_starts("over-slow-host", true), Ok(()));
+    assert_eq!(a_launcher_whose_host_starts("over-slow-host", true), Ok(Updated::Done));
 }
 
 #[test]
@@ -493,7 +493,7 @@ fn a_genie_that_is_still_starting_is_waited_for() {
         });
     }, Duration::from_secs(2));
     assert_eq!(asked, ["the launcher", "client browser host"]);
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
 }
 
 /// While the installer has the place no launcher starts, and one starts again afterwards.
@@ -543,7 +543,7 @@ fn host_that_is(r: &Roots, name: &str, build: &'static str) {
 
 /// The end of an update whose launcher says that all is done, and names every new part in state.json: a host of before ran, the
 /// launcher that answers from then on is `launcher`, and `then` is what becomes of the host.
-fn all_named_new(name: &'static str, launcher: &'static str, then: impl Fn(&Roots) + Send + 'static) -> (Result<(), Failed>, Roots) {
+fn all_named_new(name: &'static str, launcher: &'static str, then: impl Fn(&Roots) + Send + 'static) -> (Result<Updated, Failed>, Roots) {
     let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
     let from = carries(&base.join("new"), &key, NEW);
@@ -569,7 +569,7 @@ fn all_named_new(name: &'static str, launcher: &'static str, then: impl Fn(&Root
     (over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |_| {}), r)
 }
 
-fn why_not_finished(result: Result<(), Failed>) -> String {
+fn why_not_finished(result: Result<Updated, Failed>) -> String {
     match result {
         Err(Failed::Unfinished { why, new }) => {
             assert_eq!(new, [Track::Client, Track::Browser], "the parts that are the new ones");
@@ -603,7 +603,32 @@ fn now_ms() -> u128 {
 #[test]
 fn a_host_the_person_stopped_during_the_update_is_not_one_that_failed() {
     let ended = all_named_new("over-runs-stopped", NEW, |r| host_ended(r, now_ms(), Value::Null)).0;
-    assert_eq!(why_not_finished(ended), "Genie's host is not running. Open Genie to start it.");
+    assert_eq!(ended, Ok(Updated::HostStopped));
+    let v = over::ended(&ended, NEW, NONE_RAN);
+    assert_eq!((v["screen"].as_str(), v["title"].as_str()), (Some("done"), Some("Genie is updated")));
+    assert_eq!((v["lead"].as_str(), v["note"].as_str()), (Some("Genie's host is not running. Open Genie to start it."), None), "all of it is installed");
+}
+
+#[test]
+fn a_silent_run_whose_host_the_person_stopped_ends_well_and_says_it() {
+    let then = |r: &Roots| {
+        state::change(r, "test", |st| {
+            for t in ["client", "browser", "host"] {
+                st.point(t, NEW, "stable");
+            }
+            Ok(())
+        })
+        .unwrap();
+        host_ended(r, now_ms(), Value::Null);
+        Some(json!({"tracks": [], "hostUpdate": null, "atWork": false}))
+    };
+    with_launcher("over-silent-stopped", NEW, then, |base, r, from, key| {
+        host_that_is(r, "over-silent-stopped", OLD);
+        let run = Run { hand: None, damaged: false, ..run_with(base, r, key, from.to_path_buf(), std::process::id()) };
+        assert_eq!(over::silent(&run), over::DONE);
+        let log = std::fs::read_to_string(r.logs_dir().join("installer.log")).unwrap();
+        assert!(log.contains(&format!("Genie is updated to {NEW}. Genie's host is not running. Open Genie to start it.")), "{log}");
+    });
 }
 
 /// What an earlier run left, and what a host that is starting keeps until it serves, say nothing of the host of now.
@@ -632,7 +657,7 @@ fn a_host_that_is_still_coming_up_is_waited_for() {
             host_that_is(&r, "over-runs-soon", NEW);
         });
     });
-    assert_eq!(ended, Ok(()));
+    assert_eq!(ended, Ok(Updated::Done));
     assert_eq!(genie_launcher::host::read_record(&r).map(|h| h.build).as_deref(), Some(NEW), "it is not said before the new host runs");
 }
 
@@ -672,7 +697,7 @@ fn what_a_genie_that_has_gone_again_cleared_away_is_unpacked_again() {
         }
     });
     assert!(!cleared.is_empty(), "CONTROL: it cleared something");
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
     assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
 }
 
@@ -697,7 +722,7 @@ fn what_is_cleared_away_while_the_place_is_held_is_unpacked_once_more() {
         }
     });
     assert!(!held.is_empty(), "CONTROL: it cleared something while the place was held");
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
     assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
 }
 
@@ -738,7 +763,7 @@ fn a_program_that_is_just_ending_is_waited_for() {
         }
     });
     ending.expect("CONTROL: it was started").wait().unwrap();
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), format!("the launcher {NEW}"));
 }
 
@@ -757,12 +782,12 @@ fn a_genie_shut_down_while_it_unpacks_is_changed_at_rest() {
             launcher.take();
         }
     });
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
     assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
 }
 
 /// A Genie that runs as the installer unpacks, does `last` once all of it is unpacked, and is shut down.
-fn shut_down_after(name: &str, last: impl Fn(&Roots, &Path)) -> (Result<(), Failed>, Roots, ed25519_dalek::VerifyingKey) {
+fn shut_down_after(name: &str, last: impl Fn(&Roots, &Path)) -> (Result<Updated, Failed>, Roots, ed25519_dalek::VerifyingKey) {
     let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
     let public = verifying(&key);
@@ -791,7 +816,7 @@ fn a_whole_build_that_was_removed_before_the_place_was_taken_is_unpacked_again()
             std::fs::remove_dir_all(r.build_dir(t, NEW).unwrap()).unwrap();
         }
     });
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
     assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
     for t in Track::ALL {
         genie_launcher::folder::verify_build(&r, t, NEW, &[key], genie_launcher::folder::HashScope::All).unwrap();
@@ -847,8 +872,8 @@ const GO_ON: &str = "Your agents were restarted and go on.";
 #[test]
 fn an_update_with_no_agent_running_says_that_none_was_restarted() {
     let (_base, r, _key) = setup("over-note-none");
-    assert_eq!(over::ended(&Ok(()), NEW, over::agents_note(&r, false))["note"], NONE_RAN);
-    assert_eq!(over::ended(&Ok(()), NEW, over::agents_note(&r, true))["note"], GO_ON, "a host that does not say it");
+    assert_eq!(over::ended(&Ok(Updated::Done), NEW, over::agents_note(&r, false))["note"], NONE_RAN);
+    assert_eq!(over::ended(&Ok(Updated::Done), NEW, over::agents_note(&r, true))["note"], GO_ON, "a host that does not say it");
 }
 
 /// What became of the agents is the new host's word: that a host ran does not mean that an agent did.
@@ -876,7 +901,7 @@ fn what_a_genie_that_starts_clears_away_is_unpacked_again() {
     let (result, asked) = started_meanwhile("over-meanwhile-early", |s| matches!(s, Step::Unpack(p) if p > 0), |r| cleared.borrow_mut().extend(genie_launcher::folder::sweep(r)), Duration::ZERO);
     assert!(!cleared.borrow().is_empty(), "CONTROL: it cleared something");
     assert_eq!(asked, ["the launcher", "client browser host"]);
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Updated::Done));
 }
 
 #[test]
