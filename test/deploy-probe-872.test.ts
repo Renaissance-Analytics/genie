@@ -175,6 +175,7 @@ describe('the way to a provider', () => {
         ['a named read on another path', { method: 'POST', read: 'propose', url: 'https://api.cloud.example/v2/apps' }], ['a longer path', { method: 'POST', read: 'propose', url: 'https://api.cloud.example/v2/apps/a/propose/b' }],
         ['a named read with another method', { method: 'PUT', read: 'propose', url: 'https://api.cloud.example/v2/apps/a/propose' }],
         ['another action in the header', { method: 'POST', read: 'costs', url: 'https://api.cloud.example/', headers: { 'X-Target': 'DeleteAll' } }], ['no action at all', { method: 'POST', read: 'costs', url: 'https://api.cloud.example/' }],
+        ['a link with its own right that is posted to', { method: 'POST', url: 'https://api.cloud.example/hook/x', ownRight: true }], ['the same under the name of a read', { method: 'POST', read: 'propose', url: 'https://api.cloud.example/v2/apps/a/propose', ownRight: true }],
         ['two actions in the form', { method: 'POST', read: 'list', url: 'https://api.cloud.example/form', body: 'Action=List&Action=Delete' }],
     ])('%s goes out only for an approved step', (_what, request) => {
         expect([no(request), no(request, true)]).toEqual([expect.any(String), null]);
@@ -198,6 +199,14 @@ describe('the way to a provider', () => {
         expect(await w.sessions.call(w.adapter, handle(KEY), async (s) => { await s.http({ method: 'GET', url: 'https://api.cloud.example/moved' }); return { ok: true }; })).toMatchObject({ ok: false, why: 'not-understood' });
         await w.sessions.call(w.adapter, handle(KEY), async (s) => { await s.http({ method: 'GET', url: 'https://eu.logs.example/x?sig=1', ownRight: true }); await s.http({ method: 'GET', url: 'https://api.cloud.example/x' }); return { ok: true }; });
         expect(w.asked.map((a) => [new URL(a.url).hostname, a.headers['authorization'] ?? null])).toEqual([['api.cloud.example', `Bearer ${KEY}`], ['eu.logs.example', null], ['api.cloud.example', `Bearer ${KEY}`]]);
+    });
+
+    it('a deploy hook goes out in an approved step, without the sign-in; outside one nothing goes', async () => {
+        const w = world(() => json({})), hook: HttpRequest = { method: 'POST', url: 'https://api.cloud.example/hook/x', ownRight: true };
+        await w.sessions.session(w.adapter, handle(KEY), { applying: true }).http(hook);
+        expect(w.asked.map((a) => [a.method, a.headers['authorization'] ?? null])).toEqual([['POST', null]]);
+        await expect(w.sessions.session(w.adapter, handle(KEY), { applying: false }).http(hook)).rejects.toThrow('Genie did not send this');
+        expect(w.asked).toHaveLength(1);
     });
 
     it('what an adapter throws is not passed on, and a reason never holds a part of the sign-in', async () => {

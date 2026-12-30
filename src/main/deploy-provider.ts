@@ -23,7 +23,7 @@ export type Json = null | boolean | number | string | readonly Json[] | { readon
 /* ---------- the way to the provider ---------- */
 
 /** `read`: the name in the adapter's `reads` of a call that is no GET and changes nothing (a query by POST, a trial run). */
-export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string; /** A link that carries its own right (a log's): it is fetched without the sign-in, which is never sent there. */ readonly ownRight?: true }
+export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string; /** A link that carries its own right (a log's, a deploy hook's): the sign-in is never sent there. To change something with it, the step must be approved, as with any other request. */ readonly ownRight?: true }
 export interface ReadByPost { readonly name: string; readonly method: string; /** The path from its start to its end; `*` stands for one part. */ readonly path: string; /** Where one path serves many actions: the header or form field, and the only value it may have. */ readonly action?: { readonly in: 'header' | 'form'; readonly field: string; readonly value: string }; readonly why: string }
 export interface HttpAnswer { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly text: string }
 
