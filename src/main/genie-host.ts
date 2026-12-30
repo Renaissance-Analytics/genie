@@ -1742,6 +1742,7 @@ async function main(): Promise<void> {
         socket: (url) => dialTynnSocket(url, TYNN_HOST),
         schedule: tynnTimer,
         onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
+        onLost: () => { void relayHostService.call('revalidate', []).catch((error: unknown) => say(`the connections of a contact could not be looked at: ${error instanceof Error ? error.message : String(error)}`)); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
     }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.changed(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));

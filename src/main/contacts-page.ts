@@ -107,7 +107,7 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             return {
                 machine: ports.machine(), trouble, invitations,
                 contacts: contacts?.book.known() ? contacts.book.contacts() : null,
-                agents: (ports.agents() ?? []).map((a) => ({ id: a.id, name: a.name, workspaceIds: a.ids })),
+                agents: ports.agents()?.map((a) => ({ id: a.id, name: a.name, workspaceIds: a.ids })) ?? null,
             };
         },
         invite: async (input) => {

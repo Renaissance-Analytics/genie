@@ -30,7 +30,8 @@ export interface ContactsView {
     /** `null`: nobody knows yet, which is not the same as nobody. */
     readonly contacts: readonly Contact[] | null;
     readonly invitations: readonly OpenInvitation[];
-    readonly agents: readonly OwnAgentHere[];
+    /** `null`: they cannot be read now, which is not the same as none. */
+    readonly agents: readonly OwnAgentHere[] | null;
     /** Why what is shown may be old, or cannot be changed now. */
     readonly trouble: ContactsTrouble | null;
 }

@@ -78,6 +78,8 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
     readonly socket: (url: string) => SocketLike;
     readonly schedule: (fn: () => void, ms: number) => () => void;
     readonly onChange: () => void;
+    /** A contact no longer stands, or is another workstation: whatever it has open here ends now. */
+    readonly onLost?: () => void;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents?: () => readonly OwnAgent[] | null;
     readonly now?: () => number;
@@ -103,6 +105,8 @@ export class HostContacts {
     #heardAt = -Infinity;
     /** The list of agents each contact was told last, so one Tynn did not take is not said over and over. */
     readonly #told = new Map<string, { readonly list: string; readonly at: number }>();
+    /** The contacts that stood at the last change, with their workstations. */
+    #standing = new Map<string, string>();
     /** Since when an agent a contact sees is not found here, by contact and agent. */
     #gone = new Map<string, number>();
     #telling: Promise<void> = Promise.resolve();
@@ -123,7 +127,7 @@ export class HostContacts {
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => { this.#slept(); return call(method, `/relationships${path}`, body); },
-            onChange: () => { ports.onChange(); this.agentsChanged(); },
+            onChange: () => { this.#lookLost(); ports.onChange(); this.agentsChanged(); },
             onRead: () => { this.#heardAt = this.#now(); },
             ...(ports.log ? { log: ports.log } : {}),
         });
@@ -132,6 +136,12 @@ export class HostContacts {
         this.channel.onLive(() => { void this.book.refresh(); });
         this.channel.onDown(() => { this.#missed(); void this.book.refresh(); });
         this.#lookAwake();
+    }
+
+    #lookLost(): void {
+        const was = this.#standing;
+        this.#standing = new Map(this.book.contacts().filter((c) => c.stands).map((c) => [c.id, c.workstationId]));
+        if ([...was].some(([id, station]) => this.#standing.get(id) !== station)) this.#ports.onLost?.();
     }
 
     /** What was rung meanwhile was not heard: nothing is taken by this list until Tynn has answered again. */

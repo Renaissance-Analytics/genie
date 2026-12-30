@@ -574,6 +574,11 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
     };
 
     const revalidate = async () => {
+        // What this machine knows by itself ends a session now; whether a grant still holds is Tynn's to say, and may take a while.
+        for (const [sid, session] of [...sessions]) {
+            const who = principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact);
+            if (!who.ok) reject(sid, who.reason);
+        }
         for (const [sid, session] of [...sessions]) {
             await recheck(sid, session);
             if (state !== 'open') return;

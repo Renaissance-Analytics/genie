@@ -157,7 +157,8 @@ try {
     const g = live = await twoGenies({
         out: OUT, say, tynn: answers,
         host: {
-            agents: [{ id: DESK, name: 'front-desk' }, { id: BUILDER, name: 'shop-builder' }, { id: WRITER, name: 'docs-writer', workspaceId: DOCS }],
+            // Agents that take mail: one that takes it from nobody is not offered to a contact either.
+            agents: [{ id: DESK, name: 'front-desk' }, { id: BUILDER, name: 'shop-builder' }, { id: WRITER, name: 'docs-writer', workspaceId: DOCS }].map((a) => ({ ...a, accessScope: 'self' })),
             seed: (d) => {
                 const docs = join(d.home, DOCS);
                 mkdirSync(docs, { recursive: true });
@@ -171,7 +172,8 @@ try {
     const p = g.host.page;
     if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
     await uncover(g.host);
-    await go(p, `genie://dashboard?chat=${DESK}&pin=right`);
+    await go(p, 'genie://dashboard');
+    check(await click(p, `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`, 60_000) && await until(async () => (await text(p, '[data-chat]'))?.includes('front-desk'), 20_000), '0-an-agent-is-open-as-a-person-opens-it');
 
     // ── THE LIST ──
     check(await click(p, '[data-dashboard-tab="contacts"]') && await has(p, `${LIST} ${PERSON('mara')}`, 30_000), '1-the-tab-is-on-the-dashboard-and-opens');

@@ -49,7 +49,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
         const got = await from.read(fresh).catch((error: unknown) => ({ kind: 'offline', why: words(error) }) as const);
         // An older read that answers late never replaces a newer one.
         if (mine !== turn.current) return;
-        setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, invitations: [], agents: [], ...was, trouble: got } : got));
+        setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, invitations: [], agents: null, ...was, trouble: got } : got));
     }, []);
     const there = api !== undefined;
     // The window shows another machine now: what was read of the one before is not its.
@@ -217,7 +217,7 @@ const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-x
 interface Use { readonly whole: boolean; readonly workspaces: readonly string[] }
 const usable = (use: Use): boolean => use.whole || use.workspaces.length > 0;
 function firstUse(view: ContactsView, agentOpen: string | null, workspaces: Workspaces): Use {
-    const at = view.agents.find((a) => a.id === agentOpen)?.workspaceIds ?? [];
+    const at = view.agents?.find((a) => a.id === agentOpen)?.workspaceIds ?? [];
     // Never everything by itself, also where there is nothing smaller to choose.
     return { whole: false, workspaces: workspaces.filter((w) => at.includes(w.id)).map((w) => w.id) };
 }
@@ -243,18 +243,20 @@ function AskEveryTime({ children }: { children: ReactNode }) {
     );
 }
 
-/** Nobody here to write to yet: they are accepted all the same, and the first step to an agent is one press away. */
-function NoAgentsYet({ add }: { add: (() => void) | undefined }) {
+/** Nobody here to write to: they are accepted all the same, and with no workspace yet the first step to an agent is one press away. */
+function NoAgents({ unread, workspaces, add }: { unread: boolean; workspaces: Workspaces; add: (() => void) | undefined }) {
+    const none = workspaces.length === 0 ? 'You have no agents yet, so they see none of your agents. You can add them later.' : 'No agent here can be written to, so they see none of your agents.';
     return (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p data-agents-none="" className={`${TONE} min-w-48 flex-1`}>You have no agents yet, so they see none of your agents. You can add them later.</p>
-            {add ? <Button type="button" size="xs" icon="plus" data-action="contacts-add-workspace" onClick={add}>Add a workspace</Button> : null}
+            <p data-agents-none="" className={`${TONE} min-w-48 flex-1`}>{unread ? 'Genie cannot read your agents right now. Try again in a moment.' : none}</p>
+            {add && !unread && workspaces.length === 0 ? <Button type="button" size="xs" icon="plus" data-action="contacts-add-workspace" onClick={add}>Add a workspace</Button> : null}
         </div>
     );
 }
 
 /** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
-function AgentPick({ agents, picked, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[]; picked: readonly string[]; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
+function AgentPick({ agents: known, picked, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[] | null; picked: readonly string[]; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
+    const agents = known ?? [];
     // Two of one name are told apart by where they are.
     const called = (a: OwnAgentHere): string => (agents.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name}, ${workspaces.find((w) => a.workspaceIds.includes(w.id))?.name ?? 'elsewhere'}` : a.name);
     const on = agents.filter((a) => picked.includes(a.id));
@@ -264,11 +266,11 @@ function AgentPick({ agents, picked, workspaces, add, off = false, onPick }: { a
             {agents.length > 0 ? <div className="flex max-h-32 flex-wrap gap-x-4 gap-y-2 overflow-y-auto">
                 {agents.map((a) => <Checkbox key={a.id} size="xs" label={called(a)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
             </div> : null}
-            {agents.length === 0 ? <NoAgentsYet add={workspaces.length === 0 ? add : undefined} /> : on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
+            {agents.length === 0 ? <NoAgents unread={known === null} workspaces={workspaces} add={add} /> : on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
         </div>
     );
 }
-const firstPicked = (view: ContactsView, agentOpen: string | null): string[] => view.agents.filter((a) => a.id === agentOpen).map((a) => a.id);
+const firstPicked = (view: ContactsView, agentOpen: string | null): string[] => (view.agents ?? []).filter((a) => a.id === agentOpen).map((a) => a.id);
 
 /* ---------------------------------------------------------------- inviting somebody */
 
@@ -392,7 +394,7 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                     {here ? <>
                         <Heading>{first} asks for {offer.whole ? 'the whole workstation' : usedWords(offer, machine)}. You can give less.</Heading>
                         <MayUse machine={machine} workspaces={workspaces} use={use} onUse={setUse} />
-                        {view.agents.length === 0 ? <NoAgentsYet add={workspaces.length === 0 ? state.addWorkspace : undefined} /> : null}
+                        {(view.agents ?? []).length === 0 ? <NoAgents unread={view.agents === null} workspaces={workspaces} add={state.addWorkspace} /> : null}
                         <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
                     </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />}
                 </div>
@@ -425,7 +427,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
         await state.read(false);
         return answer;
     };
-    const mine = view.agents.filter((a) => contact.ours.some((o) => o.id === a.id)).map((a) => a.id);
+    const mine = (view.agents ?? []).filter((a) => contact.ours.some((o) => o.id === a.id)).map((a) => a.id);
     return (
         <div data-surface="dashboard" data-relationship={contact.id} className="@container flex min-h-0 flex-col">
             <header className={`flex items-center gap-2 px-5 py-3 ${RULE}`}>
