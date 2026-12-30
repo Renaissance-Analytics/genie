@@ -63,7 +63,7 @@ function genie(options: { slow?: boolean } = {}) {
     const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
     const host = new SessionHost({
         userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
-        retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => undefined; },
+        retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
         driverFor: (record) => ({ events }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
             let running = false;
@@ -197,10 +197,12 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
     it.each(['goes on', 'is called off'] as const)('the provider was busy and the agent gone: its message is sent again after an update that %s, once', async (how) => {
         const g = genie({ slow: true });
         g.begins();
+        const others = new Set(g.timers);
         g.first().events.onTurnEnd?.(BUSY as never);
         g.first().exit();
-        expect(g.timers).toHaveLength(1);
-        g.timers[0]!();
+        const again = g.timers.filter((fire) => !others.has(fire));
+        expect(again).toHaveLength(1);
+        again[0]!();
         await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
         void g.drain.begin('upgrade', () => undefined);
         g.letItEnd();
@@ -226,6 +228,7 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         void trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust');
         g.host.stop(atlas.id);
         void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
         await wait(100);
         await g.ends();
         expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
