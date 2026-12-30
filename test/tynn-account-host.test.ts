@@ -91,8 +91,12 @@ describe('a machine that signs in by itself (Tynn #1567)', () => {
         const account = await TynnAccount.open(ports(true));
         expect(await account.machineSignedIn(issued)).toEqual({ ok: true });
         expect((await account.signIn(CODE)).ok).toBe(false);
-        // CONTROL: a person's computer takes no such sign-in.
-        expect((await (await TynnAccount.open({ ...ports(), file: `${file}.person` })).machineSignedIn(issued)).ok).toBe(false);
+        // CONTROL: a person's computer takes no such sign-in, whatever rights it carries.
+        for (const scopes of [issued.scopes, SCOPES]) {
+            const person = await TynnAccount.open({ ...ports(), file: `${file}.person` });
+            expect(await person.machineSignedIn({ ...issued, scopes })).toEqual({ ok: false, reason: 'This computer is signed in to Tynn by its person.' });
+            expect(person.status().signedIn).toBe(false);
+        }
     });
 });
 
