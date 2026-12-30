@@ -390,7 +390,6 @@ export interface GenieMailPageProps {
 
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Another computer's mail is another page: no question, tick, row or workspace of the one shown before. */
 /** What stays picked when these are deleted: what was ticked meanwhile (Tynn #1547). Picking ends with the last one, but not while its button says why another was refused (`told`). */
 const without = (ticks: ReadonlySet<string> | null, ids: readonly string[], told: boolean): ReadonlySet<string> | null => {
     const left = new Set(ticks ?? []), were = left.size;
@@ -398,6 +397,7 @@ const without = (ticks: ReadonlySet<string> | null, ids: readonly string[], told
     return left.size === were ? ticks : left.size === 0 && !told ? null : left;
 };
 
+/** Another computer's mail is another page: no question, tick, row or workspace of the one shown before. */
 export function GenieMailPage(p: GenieMailPageProps) { return <MailOfOne key={p.at ?? ''} {...p} />; }
 /** The page over a host. It lists when opened and when mail arrives, and reads the mail its address names once there is a list. */
 function MailOfOne(p: GenieMailPageProps) {

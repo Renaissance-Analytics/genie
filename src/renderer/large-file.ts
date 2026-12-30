@@ -35,14 +35,14 @@ export function filesLanguage(language: string): string {
 const piecesIn = (language: string, text: string): number => readers.get(language)?.(text).length ?? 0;
 
 /** What is left out for the open file, held while it stays open so that typing at a limit does not switch it to and fro. */
-export function useLeftOut(path: string | null, text: string, baseline: string | undefined, language: string): LeftOut {
+export function useLeftOut(path: string | null, text: string, baseline: string | undefined, language: string, wrapped: boolean): LeftOut {
     const [kept, setKept] = useState<{ readonly path: string | null; readonly out: LeftOut } | null>(null);
     const cells = useMemo(() => (baseline === undefined ? 0 : comparisonCells(baseline, text)), [baseline, text]);
     const pieces = useMemo(() => piecesIn(language, text), [language, text]);
     const was = kept !== null && kept.path === path ? kept.out : null;
-    const out = leftOut(was, { chars: text.length, pieces, cells });
+    const out = leftOut(was, { chars: text.length, pieces, cells, wrapped });
     // Decided in the same drawing as the text itself: one drawing with the marks still on is one too many.
-    if (was === null || was.colours !== out.colours || was.marks !== out.marks || was.slow !== out.slow) setKept({ path, out });
+    if (was === null || was.colours !== out.colours || was.marks !== out.marks || was.slow !== out.slow || was.wrapped !== out.wrapped) setKept({ path, out });
     return out;
 }
 

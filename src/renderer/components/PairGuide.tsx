@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Button, QrCode } from '@particle-academy/react-fancy';
 import { MAGICDNS_SETTINGS, TAILSCALE_APP_STORE, TAILSCALE_GOOGLE_PLAY, phoneAddress } from '../../core/pairing-guide.js';
-import type { FeatureAction, RemoteSection } from '../features.js';
+import type { ActOutcome, RemoteSection } from '../features.js';
+import { ActButton, type AskFeature } from './ActButton.js';
+import { isNo } from './HostChoice.js';
 import { PairPin } from './PairPin.js';
 
 /**
@@ -14,12 +16,13 @@ export function PairGuide({ remote, pairUrl, now, onAction, button }: {
     remote: RemoteSection & { url: string };
     pairUrl: string;
     now?: number | undefined;
-    onAction: (action: FeatureAction) => void;
+    onAction: AskFeature;
     button: string;
 }) {
     const [appStep, setAppStep] = useState(false);
     const address = phoneAddress(remote.url);
-    const pin = () => { setAppStep(false); onAction({ kind: 'remote.issuePin' }); };
+    // The step stays until the PIN is there to take its place.
+    const next: AskFeature = async (action) => { const answer: ActOutcome = (await onAction(action)) ?? { ok: true }; if (!isNo(answer)) setAppStep(false); return answer; };
     // Someone who has paired a phone before has the app: no extra step for them.
     const firstPhone = remote.devices.length === 0;
     const showStep = appStep && remote.pin === null;
@@ -33,7 +36,9 @@ export function PairGuide({ remote, pairUrl, now, onAction, button }: {
                         <Button variant="ghost" size="xs" href={MAGICDNS_SETTINGS} target="_blank" rel="noreferrer" className="h-auto p-0 text-xs text-[var(--accent)] underline">turn on MagicDNS</Button>
                     </span>
                 ) : null}
-                <Button size="xs" type="button" data-action="pair-device" className={button} onClick={() => (firstPhone && remote.pin === null ? setAppStep(true) : pin())}>Pair a device</Button>
+                {firstPhone && remote.pin === null
+                    ? <Button size="xs" type="button" data-action="pair-device" className={button} onClick={() => setAppStep(true)}>Pair a device</Button>
+                    : <ActButton ask={{ kind: 'remote.issuePin' }} onAction={onAction} size="xs" type="button" data-action="pair-device" className={button}>Pair a device</ActButton>}
                 {/* The PIN, its time left, and New PIN in place when it lapses (Tynn #751). */}
                 {showStep ? null : <PairPin pin={remote.pin} pinEnded={remote.pinEnded ?? null} pairUrl={pairUrl} now={now} devices={remote.devices} onAction={onAction} />}
                 {remote.pin ? (
@@ -47,7 +52,7 @@ export function PairGuide({ remote, pairUrl, now, onAction, button }: {
                     <p className="basis-full">On the phone: Tailscale, signed in to the same Tailscale account. Keep it on, on both.</p>
                     <StoreQr label="iPhone" href={TAILSCALE_APP_STORE} />
                     <StoreQr label="Android" href={TAILSCALE_GOOGLE_PLAY} />
-                    <Button size="xs" type="button" data-action="pair-next" className={button} onClick={pin}>Next: the PIN</Button>
+                    <ActButton ask={{ kind: 'remote.issuePin' }} onAction={next} size="xs" type="button" data-action="pair-next" className={button}>Next: the PIN</ActButton>
                 </div>
             ) : null}
         </div>

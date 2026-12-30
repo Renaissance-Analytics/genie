@@ -82,6 +82,13 @@ describe('host PHP, Python and .NET versions use their real managers without a w
             expect(f.removals).toEqual([]); expect(f.defaultTarget(lang)).toBe(join(f.roots[lang], f.versions[lang]));
             expect(data.toolchain?.refusals).toEqual([{ tool: lang, version: f.versions[lang], reason: `${defaultLabel} ${f.versions[lang]} is the default; make another version the default (or use the system's) first, then remove it` }]);
         });
+        it(`${lang}: Remove of one that became the default since the page read it is refused, and the page hears which is the default`, async () => {
+            f.seed(lang); await scan();
+            expect(f.defaults.set(lang, f.versions[lang]).kind).toBe('set');
+            const data = await act({ kind: row.remove, version: f.versions[lang] });
+            expect(data.toolchain?.refusals?.map((r) => r.version)).toEqual([f.versions[lang]]);
+            expect(data.toolchain?.defaults?.[lang]).toBe(f.versions[lang]);
+        });
         it(`${lang}: Remove of another managed version preserves the actual default and its files`, async () => {
             f.seed(lang); f.seed(lang, f.otherVersions[lang]); f.defaults.set(lang, f.versions[lang]); await scan();
             const data = await act({ kind: row.remove, version: f.otherVersions[lang] });

@@ -43,6 +43,7 @@ import {
     Cdp, OS, SYNC_MS, WIN, alive, check, targetOn, commandLine, descends, executableOf, openClient, parents, processesNamed, readJson, readOr, refuse, run, shot, since, sleep,
     step, testMachineOrRefuse, until, wireCall, quietDesktop,
 } from './launcher-row-lib.mjs';
+import { newHostSince } from './host-record.mjs';
 
 const BASE = '2.0.0-beta.66.1';
 const BRIDGE = '2.0.0';
@@ -348,7 +349,7 @@ async function main() {
     } else {
         const gone = await until(async () => (await keyOf(hostBefore)) !== hostBeforeKey, 60_000, 1_000);
         check(gone === true, `6a. ${BASE}'s host (pid ${hostBefore}) drained and went`);
-        const newHost = await until(() => { const r = hostRecord(); return r && r.pid !== hostBefore && alive(r.pid) ? r : null; }, 120_000, 1_000);
+        const newHost = await until(() => newHostSince(rec, hostRecord(), alive), 120_000, 1_000);
         const newExe = newHost ? executableOf(newHost.pid) : '';
         check(Boolean(newHost) && newExe.startsWith(join(CODE, 'host', BUILD)), `6b. the bridge's host runs from its own folder (${join(CODE, 'host', BUILD)})`, newExe);
         check(newHost?.build === BUILD && stateHost.current === BUILD, `6c. the host is the bridge's ${BUILD}, state.json's current`, `host.json ${newHost?.build}, state ${JSON.stringify(stateHost)}`);

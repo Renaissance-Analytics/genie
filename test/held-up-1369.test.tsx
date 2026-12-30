@@ -9,7 +9,7 @@ import { WorkBook, type AtWork } from '../src/core/at-work.js';
 import { pressOfFeature } from '../src/core/feature-press.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { ActButton } from '../src/renderer/components/ActButton.js';
-import { hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/components/HostButton.js';
+import { HeldLine, hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/components/HostButton.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { cardsAtWork, toolsAtWork } from '../src/renderer/toolchain-view.js';
 import { useRunningHeard } from '../src/renderer/use-running-heard.js';
@@ -22,12 +22,14 @@ afterEach(async () => { await act(async () => { root.unmount(); hostSays({ featu
 const INSTALL: FeatureAction = { kind: 'toolchain.installPhp', version: '8.5.1', consent: true };
 const Page = ({ ask, letGo, twice = false }: { ask: FeatureAction; letGo: LetGo; twice?: boolean }) => { useLetGo(letGo); return <>{(twice ? [1, 2] : [1]).map((i) => <ActButton key={i} ask={ask} onAction={() => new Promise(() => {})}>Install</ActButton>)}</>; };
 const says = (more: Partial<AtWork> | null) => act(async () => { hostSays({ featuresAtWork: more === null ? [] : [{ ...pressOfFeature(INSTALL), ...more }] }); });
+/** Pressed in this window: only there does a button without a line of its row speak for itself (Tynn #1285). */
+const press = () => act(async () => { box.querySelector('button')!.click(); });
 const heldUp = () => [...document.querySelectorAll<HTMLElement>('[data-work-held]')];
 const way = () => document.querySelector<HTMLButtonElement>('[data-work-let-go]');
 
 describe('at its own button', () => {
     it('it says what it waits for, and Cancel takes it back', async () => {
-        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); });
+        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); }); await press();
         await says({ waits: 'the PHP install', back: true });
         expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Waits for the PHP installCancel'], 'Cancel']);
         await act(async () => { way()!.click(); });
@@ -35,24 +37,24 @@ describe('at its own button', () => {
         await says(null); expect(heldUp()).toEqual([]);
     });
     it('under way it says nothing more than before; not over in time it says so, with Stop where it can be ended', async () => {
-        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); });
+        const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); }); await press();
         await says({ stops: true }); expect(heldUp()).toEqual([]);
         await says({ late: true }); expect([heldUp()[0]?.textContent, way()]).toEqual(['It has not answered yet', null]);
         await says({ late: true, stops: true }); expect(way()?.textContent).toBe('Stop');
         await act(async () => { way()!.click(); }); expect(letGo).toHaveBeenCalledWith('work.end', expect.objectContaining(pressOfFeature(INSTALL)));
     });
     it('what has begun and waits inside offers no way back', async () => {
-        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); }); await press();
         await says({ waits: 'the install of Git' }); expect([heldUp()[0]?.textContent, way()]).toEqual(['Waits for the install of Git', null]);
     });
     it('two buttons of the same work: one of them says it', async () => {
-        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} twice />); });
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} twice />); }); await press();
         await says({ waits: 'the PHP install', back: true });
         expect(heldUp()).toHaveLength(1);
     });
-    it('a button drawn while it already waits says so at once', async () => {
+    it('a window opened while it already waits says so at once, in the line of its row', async () => {
         await says({ waits: 'the PHP install', back: true });
-        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
+        await act(async () => { root.render(<><HeldLine asks={[pressOfFeature(INSTALL)]} /><Page ask={INSTALL} letGo={async () => undefined} /></>); });
         expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Waits for the PHP installCancel'], 'Cancel']);
     });
     it('one more button of the same work, or one drawn again, tells nobody: the same one says the same', () => {
@@ -65,7 +67,7 @@ describe('at its own button', () => {
     });
     it('the button that said it goes: the one that is left says it', async () => {
         const Two = ({ first }: { first: boolean }) => <>{first ? <ActButton key="1" ask={INSTALL} onAction={() => new Promise(() => {})}>One</ActButton> : null}<ActButton key="2" ask={INSTALL} onAction={() => new Promise(() => {})}>Two</ActButton></>;
-        await act(async () => { root.render(<Two first />); });
+        await act(async () => { root.render(<Two first />); }); await press();
         await says({ waits: 'the PHP install', back: true }); expect(heldUp()).toHaveLength(1);
         await act(async () => { root.render(<Two first={false} />); });
         expect(heldUp()).toHaveLength(1);

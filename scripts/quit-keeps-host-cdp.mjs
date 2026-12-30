@@ -59,6 +59,7 @@
  * Exit: 0 every check passed; 1 a check failed (or a deadline was missed); 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
+import { WHICH_RUN } from './host-record.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -359,6 +360,7 @@ async function open(label, id) {
     step(`${id}d`, `connecting to the window process's inspector on ${INSPECT} (≤ 30 s)`);
     session.inspector = await Cdp.connect((await targetOn(INSPECT, 'node', 30_000)).webSocketDebuggerUrl, `${label} inspector`);
     session.windowPid = await session.inspector.evaluate('process.pid', 10_000);
+    session.windowRun = await session.inspector.evaluate(WHICH_RUN, 10_000);
     console.log(`  window process pid ${session.windowPid}`);
     return session;
 }
@@ -459,7 +461,7 @@ async function reopened(first, label, id) {
     if (ready !== true) throw new Error(`${label}: window.genie never appeared within 60 s`);
     const inspector = first.inspector ?? await Cdp.connect((await targetOn(INSPECT, 'node', 15_000)).webSocketDebuggerUrl, `${label} inspector`);
     const windowPid = await inspector.evaluate('process.pid', 10_000);
-    return { app: first.app, cdp, inspector, windowPid };
+    return { app: first.app, cdp, inspector, windowPid, windowRun: await inspector.evaluate(WHICH_RUN, 10_000) };
 }
 /** A second launch, as a person makes one: it hands over through the single-instance lock and exits. */
 function launchSecond() {
@@ -762,7 +764,7 @@ try {
     lifecycleAt = readOr(LIFECYCLE).length;
     step('18', 'Genie opened again: a NEW client process links to the SAME host (≤ 90 s)');
     b = await open('second', 18);
-    check(b.windowPid !== a.windowPid, '18. a NEW client process (the first one ended)', `${a.windowPid} → ${b.windowPid}`);
+    check(b.windowRun !== a.windowRun, '18. a NEW client process (the first one ended)', `${a.windowRun} → ${b.windowRun}`);
     check(hostRecord()?.pid === hostPid, '19. the SAME host pid (host.json)', `${hostPid} → ${hostRecord()?.pid}`);
     for (const ag of agents) {
         step('20', `${ag.name} after the reopen: its ledger past tick ${ag.before.max} (≤ 30 s)`);
