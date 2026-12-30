@@ -1,11 +1,13 @@
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NOT_ALLOWED } from '../src/core/relay-connect.js';
 import type { ServerConnection } from '../src/core/remote-protocol.js';
 import type { TynnJwk } from '../src/main/relay-grant.js';
 import { relayHostLink } from '../src/main/relay-host.js';
 import { openRelayMember, PopKeypair, type RelayMemberTransport } from '../src/main/relay-member.js';
 import { buildTicketHostHello } from '../src/main/relay-wire.js';
 import { grantValidator, relayHostPorts } from '../src/main/tynn-network.js';
+import { hostReconnect, type HostHold } from '../src/renderer/host-reconnect.js';
 import { fakeRelay } from './relay-fake.js';
 
 /**
@@ -58,6 +60,8 @@ let asked: number[];
 /** The grant asked about last, and the only one Tynn still takes (null: any). */
 let lastAsked: string;
 let onlyGrant: string | null;
+/** Grants Tynn took back, one by one. */
+let takenBack: Set<string>;
 let lastYes: number;
 let narrow: boolean;
 let relay: ReturnType<typeof fakeRelay>;
@@ -69,7 +73,7 @@ const seconds = async (n: number) => { await vi.advanceTimersByTimeAsync(n * 100
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; lastYes = 0; narrow = false; connections = [];
+    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; takenBack = new Set(); lastYes = 0; narrow = false; connections = [];
     relay = fakeRelay(verifyHost);
     const ports = relayHostPorts({
         tynnHost: 'https://tynn.example.com', workstationId: WS_ID, authHeader: () => 'x',
@@ -79,6 +83,7 @@ beforeEach(async () => {
             asked.push(Date.now());
             lastAsked = (JSON.parse(String(init?.body)) as { token: string }).token;
             if (onlyGrant !== null && lastAsked !== onlyGrant) return ANSWERS['device removed']();
+            if (takenBack.has(lastAsked)) return ANSWERS.no();
             if (now === 'yes') lastYes = Date.now();
             return ANSWERS[now]();
         },
@@ -295,4 +300,93 @@ it('Tynn’s keys are not forgotten because it was busy when somebody came with 
     // Still busy at the next look at the first one, whose key was known.
     await seconds(35); mood = 'yes'; await seconds(60);
     expect(await works(t)).toBe(true);
+});
+
+/**
+ * TYNN'S NO, WITHOUT A WORD ABOUT THE DEVICE: a role that changed and an access that was taken away look the same. So the window
+ * asks Tynn once by itself for a new way in, over the ordinary dial, and never goes on with what it had.
+ */
+describe('a window whose access was taken back asks once for a new one', () => {
+    /** The window's side: each dial is a new grant for a new key, as `openRelay` does. `tynn`: what Tynn answers the next asks. */
+    async function visit(tynn: Array<Record<string, unknown> | 'refused' | 'no answer'>) {
+        const w = { asks: 0, holds: [] as HostHold[], live: null as RelayMemberTransport | null, said: null as string | null };
+        const up = (t: RelayMemberTransport): void => {
+            w.live = t; w.said = null;
+            t.onClose(() => { w.live = null; w.said = t.closedBecause(); if (w.said === NOT_ALLOWED) keep.accessChanged(); });
+        };
+        const keep = hostReconnect({
+            dial: async () => {
+                const says = tynn[w.asks++] ?? 'refused';
+                if (says === 'no answer') return 'failed';
+                if (says === 'refused') { w.said = NOT_ALLOWED; return 'over'; }
+                const pop = PopKeypair.generate();
+                const r = await openRelayMember({ socket: relay.socket, relayUrl: RELAY, workstationId: WS_ID, grant: grantFor(pop, says), hostPublicKey: hostDer.toString('base64'), pop });
+                if (!r.ok) { w.said = r.reason; return r.reason === NOT_ALLOWED ? 'over' : 'failed'; }
+                up(r.transport);
+                return 'connected';
+            },
+            schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, now: () => Date.now(), onHold: (h) => w.holds.push(h),
+        });
+        up(await guest());
+        return w;
+    }
+
+    it('a changed role: connected again with the new, smaller rights, and nothing of the old ones is left', async () => {
+        const w = await visit([{ cap: 'readonly', scope: ['workspace:docs'] }]);
+        const before = w.live!, first = connections[0]!;
+        const old: string[] = [];
+        first.onMessage((text) => old.push(text));
+        expect(first.preAuth).toMatchObject({ readonly: false, workspaceId: 'tynn' });
+        takenBack.add(lastAsked);
+        await seconds(32);
+        expect(before.closedBecause()).toBe(NOT_ALLOWED);
+        expect(connections).toHaveLength(2);
+        expect(connections[1]!.preAuth).toMatchObject({ readonly: true, workspaceId: 'docs', isOwner: false });
+        expect([w.asks, w.holds, w.said]).toEqual([1, ['changed', null], null]);
+        // What the old connection still sends arrives nowhere; the new one works, and stays.
+        const heard: string[] = [];
+        connections[1]!.onMessage((text) => heard.push(text));
+        before.send('old'); w.live!.send('new'); await seconds(5 * 60);
+        expect([old, heard]).toEqual([[], ['new']]);
+        expect([w.live !== null, w.asks]).toEqual([true, 1]);
+    });
+
+    it('access taken away: the sentence, after exactly one question to Tynn', async () => {
+        const w = await visit(['refused']);
+        takenBack.add(lastAsked);
+        await seconds(20 * 60);
+        expect([w.asks, w.holds, w.live, w.said]).toEqual([1, ['changed', null], null, NOT_ALLOWED]);
+        expect(connections).toHaveLength(1);
+    });
+
+    it('no answer from Tynn: no connection, and no further dial', async () => {
+        const w = await visit(['no answer', {}]);
+        takenBack.add(lastAsked);
+        await seconds(20 * 60);
+        expect([w.asks, w.holds, w.live]).toEqual([1, ['changed', null], null]);
+        expect(connections).toHaveLength(1);
+    });
+
+    it('a yes followed at once by a no: it stops after that one', async () => {
+        const w = await visit([{}, {}, {}, {}]);
+        mood = 'no';
+        await seconds(20 * 60);
+        expect([w.asks, w.live, w.said]).toEqual([1, null, NOT_ALLOWED]);
+        expect(connections).toHaveLength(1);
+    });
+
+    it('a new connection taken back within a minute is not asked about again; one that lasted is', async () => {
+        const w = await visit([{}, {}, {}]);
+        takenBack.add(lastAsked);
+        await seconds(35);
+        expect([w.asks, connections.length]).toEqual([1, 2]);
+        await seconds(3 * 60);
+        // More than a minute later: a second change of the same access.
+        takenBack.add(lastAsked);
+        await seconds(35);
+        expect([w.asks, connections.length, w.live !== null]).toEqual([2, 3, true]);
+        takenBack.add(lastAsked);
+        await seconds(20 * 60);
+        expect([w.asks, w.live, w.said]).toEqual([2, null, NOT_ALLOWED]);
+    });
 });

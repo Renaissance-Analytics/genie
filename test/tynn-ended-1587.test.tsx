@@ -24,10 +24,10 @@ function tynn() {
     const state = { me: 200, token: PAIRING_TOKEN, reachable: true };
     const say = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
     const jar = new Map<string, string>();
-    const timers: Array<() => void> = [];
+    const timers: Array<{ ms: number; fn: () => void }> = [];
     const ports = {
         ...fakeTynnStorage(), credentials: plainCredentialStore, host: () => 'https://tynn.example',
-        schedule: (_ms: number, fn: () => void) => { timers.push(fn); return () => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1); }; },
+        schedule: (ms: number, fn: () => void) => { const t = { ms, fn }; timers.push(t); return () => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); }; },
         cookies: { set: async (_h: string, n: string, v: string) => { jar.set(n, v); }, get: async (_h: string, n: string) => jar.get(n) ?? null, clear: async () => { jar.clear(); } },
         fetch: async (url: string, init: Parameters<import('../src/main/tynn-account.js').SessionFetch>[1]) => {
             if (!state.reachable) throw new Error('offline');
@@ -37,7 +37,14 @@ function tynn() {
             return state.me === 200 ? say(200, init.method === 'DELETE' ? { revoked: true } : me) : say(state.me, { message: 'Not found.' });
         },
     };
-    return { ports, state, retry: async () => { timers.shift()?.(); for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); } };
+    /** The wait of that length is over. */
+    const after = async (ms: number) => {
+        const i = timers.findIndex((t) => t.ms === ms);
+        if (i < 0) throw new Error(`nothing waits ${ms} ms`);
+        timers.splice(i, 1)[0]!.fn();
+        for (let n = 0; n < 5; n++) await new Promise((r) => setTimeout(r, 0));
+    };
+    return { ports, state, timers, after };
 }
 const code = (c: string): string => c.repeat(64);
 
@@ -52,10 +59,14 @@ describe('the account', () => {
         account.onChange(() => { told += 1; });
         t.state.me = no;
         await account.recheck();
+        expect(account.status().signedIn).toBe(false);
+        // 401 takes the key away; a 404 may be a short fault, and is looked at once more before it is said.
+        if (no === 404) { expect(account.ended()).toBeNull(); await t.after(5_000); }
         const ended = account.ended();
         expect(ended).toMatch(/^[0-9a-f]{12}$/);
         expect(told).toBeGreaterThan(0);
         const next = await TynnAccount.open(t.ports);
+        if (no === 404) await t.after(5_000);
         expect(next.ended()).toBe(ended);
 
         t.state.me = 200;
@@ -65,20 +76,69 @@ describe('the account', () => {
         expect((await TynnAccount.open(t.ports)).ended()).toBeNull();
         t.state.me = no;
         await next.recheck();
+        if (no === 404) await t.after(5_000);
         // Another sign-in that ended is news again, though the last one was closed.
         expect(next.ended()).toMatch(/^[0-9a-f]{12}$/);
         expect(next.ended()).not.toBe(ended);
     });
 
-    it('a passing no heals by itself: Tynn answers again, and nothing is said any more', async () => {
+    it('one short fault at Tynn: signed out at once, nothing is said, and five seconds later it is as before by itself', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        const told: Array<[boolean, string | null]> = [];
+        account.onChange(() => { told.push([account.status().signedIn, account.ended()]); });
+        t.state.me = 404;
+        await account.recheck();
+        expect(account.status().signedIn).toBe(false);
+        t.state.me = 200;
+        await t.after(5_000);
+        expect(told).toEqual([[false, null], [true, null]]);
+        expect(t.timers, 'nothing more is asked').toEqual([]);
+        // A later one is a first one again.
+        t.state.me = 404;
+        await account.recheck();
+        expect(account.ended()).toBeNull();
+        await t.after(5_000);
+        expect(account.ended()).not.toBeNull();
+    });
+
+    it('other calls meanwhile are no second look, and do not put it off', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        t.state.me = 404;
+        for (let i = 0; i < 3; i++) { await account.recheck(); await account.request('/api/v1/me', { method: 'GET' }); }
+        expect(account.ended()).toBeNull();
+        expect(t.timers.filter((x) => x.ms === 5_000)).toHaveLength(1);
+        await t.after(5_000);
+        expect(account.ended()).not.toBeNull();
+    });
+
+    it('a second look that Tynn does not answer says nothing; the next no does', async () => {
         const t = tynn();
         const account = await TynnAccount.open(t.ports);
         await account.signIn(code('a'));
         t.state.me = 404;
         await account.recheck();
+        t.state.reachable = false;
+        await t.after(5_000);
+        expect(account.ended()).toBeNull();
+        t.state.reachable = true;
+        await t.after(30_000);
+        expect(account.ended()).not.toBeNull();
+    });
+
+    it('a no that was said heals by itself: Tynn answers again, and nothing is said any more', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        t.state.me = 404;
+        await account.recheck();
+        await t.after(5_000);
         expect(account.ended()).not.toBeNull();
         t.state.me = 200;
-        await t.retry();
+        await t.after(30_000);
         expect(account.status().signedIn).toBe(true);
         expect(account.ended()).toBeNull();
     });
@@ -97,9 +157,17 @@ describe('the account', () => {
         await account.signIn(code('b'));
         t.state.me = 404;
         await account.recheck();
+        await t.after(5_000);
         expect(account.ended()).not.toBeNull();
         await account.signOut();
         expect(account.ended()).toBeNull();
+        // Pressed while the second look is still to come: there is none any more.
+        t.state.me = 200;
+        await account.signIn(code('c'));
+        t.state.me = 404;
+        await account.recheck();
+        await account.signOut();
+        expect([account.ended(), t.timers]).toEqual([null, []]);
         expect((await TynnAccount.open(t.ports)).ended()).toBeNull();
     });
 });
@@ -113,7 +181,8 @@ describe('what the window is told', () => {
         service.onEvent((dump) => heard.push(dump.ended));
         t.state.me = 404;
         await account.recheck();
-        expect(heard).toEqual([account.ended()]);
+        await t.after(5_000);
+        expect(heard).toEqual([null, account.ended()]);
         expect(service.dump()).toMatchObject({ status: { signedIn: false }, ended: account.ended() });
         expect(account.ended()).not.toBeNull();
         expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('ended: () => featureTynn.dump().ended');
