@@ -785,6 +785,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         });
 
         /** What Genie says of the turn it is in gives the agent no work: ended there, it stood still, and the chat said that it goes on (the review of #1537). */
+        const endedLine = (w: World) => w.host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'notice' && /^(You stopped|Genie.s no-output timeout ended) Bash/.test(r.event.message) ? [r.event.message] : []));
+        const LATER = 'Its turn goes on, and the agent is told as soon as it can take a message.', NOW = 'The agent was told and its turn goes on.';
         const hangs = (w: World) => {
             w.say({ sessionUpdate: 'tool_call', toolCallId: 'hangs', name: 'Bash', title: 'Bash', status: 'pending' }, { sessionUpdate: 'tool_call_update', toolCallId: 'hangs', status: 'in_progress', rawInput: { command: 'bash look.sh' } });
             w.child();
@@ -797,6 +799,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             hangs(w);
             expect(await w.host.stopToolCall(record.id, 'hangs', cause)).toEqual({ ok: true, ended: 1 });
             expect(w.last().prompts).toHaveLength(1);
+            // The line says what is true now: it has not been told yet.
+            expect(endedLine(w)).toEqual([expect.stringContaining(LATER)]);
+            expect(endedLine(w)[0]).not.toContain('was told');
             w.say(says(gone));
             w.endTurn();
             const next = await asked(w, 2);
@@ -817,6 +822,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             hangs(w);
             expect(await w.host.stopToolCall(record.id, 'hangs', 'timeout')).toEqual({ ok: true, ended: 1 });
             expect(await asked(w, 2)).toMatch(/^Genie ended your tool call/);
+            expect(endedLine(w)).toEqual([expect.stringContaining(NOW)]);
             w.say(says(gone));
             w.endTurn();
             expect(await asked(w, 3)).toMatch(GO_ON);
@@ -825,6 +831,15 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             expect(told(w)).toBe(1);
             expect(w.chat()).toHaveLength(1);
             expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('a call is ended and the provider takes nothing in the middle of a turn: the line does not say that the agent was told', async () => {
+            const w = busy();
+            w.host.prompt(record.id, 'more work', 'you');
+            hangs(w);
+            w.last().refuses = true;
+            expect(await w.host.stopToolCall(record.id, 'hangs', 'you')).toEqual({ ok: true, ended: 1 });
+            expect(endedLine(w)).toEqual([expect.stringContaining(LATER)]);
         });
 
         it('asked in the first turn why it is silent: still told to go on, once', async () => {
