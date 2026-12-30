@@ -81,10 +81,10 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         answers(helper('h1', 'Fix the links'), helper('h2', 'Read the log'));
         expect(list()).toEqual(['Fix the links: working', 'Read the log: working']);
         pass(60 * MINUTE);
-        expect(chat()).toEqual(['Started again after the restart: 2 helpers.']);
+        expect(chat()).toEqual(['Started again after the restart: 2 helpers. The agent goes on with its work.']);
         // Its real end is told, once.
         say(over('h1')); pass(FINISHED_AFTER_MS);
-        expect(chat()).toEqual(['Started again after the restart: 2 helpers.', 'Helper finished: Fix the links. All links work.']);
+        expect(chat()).toEqual(['Started again after the restart: 2 helpers. The agent goes on with its work.', 'Helper finished: Fix the links. All links work.']);
         expect(list()).toEqual(['Read the log: working']);
     });
 
@@ -104,7 +104,7 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         say(over('h1'));
         pass(60 * MINUTE);
         expect(list()).toEqual(['Fix the links: waits, finished']);
-        expect(chat()).toEqual(['Started again after the restart: 1 background command.']);
+        expect(chat()).toEqual(['Started again after the restart: 1 background command. The agent goes on with its work.']);
         say(over('c2')); pass(FINISHED_AFTER_MS);
         expect(chat().slice(1)).toEqual(['Helper finished: Fix the links. All links work.']);
         expect(list()).toEqual([]);
@@ -121,7 +121,7 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         answers(helper('n1', 'Read the log', 'h1'));
         pass(60 * MINUTE);
         expect(list()).toEqual(['Fix the links: waits, finished']);
-        expect(chat()).toEqual(['Started again after the restart: 1 helper.']);
+        expect(chat()).toEqual(['Started again after the restart: 1 helper. The agent goes on with its work.']);
     });
 
     it('one that does not come back is told as finished after all, ten minutes later and once', async () => {

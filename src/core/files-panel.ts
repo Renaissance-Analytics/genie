@@ -136,6 +136,11 @@ export function reloadsOpenFile(openPath: string, changed: readonly string[] | u
     return changed === undefined || changed.includes(openPath);
 }
 
+/** The panel's own opening of a file, or its filter: a line in the route stays only with the file it was asked for (Tynn #1543). */
+export function filesRoute(at: Extract<ReturnType<typeof parseRoute>, { surface: 'workspace' }>, file: string | null, filter: 'changed' | null): string {
+    return formatRoute({ ...at, panel: 'files', file, line: file === at.file ? at.line : null, filter, detached: false });
+}
+
 /** Where openFileForUser lands (genie#922): that workspace, its file panel open on the file. Built by the router, never by hand. */
 export function openFileRoute(workspaceId: string, path: string, line: number | null = null): string {
     const base = parseRoute(`genie://workspace/${encodeURIComponent(workspaceId)}?files=`);

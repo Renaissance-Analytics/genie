@@ -11,7 +11,7 @@ import { providerName } from './provider-health.js';
  */
 export type StartCause = 'too-old' | 'signed-out' | 'no-conversation' | 'settings' | 'unknown';
 /** What the card's one button does. */
-export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'switch-off' | 'retry' | 'install-claude-code' | 'install-codex';
+export type StartFix = 'update' | 'sign-in' | 'new-conversation' | 'repair' | 'switch-off' | 'retry' | `install-${InstallableCli}` | `repair-${InstallableCli}`;
 /** The CLIs Genie can install, by their Toolchain names. */
 export type InstallableCli = 'claude-code' | 'codex';
 
@@ -29,6 +29,8 @@ export interface StartFailure {
     readonly repair?: 'claude-config';
     /** A damaged entry of the workspace's .codex/config.toml: the button switches it off, after a yes (Tynn #1246). An older window offers Try again. */
     readonly switchOff?: 'codex-entry';
+    /** The CLI that is there and does not run at all: the button repairs it as the Toolchain page does (Tynn #1525). An older window offers Try again. */
+    readonly broken?: InstallableCli;
 }
 
 /** What is said when an agent's private connections could not be made ready; what went wrong is never repeated (it can hold a key). */
@@ -46,6 +48,19 @@ const CLI_PROVIDER: Readonly<Record<InstallableCli, string>> = { 'claude-code': 
 export function cliNotInstalled(tool: InstallableCli): StartFailure {
     return { cause: 'unknown', words: `${providerName(CLI_PROVIDER[tool])} is not installed on this computer, so the agent did not start.`, said: [], ended: null, install: tool };
 }
+
+/** The CLI of a provider that Genie can install and repair, or `null`. */
+export const cliOf = (provider: string): InstallableCli | null => (Object.keys(CLI_PROVIDER) as InstallableCli[]).find((tool) => CLI_PROVIDER[tool] === provider) ?? null;
+
+/** The card of an agent whose CLI is there and does not run at all (Tynn #1525), in the words of the check that ran it. */
+export function cliDoesNotRun(tool: InstallableCli, words: string): StartFailure {
+    const told = shownLine(words);
+    return { cause: 'unknown', words: /[.!?]$/.test(told) ? told : `${told}.`, said: [], ended: null, broken: tool };
+}
+
+/** A start that failed and nothing known explains: the CLI itself may be what does not run, which only a check of it can tell. */
+export const startUnexplained = (failure: string | null, card: StartFailure | null): boolean => (card === null ? failure !== null && LAUNCH_FAILED.test(failure)
+    : card.cause === 'unknown' && card.install === undefined && card.repair === undefined && card.switchOff === undefined && card.broken === undefined);
 
 /** What is said until its last lines are read, a moment later. */
 export const QUIT_AT_START = 'Claude Code quit as it started.';
@@ -115,6 +130,7 @@ export const START_FIXES: Readonly<Record<StartCause, { readonly fix: StartFix; 
 /** The card's one button. */
 export function startFixOf(failure: StartFailure): { readonly fix: StartFix; readonly label: string; readonly busy: string } {
     if (failure.install !== undefined) return { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
+    if (failure.broken !== undefined) return { fix: `repair-${failure.broken}`, label: `Repair ${providerName(CLI_PROVIDER[failure.broken])}`, busy: 'Repairing…' };
     if (failure.switchOff !== undefined) return { fix: 'switch-off', label: 'Start without the damaged entry', busy: 'Looking…' };
     return failure.repair !== undefined ? { fix: 'repair', label: 'Repair it', busy: 'Looking…' } : START_FIXES[failure.cause];
 }

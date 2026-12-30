@@ -1,7 +1,10 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TreeNav } from '@particle-academy/react-fancy';
-import { openFileRoute } from '../src/core/files-panel.js';
+import { filesRoute, openFileRoute } from '../src/core/files-panel.js';
 import { formatRoute, parseRoute } from '../src/core/route.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 
@@ -31,8 +34,19 @@ describe('the route carries the line', () => {
     });
 });
 
+/** Tynn #1543: a link to `a.ts:600`, then `b.ts` from its tab: b.ts stood marked at a line nobody asked for. */
+describe('the line belongs to the file it was asked for', () => {
+    const at = parseRoute('genie://workspace/tynn?files=src%2Fa.ts&line=600');
+    it('another file, or none, has no line; the same file keeps it', () => {
+        if (at.surface !== 'workspace') throw new Error('not a workspace');
+        expect(parseRoute(filesRoute(at, 'src/b.ts', null))).toMatchObject({ panel: 'files', file: 'src/b.ts', line: null });
+        expect(parseRoute(filesRoute(at, null, null))).toMatchObject({ file: null, line: null });
+        expect(parseRoute(filesRoute(at, 'src/a.ts', 'changed'))).toMatchObject({ file: 'src/a.ts', line: 600, filter: 'changed' });
+    });
+});
+
 const tree = Array.from({ length: 30 }, (_, i) => ({ id: `dir${i}`, label: `dir${i}`, type: 'folder' as const, children: [{ id: `dir${i}/f.ts`, label: 'f.ts', type: 'file' as const, ext: 'ts' }] }));
-const panel = (over: Partial<FilesPanelProps> = {}) => renderToStaticMarkup(
+const files = (over: Partial<FilesPanelProps> = {}) => (
     <FilesPanel
         workspace={{ id: 'tynn', name: 'tynn', path: '/w/tynn' }}
         tree={tree}
@@ -45,14 +59,34 @@ const panel = (over: Partial<FilesPanelProps> = {}) => renderToStaticMarkup(
         onPin={() => {}}
         onClose={() => {}}
         {...(over as object)}
-    />,
+    />
 );
+const panel = (over: Partial<FilesPanelProps> = {}) => renderToStaticMarkup(files(over));
 
 describe('the panel', () => {
     it('the open file lands on the route’s line: Fancy’s FileViewer highlights it', () => {
         expect(panel({ line: 12 })).toContain('data-fancy-code-highlight-line="12"');
         // CONTROL: no line, no highlight.
         expect(panel()).not.toContain('data-fancy-code-highlight-line=');
+    });
+
+    it('ASKED FOR AGAIN, it goes there again; drawn again without that, it stays where the person went (Tynn #1543)', () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+        const show = (over: Partial<FilesPanelProps>) => act(() => root.render(files(over)));
+        const area = () => host.querySelector<HTMLTextAreaElement>('[data-file-column] textarea')!;
+        const line = () => area().value.slice(0, area().selectionStart).split('\n').length;
+        show({ line: 12, lineAsked: 0 });
+        expect(line()).toBe(12);
+        for (const lineAsked of [1, 2]) {
+            area().setSelectionRange(0, 0);
+            show({ line: 12, lineAsked: lineAsked - 1, pinned: true });
+            expect(line()).toBe(1);
+            show({ line: 12, lineAsked, pinned: true });
+            expect(line()).toBe(12);
+        }
+        act(() => root.unmount());
+        host.remove();
     });
 
     it('the tree is virtualized — rows flat, no nested children wrappers; CONTROL: Fancy’s plain tree nests them', () => {
