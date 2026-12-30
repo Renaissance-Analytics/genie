@@ -905,8 +905,8 @@ function AgentViewBody({
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
-                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen.
-                        <span data-account-line="" className="flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen. Drawn, it stands apart from the icons.
+                        <span data-account-line="" className={`flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 ${accountInMenu ? '' : 'px-1.5'}`}>
                         {session?.account ? (
                             // THE ACCOUNT IT IS REALLY ON (Tynn #1084), each step of a move to another (Tynn #1248), or that it STAYS and why.
                             <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-restarting={session.account.restarting ? 'true' : undefined} data-stays={session.account.stays ? 'true' : undefined}
