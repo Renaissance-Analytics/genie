@@ -25,6 +25,8 @@ class Fake {
     loaded: { id: string; context: number }[] = [];
     asked: { what: string; model: string; auth: string | undefined }[] = [];
     max = 262_144; deaf = false;
+    /** These get no answer. */
+    hang: RegExp | null = null;
     server!: Server; address = '';
     constructor(private readonly kind: 'ollama' | 'lmstudio') {}
     async start(): Promise<this> {
@@ -35,6 +37,7 @@ class Fake {
                 const b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx: number }; context_length?: number; input?: unknown };
                 const say = (it: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(it)); }, call = `${req.method} ${req.url}`;
                 this.asked.push({ what: call, model: b.model ?? '', auth: req.headers.authorization });
+                if (this.hang?.test(call)) return;
                 if (call === 'POST /v1/responses') { say({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: this.deaf ? 'I do not know.' : /heron-[0-9]+/.exec(JSON.stringify(b.input))?.[0] ?? '' }] }] }); return; }
                 if (this.kind === 'lmstudio') {
                     if (call === 'GET /api/v1/models') say({ models: [{ key: MODEL, type: 'llm', size_bytes: 5_000, max_context_length: this.max, loaded_instances: this.loaded.map((c) => ({ id: c.id, config: { context_length: c.context } })) }] });
@@ -182,5 +185,16 @@ describe('changing and removing a server', () => {
         expect(await r.beforeTurn(one.id, MODEL)).toMatchObject({ ok: true });
         expect(b.names.size).toBe(2);
         expect(a.did('generate')).toHaveLength(1);
+    });
+});
+
+describe('called off while it loads', () => {
+    it.each(['ollama', 'lmstudio'] as const)('%s: the load is let go at once, and the model is asked nothing', async (kind) => {
+        const fake = await new Fake(kind).start(), one = await saved(fake), off = new AbortController(); fake.hang = /generate|models[/]load/;
+        const going = rooms().check(one.id, MODEL, { second: false, signal: off.signal });
+        await expect.poll(() => fake.asked.filter((a) => fake.hang!.test(a.what)).length).toBe(1);
+        off.abort();
+        expect((await going).ok).toBe(false);
+        expect(fake.did('responses')).toEqual([]);
     });
 });
