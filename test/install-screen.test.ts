@@ -46,7 +46,9 @@ describe('the shell draws it (comments stripped)', () => {
         expect(src).toMatch(/<InstallScreen\b/);
         // Every way to install goes through askInstall: the update's own buttons, and the two notices' (Tynn #1285).
         expect(src).toMatch(/action === 'update-install' \? askInstall\(\)/);
-        expect(src.match(/install: askInstall,/g) ?? []).toHaveLength(2);
+        expect(src.match(/install: \(\) => askInstall\(\),/g) ?? []).toHaveLength(2);
+        // And "Update anyway", where it was held back (Tynn #1360).
+        expect(src.match(/askInstall\(\{ anyway: true \}\)/g) ?? []).toHaveLength(1);
         expect(src.match(/updates\.install\(/g) ?? []).toHaveLength(1);
     });
 });

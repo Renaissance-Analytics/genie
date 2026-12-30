@@ -70,6 +70,7 @@ const OPENS_HERE = new Map<string, string>([
     ['components/WorkspaceTabs.tsx "share-workspace"', 'its dialog opens, and shows the links loading'],
     ['components/NoticeToasts.tsx data-notice-more', 'unfolds the notices this window has already'],
     ['components/NoticeToasts.tsx data-notice-fewer', 'folds them again'],
+    ['components/UnsavedThere.tsx "cancel-update"', 'the question goes; nothing is asked of the host'],
 ]);
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
