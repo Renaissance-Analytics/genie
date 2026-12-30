@@ -190,6 +190,8 @@ export interface GenieBrowserWindows {
     machines(connected: readonly BrowserMachine[]): void;
     /** Another workstation did not open a site, and why (Tynn #1261): its tab says so, in place of the engine's error. */
     siteRefused(key: string, host: string, reason: string): void;
+    /** The sites being opened in the person's own browser, as the host says it (Tynn #1285). */
+    openingYours(hosts: readonly string[]): void;
     /** The person left another machine, or this device was `removed` there (Tynn #1078): its logins end and its pages close. */
     machineLeft(key: string, removed: boolean): void;
     /** The door to another workstation moved (a reconnect): its session is routed to the new one. */
@@ -242,7 +244,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     const openInYourBrowser = async (host: string): Promise<BrowserAnswer> => {
         if (!options.openInYourBrowser) return { ok: false, error: 'this Genie browser is not linked to Genie' };
         try {
-            const url = await options.openInYourBrowser(host);
+            const url = await set.openYours(host, () => options.openInYourBrowser!(host));
             if (!/^https:\/\/[a-z0-9.-]+\.gen$/i.test(url)) return { ok: false, error: `Genie answered ${url}, not a Genie site` };
             await shell.openExternal(url);
             return { ok: true };
@@ -466,6 +468,7 @@ export function genieBrowserWindows(options: GenieBrowserWindowOptions): GenieBr
     const set = new GenieBrowserSet({ enabledHosts: options.enabledHosts, ...(options.siteLabels ? { siteLabels: options.siteLabels } : {}), storeOf, makeWindow, endSession });
     return {
         setNotice: (next, restart = false) => set.setNotice(next, restart),
+        openingYours: (hosts) => { set.openingYours(hosts); },
         machines(next) {
             for (const m of next) remotes.set(m.key, { key: m.key, machine: m.name, notice: m.notice, hosts: m.hosts, port: () => options.remotePort?.(m.key) ?? 0, ca: () => options.remoteCa?.(m.key) ?? null });
             set.machines(next);

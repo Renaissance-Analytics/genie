@@ -91,6 +91,8 @@ export type BrowserEvent =
     | { readonly kind: 'remoteRefused'; readonly key: string; readonly host: string; readonly reason: string }
     /** The person left another machine, or this device was `removed` there (Tynn #1078). */
     | { readonly kind: 'remoteLeft'; readonly key: string; readonly removed: boolean }
+    /** The sites being opened in the person's own browser now (Tynn #1285). Only to a browser that asked for it. */
+    | { readonly kind: 'opening'; readonly hosts: readonly string[] }
     | { readonly kind: 'pages'; readonly pages: readonly BrowserPage[] }
     /** A panel's site, alone in its own window (the owner: "a single site ux"). */
     | { readonly kind: 'openSingle'; readonly panelKey: string; readonly url: string }
@@ -150,6 +152,9 @@ export class BrowserService {
     #launch: BrowserLaunch | null = null;
     #browser: string | null = null;
     #machines: readonly BrowserMachine[] = [];
+    #opening: readonly string[] = [];
+    /** The linked browser asked what is being opened, so it knows the event: one from before it takes what it does not know for a page to open. */
+    #hearsOpening = false;
     #held: Array<Extract<BrowserEvent, { kind: 'open' | 'openSingle' }>> = [];
     readonly #popped = new Map<string, string>();
     #pages: readonly BrowserPage[] = [];
@@ -199,6 +204,13 @@ export class BrowserService {
         if (JSON.stringify(this.#machines) === JSON.stringify(machines)) return;
         this.#machines = machines;
         this.#emit({ kind: 'machines', machines });
+    }
+
+    /** The sites being opened in the person's own browser, whichever window asked (Tynn #1285). */
+    opening(hosts: readonly string[]): void {
+        if (JSON.stringify(this.#opening) === JSON.stringify(hosts)) return;
+        this.#opening = hosts;
+        if (this.#hearsOpening) this.#emit({ kind: 'opening', hosts });
     }
 
     /** What a browser is given: genie-host's door, with the launch when a window has said it. */
@@ -264,6 +276,7 @@ export class BrowserService {
             case 'register': {
                 if (this.#browser === null) this.#emit({ kind: 'browserUp', up: true });
                 this.#browser = from;
+                this.#hearsOpening = false;
                 this.#startedAt = null;
                 const held = this.#held;
                 this.#held = [];
@@ -302,6 +315,11 @@ export class BrowserService {
                 if (host === null) throw new Error('that is not a Genie site');
                 if (!this.#ports.openInYourBrowser) throw new Error('this Genie serves no sites');
                 return this.#ports.openInYourBrowser(host);
+            }
+            case 'opening': {
+                if (from !== this.#browser) throw new Error('only the linked browser asks what is being opened');
+                this.#hearsOpening = true;
+                return this.#opening;
             }
             case 'popBack': {
                 const panelKey = String(args[0]);
@@ -367,6 +385,7 @@ export class BrowserService {
     dropped(connection: string): void {
         if (this.#browser === connection) {
             this.#browser = null;
+            this.#hearsOpening = false;
             this.#emit({ kind: 'browserUp', up: false });
             for (const call of this.#calls.values()) { clearTimeout(call.timer); call.reject(new Error('the Genie browser went away')); }
             this.#calls.clear();
