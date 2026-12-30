@@ -68,7 +68,7 @@ export const ICON_NAMES: readonly string[] = [
     'hand', 'user-plus',
     // A Claude account's Sign in, and Sign out and remove (Tynn #1011).
     'log-in', 'log-out',
-    'settings', 'folder', 'x', 'square-terminal', 'pin',
+    'settings', 'folder', 'x', 'square-terminal', 'pin', 'pin-off',
     // The rail's Hosting / AgentInbox rows (Toolchain uses 'wrench'), and a hibernated workspace's row.
     'server', 'mail', 'moon',
     // The workspace row's background-process indicator (Genie 1's runtime pill, 2026-10-19).

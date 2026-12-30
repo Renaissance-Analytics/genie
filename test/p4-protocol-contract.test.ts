@@ -90,6 +90,8 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.clear': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
     // The councils (Tynn #867): this host has none, and says so the same both ways.
     'councils.overview': [], 'councils.proposal': ['ui-kit', 'UI-0001'], 'councils.act': [{ kind: 'check' }],
+    // The pins (Tynn #1611), the same.
+    'pins.list': [], 'pins.act': [{ kind: 'off', id: 'pin_1' }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],

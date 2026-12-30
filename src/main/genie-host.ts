@@ -395,6 +395,7 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { PinStore, pinsOwnAnswers } from './pin-store.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { contactsOwnAnswers, contactsPage } from './contacts-page.js';
 import { makeCouncil } from './council-maker.js';
@@ -701,6 +702,12 @@ async function main(): Promise<void> {
     // Before any agent comes back, and again while Genie runs (Tynn #1286).
     void chatDates.look();
     setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
+    // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
+    const pins = await PinStore.open({
+        home, log: say, agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
+        workspaceName: (id) => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; },
+        tell: (agentId, text) => own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }),
+    });
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
     const missingWorkspaces = nodeMissingWorkspaces(() => hostRegistry.workspaceStates(), say);
     missingWorkspaces.onChange(() => { phoneRegistryNow?.touch(); });
@@ -1917,6 +1924,8 @@ async function main(): Promise<void> {
                 ...activityLogOwnAnswers(activityPort),
                 // The councils (Tynn #867), for every client that may see them.
                 ...councilsOwnAnswers(() => councilPageNow),
+                // What is pinned for the person (Tynn #1611).
+                ...pinsOwnAnswers(() => pins),
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
                 ...contactsOwnAnswers(() => contactsPort),
@@ -1927,6 +1936,7 @@ async function main(): Promise<void> {
             accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
             contacts: { onChange: (listener) => { contactChanges.add(listener); return () => { contactChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
+            pins: { onChange: (listener) => pins.onChange(listener) },
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
@@ -3898,6 +3908,7 @@ async function main(): Promise<void> {
             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
         }),
         settings,
+        workspacesDuring: (work, run) => (hostFeatures ? hostFeatures.during(work, run) : run()),
         workspaceLifecycle: {
             terminals: () => terminalHost,
             supervisor: () => processSupervisor,
@@ -4381,6 +4392,8 @@ async function main(): Promise<void> {
         flows: { store: hostFlows, runNow: (id, by) => hostFlows.runNow(id, by), stopRun: (id, by) => flowsService.stopRun(id, by), approve: (caller, action, detail, call) => approvals.gate(caller, action, detail, call) },
         // THE AGENTS' `council` (Tynn #865): an agent's own actions in this host's councils, and none of an owner's.
         councils: councils.forAgents,
+        // THE AGENTS' `pin` (Tynn #1611): what each pins for the person, its own alone.
+        pins,
         // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
         compliance,
         // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.

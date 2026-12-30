@@ -1,5 +1,6 @@
 import { askedOf } from './account-settings.js';
 import { turnStopOffered } from './agent-view.js';
+import { workspacePress } from './feature-press.js';
 import type { AtWork } from './at-work.js';
 import type { HostActionName } from './host-actions.js';
 import type { LiveSession } from './roster.js';
@@ -9,9 +10,11 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly provider?: string | undefined; readonly workspaceId?: string | undefined; readonly state?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
+    /** Every workspace, the hibernated ones too. */
+    readonly workspaces?: readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | undefined;
     /** The switch offers standing. `null` = not known. */
     readonly offers?: readonly { readonly id: string }[] | null | undefined;
     /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */
@@ -45,6 +48,8 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
         case 'accounts.keep-key': return now.accounts !== undefined && now.accounts.some((a) => askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of);
         case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
+        case 'workspace.hibernate': return now.workspaces !== undefined && now.workspaces.some((w) => w.asleep === true && workspacePress(action, w.id).of === of);
+        case 'workspace.remove': return now.workspaces !== undefined && !now.workspaces.some((w) => workspacePress(action, w.id).of === of);
         case 'accounts.test': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.test?.state === 'running');
         case 'mcp.retry': return now.mcp === null;
         case 'update.download': return update != null && update.phase !== 'available';
@@ -67,6 +72,9 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     }
     // The run it had is over: another one is coming up, or up.
     if (action === 'agent.restart') {
+        // On the Dashboard only its row is known: broken when it was asked, and no longer.
+        const row = now.rows?.find((r) => r.id === of);
+        if (row !== undefined && row.state !== 'broken' && before?.rows?.find((r) => r.id === of)?.state === 'broken') return true;
         const was = before?.sessions?.get(of), is = now.sessions?.get(of);
         return is != null && was !== undefined && ((is.starting === true && was?.starting !== true) || (is.running && is.startedAt !== (was?.startedAt ?? null)));
     }
@@ -80,4 +88,10 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
         return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
+}
+
+type Known = readonly { readonly id: string; readonly asleep?: boolean | undefined }[] | null | undefined;
+/** Every workspace of a snapshot: the hibernated ones are listed apart there, and have not gone. `undefined`: not known yet. */
+export function everyWorkspace({ workspaces, hibernatedWorkspaces }: { readonly workspaces: Known; readonly hibernatedWorkspaces?: Known }): HostSays['workspaces'] {
+    return workspaces ? [...workspaces, ...(hibernatedWorkspaces ?? []).map(({ id }) => ({ id, asleep: true }))] : undefined;
 }
