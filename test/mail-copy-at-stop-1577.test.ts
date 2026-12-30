@@ -103,6 +103,14 @@ describe('an update stops Genie', () => {
         expect(MAIL_COPY_STANDS_MS).toBeLessThan(MAIL_COPY_AT_STOP_MS);
         expect(MAIL_COPY_AT_STOP_MS + 10_000).toBeLessThanOrEqual(stall);
     });
+    it('with everything else a stop waits for at the longest, the host is gone within what an update gives it', () => {
+        const gone = Number(/HOST_GONE: Duration = Duration::from_secs[(]([0-9]+)[)]/.exec(source('native', 'launcher', 'src', 'host.rs'))?.[1]) * 1_000;
+        const host = source('src', 'main', 'genie-host.ts'), of = (name: string): number => Number(new RegExp(`const ${name} = ([0-9_]+);`).exec(host)?.[1]?.replaceAll('_', ''));
+        // The agents and the readings of accounts side by side, then a tool being replaced (30 s, in the shutdown itself), this copy, and the saves.
+        const longest = of('QUIT_READING_MS') + 30_000 + MAIL_COPY_AT_STOP_MS + of('SAVES_ON_STOP_MS');
+        expect(longest).toBeGreaterThan(MAIL_COPY_AT_STOP_MS);
+        expect(longest).toBeLessThan(gone);
+    });
     it('it is a step of its own, so that time is counted from where it begins', () => {
         const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close();');
         expect(close).toBeGreaterThan(0);
