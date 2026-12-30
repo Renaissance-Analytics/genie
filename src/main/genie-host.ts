@@ -356,7 +356,7 @@ import { TynnAccount } from './tynn-account.js';
 import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
-import { MACHINE_STATUS_FILE, startMachineStatus } from './managed-status.js';
+import { startMachineStatus } from './managed-status.js';
 import { recordShutdown } from './shutdown-record.js';
 import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
@@ -4456,7 +4456,7 @@ async function main(): Promise<void> {
     lifecycleLog(`host serving pid=${process.pid} build=${build}`);
     // What keeps a cloud workstation reads here that this host lives, and what a restart would cut off (managed-status.ts).
     const stopMachineStatus = managed === null ? () => {} : startMachineStatus({
-        file: join(runtime, MACHINE_STATUS_FILE), pid: process.pid, version: hostGenieVersion, schedule: inMs, log: say,
+        file: join(runtime, 'workstation-status.json'), pid: process.pid, version: hostGenieVersion, schedule: inMs, log: say,
         read: () => ({
             relay: relayHostService.status().relay.state, signedIn: tynnAccountNow?.status().signedIn === true, why: machineSignIn?.why() ?? null,
             agentsWorking: hostRegistry.listAgents().filter((a) => host.probe(a.id)?.inTurn === true).length, terminals: terminalHost.list().length,
