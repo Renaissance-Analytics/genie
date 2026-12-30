@@ -10,6 +10,7 @@ import { searchSettings, SETTINGS } from '../src/core/settings.js';
 import { runtimeDir } from '../src/main/paths.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
+import { byAgentName } from '../src/renderer/components/ImportedAgents.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
@@ -88,6 +89,20 @@ const settingsPage = (section: 'workspace-defaults' | 'general', query?: string)
 const line = (html: string) => /<(li|div)[^>]*data-tools-setting-is[\s\S]*?<\/\1>/.exec(html)?.[0] ?? '';
 const ways = (html: string) => [...line(html).matchAll(/href="#([^"]+)"/g)].map((m) => m[1]!.replace(/&amp;/g, '&'));
 
+describe('what a person reads in a choice', () => {
+    it('a provider by its name and a layout in words, never the stored value', () => {
+        for (const html of [workspacePage(AGENTS), settingsPage('workspace-defaults')]) {
+            expect(html).toMatch(/Provider for new agents/);
+            expect(html).toContain('Claude Code');
+            for (const raw of ['claude', 'codex', 'single']) expect(html, raw).not.toMatch(new RegExp(`>${raw}<`));
+        }
+        expect(workspacePage(AGENTS)).toContain('One at a time');
+        const labels = (key: string) => { const s = SETTINGS.find((d) => d.key === key)!; return s.type === 'enum' ? s.options.map((o) => s.optionLabels?.[o]) : []; };
+        expect(labels('default_agent')).toEqual(['Claude Code', 'Codex']);
+        expect(labels('panel_layout')).toEqual(['One at a time', 'Two columns', 'Two rows', '2×2 grid']);
+    });
+});
+
 describe('where it is set instead', () => {
     it('a workspace’s Settings say so, with a way to each of its own Claude agents and to no other', () => {
         const html = workspacePage(AGENTS);
@@ -96,6 +111,13 @@ describe('where it is set instead', () => {
         expect(line(html)).toMatch(/A Codex agent has no such setting/);
         expect(ways(html)).toEqual(['genie://agent/a1?tab=settings&section=permissions']);
         expect(line(html)).toContain('atlas');
+    });
+    it('they stand in the order of the Agents list below, however they come', () => {
+        const names = ['swift', 'atlas', 'finch', 'Cedar', 'heron', 'cedar-2'];
+        const html = workspacePage(names.map((n, i) => row(`a${i}`, n, 'claude', 'w1')) as never[]);
+        expect([...line(html).matchAll(/title="Open ([^’]+)’s permissions"/g)].map((m) => m[1])).toEqual(['atlas', 'Cedar', 'cedar-2', 'finch', 'heron', 'swift']);
+        expect([...names].map((name) => ({ name })).sort(byAgentName).map((a) => a.name)).toEqual(['atlas', 'Cedar', 'cedar-2', 'finch', 'heron', 'swift']);
+        expect(readFileSync('src/renderer/components/ImportedAgents.tsx', 'utf8').match(/\.sort\(byAgentName\)/g)).toHaveLength(2);
     });
     it('a workspace without a Claude agent: the words, and no way to nowhere', () => {
         expect(ways(workspacePage([AGENTS[1]!]))).toEqual([]);
