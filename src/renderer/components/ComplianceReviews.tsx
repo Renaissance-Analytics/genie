@@ -68,7 +68,13 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
+            {/* Said once, above them all (Tynn #1551); a window that only looks has no button it could be about. */}
+            {value.reviews.length > 0 && !readOnly && value.cannot ? (
+                <p data-reviews-cannot="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="info" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{value.cannot}</span></p>
+            ) : value.reviews.length > 0 && !readOnly && value.instead ? (
+                <p data-reviews-by="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{value.instead}</span></p>
+            ) : null}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly || value.cannot ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
