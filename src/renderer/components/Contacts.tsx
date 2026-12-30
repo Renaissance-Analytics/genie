@@ -404,7 +404,7 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                         <Right>{here ? (ask ? <>come in when you allow it, <strong className="font-semibold">each time</strong></> : <>come in <strong className="font-semibold">without asking you each time</strong></>)
                             : offer.askEachVisit ? `come in when ${first} allows it, each time` : 'come in without being asked each time'}</Right>
                         <Right>see {here ? 'your' : 'their'} agents there and knock on them</Right>
-                        <Right not>not {offer.control ? '' : 'change anything there, '}see who else has access, lock or remove {machine}, or add account keys</Right>
+                        <Right not>{offer.control ? '' : 'change anything there, '}see who else has access, lock or remove {machine}, or add account keys</Right>
                     </ul>
                     {here ? <>
                         <Heading>{first} asks for {offer.whole ? 'the whole workstation' : usedWords(offer, machine)}. You can give less.</Heading>
@@ -423,7 +423,7 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
 }
 
 function Right({ not = false, children }: { not?: boolean; children: ReactNode }) {
-    return <li className={`flex items-start gap-2.5 ${not ? 'text-[var(--fg-3)]' : ''}`}><Icon name={not ? 'x' : 'check'} size="xs" className={`mt-0.5 shrink-0 ${not ? '' : 'text-[var(--success)]'}`} /><span className="min-w-0">{children}</span></li>;
+    return <li className={`relative flex items-start gap-2.5 ${not ? 'text-[var(--fg-3)]' : ''}`}><Icon name={not ? 'x' : 'check'} size="xs" className={`mt-0.5 shrink-0 ${not ? '' : 'text-[var(--success)]'}`} /><span className="min-w-0">{not ? <span className="sr-only">Not allowed: </span> : null}{children}</span></li>;
 }
 
 /* ---------------------------------------------------------------- one relationship, in the Dashboard's place */
