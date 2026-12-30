@@ -181,15 +181,22 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
     type Answer = { signedIn: boolean; email?: string } | 'silent';
     const main = (answer: Answer) => {
         const now = { answer }, list = [one, two];
+        let asks = 0, hold: Promise<void> | null = null;
         const describe = async () => {
-            if (now.answer === 'silent') throw new Error('it did not answer');
-            const { signedIn, email } = now.answer;
+            asks += 1;
+            const answer = now.answer, wait = hold;
+            hold = null; await wait;
+            return said(answer);
+        };
+        const said = (answer: Answer) => {
+            if (answer === 'silent') throw new Error('it did not answer');
+            const { signedIn, email } = answer;
             return { signedIn, ...(email ? { email } : {}), requestedConfigDir: null, method: signedIn ? 'subscription' : 'none', billing: signedIn ? 'subscription' : 'none', loginExpiresAt: null, configDirectoryMatches: true } as never;
         };
         const refused: RefusedSignIns = new RefusedSignIns({ changed: () => {} });
         const ports = { accounts: () => list, describe, defaultDir: () => null };
         const both = { ...ports, recordIdentity: async () => {}, changed: () => {}, signedOut: refused };
-        return { now, ports, refused, list, live: provider === 'codex' ? new CodexAccountsLive(both) : new ClaudeAccountsLive(both) };
+        return { now, ports, refused, list, asked: () => asks, holdNext: (until: Promise<void>) => { hold = until; }, live: provider === 'codex' ? new CodexAccountsLive(both) : new ClaudeAccountsLive(both) };
     };
     const NOBODY = { signedIn: false }, ELSE = { signedIn: true, email: 'somebody-else@example.invalid' }, ITS = { signedIn: true, email: 'aux@example.invalid' };
 
@@ -240,7 +247,7 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
             const ports = { ...w.ports, recordIdentity: async () => {}, changed: () => { look(); }, signedOut: refused };
             const live = provider === 'codex' ? new CodexAccountsLive(ports) : new ClaudeAccountsLive(ports);
             const probes: UsageProbes = new UsageProbes({
-                read: async () => room(60), canRead: (a) => { reads += 1; return usageReadRefusal(a, w.ports); }, lastReadingAt: () => null,
+                read: async () => room(60), canRead: (a) => { reads += 1; return usageReadRefusal(a, { ...w.ports, heard: (dir, status) => live.heard(dir, status as never) }); }, lastReadingAt: () => null,
                 begins: () => refused.mark(), signedOut: (a, by, since) => { refused.ended(a.id, by, since); }, offer: (a) => { refused.signedIn(a.id); }, changed: () => { look(); }, now: () => NOW,
             });
             const shown = () => {
@@ -291,6 +298,31 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
             await w.press(); w.now.answer = ELSE; await w.live.refresh();
             w.now.answer = ITS;
             await w.live.refresh();
+            expect(w.shown()).toBe('signed in: no line');
+        });
+
+        it('a read that works says on the badge too whose sign-in it is now, with no question more than the read asks', async () => {
+            const w = card(ELSE);
+            await w.press(); await w.live.refresh();
+            expect(w.shown()).toBe(`on another account: ${USAGE_FAILURE.homeOtherAccount}`);
+            w.now.answer = ITS;
+            const asked = w.asked();
+            expect(await w.press()).toBe('read');
+            expect([w.shown(), w.asked() - asked]).toEqual(['signed in: no line', 1]);
+            // The other account of that folder is not the one signed in there.
+            expect(w.live.view()[A]).toMatchObject({ signedIn: false, elsewhere: true });
+        });
+
+        it('a look begun before that read does not bring the old badge back', async () => {
+            const w = card(ELSE);
+            await w.live.refresh();
+            let release!: () => void;
+            const held = new Promise<void>((go) => { release = go; });
+            w.holdNext(held);
+            const look = w.live.refresh();
+            w.now.answer = ITS;
+            await w.press();
+            release(); await look;
             expect(w.shown()).toBe('signed in: no line');
         });
 
@@ -387,6 +419,30 @@ describe('the panel and Settings', () => {
     const press = async (el: Element | null | undefined) => { await act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
     const badge = (el: Element | null) => el?.querySelector('[data-account-live]')?.textContent;
     const buttons = (el: Element | null) => [...(el?.querySelectorAll('[data-action="account-switch"], [data-action="account-sign-in"]') ?? [])].map((b) => b.textContent?.trim());
+
+    it('what the last read said comes after every control of the card, so none of them moves when it comes or goes (Tynn #1579)', async () => {
+        const w = world('claude');
+        await w.live.refresh();
+        const draw = () => { act(() => root.render(<AccountsChip view={w.snapshot().providers.find((p) => p.provider === 'claude')!} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true as const })} onSwitch={() => {}} />)); };
+        draw();
+        await press(host.querySelector('[data-account-chip="claude"]'));
+        const card = (id: string) => document.querySelector(`[data-account-popover="claude"] [data-account="${id}"]`)!;
+        const controls = (id: string) => [...card(id).querySelectorAll('[data-action]')].map((b) => b.getAttribute('data-action'));
+        const before = [controls(A), controls(B)];
+        expect(before).toEqual([['check-usage'], ['check-usage', 'account-switch']]);
+        for (const code of [USAGE_FAILURE.timeout, USAGE_FAILURE.noReading]) {
+            w.probes.forget(A); w.probes.forget(B);
+            const failed = { state: 'failed' as const, code, reason: 'said', at: NOW };
+            const view = w.snapshot().providers.find((p) => p.provider === 'claude')!;
+            act(() => root.render(<AccountsChip view={{ ...view, accounts: view.accounts.map((a) => ({ ...a, usage: failed })) }} offer={null} now={NOW} onAccountsAct={async () => ({ ok: true as const })} onSwitch={() => {}} />));
+            for (const id of [A, B]) {
+                const note = card(id).querySelector('[data-account-usage-failed]')!;
+                expect(note).not.toBeNull();
+                for (const control of card(id).querySelectorAll('[data-action]')) expect(control.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            }
+            expect([controls(A), controls(B)]).toEqual(before);
+        }
+    });
 
     it.each([['claude', SIGNED_OUT], ['codex', SIGNED_OUT], ['claude', REFUSED]] as const)('%s (%o): open all the while, the card turns to Not signed in with Sign in again', async (provider, by) => {
         const w = world(provider);
