@@ -95,6 +95,8 @@ let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
 /** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
 let narrow = false;
+/** The contacts of this machine: relationship, and the workstation it is with (Tynn #1556). */
+let contacts: Array<[string, string]> = [];
 const ended: string[] = [];
 
 /** Let queued frames land (microtasks), without moving the clock. */
@@ -106,6 +108,7 @@ beforeEach(async () => {
     tynn = fakeTynn();
     connections = [];
     narrow = false;
+    contacts = [];
     ended.length = 0;
     link = relayHostLink({
         socket: relay.socket,
@@ -115,6 +118,7 @@ beforeEach(async () => {
         fingerprint: hostFingerprint, sign: (d) => sign(null, d, hostKey.privateKey),
         signedInHere: () => 'user_1',
         restrictedNow: () => narrow,
+        knowsContact: (relationship, station) => contacts.some(([r, w]) => r === relationship && w === station),
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
             if (!check.ok) return check;
@@ -244,6 +248,45 @@ describe('a machine that now lets fewer people in (Tynn #1293)', () => {
         narrow = true;
         await expect(guest()).rejects.toThrow(/share link/);
         expect(connections).toHaveLength(0);
+    });
+});
+
+/**
+ * A CONTACT'S MAIL SESSION LASTS WHILE NOTHING CHANGED (Tynn #1556). Whoever looks at a session again, or renews it, has to ask who
+ * this machine's contacts are, as its admission does: a look that forgets to (`principalOf` without `knowsContact`) finds a stranger,
+ * and ends the session of every contact. Two changes to those functions can merge without a conflict and lose exactly that.
+ */
+describe('the mail session of a contact, when nothing changed', () => {
+    const contact = async () => {
+        contacts = [['rel_1', 'ws_harbour']];
+        tynn.signs((pop) => ({ cnf: { jkt: thumbprint(pop) }, sub: 'user_2', cap: 'mail', scope: ['mail'], behalf: 'relationship', rel: 'rel_1', src: 'relationship', src_ws: 'ws_harbour', share_origin: undefined, sites: {} }));
+        const { transport } = await guest();
+        expect(connections.at(-1)!.preAuth).toMatchObject({ mail: true, station: 'ws_harbour', relationship: 'rel_1', isOwner: false });
+        return transport;
+    };
+    it('is not ended when it is looked at again: before something is done, when told that access changed, and by the timer', async () => {
+        const transport = await contact();
+        expect(await connections.at(-1)!.recheck!()).toBeNull();
+        await link.revalidate(); await settle();
+        expect(transport.closedBecause()).toBeNull();
+        await vi.advanceTimersByTimeAsync(5 * 60_000); await settle();
+        expect(transport.closedBecause()).toBeNull();
+        // All of that on its first grant: no renewal has had a part in it.
+        expect(tynn.mints).toHaveLength(1);
+        expect(await stillConnected(transport)).toBe(true);
+    });
+    it('is not ended by its renewals', async () => {
+        const transport = await contact();
+        await vi.advanceTimersByTimeAsync(40 * 60_000); await settle();
+        expect(transport.closedBecause()).toBeNull();
+        expect(tynn.mints.length).toBeGreaterThanOrEqual(3);
+        expect(await stillConnected(transport)).toBe(true);
+    });
+    it('CONTROL: once it is no contact any more, the next look ends it, though Tynn still calls the grant active', async () => {
+        const transport = await contact();
+        contacts = [];
+        await link.revalidate(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
     });
 });
 
