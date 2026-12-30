@@ -101,6 +101,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // --- STATE that is this root's alone: logins, secrets in files, pointers to the keychain, trust ---------------------
     state(DATA_ROOT_FILE, false, 'this manifest', { atStart: true }),
     state('workstation.json', false, 'which workstation this is to Tynn; its key is in the keychain'),
+    state('contacts.json', false, 'the relationships that were cut here and that Tynn has not heard yet: ids only (Tynn #1555)'),
     state('credentials/', false, 'who is signed in to Tynn; the credential is in the keychain', { names: ['tynn.json'], transient: [TEMPS] }),
     state('runtime/councils.db', false, 'the councils, their votes and the log this machine’s council key signed; the key is in the keychain'),
     state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
