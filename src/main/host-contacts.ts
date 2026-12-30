@@ -70,6 +70,8 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
 export class HostContacts {
     readonly book: ContactBook;
     readonly channel: WorkstationChannel;
+    /** Calls signed as this workstation, for whatever else the host asks Tynn as itself. */
+    readonly call: WorkstationCall;
     readonly #ports: HostContactsPorts;
     #workstation: string | null = null;
     #cancelRecheck: (() => void) | null = null;
@@ -85,7 +87,7 @@ export class HostContacts {
     private constructor(ports: HostContactsPorts) {
         this.#ports = ports;
         const workstation = (): string | null => this.#workstation;
-        const call = workstationCalls({ ...ports, workstation });
+        const call = this.call = workstationCalls({ ...ports, workstation });
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => call(method, `/relationships${path}`, body),

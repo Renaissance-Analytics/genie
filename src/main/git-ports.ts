@@ -110,8 +110,8 @@ export async function gitCommit(path: string, message: string): Promise<void> {
 }
 
 /** A git command with per-command config in its environment (see gitClone); rejects with git's words, secrets scrubbed. */
-function gitWithAuth(cwd: string | undefined, args: readonly string[], auth?: GitAuth): Promise<string> {
-    const env: NodeJS.ProcessEnv | undefined = auth && auth.config.length > 0 ? { ...process.env, ...gitConfigEnv(auth.config) } : undefined;
+function gitWithAuth(cwd: string | undefined, args: readonly string[], auth?: GitAuth, more?: Readonly<Record<string, string>>): Promise<string> {
+    const env: NodeJS.ProcessEnv | undefined = more || (auth && auth.config.length > 0) ? { ...process.env, ...more, ...gitConfigEnv(auth?.config ?? []) } : undefined;
     const scrub = (text: string) => redactSecrets(text, auth?.secrets ?? []);
     return new Promise<string>((resolve, reject) => {
         gitExecFile(resolveProgram('git'), [...args], { windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) }, (error, stdout, stderr) =>
@@ -181,6 +181,27 @@ export async function gitPushMain(path: string, auth?: GitAuth): Promise<void> {
  */
 export function gitClone(url: string, into: string, auth?: GitAuth, branch?: string | null): Promise<void> {
     return gitWithAuth(undefined, ['clone', '--recurse-submodules', ...(branch ? ['--branch', branch] : []), '--', auth?.url ?? url, into], auth).then(() => {});
+}
+
+/**
+ * A CLONE WITH NOBODY THERE (Tynn #1569; assigned-workspaces.ts): the repository, and then the ones in it, so that each can
+ * be told apart. git asks no one for a password, and a connection that stops moving ends in a minute with git's words.
+ */
+const UNATTENDED = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+const unattended = (auth: GitAuth): GitAuth => ({ ...auth, config: [...auth.config, ['http.lowSpeedLimit', '1'], ['http.lowSpeedTime', '60']] });
+
+export async function gitCloneAlone(url: string, into: string, auth: GitAuth): Promise<void> {
+    await gitWithAuth(undefined, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED);
+}
+
+export async function gitSubmodules(path: string, auth: GitAuth): Promise<void> {
+    await gitWithAuth(path, ['submodule', '--quiet', 'update', '--init', '--recursive'], unattended(auth), UNATTENDED);
+}
+
+/** The addresses a folder's `.gitmodules` names, as written there; none without that file. */
+export async function gitSubmoduleUrls(path: string): Promise<string[]> {
+    const out = await git(path, ['config', '-f', '.gitmodules', '--get-regexp', '^submodule[.].*[.]url$']).catch(() => '');
+    return out.split('\n').map((line) => line.slice(line.indexOf(' ') + 1).trim()).filter((url) => url !== '');
 }
 
 /** Config entries as git's environment: GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, appended after any already there. */

@@ -241,6 +241,8 @@ import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { HostContacts } from './host-contacts.js';
+import { openAssignedWorkspaces } from './assigned-workspaces-host.js';
+import type { AssignedWorkspaces, Done } from './assigned-workspaces.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -358,7 +360,7 @@ import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { MACHINE_STATUS_FILE, startMachineStatus } from './managed-status.js';
 import { recordShutdown } from './shutdown-record.js';
-import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
+import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, setupReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
 import { APPROVAL_SWEEP_MS, ApprovalQueue, SWITCH_ANSWERS } from './approval-queue.js';
@@ -1745,7 +1747,7 @@ async function main(): Promise<void> {
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
-    void HostContacts.open({
+    const contactsOpening = HostContacts.open({
         home,
         tynnHost: TYNN_HOST,
         identity: () => workstationService.standing(TYNN_HOST),
@@ -1760,7 +1762,7 @@ async function main(): Promise<void> {
         schedule: tynnTimer,
         onChange: () => featureChanged(),
         log: say,
-    }).then((contacts) => { hostContactsNow = contacts; return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
+    }).then(async (contacts) => { hostContactsNow = contacts; await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -4215,6 +4217,31 @@ async function main(): Promise<void> {
             .then((report) => lifecycleLog(`clone ${workspace.id} restored: ${report.order.join(' > ')}${report.skipped.length > 0 ? `; skipped ${report.skipped.map((s) => `${s.step} (${s.reason})`).join(', ')}` : ''}${(report.flows?.waiting.length ?? 0) + (report.processes?.waiting.length ?? 0) > 0 ? '; waiting for the workspace to be trusted' : ''}`))
             .catch((error: unknown) => say(`clone ${workspace.id} could not be restored: ${error instanceof Error ? error.message : String(error)}`));
     };
+    /*
+     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569), and says there that it is set up.
+     * After the watch below, so that what a clone brings (its flows, processes and tabs) is restored as for any other.
+     */
+    let assignedNow: AssignedWorkspaces | null = null;
+    if (managed) void Promise.all([contactsOpening, tynnOpening]).then(async ([contacts, account]) => {
+        if (contacts === null) return;
+        const line = (text: string): void => { say(text); lifecycleLog(text); };
+        const setUp = setupReport({
+            machine: () => (account.status().signedIn ? managed : null),
+            say: async (complete) => { const { status } = await contacts.call('POST', '/setup-status', { complete }); return status >= 200 && status < 300; },
+            schedule: inMs,
+        });
+        account.onChange(() => setUp.check());
+        setUp.check();
+        const menu = (what: 'hibernate' | 'remove') => async (id: string): Promise<Done> => (phoneApi ? await phoneApi.invoke(`workspaces.${what}`, [id]) as Done : { ok: false, reason: 'Genie is still starting' });
+        const assigned = await openAssignedWorkspaces({
+            home, tynnHost: TYNN_HOST, call: contacts.call, registry: phoneRegistry,
+            defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
+            hibernate: menu('hibernate'), remove: menu('remove'), schedule: tynnTimer, log: line,
+        });
+        assignedNow = assigned;
+        assigned.listen(contacts.channel);
+        await assigned.look();
+    }).catch((error: unknown) => say(`the assigned workspaces could not open: ${error instanceof Error ? error.message : String(error)}`));
     watchNewWorkspaces({ workspaceStates: () => hostRegistry.workspaceStates(), subscribe: (listener) => phoneRegistry.subscribe(() => listener()) }, restoreWorkspaceClone);
     // The person's yes (Tynn #756, PR9b): what waited for it is restored now, by the same restore (it leaves what is already here alone).
     hostingStack?.trust.onTrusted?.((id) => restoreWorkspaceClone(id));
@@ -4563,6 +4590,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            assignedNow?.stop();
             hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');

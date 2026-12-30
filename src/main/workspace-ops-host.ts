@@ -352,12 +352,20 @@ export async function addWorkspaceFromGit(ports: WorkspaceOpsPorts, url: string,
 }
 
 /** A manifest's Tynn project (`tynn.projectId`), or `null`: what links a workspace here to a project on Tynn. */
-function linkedProjectId(manifest: unknown): string | null {
+export function linkedProjectId(manifest: unknown): string | null {
     const tynn = typeof manifest === 'object' && manifest !== null ? (manifest as { tynn?: { projectId?: unknown } }).tynn : undefined;
     return typeof tynn?.projectId === 'string' && tynn.projectId.length > 0 ? tynn.projectId : null;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Name a cloned envelope's Tynn project in its project.json, unless it does already; the rest of it stays as cloned. One without that file gets it. */
+export async function linkToTynn(ports: { readonly fs: Pick<WorkspaceOpsPorts['fs'], 'readJson' | 'writeJson'> }, path: string, manifest: { readonly name: string; readonly description?: string; readonly tynn: TynnLink }): Promise<void> {
+    const file = join(path, 'project.json');
+    const current = await ports.fs.readJson(file);
+    if (!isRecord(current)) await ports.fs.writeJson(file, { ...freshManifest(path, 'empty'), ...manifest }, null);
+    else if (!sameLink(current.tynn, manifest.tynn)) await ports.fs.writeJson(file, { ...current, tynn: manifest.tynn }, current);
+}
 
 /** The envelope already names this project on this host (an `owner` it records is its own business, kept). */
 const sameLink = (a: unknown, b: TynnLink) => isRecord(a) && a.host === b.host && a.project === b.project && a.projectId === b.projectId;
@@ -423,9 +431,7 @@ export async function addWorkspaceFromTynn(ports: WorkspaceOpsPorts, parent: str
             return { ok: false, reason: `git clone failed: ${why(error)}` };
         }
         try {
-            const current = await ports.fs.readJson(manifestPath);
-            if (!isRecord(current)) await ports.fs.writeJson(manifestPath, { ...freshManifest(path, 'empty'), ...plan.manifest }, null);
-            else if (!sameLink(current.tynn, plan.manifest.tynn)) await ports.fs.writeJson(manifestPath, { ...current, tynn: plan.manifest.tynn }, current);
+            await linkToTynn(ports, path, plan.manifest);
         } catch (error) { return leftAsItIs(error, (why) => `Genie cloned it into ${normalize(path)} and did not add it: ${why} To try again, use Open existing folder on it.`); }
         await ports.registry.addWorkspace({ id, path, envFile: registeredEnvFile(ports) });
         return { ok: true, id, kind: plan.kind, stamped: null };
