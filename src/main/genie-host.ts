@@ -10,7 +10,7 @@ import { personMailPort, settingsMailKeep } from './feature-mail.js';
 import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
-import { WorkLanes } from './work-lanes.js';
+import { NOT_DURING_UPDATE_TOLD, WorkLanes } from './work-lanes.js';
 import { PACKAGES } from './toolchain-lanes.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
@@ -146,6 +146,7 @@ import { nodeSaveGit, workspaceSaveOps } from './workspace-save-host.js';
 import { elementSourcesFor } from './workspace-save-sources.js';
 import { cloneRestorePorts, nodeCloneFiles } from './workspace-clone-ports.js';
 import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './workspace-clone-restore-host.js';
+import { ComesBack } from './comes-back.js';
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scheduleScratchSweep, scratchArea } from './scratch-area.js';
@@ -229,8 +230,9 @@ import { callLauncher, launcherReachable, launcherWire } from './launcher-contro
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
+import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
-import { RESTORE_GAP_MS, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
 import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
@@ -306,6 +308,7 @@ import { machineKeyOf, readMachineId } from './machine-key.js';
 import { execFileRunner, execFileText } from './toolchain-runner.js';
 import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
+import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
 import { keptProcessesUnder, programsUnder } from './patch-replace.js';
 import { langsOf } from './feature-toolchain.js';
@@ -1384,15 +1387,23 @@ async function main(): Promise<void> {
      * (the window's, so an AppImage's `APPIMAGE` reaches it). An install is a person's, from a window; never by itself.
      */
     const runningVersion = build.split('+')[0] ?? build;
+    /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
+    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    /** What waits for its turn in a lane does not begin while Genie stops; the next host names it (Tynn #1535, #1369). */
+    const notStarted = new NotStarted(join(runtime, 'not-started.json'));
+    const holdWaiting = (): void => { toolLanes.hold(true); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
+    const releaseWaiting = (): void => { toolLanes.release(); hostFeatures?.release(); };
     const agentShutdown = new AgentShutdownDrain({
         agents: () => hostRegistry.listAgents().map(({ id, name }) => {
             const session = host.probe(id as AgentId);
-            return { id, name, running: session?.running === true, inTurn: session?.inTurn === true };
+            return { id, name, running: session?.running === true, inTurn: session?.inTurn === true, ...host.drainFacts(id as AgentId) };
         }),
         // A queued shutdown notice is no longer relevant after restart; it must not become owed work.
         notify: (id, text) => { host.handOff(id as AgentId, text, 'genie', { retold: true }); },
         hold: () => host.holdForShutdown(),
-        release: () => host.releaseAfterShutdown(),
+        release: () => { host.releaseAfterShutdown(); updateHold.over(); releaseWaiting(); },
+        end: (id, interrupted) => { comesBack.end(id, interrupted); },
+        restart: (ended) => { comesBack.restart(ended); },
     });
     // A HOST THE LAUNCHER STARTED (Tynn #1058 L6) gets its updates from the launcher, never from the `--updater` helper,
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
@@ -1425,13 +1436,14 @@ async function main(): Promise<void> {
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
                 probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-                waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
+                waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
+                    await comesBack.written();
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
                         say(line); lifecycleLog(line);
                     }
                     return outcome;
-                }),
+                }); },
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
                 readPending: async () => {
@@ -2498,6 +2510,8 @@ async function main(): Promise<void> {
             needsYou: needsYouCount(featureDeckItems()),
             // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
             restored: restoreStates.now(),
+            // Whom an update waits for now (Tynn #1535): the launcher's window names those only.
+            waitingFor: ((now) => now && { ...now, stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now()),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
@@ -2568,7 +2582,8 @@ async function main(): Promise<void> {
     const toolchainBuilt = new Promise<ReturnType<typeof nativeFeatureToolchain>>((resolve) => { toolchainReady = resolve; });
     const playwrightInstaller = new PlaywrightInstaller({
         // Through the toolchain every other install goes through (Tynn #1369): the same version asked for in a window is this install.
-        install: async (version, browsers) => (await toolchainBuilt).playwright!.install(version, browsers, true),
+        install: (version, browsers) => toolLanes.answerNow(NOT_DURING_UPDATE_TOLD, async () => (await toolchainBuilt).playwright!.install(version, browsers, true)),
+        held: () => toolLanes.held,
         ready: () => readyOnDisk({ toolchainDir: playwrightToolchain, fs: nodePlaywrightFs() }),
         enabled: () => autoInstallEnabled(process.env[PLAYWRIGHT_AUTO_INSTALL_ENV]),
         // What Genie starts from now on uses the set just installed, without a restart (Tynn #845).
@@ -2948,6 +2963,11 @@ async function main(): Promise<void> {
     waitingStarts = sessionStarts;
     host.setWaitingStarts(sessionStarts);
     const startAgent: AgentStart = sessionStarts.start;
+    /** Who was stopped early for an update or a quit: on the lists, and started again when it is called off (Tynn #1535). */
+    const comesBack = new ComesBack({
+        host, lists: registryStore, drain: () => agentShutdown, find: (id) => hostRegistry.find(id), goOn: RESUME_AFTER_CALLED_OFF, say, log: lifecycleLog,
+        start: (record) => startAgent(record, phoneCwd(record), { why: 'called-off' }), changed: () => { phoneRegistryNow?.touch(); },
+    });
     const trustRestart = trustRestartOf({
         host, find: (id) => hostRegistry.find(id),
         folderGone: (record) => missingFolderRefusal(missingWorkspaces, record),
@@ -3088,7 +3108,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? (host.endedForShutdown(id) ? { phase: 'starting' as const, words: 'Stopped for Genie’s restart; it starts again by itself. What you write now is sent then.', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -3192,7 +3212,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3204,6 +3224,7 @@ async function main(): Promise<void> {
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
+    notStarted.onChange(() => phoneRegistry.touch());
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3502,7 +3523,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -3542,6 +3563,7 @@ async function main(): Promise<void> {
             agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
+            notStarted,
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
@@ -4089,6 +4111,7 @@ async function main(): Promise<void> {
             if (regs.length > 0) engineFlows.setToolCaller(createFlowToolCaller({ registrations: regs, callers: flowCallers }));
             flowsService.attach({ store, scheduler: engineFlows.scheduler, ...(engineFlows.builtins ? { builtins: engineFlows.builtins } : {}) });
             clocks.push(engineFlows);
+            updateHold.join(engineFlows.scheduler);
             planners.push(engineFlows.scheduler);
             // OUTSIDE MAIL STARTS FLOWS (Tynn #1111): a message another workstation's agent sent an agent here (its `origin`) fires
             // the armed `genie/outside_mail` flows that watch the recipient's workspace. Mail from here has no origin and fires none.
@@ -4158,6 +4181,7 @@ async function main(): Promise<void> {
             });
             scheduler.plan();
             clocks.push(scheduler);
+            updateHold.join(scheduler);
             planners.push(scheduler);
             // A workspace hibernated or woken changes what may fire: plan again on every registry write.
             let processVisibility = JSON.stringify(hiddenWorkspaces().sort());
@@ -4475,12 +4499,13 @@ async function main(): Promise<void> {
         const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
         // So does every agent while Genie's own MCP does not serve (Tynn #1230).
         const mcpTurn = spacedAfterHold(mcpHold, RESTORE_GAP_MS);
+        const comingBack: Promise<void>[] = [];
         void restoreAfterRelaunch({
             safeMode: safeNow,
             pending: () => registryStore.beginRestore(),
             started: async (agentId) => { restoreStates.started(agentId); await registryStore.restoreStarted(agentId); },
             name: (agentId) => hostRegistry.find(agentId)?.name ?? agentId,
-            schedule: (fn, ms) => { setTimeout(fn, ms); },
+            schedule: (fn, ms) => { comingBack.push(new Promise((done) => { setTimeout(() => { void fn().finally(done); }, ms); })); },
             start: async (agentId, resume) => {
                 const record = hostRegistry.find(agentId);
                 if (!record) return;
@@ -4498,11 +4523,16 @@ async function main(): Promise<void> {
                     if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
                     throw new Error(started.reason);
                 }
-                if (resume && !host.prompt(record.id, RESUME_AFTER_RESTART, 'genie')) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
+                // What was held over the restart goes first, then the word to go on (Tynn #1535).
+                await host.deliverKept(record.id, resume ? { text: RESUME_AFTER_RESTART, by: 'genie' } : undefined);
             },
             log: (line) => { say(line); lifecycleLog(line); },
-        }).then((outcome) => { if (outcome === 'held') restoreStates.nothingStarts(); });
-    } else restoreStates.nothingStarts();
+        }).then(async (outcome) => {
+            if (outcome === 'held') restoreStates.nothingStarts();
+            // What came due over the update starts once its agents are back (Tynn #1535); one that waits long holds nobody up for ever.
+            await Promise.race([Promise.all(comingBack), sleepFor(MAKE_UP_WAIT_MS)]);
+        }).finally(() => { if (!shuttingDown) updateHold.back(); });
+    } else { restoreStates.nothingStarts(); updateHold.back(); }
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
@@ -4511,6 +4541,7 @@ async function main(): Promise<void> {
         shuttingDown = true;
         try {
             hangWatchdog.shuttingDown();
+            holdWaiting();
             say(`shutting down: ${why}`);
             mcpRecovery.dispose();
             toolServerWaits.close();

@@ -1,6 +1,6 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
-import type { AtWork } from '../../core/at-work.js';
+import { waitsWords, type AtWork } from '../../core/at-work.js';
 import { listWords, mainOffer, notLookedWords, type FeedLang } from '../../core/language-releases.js';
 import { pressOfFeature, pressOfSetting } from '../../core/feature-press.js';
 import type { Theirs } from '../working.js';
@@ -1766,7 +1766,7 @@ function CardProgress({ card, progress }: { card: ToolCard; progress: { step: st
                 <span title={progress.step} className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
                 {progress.elapsed !== null ? <span data-card-elapsed="" className="ml-auto shrink-0 font-mono">{progress.elapsed}</span> : null}
             </div>
-            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? `Waits for ${held!.waits}` : undefined} className="contents [&>span]:col-start-2 [&>span]:line-clamp-2 @min-[440px]:[&>span]:col-start-1"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
+            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? waitsWords(held!.waits!) : undefined} className="contents [&>span]:col-start-2 [&>span]:line-clamp-2 @min-[440px]:[&>span]:col-start-1"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
             {/* On the card's lower edge, where it takes no room. */}
             <div className="absolute inset-x-3 bottom-0.5 @min-[440px]:bottom-1"><Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} /></div>
         </div>
@@ -2140,7 +2140,7 @@ function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: 
     return (
         <>
             {waits !== null ? (
-                <span ref={line} data-remove-waits="" data-work-held={waits.waits !== undefined ? 'waits' : 'late'} role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined}
+                <span ref={line} data-remove-waits="" data-work-held={waits.waits !== undefined ? 'waits' : 'late'} role="status" title={waits.waits !== undefined ? waitsWords(waits.waits) : undefined}
                     className="absolute right-2.5 flex h-[26px] items-center gap-1.5 text-[11px] leading-3 [&>button]:order-first [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span>
             ) : null}
             <div data-row-end="" className={waiting ? 'invisible contents' : 'contents'}>{children}</div>
