@@ -174,10 +174,12 @@ export class MachineSignIn {
 
 const REPORT_RETRY_MS = [15_000, 60_000, 300_000, 3_600_000] as const;
 
-/** Tynn is told whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. */
+/** Tynn is told whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. What was not taken is said again later; a change meanwhile does not wait for that. */
 export class RemoteAccessReport {
     readonly #p: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule };
     #said: string | null = null;
+    /** What Tynn did not take, while it waits to be said again. */
+    #refused: string | null = null;
     #tries = 0;
     #busy = false;
     #cancel: (() => void) | null = null;
@@ -187,16 +189,24 @@ export class RemoteAccessReport {
     stop(): void { this.#stopped = true; this.#cancel?.(); this.#cancel = null; }
     check(): void {
         const id = this.#p.workstationId();
-        if (this.#stopped || this.#busy || this.#cancel || id === null) return;
+        if (this.#stopped || this.#busy || id === null) return;
         const on = this.#p.on(), what = `${id} ${on}`;
+        if (this.#cancel) {
+            if (what === this.#refused) return;
+            this.#cancel(); this.#cancel = null; this.#tries = 0;
+        }
         if (what === this.#said) return;
         this.#busy = true;
         void this.#p.say(id, on).catch(() => false).then((taken) => {
             this.#busy = false;
             if (this.#stopped) return;
             if (taken) { this.#said = what; this.#tries = 0; this.check(); return; }
+            // It may have been taken all the same, with only the answer lost: what Tynn has now is not known.
+            this.#said = null; this.#refused = what;
             this.#cancel = this.#p.schedule(nth(REPORT_RETRY_MS, this.#tries), () => { this.#cancel = null; this.check(); });
             this.#tries += 1;
+            // Changed while it was being said: that does not wait either.
+            this.check();
         });
     }
 }

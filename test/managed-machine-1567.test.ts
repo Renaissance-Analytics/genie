@@ -332,6 +332,32 @@ describe('Tynn knows whether remote access is on at this machine', () => {
         expect(t.said).toEqual([`${ID} false`, `${ID} false`, `${ID} true`]);
         expect(t.c.waits).toEqual([15_000, 60_000]);
     });
+    it('changed while it waits to say it again: said at once, and the pauses begin anew; the same keeps waiting', async () => {
+        const t = report(false);
+        t.r.check(); await settle(); await t.c.fire();
+        t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} false`]);
+        t.s.on = true; t.r.check(); await settle();
+        expect(t.said.at(-1)).toBe(`${ID} true`);
+        expect(t.c.waits).toEqual([15_000, 60_000, 15_000]);
+        // The wait for the old one is over: one is left, and it says what is true.
+        t.s.take = true; await t.c.fire();
+        expect(t.said).toEqual([`${ID} false`, `${ID} false`, `${ID} true`, `${ID} true`]);
+        expect(t.c.waiting).toEqual([]);
+    });
+    it('changed and changed back while Tynn does not answer: said again, for the first may have arrived', async () => {
+        const t = report();
+        t.r.check(); await settle();
+        t.s.take = false; t.s.on = true; t.r.check(); await settle();
+        t.s.take = true; t.s.on = false; t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} true`, `${ID} false`]);
+    });
+    it('changed while a try that fails is under way: the change does not wait for the next one', async () => {
+        const t = report(false);
+        t.r.check(); t.s.on = true; t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} true`]);
+        expect(t.c.waits).toEqual([15_000, 15_000]);
+    });
     it('changed while it was being said: the change is said too', async () => {
         const t = report();
         t.r.check(); t.s.on = true; t.r.check(); await settle();
