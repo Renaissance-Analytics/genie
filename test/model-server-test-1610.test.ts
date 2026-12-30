@@ -60,7 +60,7 @@ describe('how a server is opened to the network, as its maker says', () => {
     it('Ollama: its app on Windows and Mac, its service on Linux, and that it then answers everybody without a key', () => {
         const r = shut(11_434);
         expect(r.steps!.map((s) => s.where)).toEqual(['Windows or Mac', 'Linux']);
-        expect(r.steps![0]!.how).toMatch(/Share with other devices/);
+        expect(r.steps![0]!.how).toMatch(/Expose Ollama to the network.*Share with other devices/);
         expect(r.steps![1]!.how).toMatch(/systemctl edit ollama[.]service.*Environment="OLLAMA_HOST=0[.]0[.]0[.]0".*systemctl restart ollama/s);
         expect(r.warning).toMatch(/everybody on that network.*without a key/i);
         expect(words(r)).not.toMatch(/LM Studio/);

@@ -14,13 +14,26 @@ export interface ServerModel {
 }
 export type ServerTried =
     | { readonly ok: true; readonly address: string; readonly server: LocalServer; readonly version: string | null; readonly models: readonly ServerModel[] }
-    | { readonly ok: false; readonly what: string; readonly cure: string };
+    /** `steps`: how its maker says it is opened to the network, on each system. `warning`: what that opens. */
+    | { readonly ok: false; readonly what: string; readonly cure: string; readonly steps?: readonly OpenStep[]; readonly warning?: string };
+export interface OpenStep { readonly where: string; readonly how: string }
 export interface TryOptions { readonly key?: string; readonly timeoutMs?: number; readonly roots?: () => readonly string[] }
 
 const field = (from: unknown, name: string): unknown => (typeof from === 'object' && from !== null ? (from as Record<string, unknown>)[name] : undefined);
 const bodyOf = (said: LocalAnswer): unknown => { if (said.kind !== 'answer' || said.status !== 200) return null; try { return JSON.parse(said.body.toString('utf8')); } catch { return null; } };
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
-const failed = (what: string, cure: string): ServerTried => ({ ok: false, what, cure });
+const failed = (what: string, cure: string, more: { readonly steps?: readonly OpenStep[]; readonly warning?: string } = {}): ServerTried => ({ ok: false, what, cure, ...more });
+/** Read on 2026-12-30: Ollama's documentation and its app's own switch, LM Studio's documentation. */
+const OLLAMA: readonly OpenStep[] = [
+    { where: 'Windows or Mac', how: 'In the settings of the Ollama app, turn on Expose Ollama to the network. Newer versions call it Share with other devices.' },
+    { where: 'Linux', how: 'Run "sudo systemctl edit ollama.service", write Environment="OLLAMA_HOST=0.0.0.0" under [Service], then run "sudo systemctl restart ollama".' },
+];
+const LM_STUDIO = 'In LM Studio, under Developer, Server Settings, turn on Serve on Local Network.';
+function opening(port: string): { readonly steps: readonly OpenStep[]; readonly warning: string } {
+    if (port === new URL(LOCAL_ADDRESS.ollama).port) return { steps: OLLAMA, warning: 'Ollama then answers everybody on that network, without a key.' };
+    if (port === new URL(LOCAL_ADDRESS.lmstudio).port) return { steps: [{ where: 'LM Studio', how: LM_STUDIO }], warning: 'It then answers everybody on that network, unless you turn on Require Authentication there and type its key here.' };
+    return { steps: [...OLLAMA.map((s) => ({ ...s, where: `Ollama on ${s.where}` })), { where: 'LM Studio', how: LM_STUDIO }], warning: 'It then answers everybody on that network. Ollama asks nobody for a key.' };
+}
 const PORTS = `Ollama's port is usually ${new URL(LOCAL_ADDRESS.ollama).port}, LM Studio's ${new URL(LOCAL_ADDRESS.lmstudio).port}.`;
 /** Asked at the same time about its models. */
 const AT_ONCE = 4;
@@ -29,9 +42,9 @@ const AT_ONCE = 4;
 export function whyNot(address: string, said: LocalAnswer, withKey: boolean): ServerTried {
     const { hostname, port, protocol } = new URL(address), at = port || (protocol === 'https:' ? '443' : '80');
     if (said.kind === 'absent' && said.how === 'name') return failed(`There is no computer with the name ${hostname}.`, 'Look at how it is written, or type its number, for example 192.168.1.20.');
-    if (said.kind === 'absent' && said.how === 'refused') return failed(`${hostname} is there, but nothing answers on port ${at}.`, 'The program is not running there, or it listens only to its own computer. Ollama: set OLLAMA_HOST=0.0.0.0 on that computer and start it again. LM Studio: turn on Serve on Local Network.');
+    if (said.kind === 'absent' && said.how === 'refused') return failed(`${hostname} is there, but nothing answers on port ${at}.`, 'The program is not running there, or it listens only to its own computer.', opening(at));
     // Nobody took the connection. A computer's firewall says nothing, whether or not a program listens behind it.
-    if (said.kind === 'silent' && !said.connected) return failed(`There is no connection to ${hostname}.`, `Most often its firewall does not let port ${at} through: allow that port there. Look at the address too, and whether the computer is on. Ollama also needs OLLAMA_HOST=0.0.0.0 there, and LM Studio Serve on Local Network.`);
+    if (said.kind === 'silent' && !said.connected) return failed(`There is no connection to ${hostname}.`, `Most often its firewall does not let port ${at} through: allow that port there. Look at the address too, and whether the computer is on. The program there must also be open to the network.`, opening(at));
     if (said.kind === 'absent') return failed(`There is no way from here to ${hostname}.`, 'Look at the address, and whether both computers are on the same network.');
     if (said.kind === 'silent') return failed(`${hostname} takes the connection on port ${at}, but does not answer.`, 'It may be busy with a model. Try again in a moment, or start the program there again.');
     if (said.kind === 'untrusted') return failed(`This computer does not trust the certificate of ${hostname}.`, 'Install the certificate of your company or of that server on this computer, then try again.');
