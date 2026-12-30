@@ -109,6 +109,10 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(root.querySelector('[data-activity-needs] svg')).not.toBeNull();
         expect(root.querySelector('[data-activity-new] svg')).toBeNull();
         expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
+        // One ground each: with two, the style sheet's order picked the grey one and it looked like what is new.
+        const grounds = (name: string) => root.querySelector(`[data-activity-${name}]`)!.className.split(' ').filter((c) => c.startsWith('bg-'));
+        expect(grounds('needs')).toEqual(['bg-[color-mix(in_srgb,var(--warning)_18%,transparent)]']);
+        expect(grounds('new')).toEqual(['bg-[var(--bg-2)]']);
     });
 
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {

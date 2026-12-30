@@ -220,6 +220,9 @@ async function counted(name, { news = 0, asks = 0, pins = 0, alert = false }, sa
         check(Boolean(right), `${as}-CONTROL-the-numbers-are-said`, await read());
         const hands = await p.evaluate((top) => ['new', 'needs'].map((x) => (document.querySelector(`${top} [data-activity-${x}] svg`)?.getBoundingClientRect().width ?? 0) > 5), TOP);
         check(hands[0] === false && hands[1] === (said[1] !== null), `${as}-what-needs-the-person-has-a-hand-and-what-is-new-has-none`, hands);
+        // What needs the person, and a pin not looked at, are filled in their colour; what is new is as quiet as how many agents there are.
+        const [quiet, ...grounds] = await p.evaluate((top) => ['agents-count', 'activity-new', 'activity-needs', 'pins-count'].map((x) => { const e = document.querySelector(`${top} [data-${x}]`); return e && getComputedStyle(e).backgroundColor; }), TOP);
+        check(Boolean(quiet) && grounds.every((ground, i) => ground === null || (ground === quiet) === (i === 0)), `${as}-what-needs-the-person-and-a-new-pin-are-filled-and-what-is-new-is-quiet`, [quiet, ...grounds]);
         for (const [width, over] of [[1440, false], [1100, false], [480, false], [480, true]]) {
             await p.size(width, 900); await sleep(500);
             if (over) check(await p.evaluate(() => { const b = document.querySelector('[data-chat-strip]'); b?.click(); return b !== null; }), `${as}-CONTROL-the-chat-opens-over-it`);
