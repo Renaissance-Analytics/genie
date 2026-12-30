@@ -96,7 +96,7 @@ describe('an agent that can do no review on this system (Tynn #1551)', () => {
 
     it('a window that only looks has no button there either, so it is told nothing', async () => {
         const g = await genie({ provider: 'codex' });
-        await runs(g, { readOnly: true });
+        await runs(g, { readOnly: 'Only looking here.' });
         expect([at('[data-review-cannot]'), buttons()]).toEqual([null, []]);
     });
 
