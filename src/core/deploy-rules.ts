@@ -28,14 +28,14 @@ export interface DeployRules {
 export interface OwnRules { readonly deeds?: Readonly<Partial<Record<Deed, Leave>>>; readonly notKnown?: Leave; readonly over?: DeployRules['over'] }
 
 export const DEEDS: readonly Deed[] = ['again', 'back', 'first', 'make', 'change', 'set', 'destroy', 'tidy'];
-/** How it is until the person says otherwise: alone only what puts a version live again and costs nothing. */
+/** How it is until the person says otherwise: every kind of step asks (the owner, 2026-12-30). */
 export const USUAL: DeployRules = {
-    deeds: { again: 'alone', back: 'alone', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask', tidy: 'ask' },
+    deeds: { again: 'ask', back: 'ask', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask', tidy: 'ask' },
     notKnown: 'ask',
     over: { amount: { amount: '0', currency: 'USD' }, then: 'ask' },
 };
 /** When the rules cannot be read: nothing goes alone, for nobody knows what the person had said. */
-export const ASK_ALWAYS: DeployRules = { deeds: { again: 'ask', back: 'ask', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask', tidy: 'ask' }, notKnown: 'ask', over: USUAL.over };
+export const ASK_ALWAYS: DeployRules = USUAL;
 
 /** From the widest to the closest: the closest that says something holds. */
 export function rulesFrom(own: readonly (OwnRules | undefined)[]): DeployRules {

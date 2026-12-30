@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { rulesFrom, USUAL, type OwnRules } from '../src/core/deploy-rules.js';
+import { rulesFrom, type OwnRules } from '../src/core/deploy-rules.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { APPROVAL_TTL_MS } from '../src/main/deploy-approval.js';
 import { DeployAudit, type AuditActor } from '../src/main/deploy-audit.js';
@@ -27,6 +27,8 @@ const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], ov
 const again = (commit: string): Want => ({ kind: 'deploy', commit });
 const spec = (env: TargetSpec['env'] = []): Want => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
 
+/** This person lets agents deploy again and go back; at the start everything asks. */
+const AGAIN: OwnRules = { deeds: { again: 'alone', back: 'alone' } };
 interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string }
 
 function world(setup: Setup = {}) {
@@ -79,7 +81,11 @@ function world(setup: Setup = {}) {
     const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
     const ended: [string, DeployItem][] = [], log: string[] = [];
     const ports: RunnerPorts = {
+<<<<<<< HEAD
         sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([setup.rules]) },
+=======
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
+>>>>>>> feat/deploy-approval-874
         file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
         wait: async (ms) => { clock.now += ms; }, ...setup.ports,
     };
@@ -321,9 +327,9 @@ describe('the approval', () => {
     });
 
     it('a rule made stricter before the run holds for what goes alone', async () => {
-        let rules = USUAL;
+        let rules = rulesFrom([AGAIN]);
         const w = world({ ports: { rules: { rulesFor: () => rules } } }), runner = await w.start(), done = runner.propose(ask(again('c-2')));
-        void done.then(() => { rules = rulesFrom([{ deeds: { again: 'ask' } }]); });
+        void done.then(() => { rules = rulesFrom([AGAIN, { deeds: { again: 'ask' } }]); });
         await done;
         await runner.quiet('tgt-1');
         expect(w.cloud.sent).toEqual([]);
