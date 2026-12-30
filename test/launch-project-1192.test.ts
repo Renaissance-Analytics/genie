@@ -703,6 +703,29 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect([times(1, CUT_TURN), host.startHeld(record.id), host.refusals.get(record.id)]).toEqual([when === 'at once' ? 1 : 0, false, undefined]);
             }, 80_000);
 
+            it('stopped by the person while its old run is still ending: no second start, and what waited is kept as not delivered until their own Start', async () => {
+                let gone = (): void => undefined;
+                const over = new Promise<void>((ok) => { gone = ok; });
+                await quietRestart(() => { const real = host.ended.bind(host); vi.spyOn(host, 'ended').mockImplementationOnce(async (id) => { await over; return real(id); }); });
+                await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+                expect(host.stop(record.id)).toBe(true);
+                gone(); await tick(400);
+                expect([runs.length, host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : [])).at(-1)]).toEqual([1, 'undelivered']);
+                expect(host.start(record, ws)).toEqual({ ok: true });
+                await second(); await host.deliverOwed(record.id);
+                await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+            }, 80_000);
+
+            it('stopped by the person while its new start waits: it does not start by itself any more', async () => {
+                let hold: string | null = null;
+                bare({ launchHeld: () => hold });
+                await quietRestart(() => { hold = 'It waits.'; });
+                await vi.waitFor(() => { expect(chat()).toContain('It waits.'); }, { timeout: 30_000 });
+                expect(host.stop(record.id)).toBe(true);
+                hold = null; host.launchUnblocked(); await tick(400);
+                expect([runs.length, host.startHeld(record.id)]).toEqual([1, false]);
+            }, 80_000);
+
             it('a start that waited and is refused when its time comes is said too', async () => {
                 let hold: string | null = null, held: string | null = null;
                 bare({ launchHeld: () => hold, heldElsewhere: () => held });

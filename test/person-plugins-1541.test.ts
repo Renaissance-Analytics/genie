@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { agentRecord, mintAgentId, type AgentPermissions, type AgentRecord } from '../src/core/identity.js';
 import type { AccountRecord } from '../src/core/accounts.js';
 import type { ProcessInfo } from '../src/core/process-tree.js';
+import { startsLater } from '../src/core/plugin-words.js';
 import { ANSWER_NOW, SYNCED_CUT, TOOL_MAY_HAVE_RUN, type PluginOptions } from '../src/core/plugin-guard.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
@@ -299,26 +300,27 @@ describe('an agent on such an account', () => {
         expect(runs[4]!.plugins).toMatchObject({ disabled: [] });
     }, 60_000);
 
+    /** `slow`: its old process takes until `letItEnd`. */
+    const updating = (slow = false, more: Partial<ConstructorParameters<typeof SessionHost>[0]> = {}) => {
+        let letItEnd = (): void => undefined;
+        const gone = new Promise<void>((ok) => { letItEnd = ok; });
+        const killed = (them: readonly ProcessInfo[]) => { processes = processes.filter((p) => !them.some((one) => one.pid === p.pid)); return { killed: them.length, refused: false }; };
+        host = makeHost(slow ? { processTree: { snapshot: () => [...processes], killTree: killed, read: async () => { await gone; return [...processes]; }, reap: async (them) => killed(them) } } : more);
+        const store = new Store(join(root, 'data')), at = host;
+        const drain: AgentShutdownDrain = new AgentShutdownDrain({
+            agents: () => { const s = at.probe(record.id); return [{ id: record.id, name: record.name, running: s?.running === true, inTurn: s?.inTurn === true, ...at.drainFacts(record.id) }]; },
+            notify: () => undefined, hold: () => at.holdForShutdown(), release: () => at.releaseAfterShutdown(),
+            end: (id, interrupted) => back.end(id, interrupted), restart: (list) => back.restart(list),
+        });
+        const back = new ComesBack({
+            host: at, lists: store, drain: () => drain, find: () => record, goOn: 'GO ON', say: () => undefined, log: () => undefined, changed: () => undefined,
+            start: async (r) => at.start(r, ws, { why: 'called-off' }),
+        });
+        return { store, back, letItEnd, begins: () => { void drain.begin('upgrade', () => undefined); }, calledOff: () => { drain.release(); } };
+    };
+
     /** An update that comes while such an agent is ended and not up again: nothing starts in it, and nothing it was sent is lost or said not to be sent. */
     describe('and an update begins', () => {
-        /** `slow`: its old process takes until `letItEnd`. */
-        const updating = (slow = false) => {
-            let letItEnd = (): void => undefined;
-            const gone = new Promise<void>((ok) => { letItEnd = ok; });
-            const killed = (them: readonly ProcessInfo[]) => { processes = processes.filter((p) => !them.some((one) => one.pid === p.pid)); return { killed: them.length, refused: false }; };
-            host = makeHost(slow ? { processTree: { snapshot: () => [...processes], killTree: killed, read: async () => { await gone; return [...processes]; }, reap: async (them) => killed(them) } } : {});
-            const store = new Store(join(root, 'data')), at = host;
-            const drain: AgentShutdownDrain = new AgentShutdownDrain({
-                agents: () => { const s = at.probe(record.id); return [{ id: record.id, name: record.name, running: s?.running === true, inTurn: s?.inTurn === true, ...at.drainFacts(record.id) }]; },
-                notify: () => undefined, hold: () => at.holdForShutdown(), release: () => at.releaseAfterShutdown(),
-                end: (id, interrupted) => back.end(id, interrupted), restart: (list) => back.restart(list),
-            });
-            const back = new ComesBack({
-                host: at, lists: store, drain: () => drain, find: () => record, goOn: 'GO ON', say: () => undefined, log: () => undefined, changed: () => undefined,
-                start: async (r) => at.start(r, ws, { why: 'called-off' }),
-            });
-            return { store, back, letItEnd, begins: () => { void drain.begin('upgrade', () => undefined); }, calledOff: () => { drain.release(); } };
-        };
         const statuses = () => host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : []));
         const all = (from: number, text: string) => runs.slice(from).flatMap((_r, i) => Array.from({ length: got(from + i, text) })).length;
         const WHEN = {
@@ -403,6 +405,121 @@ describe('an agent on such an account', () => {
             u.calledOff();
             await tick(400); await u.back.written();
             expect([runs.length, await u.store.readRunningAtQuit()]).toEqual([1, []]);
+        }, 60_000);
+    });
+
+    /** Genie has ended it to start it again, and that start is not made yet. */
+    describe('between its two runs', () => {
+        const HELD = 'Claude Code is being updated; the agent starts once that is done.';
+        const acct = { id: `account_${'1'.repeat(32)}`, provider: 'claude', label: 'Account 1', labelEdited: true, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', method: 'subscription' };
+        let wait: string | null = null;
+        const HOLDS = {
+            'the CLI is being replaced': () => ({ launchHeld: () => wait }),
+            'a sign-in runs in its account’s folder': () => ({ activeAccount: () => ({ ...acct, home: account, configDir: account }) as unknown as AccountRecord, threadInAccount: () => 'present' as const, launchBlocked: () => wait }),
+        } satisfies Record<string, () => Partial<ConstructorParameters<typeof SessionHost>[0]>>;
+        const holds = Object.keys(HOLDS) as (keyof typeof HOLDS)[];
+        const chat = () => JSON.stringify(host.ledgerFor(record.id));
+        const status = () => host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : [])).at(-1);
+        const after = (text: string) => runs.slice(1).reduce((n, _r, i) => n + got(1 + i, text), 0);
+        beforeEach(() => { wait = null; });
+
+        /** Its session ended over a plugin while a start has to wait. */
+        const heldBack = async (hold: keyof typeof HOLDS, noToolRan: boolean) => {
+            host = makeHost(HOLDS[hold]());
+            await begin('ask'); await give(0, 'first');
+            wait = HELD;
+            ended(0, fetched('alpha'), 'alpha@synced', noToolRan);
+            await vi.waitFor(() => { expect(host.refusals.get(record.id)).toBe(HELD); }, slow);
+            await vi.waitFor(() => { expect(chat()).toContain(startsLater(HELD)); }, slow);
+            await tick(200);
+            expect(runs).toHaveLength(1);
+        };
+        const free = () => { wait = null; host.launchUnblocked(); };
+
+        it.each(holds.flatMap((hold) => [[hold, 'no tool had run', true], [hold, 'in the middle of its work', false]] as const))('%s, %s: it says so, and starts by itself once that is over, and is told what it is owed once', async (hold, _when, noToolRan) => {
+            await heldBack(hold, noToolRan);
+            free();
+            await vi.waitFor(() => { expect(after(noToolRan ? 'first' : SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            free(); await tick(100);
+            expect([runs.length, runs[1]!.resumed, after('first'), after(SYNCED_CUT), host.refusals.get(record.id) ?? null, told.filter((w) => w.includes('newer plugins')).length]).toEqual([2, THREAD, noToolRan ? 1 : 0, noToolRan ? 0 : 1, null, 1]);
+        }, 60_000);
+
+        it('the person stops it while its start waits: it does not start, and its message is kept as not delivered', async () => {
+            await heldBack('the CLI is being replaced', true);
+            expect(host.stop(record.id)).toBe(true);
+            free(); await tick(400);
+            expect([runs.length, status(), host.refusals.get(record.id) ?? null]).toEqual([1, 'undelivered', null]);
+        }, 60_000);
+
+        it.each([['goes on', false], ['is called off', true]] as const)('an update begins while its start waits, and %s: it comes back after it, once', async (_how, off) => {
+            wait = null;
+            const u = updating(false, HOLDS['the CLI is being replaced']());
+            await begin('ask'); await give(0, 'first');
+            wait = HELD;
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.refusals.get(record.id)).toBe(HELD); }, slow);
+            await tick(200);
+            u.begins(); await tick(100); await u.back.written();
+            expect([runs.length, host.refusals.get(record.id) ?? null]).toEqual([1, null]);
+            expect(await u.store.readInterruptedAtQuit()).toContain(record.id);
+            if (!off) return;
+            wait = null; u.calledOff();
+            await vi.waitFor(() => { expect(after('GO ON')).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, after('GO ON'), after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0, 0]);
+        }, 60_000);
+
+        /** Its old process is still there. */
+        const stillEnding = async (noToolRan = true) => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first');
+            ended(0, fetched('alpha'), 'alpha@synced', noToolRan);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            await tick(20);
+            return u;
+        };
+        it('the person stops it before its old process is gone: no second start, and its message is kept as not delivered until their own Start', async () => {
+            const u = await stillEnding();
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd(); await tick(400);
+            expect([runs.length, status()]).toEqual([1, 'undelivered']);
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after('first')).toBe(1); }, slow);
+        }, 60_000);
+
+        it('the same in the middle of its work: their own Start tells it once that its turn was cut', async () => {
+            const u = await stillEnding(false);
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd(); await tick(400);
+            expect(runs).toHaveLength(1);
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(200);
+            expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
+        }, 60_000);
+
+        it('the person presses Restart before its old process is gone: it is started once, and gets its message once', async () => {
+            const u = await stillEnding();
+            // What Restart does (agent-ops-host.ts `restartAgent`).
+            host.stop(record.id); const gone = host.ended(record.id);
+            u.letItEnd(); await gone;
+            expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after('first')).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, after('first')]).toEqual([2, 1]);
+        }, 60_000);
+
+        it('Genie ends before its old process is gone: nothing is started behind it', async () => {
+            const u = await stillEnding();
+            host.stopAll();
+            u.letItEnd(); await tick(400);
+            expect(runs).toHaveLength(1);
         }, 60_000);
     });
 
