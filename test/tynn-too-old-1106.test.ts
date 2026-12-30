@@ -320,6 +320,7 @@ describe('only Tynn-dependent features stop', () => {
     const READERS = [
         'src/core/tynn-apart.ts',
         'src/core/tynn-too-old.ts',
+        'src/main/contacts-page.ts',
         'src/main/genie-host.ts', // hands the latch to the contacts, whose calls are Tynn's (Tynn #1555)
         'src/main/host-contacts.ts',
         'src/main/host-relay-fetch.ts',
@@ -328,6 +329,7 @@ describe('only Tynn-dependent features stop', () => {
         'src/main/tynn-too-old-latch.ts',
         'src/main/who-has-access.ts',
         'src/renderer/Shell.tsx',
+        'src/renderer/components/Contacts.tsx',
         'src/renderer/components/FeatureSurfaces.tsx',
         'src/renderer/components/TynnKeyStrip.tsx',
         'src/renderer/components/TynnTab.tsx',
