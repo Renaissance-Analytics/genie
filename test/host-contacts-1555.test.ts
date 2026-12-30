@@ -118,7 +118,7 @@ describe('the contacts of a running host', () => {
                 if (path.endsWith('/broadcasting-config')) return answer(200, '{"broadcaster":"reverb","key":"k","host":"ws.example"}');
                 if (path.endsWith('/broadcasting-auth')) return answer(200, '{"auth":"signed"}');
                 if (init.method === 'DELETE') return answer(200, '{"cut":true}');
-                if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body!) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
+                if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body as string) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
                 const list = world.lists[path.split('/')[0]!] ?? [];
                 if (world.hold !== null) await world.hold;
                 return answer(200, JSON.stringify({ relationships: list }));

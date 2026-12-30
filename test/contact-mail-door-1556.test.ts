@@ -65,7 +65,7 @@ describe('the host behind that door', () => {
         [...CROSS_STATION_METHODS, 'snapshot'].forEach((method, id) => pair.client.send(JSON.stringify({ kind: 'call', id: id + 1, method, args: [{ from: { station: 'ws-desk' } }] })));
         await vi.waitFor(() => expect(heard.filter((m) => m.kind === 'result')).toHaveLength(CROSS_STATION_METHODS.length + 1));
         await rm(dir, { recursive: true, force: true });
-        return { own, results: heard.flatMap((m) => (m.kind === 'result' ? [m.ok] : [])) };
+        return { own, results: heard.flatMap((m) => (m.kind === 'result' ? [m] : [])).sort((a, b) => Number(a.id) - Number(b.id)).map((m) => m.ok) };
     }
 
     it('hands a contact’s mail to the contacts’ half, with what the grant proved, and never to the owner’s', async () => {
