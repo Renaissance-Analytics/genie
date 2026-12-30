@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { accountWarnings, scopesOf, type Capability } from '../src/core/deploy-account.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { checkAccount, connectAccount } from '../src/main/deploy-connect.js';
-import type { ConnectWay, HttpRequest, ProviderAdapter, Reply } from '../src/main/deploy-provider.js';
+import type { Applied, ApplyPorts, ConnectWay, HttpRequest, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions, refusalOf } from '../src/main/deploy-session.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
 
@@ -201,14 +201,6 @@ describe('the way to a provider', () => {
         expect(w.asked.map((a) => [new URL(a.url).hostname, a.headers['authorization'] ?? null])).toEqual([['api.cloud.example', `Bearer ${KEY}`], ['eu.logs.example', null], ['api.cloud.example', `Bearer ${KEY}`]]);
     });
 
-    it('a deploy hook goes out in an approved step, without the sign-in; outside one nothing goes', async () => {
-        const w = world(() => json({})), hook: HttpRequest = { method: 'POST', url: 'https://api.cloud.example/hook/x', ownRight: true };
-        await w.sessions.session(w.adapter, handle(KEY), { applying: true }).http(hook);
-        expect(w.asked.map((a) => [a.method, a.headers['authorization'] ?? null])).toEqual([['POST', null]]);
-        await expect(w.sessions.session(w.adapter, handle(KEY), { applying: false }).http(hook)).rejects.toThrow('Genie did not send this');
-        expect(w.asked).toHaveLength(1);
-    });
-
     it('what an adapter throws is not passed on, and a reason never holds a part of the sign-in', async () => {
         const w = world(() => json({})), pair = JSON.stringify({ access: 'access-text-1', refresh: 'refresh-text-1' });
         expect(JSON.stringify(await w.sessions.call(w.adapter, handle(pair), async () => { throw new Error('access-text-1'); }))).not.toContain('access-text');
@@ -222,6 +214,80 @@ describe('the way to a provider', () => {
         expect(sessions.mark('a', 'PORT', '80')).toBe(m);
         expect(new Set([m, sessions.mark('b', 'PORT', '80'), sessions.mark('a', 'HOST', '80'), sessions.mark('a', 'PORT', '81'), sessions.mark('a', 'PORT8', '0')]).size).toBe(5);
         expect(new ProviderSessions({ fetch, run: async () => ({ ok: true, text: '' }), markKey: 'of another machine' }).mark('a', 'PORT', '80')).not.toBe(m);
+    });
+});
+
+/** The link's address is the credential: whoever has it can deploy. */
+describe('a deploy hook', () => {
+    const LINK = 'https://api.cloud.example/hooks/canary-5eed5eed5eed', OTHER = 'https://api.cloud.example/hooks/canary-of-another';
+    const step = (over: Partial<ProviderStep> = {}): ProviderStep => ({ kind: 'deploy', resource: { kind: 'environment', name: 'web', providerId: 'env-1' }, with: { commit: '4f2a91c' }, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' }, ...over });
+    const handle = { accountId: 'a', how: 'key' as const, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
+    const ports: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map() };
+    const target = (a: Asked) => (a.url.endsWith('/near') ? json({ data: { hook_url: OTHER } }) : a.url.endsWith('/env-1?all=1') ? json({ data: { hook_url: LINK, others: [{ hook_url: OTHER }] } }) : json(a.url.endsWith('/env-2') ? { data: { name: 'other', hook_url: OTHER } } : { data: { name: 'web', hook_url: LINK } }));
+    const answers = (hook: () => Response = () => json({})) => (a: Asked) => (a.method === 'POST' ? hook() : target(a));
+    const read = async (s: ProviderSession, id: string): Promise<string | null> => (JSON.parse((await s.http({ method: 'GET', url: `https://api.cloud.example/v2/envs/${id}` })).text) as { data: { hook_url: string | null } }).data.hook_url;
+    const post = (s: ProviderSession, url: string, over: Partial<HttpRequest> = {}) => s.http({ method: 'POST', url, ownRight: true, ...over });
+    const run = async (doing: (s: ProviderSession) => Promise<unknown>, of = step(), hook?: () => Response) => {
+        const w = world(answers(hook));
+        const done: Applied = await w.sessions.apply({ ...w.adapter, hook: { field: 'hook_url', commitIn: 'commit' }, apply: async (s) => { await doing(s); return { ok: true, state: 'begun', made: null, requestId: null }; } }, handle, of, ports, new AbortController().signal);
+        return { done, posts: w.asked.filter((a) => a.method === 'POST') };
+    };
+
+    it('CONTROL: the approved commit goes to the approved target, once, and without the sign-in', async () => {
+        const { done, posts } = await run(async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=4f2a91c`));
+        expect(done.ok).toBe(true);
+        expect(posts.map((a) => [a.url, a.headers['authorization'] ?? null])).toEqual([[`${LINK}?commit=4f2a91c`, null]]);
+    });
+
+    it.each<[string, (s: ProviderSession) => Promise<unknown>, ProviderStep?]>([
+        ['another commit', async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=0000000`)],
+        ['no commit, so the newest', async (s) => post(s, (await read(s, 'env-1'))!)],
+        ['the approved commit and another', async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=4f2a91c&commit=0000000`)],
+        ['something added', async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=4f2a91c&force=1`)],
+        ['a body', async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=4f2a91c`, { body: 'commit=0000000' })],
+        ['a header', async (s) => post(s, `${(await read(s, 'env-1'))!}?commit=4f2a91c`, { headers: { 'x-commit': '0000000' } })],
+        ['the link of another target', async (s) => { await read(s, 'env-1'); await read(s, 'env-2'); await post(s, `${OTHER}?commit=4f2a91c`); }],
+        ['a link from beside the target', async (s) => { await read(s, 'env-1/near'); await post(s, `${OTHER}?commit=4f2a91c`); }],
+        ['a link from an answer with several', async (s) => { await read(s, 'env-1?all=1'); await post(s, `${OTHER}?commit=4f2a91c`); }],
+        ['a link the provider did not give now', async (s) => post(s, `${LINK}?commit=4f2a91c`)],
+        ['a step that is no deploy', async (s) => { await read(s, 'env-1'); await post(s, `${LINK}?commit=4f2a91c`); }, step({ kind: 'update' })],
+        ['a step that names no commit', async (s) => { await read(s, 'env-1'); await post(s, `${LINK}?commit=4f2a91c`); }, step({ with: {} })],
+        ['a step that names no target', async (s) => { await read(s, 'env-1'); await post(s, `${LINK}?commit=4f2a91c`); }, step({ resource: { kind: 'environment', name: 'web' } })],
+    ])('%s: nothing is sent', async (_what, doing, of) => {
+        const { done, posts } = await run(doing, of);
+        expect(done).toMatchObject({ ok: false, why: 'refused', made: 'nothing' });
+        expect(posts).toEqual([]);
+    });
+
+    it('a second time is refused, and it is said that something had been sent', async () => {
+        const { done, posts } = await run(async (s) => { const link = `${(await read(s, 'env-1'))!}?commit=4f2a91c`; await post(s, link); await post(s, link); });
+        expect(done).toMatchObject({ ok: false, why: 'refused', made: 'unknown' });
+        expect(posts).toHaveLength(1);
+    });
+
+    it('its address is in no answer but the one to the approved step, for its own target', async () => {
+        const seen: unknown[] = [], w = world(answers());
+        await w.sessions.call({ ...w.adapter, hook: { field: 'hook_url', commitIn: 'commit' } }, handle, async (s) => { seen.push(await read(s, 'env-1')); return { ok: true }; });
+        await run(async (s) => { seen.push(await read(s, 'env-2'), await read(s, 'env-1')); });
+        await run(async (s) => { seen.push(await read(s, 'env-1')); }, step({ kind: 'set-env' }));
+        expect(seen).toEqual([null, null, LINK, null]);
+    });
+
+    it.each<[string, (s: ProviderSession) => Promise<Applied>]>([
+        ['the provider\'s words', async (s) => { const link = (await read(s, 'env-1'))!; const a = await post(s, `${link}?commit=4f2a91c`); return { ok: false, why: 'refused', reason: `It said: ${a.text}`, made: 'nothing' }; }],
+        ['a part of it alone', async (s) => { await read(s, 'env-1'); return { ok: false, why: 'refused', reason: 'No hook canary-5eed5eed5eed.', requestId: 'canary-5eed5eed5eed', made: 'nothing' }; }],
+        ['what was made', async (s) => { const link = (await read(s, 'env-1'))!; return { ok: true, state: 'done', made: { id: link, kind: 'app', name: link }, requestId: link, stays: [link] }; }],
+        ['a thrown fault', async (s) => { throw new Error((await read(s, 'env-1'))!); }],
+    ])('its address does not come back: %s', async (_what, apply) => {
+        const w = world(answers(() => new Response(`Gone: ${LINK}?commit=4f2a91c`, { status: 404 })));
+        const done = await w.sessions.apply({ ...w.adapter, hook: { field: 'hook_url', commitIn: 'commit' }, apply }, handle, step(), ports, new AbortController().signal);
+        expect(JSON.stringify(done)).not.toContain('canary');
+    });
+
+    it('CONTROL: an adapter without a hook sends no link with its own right but to read', async () => {
+        const w = world(answers());
+        const done = await w.sessions.apply({ ...w.adapter, apply: async (s) => { await read(s, 'env-1'); await post(s, `${LINK}?commit=4f2a91c`); return { ok: true, state: 'done', made: null, requestId: null }; } }, handle, step(), ports, new AbortController().signal);
+        expect(done).toMatchObject({ ok: false, why: 'refused' });
     });
 });
 
