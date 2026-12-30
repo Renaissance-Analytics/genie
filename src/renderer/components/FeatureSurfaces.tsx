@@ -2055,7 +2055,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     const pinned = usedBy !== undefined && usedBy.length > 0;
                     const held = kept[`${lang}:${m.version}`];
                     return (
-                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="relative flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
+                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="@container relative flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
                             <RowEnd asks={[{ kind: REMOVE_KIND[lang], version: m.version }, { kind: 'toolchain.setDefault', lang, version: m.version }, ...(patch !== null ? [{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version }] : [])] as FeatureAction[]}>
@@ -2069,7 +2069,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                                 </ActButton>
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
-                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
+                                held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default', more: ': choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             </RowEnd>
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
@@ -2179,14 +2179,15 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
 /**
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or why it is not, or that no answer came at
- * all, is said over the page ({@link VersionRefusals}). One that cannot be removed (`held`) says why beside its button.
+ * all, is said over the page ({@link VersionRefusals}). One that cannot be removed (`held`) says why beside its button,
+ * `more` only where the row has room for it: it becomes the default while it is looked at, and pushes no row down then.
  */
-function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly more?: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
     const key = removalOf(what);
     const on = working.on(key);
     return (
         <>
-            {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
+            {held !== null && !on ? <span data-remove-held="" title={held.full} className="ml-auto text-xs text-[var(--fg-3)]">{held.short}{held.more ? <span className="hidden @min-[500px]:inline">{held.more}</span> : null}</span> : null}
             <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
