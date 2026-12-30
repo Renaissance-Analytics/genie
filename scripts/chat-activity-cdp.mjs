@@ -208,7 +208,8 @@ try {
     await send(atlas.id, 'Tell me where we are');
     const moving = await state((s) => s.sent && /^(Switching to|Starting)/.test(s.line ?? ''));
     check(moving, '1a-it-says-that-it-switches', (await seen()).at(-1));
-    const named = await until(() => p.evaluate(() => window.__stream.at(-1)?.some((r) => r === 'Queued input waits for the switch to Second · sent then') === true), 10_000, 100);
+    // The row is written as the old process ends, which has up to half a minute for it.
+    const named = await until(() => p.evaluate(() => window.__stream.at(-1)?.some((r) => r === 'Queued input waits for the switch to Second · sent then') === true), 40_000, 100);
     check(named, '1a-the-stream-says-that-it-waits-for-the-switch', await p.evaluate(() => window.__stream));
     if (moving) await pictures('1a-switching');
     if (await state((s) => s.line === 'Working')) await pictures('1b-working');
