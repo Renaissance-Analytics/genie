@@ -1048,7 +1048,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
             </>}
-            {refusal !== null ? <PageRefusals><PageRefusal action="deck-refusal-dismiss" onPutAway={() => setPutAway(refusal)}><span data-deck-refusal={refusal.itemId}>{refusal.reason}</span></PageRefusal></PageRefusals> : null}
+            {refusal !== null ? <PageRefusals><PageRefusal action="deck-refusal-dismiss" onPutAway={() => setPutAway(refusal)}><p data-deck-refusal={refusal.itemId}>{refusal.reason}</p></PageRefusal></PageRefusals> : null}
         </div>
     );
 }
