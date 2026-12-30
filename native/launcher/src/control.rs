@@ -855,14 +855,43 @@ fn once_let_go<T>(roots: &Roots, mut take: impl FnMut() -> Result<T, String>) ->
 /// One per user on Linux: an exclusive lock on `<runtime>/launcher.lock`, held while the process lives.
 #[cfg(unix)]
 fn single_instance(roots: &Roots) -> Result<std::fs::File, String> {
+    launcher_lock(roots)?.ok_or_else(|| already_running(roots))
+}
+
+/// THE LAUNCHER'S PLACE of this user, taken as a launcher takes it when it starts (Tynn #1584): none starts while this is kept.
+pub struct Place {
+    #[cfg(unix)]
+    _lock: std::fs::File,
+    #[cfg(windows)]
+    _pipe: LocalListener,
+}
+
+/// `None` when a launcher has it: one that answers, or one that is starting.
+#[cfg(unix)]
+pub fn take_place(roots: &Roots) -> Result<Option<Place>, String> {
+    private_dir(&roots.runtime_dir())?;
+    Ok(launcher_lock(roots)?.map(|_lock| Place { _lock }))
+}
+
+#[cfg(windows)]
+pub fn take_place(roots: &Roots) -> Result<Option<Place>, String> {
+    match LocalListener::bind(&endpoint(roots)?) {
+        Ok(_pipe) => Ok(Some(Place { _pipe })),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(format!("the launcher's endpoint could not be made: {e}")),
+    }
+}
+
+#[cfg(unix)]
+fn launcher_lock(roots: &Roots) -> Result<Option<std::fs::File>, String> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
     let path = roots.runtime_dir().join("launcher.lock");
     let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(&path).map_err(|e| format!("{} could not be opened: {e}", path.display()))?;
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(already_running(roots));
+        return Ok(None);
     }
-    Ok(f)
+    Ok(Some(f))
 }
 
 fn new_token() -> Result<String, String> {
@@ -992,7 +1021,6 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
         Some(_) => retry(bound, || single_instance(&roots))?,
         None => once_let_go(&roots, || single_instance(&roots))?,
     };
-    crate::folder::sweep(&roots);
     let endpoint = endpoint(&roots)?;
     let listener = match handover {
         Some(_) => retry(bound, || LocalListener::bind_handed_over(&endpoint).map_err(|e| format!("the launcher's endpoint {endpoint} was not let go: {e}")))?,
@@ -1002,6 +1030,8 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
             })
         })?,
     };
+    // Only now is the place this launcher's on Windows too: until then an installer may have it, and be unpacking (Tynn #1584).
+    crate::folder::sweep(&roots);
     let token = new_token()?;
     let mut context = Context::new(roots, token);
     context.endpoint = endpoint;

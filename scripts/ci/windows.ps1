@@ -691,7 +691,7 @@ function Invoke-OverRow([string]$row, [string]$cases, [string]$port) {
     finally { foreach ($k in 'OVER_ROW_OUT', 'LAUNCHER_ROW_KEY_DIR', 'CDP_PORT', 'OVER_ROW_DEADLINE_MS') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } }
 }
 function Row-installer-over { Invoke-OverRow 'installer-over' 'person,one-drive,silent,cancel,same,closed' '9470' }
-function Row-installer-over-faults { Invoke-OverRow 'installer-over-faults' 'older,foreign,swapped,killed,damaged,damaged-same' '9470' }
+function Row-installer-over-faults { Invoke-OverRow 'installer-over-faults' 'older,foreign,swapped,killed,damaged,damaged-same,started,started-late' '9470' }
 function Row-version-skew {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'version-skew' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'version-skew'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9419'; LAUNCHER_ROW_DEADLINE_MS = '1800000' }
