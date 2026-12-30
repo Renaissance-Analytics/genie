@@ -54,7 +54,7 @@ describe('None / GitHub / Paste URL', () => {
         expect(control(html, 'data-remote-kind="paste"')!.open).not.toMatch(/\sdisabled=""/);
         expect(html).toContain('Kept on this machine. You can add a remote later.');
         expect(html).toMatch(/Sign in to GitHub/);
-        for (const b of findAll(ui, (p) => p['data-action'] === 'github-sign-in')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'github-sign-in')) (b.run as () => void)();
         expect(asked).toEqual(['sign-in']);
     });
 

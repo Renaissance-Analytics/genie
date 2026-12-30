@@ -171,7 +171,8 @@ import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
 import { useAgentFiles } from './use-agent-files.js';
-import { ShownComputerContext, useAlertFrom, useAtComputer } from './shown-computer.js';
+import { PutAwayContext, usePutAwayOf } from './put-away.js';
+import { ShownComputerContext, useAlertFrom, useAtComputer, useReadHere } from './shown-computer.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
@@ -1432,6 +1433,9 @@ function DesktopApp({ bridge }: AppProps) {
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, shownHost] = useFeatures(resolvedBridge, localRevision);
     useRunningHeard(features.toolchain?.running);
+    // After a switch the window holds the other computer's until the first answer: that one's says nothing of what was put away here.
+    const featuresHere = useReadHere(shownAt);
+    const refusalsAway = usePutAwayOf(shownAt, featuresHere(features) ? features.toolchain : null);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
@@ -2698,7 +2702,7 @@ function DesktopApp({ bridge }: AppProps) {
         <HostPathPickerContext.Provider value={pickHostPath}>
         <PluginEditorsContext.Provider value={pluginEditors}>
         <PanelHostContext.Provider value={panelHost}>
-        <ShownComputerContext.Provider value={shownAt}>
+        <ShownComputerContext.Provider value={shownAt}><PutAwayContext.Provider value={refusalsAway}>
         {localState?.phase === 'failed' ? (
             <div role="alert" className="fixed bottom-4 left-1/2 z-50 flex max-w-xl -translate-x-1/2 items-center gap-3 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 text-sm text-[var(--fg-1)] shadow-lg">
                 <span>{localState.reason}</span>
@@ -3159,7 +3163,7 @@ function DesktopApp({ bridge }: AppProps) {
             />
         ) : null}
         {windowScope.kind === 'workstation' ? connectingTo : null}
-        </ShownComputerContext.Provider>
+        </PutAwayContext.Provider></ShownComputerContext.Provider>
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>

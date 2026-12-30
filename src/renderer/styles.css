@@ -179,3 +179,7 @@ nav,
 [data-toast-room='list'][data-react-fancy-virtual-list-following='false']::after { content: ''; display: block; flex: none; grid-column: 1 / -1; height: calc(var(--toast-clear, 0px) + var(--toast-over, 0px)); }
 [data-toast-room='row'] { padding-bottom: calc(var(--toast-own, 0px) + var(--toast-clear, 0px)) !important; }
 [data-toast-room='list'][data-react-fancy-virtual-list-following='true'] { height: calc(100% - var(--toast-clear, 0px)) !important; }
+
+/* WHAT A BUTTON WAITS FOR HAS A LINE OF ITS OWN IN ITS ROW (Tynn #1285, HostButton.tsx): a row that does not wrap does so while it is said, and in a grid it goes from side to side. */
+:has(> [data-held-own-line]) { flex-wrap: wrap; }
+[data-held-own-line] { grid-column: 1 / -1; }

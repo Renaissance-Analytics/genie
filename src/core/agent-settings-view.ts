@@ -38,7 +38,7 @@ export interface SettingsFacts {
     readonly issueWatch: boolean;
     /**
      * The window can open the agent's TUI (Take Over). Tynn #851, the owner: it is "a diagnostics ui only really and used
-     * for logins", so it lives on General, not on the agents sidebar's terminal button. Absent = false.
+     * for logins", so it lives on General, not on a button that opens a terminal. Absent = false.
      */
     readonly tui?: boolean | undefined;
     /** The window can set the agent's app wake cap (Tynn #1053): one row on General, after Mode. Absent = false. */
