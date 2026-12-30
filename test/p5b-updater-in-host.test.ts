@@ -14,6 +14,7 @@ import { SessionEngineServer } from '../src/main/session-engine-server.js';
 import { SessionHost } from '../src/main/session-host.js';
 import type { UpdaterPort } from '../src/main/updater.js';
 import { connectUpdaterLink, runUpdaterHelper } from '../src/main/updater-helper.js';
+import { recordShutdown, type ShutdownRecordPorts } from '../src/main/shutdown-record.js';
 import { clearUpdateFailed, hostDrainAgents, relaunchSpec, updaterHelperEnv, UpdatesService, writeUpdateFailed, type HelperLaunch, type UpdaterConfig } from '../src/main/updates-host.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../src/core/update-failed.js';
 import { updateFailedFile } from '../src/main/update-failed-file.js';
@@ -352,11 +353,17 @@ describe('the install order', () => {
 
     it('the host’s drain records who comes back, ON DISK, before it ends a session', async () => {
         const writes: string[] = [];
-        const drain = hostDrainAgents({
+        const who: Pick<ShutdownRecordPorts, 'probe'> & { agents: () => readonly { id: string; name: string }[] } = {
             agents: () => [{ id: 'a1', name: 'Ada' }, { id: 'a2', name: 'Bo' }, { id: 'a3', name: 'Cy' }],
             probe: (id) => (id === 'a1' ? { running: true, turnState: 'idle', inTurn: false } : id === 'a2' ? { running: true, turnState: 'working', inTurn: true } : null),
-            writeRunningAtQuit: async (ids) => { writes.push(`running ${ids.join(',')}`); },
-            writeInterruptedAtQuit: async (ids) => { writes.push(`interrupted ${ids.join(',')}`); },
+        };
+        const drain = hostDrainAgents({
+            ...who,
+            record: () => recordShutdown({
+                ...who,
+                markRunningAtQuit: async (ids) => { writes.push(`running ${ids.join(',')}`); },
+                markInterruptedAtQuit: async (ids) => { writes.push(`interrupted ${ids.join(',')}`); },
+            }),
             stopAll: async () => { writes.push('stop all'); },
         });
         expect(drain.live()).toEqual([{ id: 'a1', name: 'Ada' }, { id: 'a2', name: 'Bo' }]);
