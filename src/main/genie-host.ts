@@ -1168,7 +1168,7 @@ async function main(): Promise<void> {
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
         secrets: keychain,
-        ...(managed ? { machine: true } : {}),
+        ...(managed ? { machine: true as const } : {}),
         genieVersion: hostGenieVersion,
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
