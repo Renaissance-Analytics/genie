@@ -208,9 +208,9 @@ describe('another account is another sign-in, also with no signed-out moment tha
 
 describe('what Tynn did not accept is said in words', () => {
     it.each([
-        [422, 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.'],
-        [429, 'Tynn cannot take the request for this agent’s key just now (429). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.'],
-        [503, 'Tynn cannot take the request for this agent’s key just now (503). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.'],
+        [422, 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
+        [429, 'Tynn cannot take the request for this agent’s key just now (429). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
+        [503, 'Tynn cannot take the request for this agent’s key just now (503). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
     ])('answered %i, on the agent’s own page too', async (status, words) => {
         await allRevoked();
         const keys = host();
@@ -279,7 +279,7 @@ describe('the one line', () => {
         await attach.answer(ITEM, PRESS);
         expect(crew.map((a) => keys.keyState(a.id))).toEqual([null, 'revoked', null]);
         expect(item()!.title).toBe('1 agent needs a new Tynn key');
-        expect(item()!.lines).toEqual([{ label: 'birch', text: 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.' }]);
+        expect(item()!.lines).toEqual([{ label: 'birch', text: 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.' }]);
         expect((item() as any).press).toEqual({ option: PRESS });
         t.state.refuse.clear();
         await attach.answer(ITEM, PRESS);

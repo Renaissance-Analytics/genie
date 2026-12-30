@@ -168,7 +168,7 @@ try {
     await here.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, AGENTS[1].id);
     await press(here, '[data-action="renew-tynn-key"]');
     const page = await until(() => here.evaluate(() => { const e = document.querySelector('[data-tynn-key] [role="alert"]'); return e ? { text: e.innerText.trim(), cut: e.scrollWidth > e.clientWidth + 1 } : null; }), 30_000);
-    check(page?.text === 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number: Help → Report an Issue.' && !page.cut, '9b-and-on-its-own-page', page ?? 'nothing said');
+    check(page?.text === 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.' && !page.cut, '9b-and-on-its-own-page', page ?? 'nothing said');
     for (const to of ['light', 'dark']) {
         await theme(here, [here], to);
         for (const width of [1440, 480]) { await here.size(width, 900); await sleep(500); await here.shot(join(OUT, `own-page-${to}-${width}.png`)); }
