@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -239,6 +239,35 @@ describe('the contact store', () => {
         expect(again.store.contacts()).toEqual([]);
         // And Tynn hears it now.
         expect(again.cuts).toEqual(['r1']);
+    });
+
+    it('tells Tynn also when the cut cannot be written down, and writes it down later', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+        homes.push(home);
+        // A folder where the file would be: nothing can be written there.
+        const file = join(home, 'contacts.json');
+        const b = await book({ file });
+        await b.store.refresh();
+        await mkdir(join(file, 'in-the-way'), { recursive: true });
+        expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+        expect(b.cuts).toEqual(['r1']);
+        expect(b.store.contacts()).toEqual([]);
+        await expect(b.store.refresh()).resolves.toBe(true);
+        expect(b.store.contacts()).toEqual([]);
+        await rm(file, { recursive: true, force: true });
+        await b.store.refresh();
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ cut: ['r1'] });
+    });
+
+    it('a cut neither written down nor told is over here now, and says that it may not last', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+        homes.push(home);
+        const file = join(home, 'contacts.json');
+        const b = await book({ file, cut: async () => { throw new Error('offline'); } });
+        await b.store.refresh();
+        await mkdir(join(file, 'in-the-way'), { recursive: true });
+        await expect(b.store.cut('r1')).rejects.toThrow(/could not be written down.*Tynn could not be reached/);
+        expect(b.store.contacts()).toEqual([]);
     });
 
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {
