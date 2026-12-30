@@ -89,7 +89,7 @@ describe('the watch', () => {
     it('hanging on this computer; on another one its processes are not asked for', async () => {
         const here = run(Array.from({ length: 9 }, () => 'silent' as const)); for (let i = 0; i < 20; i += 1) if (!await here.step()) break;
         expect(here.said.at(-1)).toMatchObject({ kind: 'hanging' }); expect(here.asked[0]).toBe('11434');
-        const there = run(Array.from({ length: 9 }, () => 'silent' as const), false); for (let i = 0; i < 9; i += 1) await there.step();
+        const there = run(Array.from({ length: 9 }, () => 'silent' as const), false); for (let i = 0; i < 10; i += 1) await there.step();
         expect(there.said).toEqual([{ kind: 'silent', since: 0 }, { kind: 'fine' }]); expect(there.asked).toEqual([]);
     });
 
