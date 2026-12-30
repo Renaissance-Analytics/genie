@@ -22,13 +22,19 @@ export interface TynnJwk {
 
 export type WorkspaceScope = 'host:all' | `workspace:${string}`;
 
+/** Agent mail between two workstations' hosts, and nothing else (Tynn #426): the one scope of a `cap: mail` grant. */
+const MAIL_SCOPE = 'mail';
+
 export interface HostGrant {
     jti: string;
     sub: string;
     name: string | null;
     source: string | null;
-    capability: 'control' | 'readonly';
+    /** `mail` (Tynn #426): a grant of its own kind, which carries agent mail only; its `scopes` are empty, as it opens no workspace. */
+    capability: 'control' | 'readonly' | 'mail';
     scopes: WorkspaceScope[];
+    /** On a mail grant only: whose behalf it was made on, its owner's own workstations or a relationship between two people. */
+    behalf?: 'owner' | 'relationship';
     expiresAt: number;
     confirmationKeyThumbprint?: string;
     /** What Tynn says THIS workstation is (`aud_role`, genie#1278); anything but exactly the primary role reads as restricted. */
@@ -85,8 +91,9 @@ export function verifyMemberGrant(token: string, opts: { keys: readonly TynnJwk[
 
     const jti = text(claims.jti);
     const sub = text(claims.sub);
-    const capability = claims.cap === 'control' || claims.cap === 'readonly' ? claims.cap : null;
-    const scopes = Array.isArray(claims.scope) && claims.scope.length > 0 && claims.scope.every(isScope) ? (claims.scope as WorkspaceScope[]) : null;
+    const mail = claims.cap === 'mail' ? mailClaims(claims) : null;
+    const capability = mail ? 'mail' as const : claims.cap === 'control' || claims.cap === 'readonly' ? claims.cap : null;
+    const scopes = mail ? [] : Array.isArray(claims.scope) && claims.scope.length > 0 && claims.scope.every(isScope) ? (claims.scope as WorkspaceScope[]) : null;
     if (!jti || !sub || !capability || !scopes) return { ok: false, reason: 'invalid grant claims' };
 
     const cnf = claims.cnf !== null && typeof claims.cnf === 'object' ? text((claims.cnf as Record<string, unknown>).jkt) : null;
@@ -98,8 +105,20 @@ export function verifyMemberGrant(token: string, opts: { keys: readonly TynnJwk[
             sourceWorkstationId: text(claims.src_ws),
             shareOrigin: claims.share_origin === 'link' || claims.share_origin === 'invite' || claims.share_origin === 'member' ? claims.share_origin : null,
             ...(cnf ? { confirmationKeyThumbprint: cnf } : {}),
+            ...(mail ?? {}),
         },
     };
+}
+
+/** What only a mail grant says, when it is in the one form Tynn makes: held to a key, from another workstation, no site, no other scope. */
+function mailClaims(claims: Record<string, unknown>): { behalf: 'owner' | 'relationship' } | null {
+    const { scope, sites, behalf } = claims;
+    const cnf = claims.cnf !== null && typeof claims.cnf === 'object' ? text((claims.cnf as Record<string, unknown>).jkt) : null;
+    const from = text(claims.src_ws);
+    if (!Array.isArray(scope) || scope.length !== 1 || scope[0] !== MAIL_SCOPE) return null;
+    if (sites === null || typeof sites !== 'object' || Object.keys(sites).length > 0) return null;
+    if (!cnf || !from || from === claims.aud) return null;
+    return behalf === 'owner' || behalf === 'relationship' ? { behalf } : null;
 }
 
 /** A guest's account as this host names them (Tynn #1268): the same person each time, and Tynn's id is not kept or shown. */
@@ -114,6 +133,13 @@ export function guestOf(sub: string): string {
  */
 export function principalOf(grant: HostGrant, signedInHere: string | null): { ok: true; principal: PreAuth } | { ok: false; reason: string } {
     const label = grant.name ?? grant.sub;
+    // A MAIL GRANT (Tynn #426) is judged first and by itself: its holder is neither the owner nor a guest, only the workstation
+    // Tynn names, and `mail` is what this host holds the connection to (remote-host.ts). Everywhere else it can do least.
+    if (grant.capability === 'mail') {
+        if (grant.behalf !== 'owner') return { ok: false, reason: 'this Genie takes no agent mail from another person’s workstation yet' };
+        if (signedInHere === null || signedInHere === '' || grant.sub !== signedInHere || !grant.sourceWorkstationId) return { ok: false, reason: "this workstation takes agent mail only from its owner's own workstations" };
+        return { ok: true, principal: { label, isOwner: false, workspaceId: null, readonly: true, station: grant.sourceWorkstationId, mail: true } };
+    }
     const readonly = grant.capability === 'readonly';
     // THE OWNER IS THE ACCOUNT SIGNED IN HERE (Tynn #757, security): Tynn's `src = owner` alone is not enough. A share-link
     // visit could leave Tynn holding a record whose owner is the VISITOR, and Tynn then signs `owner` into the visitor's

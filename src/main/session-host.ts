@@ -18,7 +18,7 @@ import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../co
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { askedLine, askWords, backIn, BringBack, GO_ON, lostWords, mergeCut, nothingToAsk, toldLine } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -816,6 +816,8 @@ interface Running {
     saidDoes?: string | undefined;
     /** This run is a move's: its chat is told once it is up. */
     sayRunning?: boolean;
+    /** What it is owed is being looked up in its chat, to be handed over. */
+    handing?: number;
     /** Genie wants to start it again to reconnect a tool server (`whenBetween`, Tynn #1483): it waits for a moment that cuts nothing. */
     restartAsk?: { due: boolean; timer: ReturnType<typeof setTimeout> | undefined; look: ReturnType<typeof setTimeout> | undefined; readonly done: (may: boolean) => void } | undefined;
     /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
@@ -3270,6 +3272,8 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
+                    goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
@@ -3295,6 +3299,16 @@ export class SessionHost {
         this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
+    }
+
+    /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
+    #tellToGoOn(agentId: AgentId, entry: Running, name: string): void {
+        const { session } = entry;
+        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
+        // A provider's command goes alone, so nothing can go above it.
+        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
+        try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); }
+        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); }
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
@@ -3827,7 +3841,14 @@ export class SessionHost {
             return handed;
         };
         // The words need nothing of the record but their place, after what waited in it.
-        const deliver = async (): Promise<number> => { try { return await waited(); } finally { await this.#handWords(agentId, only); } };
+        const deliver = async (): Promise<number> => {
+            const entry = this.#running.get(agentId);
+            if (entry) { entry.handing = (entry.handing ?? 0) + 1; if (entry.session.behindRunBefore) this.#emit(agentId); }
+            try { return await waited(); } finally {
+                if (entry) { entry.handing = (entry.handing ?? 1) - 1; if (entry.session.behindRunBefore) this.#emit(agentId); }
+                await this.#handWords(agentId, only);
+            }
+        };
         return this.#inOrder(agentId, deliver);
     }
 
@@ -4721,7 +4742,8 @@ export class SessionHost {
             idleSince: session.idleSince,
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
-            starting: session.starting,
+            // Also while what waits for it cannot be read yet, because the run before is still writing (Tynn #1575).
+            starting: session.starting || ((entry.handing ?? 0) > 0 && session.behindRunBefore && !session.inTurn),
             ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
             ...(entry.bring?.holds === true ? { bringsBack: true as const } : {}),
             startedAt,

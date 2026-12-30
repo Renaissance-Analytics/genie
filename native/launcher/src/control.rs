@@ -628,6 +628,8 @@ fn launcher_first(ctx: &Context, conn: &mut Connection, a: &Value) -> Option<Res
         return None;
     }
     let tracks = if all { rest_ready(roots) } else { vec![Track::Host] };
+    // A downloaded installer names the host it brought (over.rs). Whether that is Genie's own is looked at as for any other.
+    *ctx.updates.brought.lock().unwrap_or_else(|p| p.into_inner()) = a["brought"].as_str().filter(|_| all).map(str::to_string);
     if tracks.is_empty() && first.is_none() {
         return Some(Err("There is no update ready to apply.".to_string()));
     }
