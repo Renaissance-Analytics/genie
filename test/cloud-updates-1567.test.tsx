@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { SectionId } from '../src/core/settings-nav.js';
 import { hostUpdateOffered, hostUpdatesFromHere } from '../src/core/host-update-offer.js';
 import { CAP_UPDATED_ON_TYNN, capability, hostUpdate, remoteOffer, UPDATED_ON_TYNN, type ProtocolOffer } from '../src/core/protocol-version.js';
 import type { TynnUpdateControls } from '../src/core/tynn-update-notice.js';
@@ -36,14 +37,14 @@ describe('the owner’s window of a cloud workstation', () => {
         expect(hostUpdatesFromHere({ ...window(host(false)), viewOnly: true })).toBe(false);
     });
 
-    const connect = (cloud: boolean) => ({ state: window(host(cloud)), remembered: [], onConnect: () => {}, onDisconnect: () => {}, onUpgradeHost: () => {} });
-    const settings = (section: string, cloud: boolean, onTynn = cloud) => renderToStaticMarkup(
+    const connect = (cloud: boolean): Parameters<typeof ConnectRemote>[0] => ({ state: window(host(cloud)), remembered: [], onConnect: () => {}, onDisconnect: () => {}, onUpgradeHost: () => {} }) as never;
+    const settings = (section: SectionId, cloud: boolean, onTynn = cloud) => renderToStaticMarkup(
         <SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values: {} } }} onAction={() => {}} onNavigate={() => {}} section={section} workspaces={[]} remoteConnect={connect(cloud) as never} update={{ state: null, onCheck: () => {}, onTynn }} />);
 
     it('has no Upgrade button for it, in the connected bar and on its Remote access page', () => {
-        none(renderToStaticMarkup(<ConnectRemote {...connect(true) as never} />));
+        none(renderToStaticMarkup(<ConnectRemote {...connect(true)} />));
         none(settings('remote', true));
-        expect(renderToStaticMarkup(<ConnectRemote {...connect(false) as never} />)).toContain('data-action="upgrade-host"');
+        expect(renderToStaticMarkup(<ConnectRemote {...connect(false)} />)).toContain('data-action="upgrade-host"');
         expect(settings('remote', false)).toContain('data-remote-host-upgrade');
     });
 
