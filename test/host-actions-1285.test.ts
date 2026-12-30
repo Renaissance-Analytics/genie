@@ -54,7 +54,7 @@ const NOT_YET = new Map<string, number>([
     ['components/RowMenu.tsx', 2],
     ['components/SafeModeBanner.tsx', 4],
     ['components/SaveToRepoDialog.tsx', 1],
-    ['components/Sidebar.tsx', 7],
+    ['components/Sidebar.tsx', 3],
     ['components/SilentCall.tsx', 1],
     ['components/SingleSiteBar.tsx', 5],
     ['components/SitePanel.tsx', 3],

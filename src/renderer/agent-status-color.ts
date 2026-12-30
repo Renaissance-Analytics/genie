@@ -2,8 +2,7 @@ import type { CSSProperties } from 'react';
 import type { AgentState } from '../core/dashboard-view.js';
 
 /**
- * AN AGENT'S STATUS COLOUR — one map for every place that draws it (the Dashboard's row, fidelity dot and census chip;
- * the sidebar's agent list, Tynn #687: "status (colored like the dashboard uses, no label)").
+ * AN AGENT'S STATUS COLOUR — one map for every place that draws it (the Dashboard's row, fidelity dot and census chip).
  *
  * Cooling (core/session.ts COOLING_MS) has its own colour, not Working's green nor Idle's grey.
  * Starting (Tynn #1164) is progress: neutral, never Stopped's red.
