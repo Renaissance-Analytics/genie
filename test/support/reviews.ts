@@ -36,6 +36,8 @@ export interface ReviewsOver {
     readonly today?: () => string;
     /** Whose agent wren is; Claude Code, when a test says nothing. */
     readonly provider?: 'claude' | 'codex';
+    /** Whose agent lark is, the other one of that workspace; Claude Code, when a test says nothing. */
+    readonly second?: 'claude' | 'codex';
     /** The system Genie is on; Windows, when a test says nothing. */
     readonly platform?: string;
     /** In place of the look at the files. */
@@ -62,7 +64,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const service = new FlowsService();
     const name = over.agent === undefined ? 'wren' : over.agent;
     const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop'), platform = over.platform ?? 'win32';
-    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: n === 'wren' ? over.provider ?? 'claude' : 'claude', name: n }));
+    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: (n === 'wren' ? over.provider : n === 'lark' ? over.second : undefined) ?? 'claude', name: n }));
     const refusalOf = (id: string): string | null => { const a = agents.find((x) => x.id === id); return a ? reviewRefusal(a.provider, platform, agents.filter((x) => x.workspaceId === a.workspaceId && x.id !== a.id)) : null; };
     const host = new ComplianceHost({
         folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today, flows: () => service.builtins(), runs,
@@ -86,7 +88,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {
-        host, runs, held, door, mail, mails, prompts, logs, engine, service,
+        host, agents, runs, held, door, mail, mails, prompts, logs, engine, service,
         /** The review that this agent does answers its step. */
         reply: (agent: string, text: string) => { of(agent).onUpdate!({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } as never); of(agent).onTurnEnd!({ isError: false, stopReason: 'end_turn' } as never); },
         /** Its step fails, as at a provider's limit. */

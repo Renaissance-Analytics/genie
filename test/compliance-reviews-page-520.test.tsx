@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimsIn } from '../src/core/compliance/claims.js';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
+import { reviewerOf } from '../src/core/compliance/review-rules.js';
 import type { NotAClaim } from '../src/core/compliance/types.js';
 import { waitingHere, type ComplianceBridge } from '../src/core/compliance-view.js';
 import { ComplianceBody, ComplianceTab } from '../src/renderer/components/CompliancePage.js';
@@ -67,42 +68,102 @@ const LIST = { id: 'CTRL-GOV-01', state: 'seen', text: 'A list is kept in docs/s
 const one = findings('gap-review', LIST);
 const reports = (...found: Parameters<typeof findings>[1][][]) => async (g: Reviews) => { for (const f of found) expect(await g.host.writeReport('shop', JSON.parse(findings('gap-review', ...f)))).toMatchObject({ ok: true }); };
 
-describe('an agent that can do no review on this system (Tynn #1551)', () => {
-    const WHY = 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ask lark in this workspace, who can run it.';
-    const said = (id: string) => at(`${card(id)} [data-review-cannot]`)?.textContent ?? null;
+describe('a review goes to an agent that can do one on this system (Tynn #1551)', () => {
+    const NOBODY = 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. An agent on Claude Code can, and this workspace has none.';
+    const LARK = 'lark does the reviews here: Codex cannot on Windows.';
     const buttons = () => all('[data-review] [data-action]').map((b) => b.getAttribute('data-action'));
-
-    it('Codex on Windows: each card says from the start why, and who can, and none has a button that could only be refused', async () => {
-        const g = await genie({ provider: 'codex' });
-        await runs(g);
-        const cards = all('[data-review]').map((c) => c.getAttribute('data-review')!);
-        expect(cards.length).toBeGreaterThan(1);
-        for (const id of cards) expect(said(id), id).toBe(WHY);
-        expect(buttons()).toEqual([]);
-        // Nobody pressed anything, and the host still refuses it itself.
-        expect(at('[data-review-refused]')).toBeNull();
-        expect(await g.host.runAsPerson('shop', GAP, 'person')).toMatchObject({ ok: false, reason: expect.stringContaining(WHY) });
-        expect(g.prompts).toEqual([]);
-    });
-
-    it.each([['claude', 'win32'], ['codex', 'linux'], ['claude', 'linux']] as const)('%s on %s can: nothing is said, and every card has its button', async (provider, platform) => {
-        const g = await genie({ provider, platform });
-        await runs(g);
+    const times = (words: string) => (box.textContent ?? '').split(words).length - 1;
+    const everyCardHasItsButton = () => {
         const cards = all('[data-review]');
         expect(cards.length).toBeGreaterThan(1);
         for (const c of cards) expect(c.querySelector('[data-action="run-review"], [data-action="fill-review"]'), c.getAttribute('data-review')!).not.toBeNull();
-        expect(at('[data-review-cannot]')).toBeNull();
-    });
+    };
 
-    it('a window that only looks has no button there either, so it is told nothing', async () => {
+    it('the default agent cannot and another can: that one does it, every review has its button, and the page says who once', async () => {
         const g = await genie({ provider: 'codex' });
-        await runs(g, { readOnly: 'Only looking here.' });
-        expect([at('[data-review-cannot]'), buttons()]).toEqual([null, []]);
+        await runs(g);
+        everyCardHasItsButton();
+        expect([at('[data-reviews-by]')?.textContent, times(LARK), at('[data-reviews-cannot]')]).toEqual([LARK, 1, null]);
+        // Above the reviews, and in none of them.
+        expect(at('[data-reviews-by]')!.compareDocumentPosition(at('[data-review]')!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(at(`${card()} [data-action="run-review"]`)!.getAttribute('title')).toMatch(/^lark looks at the repo/);
+        await press(g);
+        expect(g.prompts.map((p) => p.to)).toEqual(['agent-lark']);
+        expect(at(`${card()} [data-review-running]`)!.textContent).toContain('lark');
     });
 
-    it('Genie asks the same rule as the session does, of the agent that would be asked', () => {
+    it.each([['claude', 'win32'], ['codex', 'linux'], ['claude', 'linux']] as const)('the default agent can (%s on %s): it does it, and nothing is said', async (provider, platform) => {
+        const g = await genie({ provider, platform });
+        await runs(g);
+        everyCardHasItsButton();
+        expect([at('[data-reviews-by]'), at('[data-reviews-cannot]')]).toEqual([null, null]);
+        await press(g);
+        expect(g.prompts.map((p) => p.to)).toEqual(['agent-wren']);
+    });
+
+    it('no agent can: the page says so once, above the reviews, and has no button that could only be refused', async () => {
+        const g = await genie({ provider: 'codex', second: 'codex' });
+        await runs(g);
+        expect(all('[data-review]').length).toBeGreaterThan(1);
+        expect([at('[data-reviews-cannot]')?.textContent, times(NOBODY), buttons()]).toEqual([NOBODY, 1, []]);
+        expect(at('[data-reviews-cannot]')!.compareDocumentPosition(at('[data-review]')!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        // Asked another way, the host refuses it itself.
+        expect(await g.host.runAsPerson('shop', GAP, 'person')).toMatchObject({ ok: false, reason: expect.stringContaining(NOBODY) });
+        expect(g.prompts).toEqual([]);
+    });
+
+    it('the one that can is removed while the page is open: the press starts nothing with one that cannot, and says why', async () => {
+        const g = await genie({ provider: 'codex' });
+        await runs(g);
+        everyCardHasItsButton();
+        g.agents.splice(g.agents.findIndex((a) => a.name === 'lark'), 1);
+        await click(`${card()} [data-action="run-review"]`);
+        await until('it is answered', () => at(`${card()} [data-review-refused]`) !== null);
+        expect(at(`${card()} [data-review-refused]`)!.textContent).toContain(NOBODY);
+        expect([g.prompts, at('[data-reviews-cannot]')?.textContent, at('[data-reviews-by]'), buttons()]).toEqual([[], NOBODY, null, []]);
+    });
+
+    it('and when it was the default agent that can: the press goes to the one that can now', async () => {
+        const g = await genie({ provider: 'claude' });
+        await runs(g);
+        // The agent is another one now, on Codex.
+        const wren = g.agents.findIndex((a) => a.name === 'wren');
+        g.agents[wren] = { ...g.agents[wren]!, provider: 'codex' };
+        await press(g);
+        expect(g.prompts.map((p) => p.to)).toEqual(['agent-lark']);
+        expect(at('[data-reviews-by]')?.textContent).toBe(LARK);
+    });
+
+    it('an agent that asks for one itself still gets the present answer', async () => {
+        const g = await genie({ provider: 'codex' });
+        expect(await g.host.run('shop', GAP, { id: 'agent-wren', name: 'wren' }, 'agent')).toMatchObject({ ok: false, reason: expect.stringContaining('Codex cannot be held to that on Windows. Ask lark in this workspace, who can run it.') });
+        expect(g.prompts).toEqual([]);
+    });
+
+    it('a window that only looks has no button, so it is told nothing of who would do it', async () => {
+        for (const second of ['claude', 'codex'] as const) {
+            const g = await genie({ provider: 'codex', second });
+            await runs(g, { readOnly: 'Only looking here.' });
+            expect([at('[data-reviews-by]'), at('[data-reviews-cannot]'), buttons()]).toEqual([null, null, []]);
+        }
+    });
+
+    it('who does it: the default agent if it can, else the first of the workspace that can', () => {
+        const [cedar, juniper, lark] = [{ id: '1', name: 'cedar', provider: 'codex' }, { id: '2', name: 'juniper', provider: 'claude' }, { id: '3', name: 'lark', provider: 'claude' }];
+        expect(reviewerOf('1', [cedar, juniper, lark], 'win32')).toEqual({ id: '2', name: 'juniper', instead: 'juniper does the reviews here: Codex cannot on Windows.', cannot: null });
+        expect(reviewerOf('1', [cedar, juniper, lark], 'darwin')).toMatchObject({ id: '2', instead: 'juniper does the reviews here: Codex cannot on macOS.' });
+        expect(reviewerOf('3', [cedar, juniper, lark], 'win32')).toEqual({ id: '3', name: 'lark', instead: null, cannot: null });
+        expect(reviewerOf('1', [cedar, juniper], 'linux')).toEqual({ id: '1', name: 'cedar', instead: null, cannot: null });
+        expect(reviewerOf('1', [cedar], 'win32')).toEqual({ id: '1', name: 'cedar', instead: null, cannot: NOBODY });
+        // The default agent is gone, or there is none: the first that can, and nothing to say of another.
+        for (const none of ['9', null]) expect(reviewerOf(none, [cedar, juniper], 'win32')).toEqual({ id: '2', name: 'juniper', instead: null, cannot: null });
+        expect(reviewerOf(null, [cedar], 'win32')).toEqual({ id: '1', name: 'cedar', instead: null, cannot: NOBODY });
+        expect(reviewerOf(null, [], 'win32')).toBeNull();
+    });
+
+    it('Genie asks that of the workspace\'s agents as they are then', () => {
         const host = readFileSync(join(__dirname, '..', 'src/main/genie-host.ts'), 'utf8');
-        expect(host).toMatch(/agentFor: \(workspaceId\) => \{[^\n]*\n?[^\n]*cannot: reviewRefusal\(agent\.provider, process\.platform, hostRegistry\.listAgents\(\)\.filter\(\(a\) => a\.workspaceId === workspaceId && a\.id !== agent\.id\)\)/);
+        expect(host).toContain('agentFor: (workspaceId) => reviewerOf(hostRegistry.defaultAgentOf(workspaceId), hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId), process.platform)');
     });
 });
 

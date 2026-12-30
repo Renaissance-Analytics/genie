@@ -11,8 +11,8 @@
  * review on Linux only.
  *
  *   0  on Linux, first with a Codex too old for a review: the page says why it did not start and which agent can, and Retry runs it
- *      once Codex is new enough (Tynn #1461). On Windows, in a repo of its own whose agent is a Codex: each review says from the start
- *      why that agent cannot do it and which one can, with no button that could only be refused (Tynn #1551).
+ *      once Codex is new enough (Tynn #1461). On Windows, in a repo whose default agent is a Codex: the page says once who does the
+ *      reviews instead, and that one does it at a click on Run; in a repo with a Codex alone it says once that nobody can (Tynn #1551).
  *   1  a person runs all four Flows from the page, in a repo that leaves the files out of git, and opens each result.
  *      After each one every file of the repo is compared: only its report, or the answers, may have changed.
  *   2  an agent starts the gap review with the `compliance` tool, over MCP with the key Genie gave it, and hears by mail.
@@ -60,7 +60,7 @@ const APPLY = 'builtin:which-obligations-apply', GAP = 'builtin:repo-gap-review'
 
 // ── TWO REPOS, an agent each: one leaves the files out of git, the other is on GitHub and leaves nothing out ──
 const h = makeHome('compliance-journey');
-const folders = { shop: join(h.root, 'shop'), storefront: join(h.root, 'storefront'), ...(WIN ? { kiosk: join(h.root, 'kiosk') } : {}) };
+const folders = { shop: join(h.root, 'shop'), storefront: join(h.root, 'storefront'), ...(WIN ? { kiosk: join(h.root, 'kiosk'), depot: join(h.root, 'depot') } : {}) };
 const AGENTS = { shop: { id: `agent_${'c1d2e3f4'.repeat(4)}`, name: 'atlas' }, storefront: { id: `agent_${'d1e2f3a4'.repeat(4)}`, name: 'meridian' } };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const FILES = {
@@ -75,12 +75,12 @@ for (const [name, at] of Object.entries(folders)) {
     for (const [file, text] of Object.entries({ ...FILES, 'project.json': `${JSON.stringify({ name }, null, 2)}\n` })) { mkdirSync(dirname(join(at, file)), { recursive: true }); writeFileSync(join(at, file), text); }
     git(at, 'init', '-q');
 }
-writeFileSync(join(folders.shop, '.gitignore'), '.ai/compliance/\n');
+for (const name of ['shop', ...(WIN ? ['kiosk'] : [])]) writeFileSync(join(folders[name], '.gitignore'), '.ai/compliance/\n');
 git(folders.storefront, 'remote', 'add', 'origin', 'https://github.com/example/storefront.git');
 writeFileSync(join(h.genie, 'runtime', 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
 /** The one that gets a review everywhere, beside the Codex that is asked. */
 const CAN = { id: `agent_${'e1f2a3b4'.repeat(4)}`, name: 'juniper', provider: 'claude' };
-writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [['kiosk', { id: `agent_${'f1a2b3c4'.repeat(4)}`, name: 'cedar', provider: 'codex' }], ['kiosk', CAN]] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [['kiosk', { id: `agent_${'f1a2b3c4'.repeat(4)}`, name: 'cedar', provider: 'codex' }], ['kiosk', CAN], ['depot', { id: `agent_${'a1b2c3d4'.repeat(4)}`, name: 'alder', provider: 'codex' }]] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
@@ -282,27 +282,40 @@ try {
     check(await waitFor('[data-compliance-panel="workspace"]'), '1-the-tab-opens-on-what-applies', await text('main'));
 
     if (WIN) {
+        /** What the page says above the reviews, how often, and the buttons of each. */
+        const reviewsNow = () => page(() => ({ by: document.querySelector('[data-reviews-by]')?.textContent ?? null, cannot: document.querySelector('[data-reviews-cannot]')?.textContent ?? null, codex: (document.querySelector('[data-compliance-panel="runs"]')?.textContent ?? '').split('Codex').length - 1,
+            cards: [...document.querySelectorAll('[data-review]')].map((c) => [...c.querySelectorAll('[data-action="run-review"], [data-action="fill-review"]')].map((b) => b.getAttribute('data-action')).join()) }));
+        const pictures = async (name, words) => {
+            for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+                await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+                await page((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); }, look);
+                await sleep(500);
+                await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), words);
+                const fits = await page((s) => { const p = document.querySelector(s); return p !== null && p.scrollWidth <= p.clientWidth + 1 && p.getBoundingClientRect().right <= innerWidth; }, words);
+                check(fits, `0g-the-words-fit-${name}-${width}-${look}`);
+                await shot(`00-${name}-${width}-${look}`);
+            }
+            await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        };
+        const BUTTONS = ['run-review', 'run-review', 'fill-review', 'fill-review'].join();
         await openTab('kiosk');
         await runsTab();
-        const cards = await page(() => [...document.querySelectorAll('[data-review]')].map((c) => ({ id: c.getAttribute('data-review'), says: c.querySelector('[data-review-cannot]')?.textContent ?? null, buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()) })));
-        const WHY = 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ask juniper in this workspace, who can run it.';
-        check(cards.length === 4 && cards.every((c) => c.says === WHY && c.buttons.length === 0), '0e-a-codex-on-windows-each-review-says-why-not-and-who-can-with-no-button', JSON.stringify(cards));
-        check((await runsNow()).length === 0 && !(await has('[data-review-refused]')), '0f-nobody-pressed-and-nothing-was-run');
-        for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
-            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
-            await page((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); }, look);
-            await sleep(500);
-            await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), card(APPLY));
-            const wide = await page(() => [...document.querySelectorAll('[data-review-cannot]')].filter((p) => p.scrollWidth > p.clientWidth + 1 || p.getBoundingClientRect().right > innerWidth).length);
-            check(wide === 0, `0g-the-words-fit-${width}-${look}`, wide);
-            await shot(`00-a-codex-on-windows-${width}-${look}`);
-        }
-        await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
-        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        const another = await reviewsNow();
+        check(another.by === 'juniper does the reviews here: Codex cannot on Windows.' && another.cannot === null && another.codex === 1 && [...another.cards].sort((a, b) => b.localeCompare(a)).join() === BUTTONS, '0e-the-default-agent-cannot-so-another-does-it-said-once-and-every-review-has-its-button', JSON.stringify(another));
+        await pictures('another-does-it', '[data-reviews-by]');
+        const does = await personRuns('kiosk', GAP, GAPS);
+        const kept = JSON.stringify(JSON.parse(readFileSync(join(h.genie, 'runtime', 'compliance-runs.json'), 'utf8')));
+        check(does.run.end === 'report' && onlyReport('repo-gap-review', does.was) && kept.includes('"agent":"juniper"') && !kept.includes('"agent":"cedar"'), '0f-a-click-on-run-there-and-that-agent-does-it', `${JSON.stringify(does)} ${kept}`);
+        await openTab('depot');
+        await runsTab();
+        const nobody = await reviewsNow();
+        check(nobody.by === null && nobody.cannot === 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. An agent on Claude Code can, and this workspace has none.' && nobody.codex === 1 && nobody.cards.length === 4 && nobody.cards.every((b) => b === ''), '0i-nobody-can-said-once-with-no-button', JSON.stringify(nobody));
+        await pictures('nobody-can', '[data-reviews-cannot]');
         await openTab('shop');
         await runsTab();
-        const can = await page(() => [...document.querySelectorAll('[data-review]')].map((c) => ({ says: c.querySelector('[data-review-cannot]') !== null, button: c.querySelector('[data-action="run-review"], [data-action="fill-review"]') !== null })));
-        check(can.length === 4 && can.every((c) => !c.says && c.button), '0h-CONTROL-where-the-agent-can-every-review-has-its-button', JSON.stringify(can));
+        const can = await reviewsNow();
+        check(can.by === null && can.cannot === null && [...can.cards].sort((a, b) => b.localeCompare(a)).join() === BUTTONS, '0h-CONTROL-where-the-default-agent-can-nothing-is-said', JSON.stringify(can));
     }
 
     if (!WIN) {
