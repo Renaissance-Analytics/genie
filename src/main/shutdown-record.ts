@@ -38,6 +38,8 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
     // after it has a session, so it is in one or the other. The owner's beta.63 -> beta.64 upgrade drained again inside
     // the restore and recorded only the 6 agents already started; 25 were lost.
     const pending = ports.pending ? await ports.pending() : { running: [], interrupted: [] };
+    // The host has stopped without this record: its sessions are gone by now, and what stands on disk stays.
+    if (ports.givenUp?.()) return undefined;
     // Then the sessions at once, synchronously, so they are taken before anything that follows can stop a session.
     const sessions = ports.agents().map((a) => ({ id: a.id as AgentId, probe: ports.probe(a.id as AgentId) }));
     const waiting = new Set<string>([...pending.running, ...pending.interrupted]);
@@ -55,7 +57,8 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
 /**
  * THE HOST'S OWN STOP, whoever asked for it (Tynn #1602): the tray, `genie shut-down`, the launcher, the system. The record is on
  * disk before anything is stopped. A Quit or an update may have made it already, and stopped the agents since: the record starts from
- * what stands on disk, so that one is kept. A record that fails, or a disk that does not answer, never keeps Genie from stopping.
+ * what stands on disk, so that one is kept. A record that fails, or a disk that does not answer, never keeps Genie from
+ * stopping; one that was given up writes nothing when the disk answers after all.
  */
 export async function recordBeforeStop(record: (givenUp: () => boolean) => Promise<unknown>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
     let late: ReturnType<typeof setTimeout> | undefined, over = false;

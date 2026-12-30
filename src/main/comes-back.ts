@@ -8,6 +8,7 @@ import type { Store } from './store.js';
 /**
  * WHO WAS STOPPED BECAUSE IT WAS READY FOR AN UPDATE COMES BACK (Tynn #1535): on the lists of the restart from its stop on, and started
  * here when the update is called off. A Stop of the person's in between takes it off again, and a start after that puts it back.
+ * One a restart could not start stays on the lists for the next, until the person starts it by hand or stops it (Tynn #1602).
  */
 export interface ComesBackPorts {
     readonly host: Pick<SessionHost, 'endForShutdown' | 'endedForShutdown' | 'ended' | 'startedIds' | 'deliverKept' | 'notComingBack' | 'setReturns' | 'stop'>;
@@ -23,6 +24,9 @@ export interface ComesBackPorts {
 }
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A start, a Restart, or a message that starts it. */
+const BY_HAND: ReadonlySet<StartWhy> = new Set<StartWhy>(['start', 'restart', 'fresh', 'new-driver']);
 
 export class ComesBack {
     readonly #ports: ComesBackPorts;
@@ -46,11 +50,20 @@ export class ComesBack {
     /** What was put on the lists so far is on disk. */
     async written(): Promise<void> { await this.#written; }
 
-    /** The person's own Stop, whatever the agent does now. */
-    stopForPerson(id: AgentId): boolean { return this.#ports.host.stop(id); }
+    /** The person's own Stop, whatever the agent does now: no restart brings it back. */
+    stopForPerson(id: AgentId): boolean {
+        const stopped = this.#ports.host.stop(id);
+        this.#write(() => this.#ports.lists.dropFromAtQuit(id));
+        return stopped;
+    }
 
-    /** A start of its session, by whoever asked. */
-    startedHere<T extends { readonly ok: boolean }>(_id: AgentId, _why: StartWhy | undefined, start: () => T): T { return start(); }
+    /** A start of its session, by whoever asked. One by hand takes it off the lists once it runs; a restart's own start does that itself. */
+    startedHere<T extends { readonly ok: boolean }>(id: AgentId, why: StartWhy | undefined, start: () => T): T {
+        const { host, lists } = this.#ports, ran = host.startedIds().includes(id), answer = start();
+        // Answered well and not running: it waits for an update, and comes back with the others.
+        if (!ran && answer.ok && BY_HAND.has(why ?? 'start') && host.startedIds().includes(id)) this.#write(() => lists.startedByHand(id));
+        return answer;
+    }
 
     end(id: string, interrupted: boolean): void {
         const { host, lists, log, changed } = this.#ports;
