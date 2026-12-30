@@ -170,8 +170,8 @@ describe('whether the loop is still at what came in during a long hold', () => {
         expect(l.hold.catchingUp()).toBe(false);
     });
 
-    it('a long hold is longer than any that ordinary work was seen to make', () => {
-        expect(LONG_HOLD_MS).toBeGreaterThan(17_227);
+    it('a long hold is as long as the least patient known client waits: Claude Code, for its start', () => {
+        expect(LONG_HOLD_MS).toBe(25_000);
     });
 });
 
