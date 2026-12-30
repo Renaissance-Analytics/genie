@@ -217,19 +217,19 @@ fn the_question_names_both_versions_and_says_that_agents_are_restarted_only_wher
     assert!(over::screen_of(&newer, false)["note"].as_str().unwrap().contains("no agent has to be restarted"));
     assert_eq!(over::working(Step::Unpack(50), true)["steps"].as_array().unwrap().len(), 3);
     assert_eq!(over::working(Step::Programs, false)["steps"].as_array().unwrap().len(), 2);
-    assert_eq!(over::ended(&Err(Failed::NotChanged("it stopped".into())), NEW, true)["lead"], "it stopped");
+    assert_eq!(over::ended(&Err(Failed::NotChanged("it stopped".into())), NEW, "")["lead"], "it stopped");
 }
 
 #[test]
 fn it_says_that_genie_was_not_updated_and_still_works_only_where_that_is_known() {
-    let v = over::ended(&Err(Failed::NotChanged("It stopped.".into())), NEW, true);
+    let v = over::ended(&Err(Failed::NotChanged("It stopped.".into())), NEW, "");
     assert_eq!((v["screen"].as_str(), v["title"].as_str(), v["note"].as_str()), (Some("failed"), Some("Genie was not updated"), Some("The Genie on this computer still works.")));
-    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![] }), NEW, true);
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![] }), NEW, "");
     assert_eq!((v["screen"].as_str(), v["title"].as_str()), (Some("unfinished"), Some("The update did not finish")));
     assert_eq!((v["lead"].as_str(), v["note"].as_str()), (Some("It stopped."), Some("Open Genie to see where it is.")));
-    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Launcher, Track::Client, Track::Browser] }), NEW, true);
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Launcher, Track::Client, Track::Browser] }), NEW, "");
     assert_eq!(v["note"], "Genie's launcher, window and browser are the new ones already. Open Genie to see where it is.");
-    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Client] }), NEW, true);
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Client] }), NEW, "");
     assert_eq!(v["note"], "Genie's window is the new one already. Open Genie to see where it is.");
 }
 
@@ -425,7 +425,8 @@ fn no_launcher_starts_while_its_place_is_taken() {
     assert!(genie_launcher::control::take_place(&r).unwrap().is_none(), "a launcher that runs has it");
 }
 
-/// A host that runs, as far as the installer sees one: its record, with the process number of this test, and the build it says it is.
+/// A host that runs, as far as the installer sees one: its record, with the process number of this test, the build it says it is,
+/// and what it says that it runs, from `activity.json` beside the record.
 fn host_that_is(r: &Roots, name: &str, build: &'static str) {
     let runtime = r.runtime_dir();
     std::fs::create_dir_all(&runtime).unwrap();
@@ -433,12 +434,24 @@ fn host_that_is(r: &Roots, name: &str, build: &'static str) {
     let endpoint = if cfg!(windows) { format!(r"\\.\pipe\genie-host-{name}-{short}-{}", std::process::id()) } else { runtime.join(format!("{short}.sock")).display().to_string() };
     let listener = LocalListener::bind(&endpoint).unwrap();
     std::fs::write(runtime.join("host.token"), "t").unwrap();
+    let activity = runtime.join("activity.json");
     std::thread::spawn(move || loop {
         let Ok(stream) = listener.accept() else { continue };
-        let mut out = stream.try_clone().unwrap();
-        if BufReader::new(stream).lines().map_while(Result::ok).next().is_some() {
-            let _ = writeln!(out, "{}", json!({"kind": "welcome", "protocol": genie_launcher::ENGINE_PROTOCOL, "build": build}));
-        }
+        let (mut out, activity) = (stream.try_clone().unwrap(), activity.clone());
+        std::thread::spawn(move || {
+            for (at, line) in BufReader::new(stream).lines().map_while(Result::ok).enumerate() {
+                let says = if at == 0 {
+                    json!({"kind": "welcome", "protocol": genie_launcher::ENGINE_PROTOCOL, "build": build})
+                } else {
+                    let id = serde_json::from_str::<Value>(&line).unwrap_or(Value::Null)["id"].clone();
+                    match std::fs::read_to_string(&activity) {
+                        Ok(text) => json!({"kind": "result", "id": id, "ok": true, "value": serde_json::from_str::<Value>(&text).unwrap()}),
+                        Err(_) => json!({"kind": "result", "id": id, "ok": false, "reason": "not said"}),
+                    }
+                };
+                let _ = writeln!(out, "{says}");
+            }
+        });
     });
     std::fs::write(runtime.join("host.json"), json!({"pid": std::process::id(), "build": build, "endpoint": endpoint, "protocol": genie_launcher::ENGINE_PROTOCOL, "startedAt": 1}).to_string()).unwrap();
 }
@@ -624,10 +637,32 @@ fn agents_that_run_since_the_question_are_told_of_before_they_are_restarted() {
     assert!(over::agents_now(&r, false, none), "a host runs now");
 }
 
+const NONE_RAN: &str = "No agent was running, so none was restarted.";
+const GO_ON: &str = "Your agents were restarted and go on.";
+
 #[test]
 fn an_update_with_no_agent_running_says_that_none_was_restarted() {
-    assert_eq!(over::ended(&Ok(()), NEW, false)["note"], "No agent was running, so none was restarted.");
-    assert_eq!(over::ended(&Ok(()), NEW, true)["note"], "Your agents were restarted and go on.");
+    let (_base, r, _key) = setup("over-note-none");
+    assert_eq!(over::ended(&Ok(()), NEW, over::agents_note(&r, false))["note"], NONE_RAN);
+    assert_eq!(over::ended(&Ok(()), NEW, over::agents_note(&r, true))["note"], GO_ON, "a host that does not say it");
+}
+
+/// What became of the agents is the new host's word: that a host ran does not mean that an agent did.
+#[test]
+fn what_is_said_of_the_agents_is_what_the_new_host_says() {
+    let (_base, r, _key) = setup("over-note");
+    host_that_is(&r, "over-note", NEW);
+    let said = |v: Value| {
+        std::fs::write(r.runtime_dir().join("activity.json"), v.to_string()).unwrap();
+        over::agents_note(&r, true)
+    };
+    assert_eq!(said(json!({"agents": 0, "agentNames": [], "restored": []})), NONE_RAN, "a host that ran with no agent");
+    assert_eq!(said(json!({"agents": 1, "agentNames": ["Builder"], "restored": [{"name": "Builder", "state": "back"}]})), GO_ON);
+    assert_eq!(said(json!({"agents": 0, "agentNames": [], "restored": [{"name": "Builder", "state": "starting"}]})), GO_ON, "they start one after the other");
+    assert_eq!(
+        said(json!({"agents": 1, "agentNames": ["Builder"], "restored": [{"name": "Builder", "state": "back"}, {"name": "Reviewer", "state": "not-started"}]})),
+        "Not every agent was started again. Open Genie to see which."
+    );
 }
 
 /// A launcher clears what is not whole as it starts, and what is being unpacked is not whole.

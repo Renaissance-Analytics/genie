@@ -446,6 +446,7 @@ async function updatePressed(was, it, meanwhile = async () => {}) {
     const done = await until(async () => { const s = await screen(); if (!agentsSeen && s?.steps?.[2]?.state === 'now') { agentsSeen = true; picture('restarting-agents'); } return s && ['done', 'failed', 'unfinished'].includes(s.screen) ? s : it.ended !== null ? { screen: 'ended', code: it.ended } : null; }, 600_000, 500);
     await other;
     was.agentsSeen = agentsSeen;
+    was.note = done?.note;
     if (done?.screen === 'done') {
         // Read in the moment it says so: what runs, and not what state.json names.
         const l = await wireHello(RUNTIME, 3_000), h = hostRecord();
@@ -673,7 +674,7 @@ const RUNS = {
         });
         console.log(`  now: ${JSON.stringify(builds())}; the program ${programBuild()}; launcher ${was.launcher} -> ${launcherPid()}, host ${was.host} -> ${hostRecord()?.pid} ${hostRecord()?.build}`);
         if (!done) return;
-        check(was.agentsSeen, 'started.4 it says that the agents are restarted, now that some run');
+        check(was.agentsSeen && was.note === 'Your agents were restarted and go on.', 'started.4 it says that the agents are restarted, now that some run', was.note);
         await isNew(was);
     },
     async 'started-late'() {
@@ -698,6 +699,9 @@ async function shutDownAndAsked() {
     if (WIN) was.uninstaller = readFileSync(join(FOLDER, 'Uninstall Genie.exe'));
     const file = installerOf('new');
     await closeWindow(session);
+    // As Quit in Genie's window leaves it: who was running, and who was in the middle of a turn (src/main/shutdown-record.ts). Its
+    // question is the system's own window, which nothing here can press, so its two lists are written by this row.
+    for (const list of ['running-at-quit.json', 'interrupted-at-quit.json']) writeFileSync(join(RUNTIME, list), JSON.stringify(agents.map((a) => a.id)));
     const q = sh(EXE, ['shut-down'], { timeout: 240_000 });
     // It answers as it begins to go.
     const gone = await until(() => (!alive(was.launcher) && !alive(was.host) ? true : null), 60_000, 500);
