@@ -1,0 +1,136 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
+import { judge, NOTHING_SEEN, watchWords, type Look, type ServerState } from '../src/core/server-watch.js';
+import { watchServer, workBehind, type WatchPorts } from '../src/main/server-watch.js';
+
+/* Tynn #1610: while an agent works on a model of the person's own, its server is watched. A busy one is never called dead. */
+
+const S = 1_000;
+const all = (looks: Look[]): ServerState[] => { let seen = NOTHING_SEEN; return looks.map((l) => { seen = judge(seen, l); return seen.state; }); };
+const last = (looks: Look[]): ServerState => all(looks).at(-1)!;
+/** Every 5 seconds, no answer, and so much processor time used by then. */
+const silent = (used: number[], every = 5 * S): Look[] => used.map((usedMs, i) => ({ at: i * every, door: 'silent', work: { at: i * every, usedMs } }));
+
+describe('what the looks say', () => {
+    it('it answers: fine, whatever was before', () => {
+        expect(last([...silent([0, 0, 0]), { at: 15 * S, door: 'answers', work: null }])).toEqual({ kind: 'fine' });
+    });
+
+    it('nobody listens: gone at the third look in a row, not before', () => {
+        const no = (at: number): Look => ({ at, door: 'refused', work: null });
+        expect(all([no(0), no(5 * S), no(10 * S)]).map((s) => s.kind)).toEqual(['fine', 'fine', 'gone']);
+        expect(all([no(0), no(5 * S), { at: 10 * S, door: 'answers', work: null }, no(15 * S), no(20 * S)]).map((s) => s.kind)).not.toContain('gone');
+    });
+
+    it('it does not answer but works: busy, for an hour too', () => {
+        expect(new Set(all(silent(Array.from({ length: 720 }, (_, i) => i * 2 * S))).map((s) => s.kind))).toEqual(new Set(['busy']));
+    });
+
+    it('it does not answer and does no work: hanging after 30 seconds of that, not before', () => {
+        expect(all(silent([9, 9, 9, 9, 9, 9, 9, 9])).map((s) => s.kind)).toEqual(['busy', 'busy', 'busy', 'busy', 'busy', 'busy', 'hanging', 'hanging']);
+        expect(last(silent([9, 9, 9, 9, 9, 9, 9]))).toEqual({ kind: 'hanging', since: 0 });
+    });
+
+    it('a little work counts anew, and a part of it that ended is no standstill', () => {
+        expect(last(silent([0, 0, 0, 0, 0, 2 * S, 2 * S, 2 * S]))).toEqual({ kind: 'busy' });
+        expect(last(silent([90 * S, 90 * S, 90 * S, 90 * S, 90 * S, 5 * S, 5 * S]))).toEqual({ kind: 'busy' });
+    });
+
+    it('a next to nothing of work is none: 1 % of one core', () => {
+        expect(last(silent([0, 50, 100, 150, 200, 250, 300])).kind).toBe('hanging');
+    });
+
+    it('the computer slept in between: counted anew', () => {
+        const two = silent([9, 9]), after = [3_600 * S, 3_605 * S].map((at): Look => ({ at, door: 'silent', work: { at, usedMs: 9 } }));
+        expect(last([...two, ...after])).toEqual({ kind: 'busy' });
+        const no = (at: number): Look => ({ at, door: 'refused', work: null });
+        expect(last([no(0), no(5 * S), no(3_600 * S)])).toEqual({ kind: 'fine' });
+    });
+
+    it('its work cannot be seen (another computer): silent since when, never hanging', () => {
+        const looks = Array.from({ length: 700 }, (_, i): Look => ({ at: 7 * S + i * 5 * S, door: 'silent', work: null }));
+        expect(new Set(all(looks).map((s) => s.kind))).toEqual(new Set(['silent']));
+        expect(last(looks)).toEqual({ kind: 'silent', since: 7 * S });
+    });
+});
+
+describe('in words', () => {
+    const at = (h: number, m: number): number => new Date(2026, 11, 30, h, m).getTime();
+    it.each<[ServerState, string | null, boolean]>([
+        [{ kind: 'fine' }, null, false], [{ kind: 'busy' }, null, false],
+        [{ kind: 'gone' }, 'Studio machine is not running any more. Start it again, then try again.', true],
+        [{ kind: 'hanging', since: at(14, 5) }, 'Studio machine has not answered since 14:05 and does no work. Start it again, then try again.', true],
+        [{ kind: 'silent', since: at(14, 5) }, 'Studio machine has not answered since 14:05. Genie cannot see whether it still works. You can wait, or stop.', false],
+    ])('%j', (state, words, ends) => { expect(watchWords('Studio machine', state)).toEqual(words === null ? null : { words, ends }); });
+});
+
+describe('the watch', () => {
+    const run = (doors: Look['door'][], here = true) => {
+        const said: ServerState[] = [], asked: string[] = [];
+        let clock = 0, next: (() => void) | null = null, stop = (): void => { /* below */ };
+        const ports: WatchPorts = {
+            now: () => clock, door: () => Promise.resolve(doors.shift() ?? 'answers'),
+            work: (port) => { asked.push(String(port)); return Promise.resolve({ at: clock, usedMs: 0 }); },
+            later: (fn, ms) => { next = () => { clock += ms; fn(); }; return () => { next = null; }; },
+        };
+        stop = watchServer({ address: here ? 'http://127.0.0.1:11434' : 'http://192.0.2.9:11434', seen: (s) => { said.push(s); } }, ports);
+        const step = async (): Promise<boolean> => { await new Promise((r) => { setImmediate(r); }); const go = next as (() => void) | null; next = null; go?.(); return go !== null; };
+        return { said, asked, step, stop: () => { stop(); } };
+    };
+
+    it('says only what is new, and is over when the server is gone', async () => {
+        const w = run(['answers', 'answers', 'refused', 'refused', 'refused', 'answers']);
+        let steps = 0; while (steps < 20 && await w.step()) steps += 1;
+        expect(w.said).toEqual([{ kind: 'fine' }, { kind: 'gone' }]);
+        expect(steps).toBe(4);
+        expect(w.asked).toEqual([]); // nobody's processes are looked at while the door answers or is shut
+    });
+
+    it('hanging on this computer; on another one its processes are not asked for', async () => {
+        const here = run(Array.from({ length: 9 }, () => 'silent' as const)); for (let i = 0; i < 20; i += 1) if (!await here.step()) break;
+        expect(here.said.at(-1)).toMatchObject({ kind: 'hanging' }); expect(here.asked[0]).toBe('11434');
+        const there = run(Array.from({ length: 9 }, () => 'silent' as const), false); for (let i = 0; i < 9; i += 1) await there.step();
+        expect(there.said).toEqual([{ kind: 'silent', since: 0 }, { kind: 'fine' }]); expect(there.asked).toEqual([]);
+    });
+
+    it('stopped: no word any more, also from a look under way', async () => {
+        const w = run(['refused', 'refused', 'refused']);
+        await w.step(); w.stop(); const had = w.said.length;
+        for (let i = 0; i < 5; i += 1) await w.step();
+        expect(w.said).toHaveLength(had);
+    });
+});
+
+describe.skipIf(process.platform === 'darwin')('the work of who listens, on this system', () => {
+    const kids: ChildProcess[] = [];
+    afterEach(() => { for (const k of kids.splice(0)) k.kill('SIGKILL'); });
+    /** Listens, and a child of it works or not. */
+    const server = async (works: boolean): Promise<number> => {
+        const child = `setInterval(() => {}, 1000); if (${works}) { const go = () => { const t = Date.now(); while (Date.now() - t < 200); setImmediate(go); }; go(); }`;
+        const code = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' }); process.on('exit', () => c.kill()); process.stdin.on('end', () => process.exit(0)); process.stdin.resume(); const s = require('net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port));`;
+        const p = spawn(process.execPath, ['-e', code], { stdio: ['pipe', 'pipe', 'inherit'] });
+        kids.push(p);
+        return Number(await new Promise<string>((r) => { p.stdout.once('data', (d: Buffer) => { r(d.toString()); }); }));
+    };
+    const end = async (): Promise<void> => { for (const k of kids) { k.stdin?.end(); await new Promise((r) => { k.once('exit', r); }); } };
+    const share = async (port: number): Promise<number> => {
+        const a = (await workBehind(port, /node/i))!; await new Promise((r) => { setTimeout(r, 2_000); }); const b = (await workBehind(port, /node/i))!;
+        return (b.usedMs - a.usedMs) / (b.at - a.at);
+    };
+
+    it('its child\'s work counts, and standing still is standing still', async () => {
+        const busy = await server(true), idle = await server(false);
+        await new Promise((r) => { setTimeout(r, 2_000); });
+        expect(await share(busy)).toBeGreaterThan(0.2);
+        expect(await share(idle)).toBeLessThan(0.05);
+        await end();
+    }, 90_000);
+
+    it('a program that is not one of the two servers (a container\'s door): nothing is known', async () => {
+        const port = await server(true);
+        expect(await workBehind(port)).toBeNull();
+        await end();
+    }, 60_000);
+
+    it('nobody listens there: nothing is known', async () => { expect(await workBehind(1)).toBeNull(); }, 60_000);
+});
