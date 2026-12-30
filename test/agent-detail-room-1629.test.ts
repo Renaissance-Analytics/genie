@@ -107,6 +107,15 @@ describe('it is sent when a place is free, whichever way that comes', () => {
         expect(sentOf(next)).toHaveLength(MAX_OPEN_PAGES);
         expect(sentOf(next)[0]!.agentId).toBe('ninth');
     });
+    it('the connection ended while eight that changed lay unread: none is built for it again', async () => {
+        const { raw, built, change } = await full([]);
+        for (let i = 0; i < MAX_OPEN_PAGES; i += 1) change(`held-${i}`, 'later');
+        await new Promise((r) => setTimeout(r, 120));
+        expect(built, 'they wait until the window has read the first').toEqual([]);
+        raw.transport.close(); await turns();
+        await new Promise((r) => setTimeout(r, 120));
+        expect(built).toEqual([]);
+    });
     it('CONTROL: no place is free, so nothing is sent', async () => {
         const { raw } = await full(['ninth']);
         await new Promise((r) => setTimeout(r, 100));
@@ -128,6 +137,38 @@ describe('several that wait', () => {
         await vi.waitFor(() => expect(got(raw)).toEqual(['a', 'b', 'c']));
         expect(built).toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
         expect(await textOf(raw, sentOf(raw).at(-1)!)).toContain('third');
+    });
+    it('one place, three that were tried a moment ago: one is built, and the others keep their turn', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const { raw, built } = await full(['a', 'b', 'c']);
+        await release(raw, 0);
+        await vi.advanceTimersByTimeAsync(200); await turns();
+        expect(got(raw)).toEqual(['a']);
+        expect(built).toEqual(['a', 'b', 'c', 'a']);
+        await release(raw, 1); await vi.advanceTimersByTimeAsync(200); await turns();
+        await release(raw, 2); await vi.advanceTimersByTimeAsync(200); await turns();
+        expect(got(raw)).toEqual(['a', 'b', 'c']);
+        expect(built).toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
+    });
+    it('another takes the place before the first in line is sent: that one is still the first', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const { raw } = await full(['a', 'b', 'c']);
+        await release(raw, 0);
+        await vi.advanceTimersByTimeAsync(10); await turns();
+        await raw.call('agent.watch', ['new-1']); await raw.call('agent.watch', ['new-2']);
+        expect(got(raw)).toEqual(['new-1']);
+        await vi.advanceTimersByTimeAsync(200); await turns();
+        for (let i = 1; i <= 4; i += 1) { await release(raw, i); await vi.advanceTimersByTimeAsync(200); await turns(); }
+        expect(got(raw)).toEqual(['new-1', 'a', 'b', 'c', 'new-2']);
+    });
+    it('the first in line is no longer shown just before it is sent: the next one goes', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const { raw } = await full(['a', 'b']);
+        await release(raw, 0);
+        await vi.advanceTimersByTimeAsync(10); await turns();
+        await raw.call('agent.unwatch', ['a']);
+        await vi.advanceTimersByTimeAsync(200); await turns();
+        expect(got(raw)).toEqual(['b']);
     });
     it('one that is no longer shown gives up its turn', async () => {
         const { raw } = await full(['a', 'b']);

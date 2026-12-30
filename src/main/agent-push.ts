@@ -65,6 +65,8 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
     /** Wait for a place, in the order they came. */
     #waiting: string[] = [];
     #next: (() => void) | null = null;
+    /** Whose turn it is: taken from those that wait and not sent yet. The next one's turn comes after that. */
+    #turn: string | null = null;
     /** Failed the last time: how often in a row, and what ends the wait for the next try. */
     readonly #failed = new Map<string, { times: number; cancel: () => void }>();
     #stopped = false;
@@ -87,6 +89,7 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
             this.#watched.delete(agentId);
             if (this.#unread.has(agentId)) this.#unread.set(agentId, false);
             this.#waiting = this.#waiting.filter((id) => id !== agentId);
+            if (this.#turn === agentId) { this.#turn = null; this.roomFreed(); }
             return;
         }
         this.#watched.add(agentId);
@@ -95,16 +98,16 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
     }
 
     /** How many wait for a place. */
-    get waiting(): number { return this.#waiting.length; }
+    get waiting(): number { return this.#waiting.length + (this.#turn === null ? 0 : 1); }
 
     /** A place is free in the window. */
     roomFreed(): void {
-        if (this.#waiting.length === 0 || this.#next !== null) return;
+        if (this.#stopped || this.#waiting.length === 0 || this.#next !== null || this.#turn !== null) return;
         this.#next = this.#ports.schedule(0, () => {
             this.#next = null;
             if (this.#waiting.length === 0 || this.#ports.room?.() === false) return;
-            this.#coalescer.request(this.#waiting.shift()!);
-            this.roomFreed();
+            this.#turn = this.#waiting.shift()!;
+            this.#coalescer.request(this.#turn);
         });
     }
 
@@ -112,7 +115,7 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
     #read(agentId: string): void {
         const changed = this.#unread.get(agentId) === true;
         this.#unread.delete(agentId);
-        if (!changed || !this.#watched.has(agentId)) return;
+        if (this.#stopped || !changed || !this.#watched.has(agentId)) return;
         if (this.#waiting.length === 0) this.#coalescer.request(agentId);
         else if (!this.#waiting.includes(agentId)) this.#waiting.push(agentId);
     }
@@ -130,22 +133,32 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
         this.#next?.();
         this.#next = null;
         this.#waiting = [];
+        this.#turn = null;
         this.#coalescer.stop();
     }
 
     #push(agentId: string): void {
-        if (!this.#watched.has(agentId)) return;
-        if (this.#unread.has(agentId)) { this.#unread.set(agentId, true); return; }
+        if (this.#stopped || !this.#watched.has(agentId)) return;
+        const turn = this.#turn === agentId;
+        if (turn) this.#turn = null;
+        const waits = this.#take(agentId, turn);
+        if (turn && !waits) this.roomFreed();
+    }
+
+    /** Build and send it; `true` = it waits for a place: one whose turn it was as the first again, any other as the last. */
+    #take(agentId: string, turn: boolean): boolean {
+        if (this.#unread.has(agentId)) { this.#unread.set(agentId, true); return false; }
         const before = this.#held.get(agentId) ?? null;
         let how: ReturnType<AgentPushPorts<D, R>['send']>;
         try { how = this.#send(agentId, before); } catch (error) { how = 'failed'; this.#ports.failed?.(error); }
-        if (how === 'failed') return this.#again(agentId);
+        if (how === 'failed') { this.#again(agentId); return false; }
         this.#failed.delete(agentId);
         if (how === 'held') this.#unread.set(agentId, false);
-        if (how !== 'no-room') return;
+        if (how !== 'no-room') return false;
         // The window has nothing of this one: the next goes on from what it has.
         if (before === null) this.#held.delete(agentId); else this.#held.set(agentId, before);
-        if (!this.#waiting.includes(agentId)) this.#waiting.push(agentId);
+        if (turn) this.#waiting.unshift(agentId); else if (!this.#waiting.includes(agentId)) this.#waiting.push(agentId);
+        return true;
     }
 
     /** Whatever the window has of it, it begins anew, by itself and never at once. */
