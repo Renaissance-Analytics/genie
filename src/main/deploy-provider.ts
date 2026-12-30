@@ -23,7 +23,7 @@ export type Json = null | boolean | number | string | readonly Json[] | { readon
 /* ---------- the way to the provider ---------- */
 
 /** `read`: the name in the adapter's `reads` of a call that is no GET and changes nothing (a query by POST, a trial run). */
-export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string; /** A link that carries its own right (a log's, a deploy hook's): the sign-in is never sent there. To change something with it, the step must be approved, as with any other request. */ readonly ownRight?: true }
+export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string; /** A link that carries its own right (a log's, a deploy hook's): the sign-in is never sent there. To change something with one, see `ProviderAdapter.hook`. */ readonly ownRight?: true }
 export interface ReadByPost { readonly name: string; readonly method: string; /** The path from its start to its end; `*` stands for one part. */ readonly path: string; /** Where one path serves many actions: the header or form field, and the only value it may have. */ readonly action?: { readonly in: 'header' | 'form'; readonly field: string; readonly value: string }; readonly why: string }
 export interface HttpAnswer { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly text: string }
 
@@ -191,6 +191,12 @@ export interface ProviderAdapter {
     /** Every call that is no GET or HEAD and may be sent outside `apply`. Read by the reviewer, one by one. */
     readonly reads: readonly ReadByPost[];
     readonly ways: readonly ConnectWay[];
+    /**
+     * A deploy by a link with its own right. THE LINK IS A CREDENTIAL, and Genie keeps it nowhere: `field` is its name in the provider's
+     * answers, and the host takes it out of every answer but one: the approved deploy's own reading of its own target. `commitIn`: the query
+     * name the provider reads the commit from. The host sends the link once, with the approved commit and with nothing else.
+     */
+    readonly hook?: { readonly field: string; readonly commitIn: string };
     readonly can: ProviderCan;
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */
     readonly costsEvery: { readonly ms: number; readonly price: Money | null };
