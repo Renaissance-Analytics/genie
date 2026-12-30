@@ -97,7 +97,7 @@ describe('when they cannot be read, agents ask for everything', () => {
 
 describe('what a rule can be', () => {
     it.each([['any amount typed', { over: { amount: { amount: '137.50', currency: 'EUR' }, then: 'alone' } }], ['nothing', {}]])('%s is one', (_what, own) => { expect(readOwnRules(own)).toEqual(own); });
-    it.each([['a deed nobody knows', { deeds: { fly: 'alone' } }], ['an amount below 0', { over: { amount: { amount: '-5', currency: 'USD' }, then: 'ask' } }], ['an amount in words', { over: { amount: { amount: 'a lot', currency: 'USD' }, then: 'ask' } }], ['no currency', { over: { amount: { amount: '5', currency: '' }, then: 'ask' } }], ['something more', { neverMind: true }], ['a list', []]])('%s is none', (_what, own) => { expect(readOwnRules(own)).toBeNull(); });
+    it.each([['a deed nobody knows', { deeds: { fly: 'alone' } }], ['an amount below 0', { over: { amount: { amount: '-5', currency: 'USD' }, then: 'ask' } }], ['an amount in words', { over: { amount: { amount: 'a lot', currency: 'USD' }, then: 'ask' } }], ['that cleaning up is never done: the person gets that plan in any case, so it would say nothing', { deeds: { tidy: 'never' } }], ['no currency', { over: { amount: { amount: '5', currency: '' }, then: 'ask' } }], ['something more', { neverMind: true }], ['a list', []]])('%s is none', (_what, own) => { expect(readOwnRules(own)).toBeNull(); });
 });
 
 it('letting go of destroying says that data can be lost for good, and each rule says what it lets go', () => {

@@ -27,7 +27,7 @@ const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], ov
 const again = (commit: string): Wish => ({ kind: 'deploy', commit });
 const spec = (env: TargetSpec['env'] = []): Wish => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
 
-interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (wish: Wish) => ProviderStep[]; ports?: Partial<RunnerPorts>; dir?: string }
+interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (wish: Wish) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string }
 
 function world(setup: Setup = {}) {
     const dir = setup.dir ?? mkdtempSync(join(tmpdir(), 'deploy-runner-'));
@@ -62,7 +62,7 @@ function world(setup: Setup = {}) {
             const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
             return a.status === 200 ? { ok: true, live: { service, state: JSON.parse(a.text) as Record<string, string> } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
         },
-        plan: async (_s, wish) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: wish.kind === 'destroy' ? wish.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: wish.kind === 'deploy' ? wish.commit : 'c-2' } })]))(wish) } }),
+        plan: async (_s, wish) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: wish.kind === 'destroy' ? [...wish.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: wish.kind === 'deploy' ? wish.commit : 'c-2' } })]))(wish) } }),
         apply: async (s, one, ports) => {
             const value = one.kind === 'set-env' ? await ports.secret(one.resource.name) : '';
             const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
@@ -278,6 +278,56 @@ describe('when a step fails', () => {
         expect(runner.approve(cleanup.id, person, ['orders']).ok).toBe(true);
         await runner.quiet('tgt-1');
         expect(w.cloud.sent.filter((p) => p.startsWith('/destroy'))).toEqual(['/destroy/orders']);
+    });
+
+    describe('when the person lets Genie clean up alone', () => {
+        const rules: OwnRules = { deeds: { tidy: 'alone' } };
+        const fails = async (w: ReturnType<typeof world>) => {
+            const at = await waiting(w), before = w.cloud.answer;
+            w.cloud.answer = (path) => (path === '/create/cache' ? 422 : before(path));
+            at.runner.approve(at.id, person);
+            await at.runner.quiet('tgt-1');
+            await at.runner.quiet('tgt-1');
+            return { ...at, cleanup: () => at.runner.items().find((i) => i.cleans === at.id) };
+        };
+        const destroyed = (w: ReturnType<typeof world>) => w.cloud.sent.filter((p) => p.startsWith('/destroy'));
+
+        it('it destroys what that plan made, writes it down as its own doing, and the failed deploy is still to be seen', async () => {
+            const w = world({ steps, rules }), { item, cleanup } = await fails(w);
+            expect(destroyed(w)).toEqual(['/destroy/orders']);
+            expect([item()!.state, cleanup()!.state]).toEqual(['failed', 'done']);
+            expect(w.records().filter((r) => r.actor.kind === 'genie').map((r) => [r.action, r.result])).toEqual([['plan', 'alone'], ['alone', 'begun'], ['1 of 1: destroy database orders', 'sending'], ['1 of 1: destroy database orders', 'done']]);
+            expect(w.records().map((r) => r.result)).toContain('done, made new-orders');
+        });
+
+        it('what was there before the plan is never destroyed alone, though the provider says it was made now', async () => {
+            const w = world({ steps, rules });
+            w.cloud.live = { commit: 'c-1', database: 'new-orders' };
+            const { cleanup } = await fails(w);
+            expect(destroyed(w)).toEqual([]);
+            expect(cleanup()).toMatchObject({ state: 'waiting', why: 'Not all of this is known to be made by the deploy that failed.' });
+        });
+
+        it('a plan to clean up that would destroy something else too waits', async () => {
+            const w = world({ steps, rules, alsoDestroys: { id: 'db-old', kind: 'database', name: 'customers' } }), { cleanup } = await fails(w);
+            expect(destroyed(w)).toEqual([]);
+            expect(cleanup()!.state).toBe('waiting');
+        });
+
+        it('what could not be written down as made waits', async () => {
+            let left = 3;
+            const w = world({ steps, rules, ports: { audit: { append: async () => { if (left-- === 0) throw new Error('the disk is full'); } } } }), { cleanup } = await fails(w);
+            expect(destroyed(w)).toEqual([]);
+            expect(cleanup()!.state).toBe('waiting');
+        });
+
+        it('it could not begin: it waits for the person and is not forgotten', async () => {
+            const w = world({ steps, rules }), append = w.audit.append.bind(w.audit);
+            w.audit.append = async (r) => { await append(r); if (r.action === 'alone') w.cloud.down = true; };
+            const { cleanup } = await fails(w);
+            expect(destroyed(w)).toEqual([]);
+            expect(cleanup()).toMatchObject({ state: 'waiting', said: 'The provider did not answer.' });
+        });
     });
 
     it('nothing was made: there is nothing to destroy', async () => {

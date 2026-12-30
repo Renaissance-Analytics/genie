@@ -12,8 +12,11 @@ import { exceeds, type BillChange, type Money } from './deploy-estimate.js';
  * Not a rule, and so not here: that no agent changes them, that the host judges, that all is written down, that secrets stay hidden.
  */
 export type Leave = 'alone' | 'ask' | 'never';
-/** What a plan does, step by step. */
-export type Deed = 'again' | 'back' | 'first' | 'make' | 'change' | 'set' | 'destroy';
+/**
+ * What a plan does, step by step. `tidy` is Genie's own: destroying what a deploy had made before it failed. It is `alone` or `ask`, for the
+ * person gets that plan in any case. Alone it takes only what that very deploy made and wrote down, never anything older.
+ */
+export type Deed = 'again' | 'back' | 'first' | 'make' | 'change' | 'set' | 'destroy' | 'tidy';
 export interface DeployRules {
     readonly deeds: Readonly<Record<Deed, Leave>>;
     /** Whatever it is, when a price is not known. */
@@ -24,15 +27,15 @@ export interface DeployRules {
 /** Only what differs. */
 export interface OwnRules { readonly deeds?: Readonly<Partial<Record<Deed, Leave>>>; readonly notKnown?: Leave; readonly over?: DeployRules['over'] }
 
-export const DEEDS: readonly Deed[] = ['again', 'back', 'first', 'make', 'change', 'set', 'destroy'];
+export const DEEDS: readonly Deed[] = ['again', 'back', 'first', 'make', 'change', 'set', 'destroy', 'tidy'];
 /** How it is until the person says otherwise: alone only what puts a version live again and costs nothing. */
 export const USUAL: DeployRules = {
-    deeds: { again: 'alone', back: 'alone', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask' },
+    deeds: { again: 'alone', back: 'alone', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask', tidy: 'ask' },
     notKnown: 'ask',
     over: { amount: { amount: '0', currency: 'USD' }, then: 'ask' },
 };
 /** When the rules cannot be read: nothing goes alone, for nobody knows what the person had said. */
-export const ASK_ALWAYS: DeployRules = { deeds: { again: 'ask', back: 'ask', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask' }, notKnown: 'ask', over: USUAL.over };
+export const ASK_ALWAYS: DeployRules = { deeds: { again: 'ask', back: 'ask', first: 'ask', make: 'ask', change: 'ask', set: 'ask', destroy: 'ask', tidy: 'ask' }, notKnown: 'ask', over: USUAL.over };
 
 /** From the widest to the closest: the closest that says something holds. */
 export function rulesFrom(own: readonly (OwnRules | undefined)[]): DeployRules {
@@ -60,6 +63,7 @@ export const LOOSER_WORDS: Readonly<Record<Deed | 'notKnown' | 'over', string>> 
     change: 'Agents can change size and settings of services without asking you. A service may stop while it changes.',
     set: 'Agents can change variables without asking you. A service may stop working.',
     destroy: 'Agents can destroy services and databases without asking you. The data in them can be lost for good.',
+    tidy: 'Genie can destroy what a deploy had made before it failed without asking you. It never touches anything older.',
     notKnown: 'Agents can do things whose price nobody knows without asking you.',
     over: 'Agents can change the bill by any amount without asking you.',
 };
@@ -74,7 +78,7 @@ const only = (value: Record<string, unknown>, names: readonly string[]): boolean
 export function readOwnRules(value: unknown): OwnRules | null {
     if (!isRecord(value) || !only(value, ['deeds', 'notKnown', 'over'])) return null;
     const { deeds, notKnown, over } = value;
-    if (deeds !== undefined && !(isRecord(deeds) && only(deeds, DEEDS) && Object.values(deeds).every(isLeave))) return null;
+    if (deeds !== undefined && !(isRecord(deeds) && only(deeds, DEEDS) && Object.values(deeds).every(isLeave) && deeds['tidy'] !== 'never')) return null;
     if (notKnown !== undefined && !isLeave(notKnown)) return null;
     if (over !== undefined) {
         const amount = isRecord(over) && only(over, ['amount', 'then']) && isLeave(over['then']) ? over['amount'] : null;

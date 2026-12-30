@@ -19,7 +19,8 @@ import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
  * - alone: the rules let an agent do all of it without the person.
  * - approval: it waits for the person.
  * - refused: the rules say never, or the target was found at the provider and the person has not let Genie manage it (section 4.5).
- * The rules are for agents. What the person asks for is never refused by them, and what Genie itself proposes always waits.
+ * What the person asks for is never refused by the rules. What Genie itself proposes is only the cleaning up after a failed deploy, which has
+ * a rule of its own (`tidy`).
  */
 
 export type CloudProvider = 'laravel-cloud' | 'digitalocean' | 'vercel' | 'azure' | 'aws' | 'render' | 'linode';
@@ -109,12 +110,17 @@ function deedOf(step: PlanStep, target: DeployTarget): Deed {
     }
 }
 
-const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', notKnown: 'anything whose price is not known' };
+const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known' };
 
-export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie'): { readonly cls: ApprovalClass; readonly why: string } {
+/** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
+export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     if (plan.target.adopted && !plan.target.managed) return { cls: 'refused', why: 'This service was found at the provider and is read-only: Genie may not change it until the person lets Genie manage it.' };
-    if (by === 'genie') return { cls: 'approval', why: 'Genie never does this by itself.' };
+    if (by === 'genie') {
+        // Its price is no matter: the bill is as it was before that deploy.
+        if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
+        return ownOnly && plan.steps.every((step) => step.kind === 'destroy') ? { cls: 'alone', why: 'The rules let this go without asking.' } : { cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' };
+    }
     const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
     const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];

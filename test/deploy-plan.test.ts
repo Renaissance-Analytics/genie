@@ -111,8 +111,21 @@ describe('what an agent may do as the person set it', () => {
         expect(agent(doing('deploy'), none)).toEqual({ cls: 'refused', why: 'The rules here do not let an agent do this: deploying again.' });
         expect(approvalClass(doing('deploy'), none, 'person').cls).toBe('approval');
     });
-    it('what Genie itself proposes waits, whatever the rules let agents do', () => {
-        expect(approvalClass(doing('destroy'), rules({ destroy: 'alone' }), 'genie').cls).toBe('approval');
+    describe('cleaning up after a failed deploy is a rule of its own', () => {
+        const paid = { bill: usd('15') };
+        it('as the rules come, the person confirms it, whatever agents may destroy', () => {
+            expect(approvalClass(doing('destroy'), rules({ destroy: 'alone' }), 'genie', true)).toEqual({ cls: 'approval', why: 'The rules here: ask before cleaning up after a failed deploy.' });
+        });
+        it('let go, it goes alone: the bill is as it was before, so no amount holds it back', () => {
+            expect(approvalClass(doing('destroy', paid), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('alone');
+        });
+        it('let go, it still waits when not all of it was made by the plan that failed, or when it does more than destroy', () => {
+            expect(approvalClass(doing('destroy'), rules({ tidy: 'alone' }), 'genie', false)).toEqual({ cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' });
+            expect(approvalClass(doing('update'), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('approval');
+        });
+        it('it lets no agent destroy anything', () => {
+            expect(agent(doing('destroy'), rules({ tidy: 'alone' })).cls).toBe('approval');
+        });
     });
     it('a target found at the provider that Genie may not manage is refused, whatever the rules say', () => {
         const found = target({ adopted: true, managed: false });
