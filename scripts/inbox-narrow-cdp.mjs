@@ -68,7 +68,7 @@ const look = (p) => p.evaluate(() => {
         if (scroller) continue;
         if (b.top < 0 || b.bottom > window.innerHeight) { wrong.push(`${named(e)}: out of view`); continue; }
         const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-        if (!(top && (e.contains(top) || top.contains(e)))) wrong.push(`${named(e)}: covered`);
+        if (!(top && (e.contains(top) || top.contains(e)))) wrong.push(`${named(e)}: covered at ${Math.round(b.left + b.width / 2)},${Math.round(b.top + b.height / 2)} by ${top ? `${top.outerHTML.slice(0, 160)} in ${top.parentElement?.outerHTML.slice(0, 160)}` : 'nothing'}`);
     }
     for (const e of [flyout, list, pane, ...flyout.querySelectorAll('[data-inbox-messages], [data-inbox-threads] ul, [data-inbox-message]')]) if (seen(e) && e.scrollWidth > e.clientWidth + 1) wrong.push(`${Object.keys(e.dataset)[0]}: ${e.scrollWidth} in ${e.clientWidth}`);
     if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the page scrolls sideways');
@@ -131,7 +131,9 @@ try {
     }
     await size(SIZES[0]);
     check(await click(p, BACK) && await click(p, row(FAR)) && await until(async () => await value() === HALF, 5_000), '5-the-half-written-answer-is-there-again', words(await value()));
-    check(await click(p, BOX) && (await p.send('Input.insertText', { text: ' wait.' }), true) && await click(p, SEND) && await until(() => p.evaluate((t) => [...document.querySelectorAll('[data-inbox-message]')].some((m) => m.innerText.includes(t)), `${HALF} wait.`), 20_000) && await value() === '', '5b-it-is-sent');
+    // A click lands in the middle of the text; the rest belongs at its end.
+    const toTheEnd = async () => { for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 }); return true; };
+    check(await click(p, BOX) && await toTheEnd() && (await p.send('Input.insertText', { text: ' wait.' }), true) && await until(async () => await value() === `${HALF} wait.`, 5_000) && await click(p, SEND) && await until(() => p.evaluate((t) => [...document.querySelectorAll('[data-inbox-message]')].some((m) => m.innerText.includes(t)), `${HALF} wait.`), 20_000) && await value() === '', '5b-it-is-sent', words(await value()));
     check(await click(p, DELETE) && await click(p, SURE) && await gone(p, BACK, 20_000) && await gone(p, row(FAR), 20_000) && (await look(p)).list >= 300, '6-the-thread-is-deleted-and-the-list-shows', await text(p, '[data-inbox-confirm-delete]'));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
