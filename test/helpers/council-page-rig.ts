@@ -44,7 +44,7 @@ export async function endCouncilRigs(): Promise<void> {
     for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
-export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck; /** Whether the keychain keeps this one. */ keeps?: (name: SecretName) => boolean } = {}) {
+export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck; /** Whether the keychain keeps this one; words are its reason why not. */ keeps?: (name: SecretName) => boolean | string } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'genie-council-page-'));
     dirs.push(home);
     const kept = new Map<string, string>();
@@ -59,7 +59,7 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         home, ...(ownerCheck ? { ownerCheck } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
         keychain: {
             get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
-            set: async (name: SecretName, value: string): Promise<KeychainResult> => { if (over.keeps?.(name) === false) return { ok: false, reason: 'it was written, but it is not there when it is read back' }; kept.set(name, value); return { ok: true }; },
+            set: async (name: SecretName, value: string): Promise<KeychainResult> => { const keeps = over.keeps?.(name) ?? true; if (keeps !== true) return { ok: false, reason: keeps || 'it was written, but it is not there when it is read back' }; kept.set(name, value); return { ok: true }; },
             delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
         },
     });

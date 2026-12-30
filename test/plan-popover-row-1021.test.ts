@@ -45,11 +45,13 @@ describe.each([
     ['sound-picker (CONTROL: a registered row)', 'sound-picker'],
     ['plan-popover (Tynn #1021)', 'plan-popover'],
     ['dashboard-table (Tynn #769)', 'dashboard-table'],
+    ['dashboard-still (Tynn #1525)', 'dashboard-still'],
     ['toolchain-remove (Tynn #1240)', 'toolchain-remove'],
     ['toolchain-cli-found (a CLI that is not there, or does not run)', 'toolchain-cli-found'],
     ['toolchain-offers (Tynn #1239)', 'toolchain-offers'],
     ['dashboard-notices (Tynn issue #770)', 'dashboard-notices'],
     ['chat-long-lines (Tynn issue #784)', 'chat-long-lines'],
+    ['chat-end (Tynn #1521)', 'chat-end'],
 ])('%s is a row of both CI scripts', (_title, row) => {
     it('Linux: in ROWS, with a row function that builds, needs the display, and runs its script under a timeout', () => {
         expect(linuxRows()).toContain(row);

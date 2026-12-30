@@ -41,7 +41,7 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines ftq-survives-restart
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end ftq-survives-restart
     trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
@@ -571,6 +571,7 @@ row_ui-lag() { need_app && timeout 420 node scripts/ui-lag-cdp.mjs --budget; }
 row_plan-popover() { need_build && need_display && on_display timeout 420 node scripts/plan-popover-cdp.mjs; }
 # The Dashboard table at 1130 px: twenty stub agents, every name whole, no empty column, no zero count, tooltips where cut (Tynn #769).
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
+row_dashboard-still() { need_build && need_display && on_display timeout 600 node scripts/dashboard-still-cdp.mjs; }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
@@ -613,6 +614,7 @@ row_councils-page() { need_build && need_display && need_keyring && on_display t
 row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 row_chat-long-lines() { need_build && need_display && on_display timeout 420 node scripts/chat-long-lines-cdp.mjs; }
+row_chat-end() { need_build && need_display && on_display timeout 420 node scripts/chat-end-cdp.mjs; }
 # An open ForceTheQuestion window survives its agent's restart, and says its agent's removal (Tynn #1085); screenshots.
 row_ftq-survives-restart() { need_build && need_display && on_display timeout 420 node scripts/ftq-survives-restart-cdp.mjs; }
 row_trust-step() { need_build && need_display && on_display timeout 300 node scripts/trust-step-cdp.mjs; }
@@ -1005,6 +1007,7 @@ ceiling() {
         accounts-popover) echo 540 ;;
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
+        dashboard-still) echo 720 ;;
         toolchain-remove) echo 1200 ;;
         toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
@@ -1017,6 +1020,7 @@ ceiling() {
         mail-html) echo 600 ;;
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
+        chat-end) echo 480 ;;
         compliance-page) echo 480 ;;
         claude-accounts) echo 300 ;;
         codex-accounts) echo 540 ;;
@@ -1256,7 +1260,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install machine-pages agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install machine-pages agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

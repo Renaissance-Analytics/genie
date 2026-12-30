@@ -56,7 +56,7 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -441,6 +441,7 @@ function Row-artboard { Need-Build; Need-TestMachine; Run 'artboard-cdp' { node 
 function Row-ui-lag { Need-Build; Need-TestMachine; Run 'ui-lag-cdp' { node scripts/ui-lag-cdp.mjs --budget } }
 function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp' { node scripts/plan-popover-cdp.mjs } }
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
+function Row-dashboard-still { Need-Build; Need-TestMachine; Run 'dashboard-still-cdp' { node scripts/dashboard-still-cdp.mjs } }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
@@ -454,6 +455,7 @@ function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy'
 function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-journey-cdp' { node scripts/compliance-journey-cdp.mjs } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
+function Row-chat-end { Need-Build; Need-TestMachine; Run 'chat-end-cdp' { node scripts/chat-end-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
 # Composer in the Toolchain (Tynn #1396), against the real getcomposer.org, on a PHP Genie's own installer brings (see scripts/ci/test-php.ts).
@@ -844,11 +846,13 @@ function Ceiling([string]$name) {
         'accounts-popover' { return 540 }
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
+        'dashboard-still' { return 720 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
         'toolchain-offers' { return 720 }
         { $_ -in 'dashboard-notices', 'mail-html' } { return 600 }
         'chat-long-lines' { return 480 }
+        'chat-end' { return 480 }
         'compliance-journey' { return 540 }
         'php-live-shots' { return 1200 }
         { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }

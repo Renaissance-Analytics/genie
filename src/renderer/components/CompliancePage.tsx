@@ -31,9 +31,11 @@ export interface ComplianceBodyProps {
     /** The phone: targets a thumb can hit. */
     readonly touch?: boolean | undefined;
     /** Opens a file of the workspace in Genie's Files. */
-    readonly onOpenFile?: ((path: string) => void) | undefined;
+    readonly onOpenFile?: ((path: string, line?: number) => void) | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
+    /** This window's own way to its Settings, which are those of the machine it shows. Absent: it has none, or may change nothing there. */
+    readonly onNavigate?: ((route: string) => void) | undefined;
     /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */
     readonly waiting?: DeckItem | null | undefined;
     /** Answers it on the host, and says what became of that. Absent: this person may not (the host's owner decides). */
@@ -74,7 +76,7 @@ export function ComplianceBody(props: ComplianceBodyProps) {
     return <Workspace key={props.workspaceId} {...props} />;
 }
 
-function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
+function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, onNavigate, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
     const [tab, setTab] = useState<Tab>('workspace');
     const host = useCompliance(bridge, workspaceId, tab === 'workspace');
     const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host, tab);
@@ -103,7 +105,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                         {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
                     </div>
                 )
-            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} />
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} onNavigate={onNavigate} />
             : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => go('runs')} onOpenFile={onOpenFile} />
             : <ComplianceGuidesTab {...shared} />}
         </div>

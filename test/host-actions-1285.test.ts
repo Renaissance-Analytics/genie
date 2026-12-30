@@ -17,7 +17,7 @@ const NOT_YET = new Map<string, number>([
     ['App.tsx', 1],
     ['DoctorApp.tsx', 1],
     ['Shell.tsx', 1],
-    ['components/AddForms.tsx', 6],
+    ['components/AddForms.tsx', 3],
     ['components/AddWorkspaceModal.tsx', 1],
     ['components/AddWorkspaceWizard.tsx', 3],
     ['components/AgentFilesCard.tsx', 1],

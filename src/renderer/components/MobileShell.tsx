@@ -19,7 +19,7 @@ import type { DeckItem } from '../../core/deck.js';
 import { chatAgentsKey, chatContext, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
 import type { ChatSendOutcome } from '../../core/chat-send.js';
-import { atThreadEnd } from '../../core/chat-width.js';
+import { useFollowEnd } from '../follow-end.js';
 import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import type { AgentDetail } from '../bridge.js';
 import type { AttachmentReply } from '../../core/thread-store.js';
@@ -506,7 +506,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
-    const following = useRef(true);
+    const { on: following, toEnd, scrolled } = useFollowEnd(chatScroll);
     const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
@@ -522,7 +522,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     useLayoutEffect(() => {
         const el = chatScroll.current;
         if (!el) return;
-        if (following.current) { el.scrollTop = el.scrollHeight; return; }
+        if (following.current) { toEnd(); return; }
         // OLDER MESSAGES ABOVE (Tynn #1254): the one being read stays where it is, as on the desktop (reader-place.ts).
         const moved = movedBy(el, place.current);
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
@@ -644,8 +644,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     data-mobile-scroll
                     onScroll={(e) => {
                         const el = e.currentTarget;
-                        following.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
-                        place.current = following.current ? [] : messagesInView(el);
+                        place.current = scrolled(el) ? [] : messagesInView(el);
                         // At the top (or pulled past it, where a phone bounces): the page before comes in.
                         if (!following.current && el.scrollTop <= 0) older?.showEarlier();
                     }}
@@ -710,7 +709,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 </section>
             ) : null}
             {/* What its helpers are doing (Tynn #1426), right above the box; a chat read at its end stays there as the panel grows. */}
-            {panel === 'chat' ? <ChatHelpers agentId={detail.agent.id} helpers={detail.session?.helpers} phone onOpen={openHelper} onDrawn={() => { const el = chatScroll.current; if (el && following.current) el.scrollTop = el.scrollHeight; }} /> : null}
+            {panel === 'chat' ? <ChatHelpers agentId={detail.agent.id} helpers={detail.session?.helpers} phone onOpen={openHelper} onDrawn={() => { if (following.current) toEnd(); }} /> : null}
             {panel !== 'agents' && (running || unsent || startHere || readOnly) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <OnlyLookLine className="mb-2" />

@@ -23,7 +23,7 @@ import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { isTypingTarget } from '../../core/keys.js';
-import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
+import { chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
 import { useAnswerKeys } from '../approval-hold.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
@@ -35,6 +35,7 @@ import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
 import { useNow } from '../use-now.js';
+import { useFollowEnd } from '../follow-end.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { Attachment } from '../../core/prompt-content.js';
 import type { ChatScope } from '../../core/chat-scope.js';
@@ -574,7 +575,7 @@ function ChatFlyoutBody({
      * new messages do not drag them back down. Opening a thread starts at its end.
      */
     const scrollRef = useRef<HTMLDivElement>(null);
-    const followRef = useRef(true);
+    const { on: followRef, toEnd, scrolled } = useFollowEnd(scrollRef);
     /*
      * UNDO SEND (Tynn #745, core/send-grace.ts): a message typed to a busy agent waits out the window here, drawn at the end
      * of its thread with Undo and Send now; then it goes as any send does. Nothing typed is lost when the chat goes away.
@@ -683,8 +684,7 @@ function ChatFlyoutBody({
         setAtEnd(true);
         // Paged into history: back to the live window; the layout effect puts the end in view once it is drawn.
         if (lines > CHAT_LIVE_LINES) setLines(CHAT_LIVE_LINES);
-        const el = scrollRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
+        toEnd();
     };
     useLayoutEffect(() => { followRef.current = true; setAtEnd(true); setLines(CHAT_LIVE_LINES); }, [thread?.agentId]);
     useEffect(() => { onWindowLines?.(lines); }, [lines, onWindowLines]);
@@ -693,7 +693,7 @@ function ChatFlyoutBody({
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
-        if (followRef.current) { el.scrollTop = el.scrollHeight; return; }
+        if (followRef.current) { toEnd(); return; }
         const moved = movedBy(el, placeRef.current);
         // Written only when it moved: Chromium's own scroll anchoring may have done it, and a write would end that.
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
@@ -969,8 +969,7 @@ function ChatFlyoutBody({
                 data-chat-scroll=""
                 onScroll={(e) => {
                     const el = e.currentTarget;
-                    followRef.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
-                    setAtEnd(followRef.current);
+                    setAtEnd(scrolled(el));
                     keepPlace(el);
                     // Back at the end: Following Live again, so only the live 500 lines stay in the DOM.
                     if (followRef.current && lines > CHAT_LIVE_LINES) setLines(CHAT_LIVE_LINES);
@@ -1105,7 +1104,7 @@ function ChatFlyoutBody({
 
             {/* What its helpers are doing (Tynn #1426), always in view; a chat read at its end stays there as the panel grows. */}
             {thread ? (
-                <ChatHelpers agentId={thread.agentId} helpers={helpers} onOpen={openHelper} onDrawn={() => { const el = scrollRef.current; if (el && followRef.current) el.scrollTop = el.scrollHeight; }} />
+                <ChatHelpers agentId={thread.agentId} helpers={helpers} onOpen={openHelper} onDrawn={() => { if (followRef.current) toEnd(); }} />
             ) : null}
 
             {thread && notSaved ? (
@@ -1251,7 +1250,7 @@ function ChatFlyoutBody({
                                 for (const a of held) if (a.file) heldFiles.current.set(a.id, a.file);
                                 grace.hold(chat, text, { draft: composerRefs.current.get(chat)?.getDraft() ?? null, attachments: held });
                                 // It is drawn at the end of the thread: a reader following there sees it, as a sent one.
-                                if (followRef.current) setTimeout(() => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; }, 0);
+                                if (followRef.current) setTimeout(toEnd, 0);
                                 return Promise.resolve(undefined);
                             }
                             return submitFromComposer({

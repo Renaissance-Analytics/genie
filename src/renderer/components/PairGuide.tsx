@@ -40,7 +40,7 @@ export function PairGuide({ remote, pairUrl, now, onAction, button }: {
                     ? <Button size="xs" type="button" data-action="pair-device" className={button} onClick={() => setAppStep(true)}>Pair a device</Button>
                     : <ActButton ask={{ kind: 'remote.issuePin' }} onAction={onAction} size="xs" type="button" data-action="pair-device" className={button}>Pair a device</ActButton>}
                 {/* The PIN, its time left, and New PIN in place when it lapses (Tynn #751). */}
-                {showStep ? null : <PairPin pin={remote.pin} pinEnded={remote.pinEnded ?? null} pairUrl={pairUrl} now={now} onAction={onAction} />}
+                {showStep ? null : <PairPin pin={remote.pin} pinEnded={remote.pinEnded ?? null} pairUrl={pairUrl} now={now} devices={remote.devices} onAction={onAction} />}
                 {remote.pin ? (
                     <span data-store-links="" className="basis-full text-xs text-[var(--fg-3)]">
                         No Tailscale on the phone? <StoreLink href={TAILSCALE_APP_STORE}>App Store</StoreLink> · <StoreLink href={TAILSCALE_GOOGLE_PLAY}>Google Play</StoreLink>

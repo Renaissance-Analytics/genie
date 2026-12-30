@@ -1,6 +1,7 @@
 import { Badge, Button, Card, Icon, Progress, Select, Skeleton, Timeline } from '@particle-academy/react-fancy';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { complianceFile } from '../../core/compliance/profile.js';
+import type { LeftOut } from '../../core/compliance/report-check.js';
 import { FINDING_STATES } from '../../core/compliance/report.js';
 import type { ReportControl, ReportView } from '../../core/compliance/report-view.js';
 import type { HistoryRow, RunEnd } from '../../core/compliance/runs.js';
@@ -57,7 +58,7 @@ const endWords = (end: RunEnd): string | null => {
     }
 };
 
-export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
+export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport, onNavigate }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void; readonly onNavigate?: ((route: string) => void) | undefined }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="runs"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const { value } = reviews.read;
@@ -67,7 +68,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} form={{ bridge, workspaceId }} />)}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
@@ -88,7 +89,7 @@ const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; tou
 );
 
 /** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
-function Review({ review, reviews, agent, canStop, touch, onReport, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
+function Review({ review, reviews, agent, canStop, touch, onReport, onNavigate, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; onNavigate: ((route: string) => void) | undefined; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
     const { id, running, last, report, needs } = review;
     /** What it needs is being filled in. It closes once it runs, and what was typed stays for the next time. */
     const [filling, setFilling] = useState(false);
@@ -129,6 +130,9 @@ function Review({ review, reviews, agent, canStop, touch, onReport, form }: { re
                         <Icon name={iconOf(ended)} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
                 ) : null}
+                {ended?.kind === 'no_report' && ended.fix === 'toolchain' && onNavigate ? (
+                    <div><Button size={size} type="button" icon="wrench" data-action="open-toolchain" onClick={() => onNavigate('genie://settings/toolchain')} className={thumb(touch)}>Open Toolchain</Button></div>
+                ) : null}
                 {no !== null ? <p data-review-refused="" role={tooLate ? 'status' : 'alert'} className={`flex items-start gap-2 text-[13px] ${tooLate ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}><Icon name={tooLate ? 'info' : 'circle-alert'} size="sm" className="mt-0.5 shrink-0" /><span>{no.reason}</span></p> : null}
                 {report !== null ? <div><ReportButton id={report.id} on={report.on} touch={touch} onReport={onReport} /></div> : null}
             </div>
@@ -165,7 +169,7 @@ function Run({ row, touch, onReport }: { row: HistoryRow; touch: boolean; onRepo
 }
 
 /** `asked`: the report somebody opened; none, the last one. */
-export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked, onReport, onRuns, onOpenFile }: Shared & { readonly asked: string | null; readonly onReport: (id: string) => void; readonly onRuns: () => void; readonly onOpenFile: ((path: string) => void) | undefined }) {
+export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked, onReport, onRuns, onOpenFile }: Shared & { readonly asked: string | null; readonly onReport: (id: string) => void; readonly onRuns: () => void; readonly onOpenFile: ((path: string, line?: number) => void) | undefined }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="findings"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const reports = reviews.read.value.history.flatMap((h) => (h.end.kind === 'report' ? [{ id: h.end.report, label: `${h.title}, ${dayOf(h.end.report, h.on)}` }] : []));
@@ -188,18 +192,18 @@ export function ComplianceFindingsTab({ bridge, workspaceId, touch, after, asked
     );
 }
 
-function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & { readonly id: string; readonly title: string; readonly onOpenFile: ((path: string) => void) | undefined }) {
+function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & { readonly id: string; readonly title: string; readonly onOpenFile: ((path: string, line?: number) => void) | undefined }) {
     const ask = useCallback(() => bridge!.report(workspaceId, id), [bridge, workspaceId, id]);
     const { read, again } = useHostRead<ReportReply>(bridge ? ask : undefined);
     if (read.state === 'reading') return <Reading />;
     if (read.state === 'failed') {
         return (
             <Failed data-report-failed="" reason={read.reason} onAgain={() => { void again(); }} touch={touch}>
-                {onOpenFile ? <Button size={touch ? 'md' : 'xs'} type="button" icon="file-text" data-action="open-file" onClick={() => onOpenFile(complianceFile(`reports/${id}.md`))} className={thumb(touch)}>Open the file</Button> : null}
+                {onOpenFile ? <OpenFile open={onOpenFile} path={complianceFile(`reports/${id}.md`)} size={touch ? 'md' : 'xs'} icon="file-text" data-action="open-file" className={thumb(touch)}>Open the file</OpenFile> : null}
             </Failed>
         );
     }
-    const { view, table, not_looked_at } = read.value;
+    const { view, table, not_looked_at, left_out } = read.value;
     const same = table ? table.rows.every((r) => r.change === 'same') && table.gone.length === 0 : view.controls.every((c) => c.change === 'same') && view.gone.length === 0;
     const gone = table ? table.gone : view.gone.map((c) => c.title), others = table ? table.others : view.others;
     return (
@@ -208,12 +212,32 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
                 <h2 className="text-[15px] font-medium leading-snug">{title}</h2>
                 <p className="text-[13px] text-[var(--fg-2)]">{table ? table.says : 'What an agent saw in the repo that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.'}</p>
                 {not_looked_at === undefined ? null : <p data-report-not-looked="" className={MUTED}>{not_looked_at}</p>}
+                {left_out === undefined ? null : <LeftOutNote left={left_out} touch={touch} onOpenFile={onOpenFile} />}
                 {table && !table.compared ? null : <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view.since, same)}</p>}
             </header>
             {table ? <TableRows table={table} touch={touch} /> : view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}
             {gone.length > 0 ? <p data-findings-gone="" className="text-[13px] text-[var(--fg-2)]">{`Not in this one any more: ${gone.join('; ')}`}</p> : null}
             {others > 0 ? <p data-findings-others="" className={MUTED}>{`${others} ${others === 1 ? 'control' : 'controls'} in the file ${others === 1 ? 'is' : 'are'} not in this Genie.`}</p> : null}
         </article>
+    );
+}
+
+/** Shows a file in Genie's Files, at its line. */
+function OpenFile({ open, path, line, ...button }: { readonly open: (path: string, line?: number) => void; readonly path: string; readonly line?: number | undefined } & Omit<ComponentProps<typeof Button>, 'onClick' | 'href'>) {
+    return <Button type="button" {...button} onClick={() => open(path, line)} />;
+}
+
+/** Something to act on: the file it names may hold a real key. */
+function LeftOutNote({ left, touch, onOpenFile }: { readonly left: LeftOut; readonly touch: boolean; readonly onOpenFile: ((path: string, line?: number) => void) | undefined }) {
+    const place = (at: string): ReactNode => {
+        const cut = at.lastIndexOf(':'), line = Number(at.slice(cut + 1)), path = cut > 0 && Number.isInteger(line) ? at.slice(0, cut) : at;
+        return onOpenFile ? <OpenFile open={onOpenFile} path={path} line={path === at ? undefined : line} variant="ghost" size="xs" data-action="open-place" className={`${touch ? 'inline-flex min-h-11 items-center' : 'inline h-auto'} break-all p-0 align-baseline text-[13px] text-[var(--accent)] underline`}>{at}</OpenFile> : at;
+    };
+    return (
+        <p data-report-left-out="" role="status" className="flex items-start gap-2 text-[13px] text-[var(--warning)]">
+            <Icon name="circle-alert" size="sm" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">{left.says}{left.places.map((at, i) => <Fragment key={at}>{i === 0 ? ': ' : ', '}{place(at)}</Fragment>)}{left.more > 0 ? ` and ${left.more} more` : ''}.</span>
+        </p>
     );
 }
 

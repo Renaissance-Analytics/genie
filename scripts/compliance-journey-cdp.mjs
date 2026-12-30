@@ -7,9 +7,11 @@
  *
  * The app, its genie-host, its MCP server and git are real, on a home of their own. THE PROVIDER IS A STAND-IN
  * whose answers are written here: what a real model would find in a repo is not shown by this. It is a Codex on Linux
- * (scripts/stub-codex.mjs) and a Claude Code on Windows (scripts/stub-claude-review.mjs): Codex cannot be held to a session
- * that only reads there, so Genie gives it no review.
+ * (scripts/stub-codex.mjs) and a Claude Code on Windows (scripts/stub-claude-review.mjs): Codex gets a
+ * review on Linux only.
  *
+ *   0  on Linux, first with a Codex too old for a review: the page says why it did not start and which agent can, and Retry runs it
+ *      once Codex is new enough (Tynn #1461).
  *   1  a person runs all four Flows from the page, in a repo that leaves the files out of git, and opens each result.
  *      After each one every file of the repo is compared: only its report, or the answers, may have changed.
  *   2  an agent starts the gap review with the `compliance` tool, over MCP with the key Genie gave it, and hears by mail.
@@ -75,7 +77,9 @@ for (const [name, at] of Object.entries(folders)) {
 writeFileSync(join(folders.shop, '.gitignore'), '.ai/compliance/\n');
 git(folders.storefront, 'remote', 'add', 'origin', 'https://github.com/example/storefront.git');
 writeFileSync(join(h.genie, 'runtime', 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
-writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([workspaceId, a]) => ({ ...a, workspaceId, provider: WIN ? 'claude' : 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+/** The one in shop that gets a review everywhere, beside the Codex that is asked. */
+const CAN = { id: `agent_${'e1f2a3b4'.repeat(4)}`, name: 'juniper', provider: 'claude' };
+writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
@@ -104,8 +108,8 @@ const answersOf = (workspace) => { try { return JSON.parse(readFileSync(join(fol
 chmodSync(join(ROOT, 'scripts', 'stub-codex.mjs'), 0o755);
 h.env = { ...h.env, GENIE2_CLAUDE_BINARY: join(ROOT, 'scripts', 'stub-claude-review.mjs') };
 const mark = (name) => join(tmpdir(), `genie-stub-codex-${name}`);
-const REPLY = mark('reply'), RECORD = mark('record-servers');
-const clearMarks = () => { for (const name of ['reply', 'record-servers', 'ticker', 'measure', 'plan', 'ask', 'ask.asked', 'ask.result']) rmSync(mark(name), { force: true }); };
+const REPLY = mark('reply'), RECORD = mark('record-servers'), REVIEW = mark('review');
+const clearMarks = () => { for (const name of ['reply', 'review', 'record-servers', 'ticker', 'measure', 'plan', 'ask', 'ask.asked', 'ask.result']) rmSync(mark(name), { force: true }); };
 clearMarks();
 const theAgentAnswers = (value) => writeFileSync(REPLY, JSON.stringify({ owner: process.pid, text: typeof value === 'string' ? value : JSON.stringify(value) }));
 const CODE = { text: 'The sign-in asks for a second factor', where: 'src/login.ts:1', line: 'secondFactor: true' };
@@ -117,6 +121,9 @@ const GAPS = { controls: [
     { id: 'CTRL-TENANT-01', gaps: [{ text: 'This query reads an order by its id, without the tenant', where: 'src/orders.ts:1', line: 'where id = $1' }], not_found: [4] },
     { id: 'CTRL-APP-02', not_found: [1, 2, 3] },
 ] };
+/** A made-up key in what a review found: a report is checked for keys before it is saved (Tynn #514). */
+const MADE_UP = ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join('');
+const WITH_A_KEY = { id: 'CTRL-APP-01', gaps: [{ text: `The key ${MADE_UP} stands in this file`, where: 'src/pay.ts:1', line: "import Stripe from 'stripe'" }, { text: 'This payment is started without a limit', where: 'src/pay.ts:2', line: 'checkout.sessions.create' }] };
 const QUESTIONS = ['1. Do you ask for a second factor at sign-in?', '2. Is our data encrypted at rest?', '3. Do you offer single sign-on?'];
 const DRAFT = { answers: [
     { question: 1, implemented: [CODE] },
@@ -272,6 +279,26 @@ try {
     await openTab('shop');
     check(await waitFor('[data-compliance-panel="workspace"]'), '1-the-tab-opens-on-what-applies', await text('main'));
 
+    if (!WIN) {
+        writeFileSync(REVIEW, JSON.stringify({ owner: process.pid, version: '0.163.0' }));
+        const none = await personRuns('shop', APPLY, FOUND), TOOLCHAIN = `${card(APPLY)} [data-action="open-toolchain"]`;
+        const why = await text(`${card(APPLY)} [data-review-ended="no_report"]`) ?? '', again = await text(`${card(APPLY)} [data-action="run-review"]`) ?? '';
+        check(none.run.end === 'no_report' && none.was.length === 0 && why.includes('Codex reviews need Codex 0.180.0 or newer, and this computer has 0.163.0.') && why.includes('Ask juniper in this workspace, who can run it.') && await has(TOOLCHAIN) && again.includes('Retry'), '0c-a-codex-too-old-for-a-review-says-so-and-who-can', JSON.stringify({ none, why, again }));
+        for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            await page((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); }, look);
+            await sleep(500);
+            await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), card(APPLY));
+            await shot(`00-codex-too-old-${width}-${look}`);
+        }
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        await press(TOOLCHAIN);
+        check(await waitFor('[data-settings-toolchain]'), '0d-its-button-opens-toolchain', await text('main'));
+        await shot('00-toolchain-opened');
+        rmSync(REVIEW, { force: true });
+        await openTab('shop');
+    }
+
     const first = await personRuns('shop', APPLY, FOUND);
     const given = () => Object.entries(answersOf('shop')).map(([id, a]) => `${id} ${a.answer} ${a.by}`).sort().join('; ');
     check(first.run.end === 'answers' && first.was.join() === '+.ai/compliance/profile.json', '1a-which-obligations-apply-writes-the-answers-and-nothing-else', JSON.stringify(first));
@@ -309,11 +336,29 @@ try {
     check(applies && (await until(async () => (await text(`${PCI} [data-seen-in]`)) === 'src/pay.ts:2', 10_000, 200)) === true, '1f-its-result-is-what-applies-with-the-file-that-shows-it', await text('main'));
     await shot('02-which-obligations-apply');
 
-    const gap = await personRuns('shop', GAP, GAPS);
+    const gap = await personRuns('shop', GAP, { controls: [...GAPS.controls, WITH_A_KEY] });
     check(gap.run.end === 'report' && onlyReport('repo-gap-review', gap.was), '1g-the-gap-review-writes-its-report-and-nothing-else', JSON.stringify(gap));
     check((await openReport(GAP)) === true && (await text('[data-finding="CTRL-TENANT-01"]'))?.includes('src/orders.ts:1') === true, '1h-its-report-opens-on-the-gap-with-its-place', await text('[data-report]'));
     claimsNothing('1i-the-gap-review-claims-nothing', 'shop', reports('shop').find((f) => f.includes('repo-gap-review')));
     await shot('03-the-gap-review');
+    const LEFT_OUT = '[data-finding="CTRL-APP-01"]', said = [await text('[data-report-left-out]') ?? '', await text(LEFT_OUT) ?? ''];
+    const inFile = readFileSync(join(folders.shop, '.ai', 'compliance', 'reports', reports('shop').find((f) => f.includes('repo-gap-review'))), 'utf8');
+    check(said[0].includes('Genie left out the words of one finding, because they may hold a secret: src/pay.ts:1.') && said[1].includes('because it may hold a secret (src/pay.ts:1)') && said[1].includes('This payment is started without a limit') && !`${said}${inFile}`.includes(MADE_UP), '1i2-a-key-is-not-saved-and-the-page-says-where', JSON.stringify(said));
+    for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await page((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, look);
+        await sleep(500);
+        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'end' }), LEFT_OUT);
+        await shot(`03-a-key-was-left-out-${width}-${look}`);
+        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), '[data-report-left-out]');
+        await shot(`03-a-key-was-left-out-top-${width}-${look}`);
+    }
+    await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await press('[data-report-left-out] [data-action="open-place"]');
+    check((await waitFor('[data-file-tab="src/pay.ts"]')) === true, '1i3-its-place-opens-the-file', await text('main'));
+    await shot('03-a-key-was-left-out-its-file');
+    await openTab('shop');
 
     let chosen = [];
     // The agent names an owner too: that is nobody's word, so it must not be in the plan.

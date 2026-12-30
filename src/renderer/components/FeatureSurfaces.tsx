@@ -66,7 +66,7 @@ import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
 import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
-import { useAddress, useSend } from '../typed.js';
+import { FormOfEach, useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
@@ -626,22 +626,22 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
                     <WorkspacePick workspaces={workspaces} name="workspace" />
                 </ActForm> : null}
             </Header>
-            {adding?.kind === 'site' ? (
+            <FormOfEach open={adding?.kind === 'site' ? adding : null} of={(one) => one.workspaceId}>{(one) => (
                 <AddSiteForm
-                    root={adding.repoPath}
-                    defaults={adding.defaults}
+                    root={one.repoPath}
+                    defaults={one.defaults}
                     existingHosts={(hosting?.sites ?? []).map((s) => s.host)}
-                    problems={adding.problems}
-                    {...(adding.phpVersions ? { phpVersions: adding.phpVersions } : {})}
+                    problems={one.problems}
+                    {...(one.phpVersions ? { phpVersions: one.phpVersions } : {})}
                     onSubmit={(f) =>
                         onAction({
                             kind: 'hosting.createSite',
-                            workspaceId: adding.workspaceId,
-                            repoPath: adding.repoPath,
+                            workspaceId: one.workspaceId,
+                            repoPath: one.repoPath,
                             form: {
                                 name: f.name,
                                 mode: f.mode,
-                                devServer: f.command ? { stack: adding.defaults.devServer?.stack ?? 'node', command: f.command } : null,
+                                devServer: f.command ? { stack: one.defaults.devServer?.stack ?? 'node', command: f.command } : null,
                                 hostPort: f.hostPort,
                                 root: f.root,
                                 spa: f.spa,
@@ -651,10 +651,10 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
                     }
                     onCancel={() => onCloseForm?.()}
                 />
-            ) : null}
-            {adding?.kind === 'service' ? (
-                <AddServiceForm defaults={adding.defaults} problems={adding.problems} consent={adding.consent} workspaceName={workspaceLabel(workspaces, adding.workspaceId)} onSubmit={(form, consent) => onAction({ kind: 'services.create', form, consent })} onCancel={() => onCloseForm?.()} />
-            ) : null}
+            )}</FormOfEach>
+            <FormOfEach open={adding?.kind === 'service' ? adding : null} aside={adding?.kind === 'site'} of={(one) => one.workspaceId}>{(one) => (
+                <AddServiceForm defaults={one.defaults} problems={one.problems} consent={one.consent} workspaceName={workspaceLabel(workspaces, one.workspaceId)} onSubmit={(form, consent) => onAction({ kind: 'services.create', form, consent })} onCancel={() => onCloseForm?.()} />
+            )}</FormOfEach>
             <OnlyLookLine className="border-b border-[var(--border-1)] px-5 py-2" />
             {hosting === null ? (
                 <Skeletons />

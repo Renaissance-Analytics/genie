@@ -17,7 +17,8 @@ export type RunEnd =
     | { readonly kind: 'answers'; readonly found: number; readonly asked: number; readonly waits?: true; readonly not_saved?: string }
     /** It ended, and the report waits for a person: git would commit it (Tynn #511). */
     | { readonly kind: 'waits' }
-    | { readonly kind: 'no_report'; readonly reason: string }
+    /** `fix`: where a person mends what kept it from starting (Tynn #1461). */
+    | { readonly kind: 'no_report'; readonly reason: string; readonly fix?: 'toolchain' }
     /** A person stopped it: nobody else can. */
     | { readonly kind: 'stopped' }
     /** Genie stopped under it. */
@@ -78,7 +79,8 @@ function endOf(given: unknown): RunEnd | null | undefined {
             if (!isCount(found) || !isCount(asked) || (waits !== undefined && waits !== true) || (not_saved !== undefined && !isText(not_saved, 20_000))) return undefined;
             return { kind: 'answers', found, asked, ...(waits ? { waits } : {}), ...(not_saved !== undefined ? { not_saved } : {}) };
         }
-        case 'no_report': case 'interrupted': return isText(given.reason, 20_000) ? { kind: given.kind, reason: given.reason } : undefined;
+        case 'no_report': return isText(given.reason, 20_000) ? { kind: 'no_report', reason: given.reason, ...(given.fix === 'toolchain' ? { fix: 'toolchain' } : {}) } : undefined;
+        case 'interrupted': return isText(given.reason, 20_000) ? { kind: 'interrupted', reason: given.reason } : undefined;
         default: return undefined;
     }
 }

@@ -5,7 +5,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import type { KnowledgeForm, Problem, ServiceForm, SiteFormDefaults, SiteMode } from '../../core/forms.js';
 import { exactPin, isExactPin, pickPinned, pinWords } from '../../core/php-versions.js';
 import type { FeatureAction } from '../features.js';
-import { FormRefused } from '../typed.js';
+import { FormRefused, useSentOnce } from '../typed.js';
 import { PROCESS_SCHEDULE_PRESETS } from '../../core/scheduled-task.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, parseEnvLines, SERVICE_CATALOG } from '../../core/services.js';
 
@@ -41,7 +41,7 @@ export interface AddSiteFormProps {
     readonly defaults: SiteFormDefaults;
     readonly existingHosts: readonly string[];
     readonly problems: readonly Problem[];
-    readonly onSubmit: (form: { name: string; mode: SiteMode; command: string; hostPort: number | null; root: string | null; spa: boolean; phpVersion: string | null }) => void;
+    readonly onSubmit: (form: { name: string; mode: SiteMode; command: string; hostPort: number | null; root: string | null; spa: boolean; phpVersion: string | null }) => unknown;
     readonly onCancel: () => void;
     /** The PHP versions Genie manages here (newest first) — a php site may be pinned to one; none = the PHP on your PATH. */
     readonly phpVersions?: readonly string[];
@@ -53,6 +53,7 @@ export interface AddSiteFormProps {
 }
 
 export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersions = [], formId = 'add-site', submitLabel = 'Add site', root }: AddSiteFormProps) {
+    const { busy, refused, submit } = useSentOnce(onSubmit);
     // An Edit opens on the site's pin; a pin to a version not installed here is shown as that, never swapped.
     const pinned = defaults.phpVersion ?? '';
     const runs = pinned === '' ? undefined : pickPinned(phpVersions.map((version) => ({ version, dir: '' })), pinned)?.version;
@@ -64,7 +65,7 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
                 const port = String(data.get('hostPort') ?? '').trim();
-                onSubmit({
+                submit({
                     name: String(data.get('name') ?? ''),
                     mode: (String(data.get('mode') ?? 'proxy') as SiteMode),
                     command: String(data.get('command') ?? ''),
@@ -116,8 +117,9 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 <input type="checkbox" name="spa" defaultChecked={defaults.spa} />
                 Single-page app — serve index.html for unknown paths
             </label>
+            <FormRefused reason={refused} />
             <div className="flex gap-2">
-                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">{submitLabel}</Button>
+                <Button size="xs" color="blue" type="submit" loading={busy} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">{submitLabel}</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -131,7 +133,7 @@ export interface AddServiceFormProps {
     readonly consent: { image: string; note: string; form: ServiceForm } | null;
     /** The workspace's name as a person reads it; the id is shown only when no name was given. */
     readonly workspaceName?: string | undefined;
-    readonly onSubmit: (form: ServiceForm, consent: boolean) => void;
+    readonly onSubmit: (form: ServiceForm, consent: boolean) => unknown;
     readonly onCancel: () => void;
 }
 
@@ -141,6 +143,7 @@ export interface AddServiceFormProps {
  * plain "Add engine" never pulls.
  */
 export function AddServiceForm({ defaults, problems, consent, workspaceName, onSubmit, onCancel }: AddServiceFormProps) {
+    const { busy, refused, submit } = useSentOnce(onSubmit);
     // Which engine is picked decides which fields there are: a custom image has no version, and needs its image and port.
     const [engine, setEngine] = useState(defaults.engine);
     const custom = engine === 'custom';
@@ -162,7 +165,7 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
                 const port = String(data.get('port') ?? '').trim();
                 const variant = String(data.get('variant') ?? '').trim();
                 const kind = String(data.get('kind') ?? '').trim();
-                onSubmit(
+                submit(
                     {
                         workspaceId: defaults.workspaceId,
                         engine: picked,
@@ -256,13 +259,14 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             {consent ? (
                 <div data-consent className="rounded-xl border border-[var(--warning)] p-3 text-sm">
                     <p>{consent.note}</p>
-                    <Button size="xs" color="blue" type="submit" name="consent" value="pull" className="mt-2 rounded-lg px-3 py-1.5 text-sm">
+                    <Button size="xs" color="blue" type="submit" name="consent" value="pull" loading={busy} disabled={busy} className="mt-2 rounded-lg px-3 py-1.5 text-sm">
                         Pull {consent.image} and add
                     </Button>
                 </div>
             ) : null}
+            <FormRefused reason={refused} />
             <div className="flex gap-2">
-                <Button size="xs" color="blue" type="submit" value="add" className="rounded-lg px-3 py-1.5 text-sm">Add engine</Button>
+                <Button size="xs" color="blue" type="submit" value="add" loading={busy && !consent} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">Add engine</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -274,7 +278,7 @@ export interface AddKnowledgeFormProps {
     readonly problems: readonly Problem[];
     /** Where a memory can file besides this machine. */
     readonly workspaces: readonly { id: string; path: string; name?: string | undefined }[];
-    readonly onSubmit: (form: KnowledgeForm) => void;
+    readonly onSubmit: (form: KnowledgeForm) => unknown;
     readonly onCancel: () => void;
 }
 
@@ -290,6 +294,7 @@ const scopeOf = (tag: string): KnowledgeForm['scope'] => (tag.startsWith('worksp
 
 /** "Add a memory". `[[wikilinks]]` in the body become edges; the surface reports the ones that did not resolve. */
 export function AddKnowledgeForm({ defaults, problems, workspaces, onSubmit, onCancel }: AddKnowledgeFormProps) {
+    const { busy, refused, submit } = useSentOnce(onSubmit);
     return (
         <form
             data-form="add-memory"
@@ -297,7 +302,7 @@ export function AddKnowledgeForm({ defaults, problems, workspaces, onSubmit, onC
             onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
-                onSubmit({
+                submit({
                     title: String(data.get('title') ?? ''),
                     body: String(data.get('body') ?? ''),
                     class: (String(data.get('class') ?? 'knowledge') as KnowledgeForm['class']),
@@ -324,8 +329,9 @@ export function AddKnowledgeForm({ defaults, problems, workspaces, onSubmit, onC
                     {workspaces.map((w) => <option key={w.id} value={`workspace:${w.id}`}>{workspaceLabel(workspaces, w.id)} — this workspace only</option>)}
                 </select>
             </Row>
+            <FormRefused reason={refused} />
             <div className="flex gap-2">
-                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">Add memory</Button>
+                <Button size="xs" color="blue" type="submit" loading={busy} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">Add memory</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>

@@ -12,7 +12,7 @@ import { FlowStore } from '../../src/main/flow-store.js';
 import { startFlowsEngine } from '../../src/main/flows-engine.js';
 import { FlowsService } from '../../src/main/flows-host.js';
 import { repoPlaces } from '../../src/main/repo-places.js';
-import { ReviewSessions } from '../../src/main/review-session.js';
+import { ReviewSessions, type ReviewSessionsPorts } from '../../src/main/review-session.js';
 import type { UnarmedVerdict } from '../../src/main/workspace-verdict.js';
 
 /*
@@ -35,6 +35,14 @@ export interface ReviewsOver {
     readonly today?: () => string;
     /** In place of the look at the files. */
     readonly look?: BuiltinFlowsDeps['look'];
+    /** Where a run's answers go; a test of reports has none. */
+    readonly answers?: BuiltinFlowsDeps['answers'];
+    /** The values of a workspace's env; none, when a test says nothing. */
+    readonly env?: BuiltinFlowsDeps['env'];
+    /** A key the host knows; none, when a test says nothing. */
+    readonly genieKey?: BuiltinFlowsDeps['genieKey'];
+    /** In place of the CLI that answers what a test says. */
+    readonly driver?: ReviewSessionsPorts['driver'];
 }
 
 /** Workspaces `shop` (agents wren and lark) and `other` (finch), in `dir`; called again on the same `dir`, it is the next start of Genie. */
@@ -58,7 +66,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const review = new ReviewSessions({
         file: null, platform: 'win32', trusted: () => true, folder: (id) => join(dir, id),
         agent: (id) => agents.find((a) => a.id === id) ?? null, agentsIn: (ws) => agents.filter((a) => a.workspaceId === ws),
-        driver: (r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; },
+        driver: over.driver ?? ((r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; }),
     });
     const of = (agent: string): DriverEvents => sessions.filter((x) => x.agent === `agent-${agent}`).at(-1)!.events;
     const store = await FlowStore.open(join(dir, 'home'));
@@ -68,7 +76,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => 'trusted',
-        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review, trust: () => over.trust ?? 'trusted' },
+        builtins: { report: (ws, given, agentId, settled, check) => host.writeReport(ws, given, agentId, settled, check), env: over.env ?? (async () => []), genieKey: over.genieKey ?? (() => null), answers: over.answers ?? { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review, trust: () => over.trust ?? 'trusted' },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {
