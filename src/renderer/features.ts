@@ -216,6 +216,8 @@ export interface RemoteSection {
     readonly locked: boolean;
     /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
     readonly neverLocks?: boolean | undefined;
+    /** A cloud workstation: remote access is on there and cannot be turned off (Tynn #1567); absent = the switch decides. */
+    readonly alwaysOn?: boolean | undefined;
     /** This machine is locked at Tynn (Tynn #1351): no device can pair or connect; absent = it is not. */
     readonly machineLock?: MachineLockView | undefined;
     /** genie-host can ask Tynn about it at once (Tynn #1355); absent from an older one, which this window then never asks. */

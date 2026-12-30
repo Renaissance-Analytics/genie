@@ -259,7 +259,8 @@ describe('an agent runs a Flow that Genie brings', () => {
             g.reply('a', found());
             await until('the mail', () => g.mails.length > 0);
             if (back === 'after the end') g.own('a', { running: true });
-            await new Promise((done) => setTimeout(done, 50));
+            // The mail is out before the note that it is owed is put away: a Genie that starts in between is another test's (Tynn #1606).
+            await until('the note to be put away', () => readFileSync(join(dir, 'home', 'waiting.json'), 'utf8').trim() === '{}');
             // The next start of Genie has no more to say of it either.
             const next = await run();
             await next.mail.tellLost();
