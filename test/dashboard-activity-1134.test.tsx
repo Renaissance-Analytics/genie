@@ -104,6 +104,13 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(activity!.split(' ')).not.toContain('hidden');
     });
 
+    it('what needs him is told from what is new without its title and without its colour: it has a hand, what is new has none (Tynn #1555)', () => {
+        const root = dom(html({}, board()));
+        expect(root.querySelector('[data-activity-needs] svg')).not.toBeNull();
+        expect(root.querySelector('[data-activity-new] svg')).toBeNull();
+        expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
+    });
+
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {
         const markup = html({}, board());
         expect(markup).not.toContain('data-sound-activity');

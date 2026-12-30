@@ -305,6 +305,14 @@ try {
         writeFileSync(join(g.host.runtime, 'pins.json'), JSON.stringify({ v: 1, pins: Array.from({ length: pins }, (_, i) => ({ id: `pin_c${i}`, kind: 'info', title: `Note ${i + 1}`, text: `Note ${i + 1}.`, ...from, at: now - i * 60_000, pinnedAt: now - i * 60_000, rev: 1, seen: i === 0 ? 0 : 1 })) }));
         writeFileSync(join(g.host.runtime, '..', 'activity-log.json'), JSON.stringify({ version: 1, rows: Array.from({ length: events }, (_, i) => ({ id: `full:${events}:${i}`, kind: i < asks ? 'question' : 'finished', workspaceId: WORKSPACE, agentId: BUILDER, who: 'shop-builder', detail: i < asks ? 'Which price list is the right one?' : 'Finished', at: now - (i + 1) * 60_000 })), seen: {} }));
     };
+    // A leaked secret still open on GitHub, whose row the person has seen: it needs them, and nothing is new.
+    const onlyNeeds = () => {
+        fill(0, 0, 0);
+        const alert = { key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3' }, at = Date.now() - 60_000;
+        const { key, ...about } = alert;
+        writeFileSync(join(g.host.runtime, '..', 'security-notices.json'), JSON.stringify({ alerts: [{ ...alert, at, handled: null, github: { state: 'open', reason: null } }], dismissed: [] }));
+        writeFileSync(join(g.host.runtime, '..', 'activity-log.json'), JSON.stringify({ version: 1, rows: [{ id: 'full:alert', kind: 'ghsecurity', workspaceId: null, agentId: null, who: null, detail: 'Security alert', at, about: [{ ...about, deckId: `genie:security:${key}` }] }], seen: { owner: ['full:alert'] } }));
+    };
     const everyTab = () => fill(12, 2, 12), counted = (n) => fill(n, n, n);
     await g.host.restart(() => {
         const file = join(g.host.runtime, 'agents.json'), kept = JSON.parse(readFileSync(file, 'utf8')), list = Array.isArray(kept) ? kept : kept.agents, like = list.find((a) => a.id === DESK);
@@ -451,7 +459,7 @@ try {
         await go(p, 'genie://dashboard');
         await has(p, '[data-dashboard-tab="contacts"]', 60_000);
         const said = n === 0 ? '[null,null,null]' : JSON.stringify([n, n, n].map((x) => (x > 99 ? '99+' : String(x))));
-        const counts = () => p.evaluate(() => JSON.stringify(['[data-activity-new]', '[data-activity-needs]', '[data-pins-count]'].map((s) => document.querySelector(`[data-dashboard-top] ${s}`)?.firstChild?.textContent ?? null)));
+        const counts = () => p.evaluate(() => JSON.stringify(['[data-activity-new]', '[data-activity-needs]', '[data-pins-count]'].map((s) => document.querySelector(`[data-dashboard-top] ${s}`)?.textContent.match(/^[0-9]+[+]?/)?.[0] ?? null)));
         check(await until(async () => (await counts()) === said, 60_000), `8-CONTROL-${n}-of-each-is-said`, await counts());
         for (const [width, over] of [[1440, false], [1100, false], [480, false], [480, true]]) {
             await p.size(width, 900); await sleep(400);
@@ -461,6 +469,17 @@ try {
         }
         if (n === 0 || n === 100) await pictures(p, `9-tabs-${n === 0 ? 'without-counts' : '99-and-more'}`);
         await wide(p);
+    }
+    // THE TWO NUMBERS OF ACTIVITY, each alone and together: which is which is seen without a title.
+    for (const [name, change, news, needs] of [['only-need-you', onlyNeeds, null, '1'], ['only-new', () => { writeFileSync(join(g.host.runtime, '..', 'security-notices.json'), JSON.stringify({ alerts: [], dismissed: [] })); fill(7, 0, 0); }, '7', null], ['new-and-need-you', () => fill(7, 2, 0), '7', '2']]) {
+        await g.host.restart(change);
+        p = g.host.page;
+        await uncover(g.host);
+        await go(p, 'genie://dashboard');
+        const seen = () => p.evaluate(() => { const [a, b] = ['new', 'needs'].map((x) => document.querySelector(`[data-dashboard-top] [data-activity-${x}]`)); const n = (e) => e?.textContent.match(/^[0-9]+[+]?/)?.[0] ?? null; return { news: n(a), needs: n(b), hand: [a, b].map((e) => (e?.querySelector('svg')?.getBoundingClientRect().width ?? 0) > 5) }; });
+        const ok = (x) => x.news === news && x.needs === needs && x.hand[0] === false && x.hand[1] === (needs !== null);
+        check(await until(async () => ok(await seen()), 60_000), `8c-${name}`, JSON.stringify(await seen()));
+        await pictures(p, `9-tabs-${name}`);
     }
     for (const where of ['1440', '1100', '480', '480-chat-opened']) {
         const all = stood.filter((x) => x.at === where);
