@@ -11,7 +11,7 @@ import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type F
  *   itself. An adapter that tries more is stopped before anything is sent, whatever it believes it is doing.
  * - WITH WHAT: the sign-in is added here. A new one (a refresh token works once) is kept, and read back, before it is used, and one account
  *   opens one at a time.
- * - WHAT COMES OUT: a failure's words never hold the sign-in.
+ * - WHAT COMES OUT: the texts of the sign-in are taken out of a failure's words. One that the provider spells in another way is not known.
  * - A DEPLOY HOOK'S LINK is a credential too. Only the approved step that deploys its target gets to see it, and only the host's own check
  *   lets it out: that link, with the approved commit, once.
  */

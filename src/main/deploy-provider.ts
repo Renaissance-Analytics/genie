@@ -29,7 +29,7 @@ export interface HttpAnswer { readonly status: number; readonly headers: Readonl
 
 /**
  * One account, for one call. `http` adds the sign-in itself (a bearer token, SigV4, an Azure token), sends only to the hosts the adapter
- * names in `hosts`, over https, and follows no redirect. So an adapter never holds a token, and none can end up in an error. When there is
+ * names in `hosts`, over https, and follows no redirect. So an adapter sees no sign-in but in a way's `open`. When there is
  * no answer to give, `http` throws a `ProviderProblem`: an adapter lets it through, and the host makes the reply of it.
  */
 export interface ProviderSession {

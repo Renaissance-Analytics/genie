@@ -9,7 +9,7 @@ import { canonicalJson, sha256Hex } from './deploy-plan.js';
  * error and credential event. Each line carries `prev` (the previous line's hash) and `hash` (over `prev` and the line's
  * own content), so editing or deleting any past line is found by `verify()`, which names the first line that fails.
  *
- * IT NEVER HOLDS A SECRET. Before a line is written, `redactSecrets` removes:
+ * SECRETS ARE TAKEN OUT BEFORE A LINE IS WRITTEN: those Genie knows, and those whose shape or name says so. `redactSecrets` removes:
  * - every token Genie holds for a cloud account, wherever it appears (`knownSecrets`), whatever its shape;
  * - known key formats: DigitalOcean `dop_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
  * - the value of any secret-named field (token, secret, password, api key, authorization, value);
