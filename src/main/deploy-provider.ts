@@ -1,0 +1,208 @@
+import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
+
+/**
+ * DEPLOYMENT: WHAT A PROVIDER IS TO GENIE (Tynn #874; spec parts 3, 4 and 7). One adapter per provider implements this.
+ *
+ * AN ADAPTER ONLY TALKS TO ITS PROVIDER. It keeps nothing, asks nobody, approves nothing, writes no log and opens no keychain. The host
+ * gives it a session for one account, and decides before every `apply` that the person has approved exactly these steps.
+ *
+ * READ AND WRITE ARE APART: `apply` is the only call that may change anything, and every other call is safe to repeat. The host holds an
+ * adapter to it: outside `apply` it sends GET and HEAD, and of the other methods only what the adapter lists in `reads`.
+ *
+ * NOTHING IS MADE UP. What the provider did not say is `null` ("unknown"), never 0, never green, never today's date. What a person picks
+ * from (regions, sizes, runtimes, versions) is read from the provider when asked for: no list, no maximum and no default in Genie.
+ */
+
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+/** Money is a decimal string in the provider's currency, as the provider said it: "12.50". Never a float, never converted. */
+export interface Money { readonly amount: string; readonly currency: string }
+
+/* ---------- the way to the provider ---------- */
+
+/** `read`: the name in the adapter's `reads` of a call that is no GET and changes nothing (a query by POST, a trial run). */
+export interface HttpRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string | Uint8Array; readonly read?: string }
+export interface ReadByPost { readonly name: string; readonly method: string; /** The path from its start to its end; `*` stands for one part. */ readonly path: string; /** Where one path serves many actions: the header or form field, and the only value it may have. */ readonly action?: { readonly in: 'header' | 'form'; readonly field: string; readonly value: string }; readonly why: string }
+export interface HttpAnswer { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly text: string }
+
+/**
+ * One account, for one call. `http` adds the sign-in itself (a bearer token, SigV4, an Azure token), sends only to the hosts the adapter
+ * names in `hosts`, over https, and follows no redirect to another. So an adapter never holds a token, and none can end up in an error.
+ */
+export interface ProviderSession {
+    readonly accountId: string;
+    http(request: HttpRequest): Promise<HttpAnswer>;
+    readonly signal: AbortSignal;
+    now(): number;
+}
+
+/** Why a call gave nothing. `reason` is for the person: plain words, no token, no whole answer of the provider. */
+export type Failure = {
+    readonly ok: false;
+    readonly why:
+        | 'sign-in-again'   // the sign-in is refused or over (401)
+        | 'no-access'       // signed in, and not allowed this (403)
+        | 'not-found'
+        | 'too-many'        // `retryAt` when the provider says it
+        | 'refused'         // the provider says no to what was asked
+        | 'unreachable'     // no answer: of a change nobody knows whether it was made
+        | 'not-understood'; // an answer that is not what its API publishes
+    readonly reason: string;
+    readonly retryAt?: number;
+    readonly requestId?: string;
+};
+export type Reply<T> = ({ readonly ok: true } & T) | Failure;
+
+/* ---------- connecting ---------- */
+
+export interface Identity { readonly id: string; readonly name: string }
+export type Capability = 'read' | 'costs' | 'deploy' | 'provision' | 'destroy';
+
+/**
+ * `denied`: the provider said no. `unknown`: it cannot be told without changing something, and is said so; a probe never tries a write.
+ * `needs`: the provider's own names of the scopes, as its page shows them.
+ */
+export interface CapabilityReading { readonly capability: Capability; readonly access: 'allowed' | 'denied' | 'unknown'; readonly needs: readonly string[] }
+export interface ScopeReading {
+    readonly capabilities: readonly CapabilityReading[];
+    /** The sign-in can do more than Genie needs: why, in one plain sentence. Null: it cannot, or nobody can tell (`tooWideKnown`). */
+    readonly tooWide: string | null;
+    readonly tooWideKnown: boolean;
+    /** ISO date, or null when the provider does not say. */
+    readonly expiresAt: string | null;
+}
+
+/** How a person connects. `login`: the provider's own sign-in; a key is asked for only where there is no other way. */
+export type ConnectWay =
+    | { readonly kind: 'login'; readonly title: string }
+    | { readonly kind: 'token'; readonly title: string; readonly pageUrl: string; readonly scopes: readonly string[]; readonly whyNoLogin: string };
+
+/* ---------- what is there ---------- */
+
+export interface ProviderRef { readonly id: string; readonly kind: ResourceKind; readonly name: string }
+/** `grey` is "not known", with why. Never guessed from the lack of bad news. */
+export interface HealthReading { readonly state: 'green' | 'amber' | 'red' | 'grey'; readonly why: string; readonly at: number }
+export interface DeployReading { readonly id: string; readonly commit: string | null; readonly branch: string | null; readonly state: 'waiting' | 'building' | 'live' | 'failed' | 'cancelled' | 'replaced' | 'unknown'; readonly startedAt: number | null; readonly endedAt: number | null; readonly why: string | null; readonly canGoBackTo: boolean }
+
+/** One deployable thing at the provider: an app and environment, a project, a web app, a stack. */
+export interface ServiceReading {
+    readonly ref: ProviderRef;
+    readonly environment: string | null;
+    readonly production: boolean | null;
+    readonly repo: { readonly url: string; readonly branch: string | null; readonly folder: string | null } | null;
+    readonly url: string | null;
+    /** Its page at the provider. */
+    readonly pageUrl: string | null;
+    readonly region: string | null;
+    readonly resources: readonly ProviderRef[];
+    readonly lastDeploy: DeployReading | null;
+}
+
+/**
+ * The state a plan is made against. It goes into the plan's hash, so only what a change depends on, in the provider's own words, in a fixed
+ * order: no time of reading, no counter, no usage. Env vars by name and by the provider's version of them, never by value.
+ */
+export interface LiveState { readonly service: ProviderRef | null; readonly state: Json }
+
+/* ---------- what is wanted ---------- */
+
+/** Asked for one field, given what is picked so far. Always from the provider, with the time it was read. */
+export interface ChoiceQuestion { readonly field: string; readonly picked: Readonly<Record<string, string>> }
+export interface Choice { readonly value: string; readonly label: string; readonly price: Money | null; readonly priceUnit: string | null }
+export interface FieldAsked { readonly field: string; readonly label: string; readonly kind: 'choice' | 'number' | 'text' | 'yes-no'; readonly needed: boolean }
+
+export interface WantedResource { readonly kind: ResourceKind; readonly name: string; readonly fields: Readonly<Record<string, string>> }
+export interface TargetSpec {
+    readonly name: string;
+    readonly environment: string;
+    readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null };
+    readonly kind: 'web' | 'worker' | 'static';
+    readonly build: string | null;
+    readonly start: string | null;
+    /** The provider's own fields, as `fields()` asked for them and `choices()` gave them. */
+    readonly fields: Readonly<Record<string, string>>;
+    readonly resources: readonly WantedResource[];
+    /** By name only. The values wait in the host; `mark` is a keyed digest, so another value is another plan. */
+    readonly env: readonly { readonly name: string; readonly mark: string; readonly secret: boolean }[];
+}
+
+export type Wish =
+    | { readonly kind: 'be'; readonly spec: TargetSpec }
+    | { readonly kind: 'deploy'; readonly commit: string }
+    | { readonly kind: 'go-back'; readonly deployId: string }
+    | { readonly kind: 'destroy'; readonly refs: readonly ProviderRef[] };
+
+/** The provider's own price for these steps. `usage`: it also costs by use, which is said and never added up. */
+export interface StepPrice { readonly step: number; readonly monthly: Money | null; readonly once: Money | null; readonly usage: boolean }
+export interface PriceReading { readonly prices: readonly StepPrice[]; readonly source: string; readonly asOf: string; readonly exact: boolean }
+
+/** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
+export interface ProviderStep extends PlanStep { readonly with: Json; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string }
+export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly prices: PriceReading | null }
+
+/* ---------- doing it ---------- */
+
+export interface ApplyPorts {
+    /** The value of an env var of this plan, for the one request that sends it. Never kept, never logged, never in a reason. */
+    secret(name: string): Promise<string>;
+    /** The same for every try of the same step: sent where the provider takes such a key. */
+    readonly operationKey: string;
+    /** What earlier steps of this plan made, by their place. */
+    readonly made: ReadonlyMap<number, ProviderRef>;
+}
+/**
+ * `begun`: the provider took it and works on it; `follow` says how it ends. A failed change says whether anything was made: `nothing`, or
+ * `unknown` (no answer came). The host never sends an `unknown` one again by itself: it reads first.
+ */
+export type Applied =
+    | { readonly ok: true; readonly state: 'done' | 'begun'; readonly made: ProviderRef | null; readonly requestId: string | null }
+    | (Failure & { readonly made: 'nothing' | 'unknown' });
+export type Followed = { readonly state: 'working' | 'done' } | { readonly state: 'failed'; readonly reason: string };
+
+/* ---------- money and logs ---------- */
+
+export interface CostReading {
+    readonly from: string;
+    readonly to: string;
+    readonly lines: readonly { readonly ref: ProviderRef | null; readonly day: string | null; readonly cost: Money }[];
+    /** The time the provider's own numbers are from, or null when it does not say. */
+    readonly asOf: string | null;
+    /** `estimate`: worked out by Genie, and always said so. */
+    readonly kind: 'billed' | 'running' | 'estimate';
+}
+export interface LogPage { readonly lines: readonly { readonly at: number | null; readonly text: string }[]; readonly next: string | null }
+
+/** What the provider's API has. False: the host shows no such button (no option that does nothing). */
+export interface ProviderCan { readonly goBack: 'own' | 'redeploy' | false; readonly costs: boolean; readonly trialRun: boolean; readonly buildLogs: boolean; readonly runLogs: boolean }
+
+export interface ProviderAdapter {
+    readonly provider: CloudProvider;
+    /** The only hosts its session may reach. A pattern has one leading "*.". */
+    readonly hosts: readonly string[];
+    /** Every call that is no GET or HEAD and may be sent outside `apply`. Read by the reviewer, one by one. */
+    readonly reads: readonly ReadByPost[];
+    readonly ways: readonly ConnectWay[];
+    readonly can: ProviderCan;
+    /** The least time between two readings of the costs, as the provider's own refresh and price ask for. */
+    readonly costsEveryMs: number;
+
+    identity(s: ProviderSession): Promise<Reply<{ readonly identity: Identity }>>;
+    probeScopes(s: ProviderSession): Promise<Reply<{ readonly scopes: ScopeReading }>>;
+
+    services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[] }>>;
+    live(s: ProviderSession, service: ProviderRef | null, wish: Wish): Promise<Reply<{ readonly live: LiveState }>>;
+    deploys(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly deploys: readonly DeployReading[] }>>;
+    health(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly health: HealthReading }>>;
+    logs(s: ProviderSession, service: ProviderRef, of: { readonly deployId: string } | 'running', after: string | null): Promise<Reply<{ readonly page: LogPage }>>;
+    costs(s: ProviderSession, from: string, to: string): Promise<Reply<{ readonly costs: CostReading }>>;
+
+    fields(s: ProviderSession, kind: TargetSpec['kind'] | ResourceKind, picked: Readonly<Record<string, string>>): Promise<Reply<{ readonly fields: readonly FieldAsked[] }>>;
+    choices(s: ProviderSession, question: ChoiceQuestion): Promise<Reply<{ readonly choices: readonly Choice[]; readonly readAt: number }>>;
+
+    /** The same wish against the same live state gives the same steps in the same order. An empty list: it is so already. */
+    plan(s: ProviderSession, wish: Wish, live: LiveState): Promise<Reply<{ readonly plan: PlanReading }>>;
+    /** One approved step. THE ONLY CALL THAT CHANGES ANYTHING. It does this step and nothing more, and never cleans up. */
+    apply(s: ProviderSession, step: ProviderStep, ports: ApplyPorts): Promise<Applied>;
+    /** How a begun step stands. A read. */
+    follow(s: ProviderSession, step: ProviderStep, made: ProviderRef | null): Promise<Reply<{ readonly followed: Followed }>>;
+}
