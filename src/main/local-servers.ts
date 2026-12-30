@@ -1,4 +1,5 @@
 import { LOCAL_ADDRESS, lmStudioModels, ollamaModels, type LocalModel, type LocalServer } from '../core/local-models.js';
+import { askLocal } from './local-http.js';
 
 /**
  * LOOKING FOR OLLAMA AND LM STUDIO (Tynn #1610). It asks for the list of models and for nothing else: no request here loads,
@@ -20,19 +21,11 @@ export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: n
 type Answer = { readonly kind: 'json'; readonly body: unknown } | { readonly kind: 'absent' | 'silent' | 'locked' | 'untrusted' | 'other' };
 
 /** One GET, never sent on to another address, ended at the limit of time or size. */
-async function read(url: string, { timeoutMs = 5_000, maxBytes = 8 * 1_048_576 }: LookLimits): Promise<Answer> {
-    const signal = AbortSignal.timeout(timeoutMs);
-    try {
-        const answer = await fetch(url, { redirect: 'manual', credentials: 'omit', signal });
-        if (answer.status !== 200 || answer.body === null) { await answer.body?.cancel(); return { kind: answer.status === 401 || answer.status === 403 ? 'locked' : 'other' }; }
-        const parts: Uint8Array[] = [];
-        let size = 0;
-        // Leaving the loop ends the request.
-        for await (const part of answer.body as unknown as AsyncIterable<Uint8Array>) { size += part.byteLength; if (size > maxBytes) return { kind: 'other' }; parts.push(part); }
-        try { return { kind: 'json', body: JSON.parse(Buffer.concat(parts).toString('utf8')) }; } catch { return { kind: 'other' }; }
-    } catch {
-        return { kind: signal.aborted ? 'silent' : 'absent' };
-    }
+async function read(url: string, { timeoutMs = 5_000, maxBytes, roots }: LookLimits): Promise<Answer> {
+    const said = await askLocal(url, { timeoutMs, ...(maxBytes === undefined ? {} : { maxBytes }), ...(roots === undefined ? {} : { roots }) });
+    if (said.kind !== 'answer') return { kind: said.kind === 'broken' ? 'other' : said.kind };
+    if (said.status !== 200) return { kind: said.status === 401 || said.status === 403 ? 'locked' : 'other' };
+    try { return { kind: 'json', body: JSON.parse(said.body.toString('utf8')) }; } catch { return { kind: 'other' }; }
 }
 
 const LIST: Readonly<Record<LocalServer, { readonly path: string; readonly models: (body: unknown) => LocalModel[] | null }>> = {
