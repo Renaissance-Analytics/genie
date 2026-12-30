@@ -6,7 +6,7 @@ import { StationRefused, type StationLink } from './cross-station-host.js';
 /**
  * ONE HOST SPEAKING TO ANOTHER OF THE OWNER'S WORKSTATIONS (P9): over a relay member transport (relay-member.ts, end to
  * end since P9.2), the same protocol a remote window speaks: hello as `relay` (the grant already proved who this is),
- * the welcome, then calls. It is a link only when the other host admits it as its OWNER: a guest's "wait for Allow" or a
+ * the welcome, then calls. It is a link only when the other host admits it as its OWNER, or takes its mail grant (Tynn #426): a guest's "wait for Allow" or a
  * non-owner welcome ends it before any call. A DEFINITE refusal by the other host (its result's code: nobody at that
  * address, the recipient's scope, a method it does not know) is a {@link StationRefused}, which a sender settles; any other
  * refusal (a host still booting, a disk error, a lock) and anything else (the link dropped, no answer) is an Error worth a
@@ -31,7 +31,8 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
         if (!parsed.ok) return;
         const m = parsed.message;
         if (m.kind === 'welcome') {
-            if (!m.isOwner || m.readonly === true) { failed?.(new Error(`${m.host} admitted this workstation, but not as its owner`)); transport.close(); return; }
+            // `mail` (Tynn #426): the other host took a mail grant, which carries exactly what this link is for.
+            if (m.mail !== true && (!m.isOwner || m.readonly === true)) { failed?.(new Error(`${m.host} admitted this workstation, but not as its owner`)); transport.close(); return; }
             if (m.compatible === false) { failed?.(new Error(m.reason ?? `${m.host} runs a Genie outside this one's support window`)); transport.close(); return; }
             welcomed?.(true);
             return;

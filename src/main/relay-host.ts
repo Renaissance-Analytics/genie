@@ -205,7 +205,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         const connection: ServerConnection = {
             remoteAddress: `relay:${grant.name ?? grant.sub}`,
             // Which person a guest is, for who their agents' mail is from (Tynn #1268): Tynn's account, as a hash.
-            preAuth: { ...who.principal, ...(who.principal.isOwner ? {} : { guest: guestOf(grant.sub) }) },
+            preAuth: { ...who.principal, ...(who.principal.isOwner || who.principal.mail ? {} : { guest: guestOf(grant.sub) }) },
             recheck: () => recheck(sid, session),
             maxFrameBytes: E2E_REST_TEXT_MAX_BYTES,
             // The relay's size cap (Tynn #579): a frame over it is a refusal or not sent, never a disconnect.
@@ -611,7 +611,8 @@ function renewalRefusal(current: HostGrant, next: HostGrant, signedInHere: strin
     const was = principalOf(current, signedInHere);
     const now = principalOf(next, signedInHere);
     if (!now.ok) return now.reason;
-    if (!was.ok || was.principal.isOwner !== now.principal.isOwner || was.principal.workspaceId !== now.principal.workspaceId || was.principal.readonly !== now.principal.readonly) {
+    if (!was.ok || was.principal.isOwner !== now.principal.isOwner || was.principal.workspaceId !== now.principal.workspaceId || was.principal.readonly !== now.principal.readonly
+        || was.principal.mail !== now.principal.mail || (now.principal.mail === true && was.principal.station !== now.principal.station)) {
         return 'it changes what this session may reach';
     }
     return null;
