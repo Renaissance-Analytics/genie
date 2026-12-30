@@ -1318,7 +1318,8 @@ async function main(): Promise<void> {
         onPrepared: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         onTakeOverAsked: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         // Its page, and its row in the workspace's list of agents.
-        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
+        // ...and the one line that counts all of them (Tynn #1616).
+        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); void attachHost.refresh(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         whereabouts: (agent) => hostRegistry.whereabouts(agent),
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
@@ -1338,6 +1339,13 @@ async function main(): Promise<void> {
             lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
+    /** The person's press for one agent's new key: on its page, or on the one line for all of them (Tynn #1289, #1616). */
+    const renewKey = async (agent: AgentRecord, revokeUnused: boolean) => {
+        const answer = await agentKeys.renew(agent, revokeUnused);
+        lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+        if (answer.ok) void tynnRecovery?.recover();
+        return answer;
+    };
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
     let tynnRecovery: ReturnType<typeof hostTynnRecovery> | null = null;
     let windowsLinked = 0;
@@ -3841,12 +3849,7 @@ async function main(): Promise<void> {
         lifecycleLog,
         // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
         tynnKeyState: (id) => agentKeys.keyState(id),
-        renewTynnKey: async (agent, revokeUnused) => {
-            const answer = await agentKeys.renew(agent, revokeUnused);
-            lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
-            if (answer.ok) void tynnRecovery?.recover();
-            return answer;
-        },
+        renewTynnKey: renewKey,
         // MOUNTED AND UNMOUNTED (Tynn #1016): one click gets the agent's key, one takes back exactly that key.
         inTynn: {
             mount: async (agent) => {
@@ -4061,7 +4064,11 @@ async function main(): Promise<void> {
         managed: managed !== null,
         tynn: () => (tynnAccountNow ? { onRecord: tynnAccountNow.savedUserId() !== null || tynnAccountNow.status().signedIn, signedIn: tynnAccountNow.status().signedIn } : null),
         githubLogin: () => githubAccountNow?.view().user?.login ?? null,
-        agentKeyIds: () => agentKeys.lostKeys.ids(),
+        // The agents of this computer's open workspaces: one that sleeps is looked at when it wakes.
+        agentKeys: async () => (await agentKeys.onRecord()).flatMap(({ agentId, publicId }) => {
+            const agent = hostRegistry.find(agentId as AgentId);
+            return agent ? [{ agentId, publicId, name: agent.name, state: agentKeys.keyState(agentId) }] : [];
+        }),
         workstation: async () => ({ id: await workstationService.recorded(TYNN_HOST), secret: `workstation/${TYNN_HOST}` as const }),
         deviceUrls: () => deviceTokenStore(join(runtime, 'device-hosts.json'), keychain).hosts(),
         sites: () => hostingStack?.sites.list().length ?? 0,
@@ -4070,14 +4077,28 @@ async function main(): Promise<void> {
         act: {
             tynnSignIn: async () => { await (await tynnOpening).startSignIn(); },
             githubSignIn: async () => { await (await githubOpening).startSignIn(); },
-            agentKeys: async () => { const made = await agentKeys.lostKeys.forget(); void tynnRecovery?.recover(); tynnRecovery?.kick(); return { ok: true, made }; },
+            agentKey: async (id) => {
+                const agent = hostRegistry.find(id as AgentId);
+                return agent ? renewKey(agent, false) : { ok: false, reason: 'This agent is no longer on this computer.' };
+            },
             workstationRegister: () => workstationService.registerAgain(TYNN_HOST),
         },
+    });
+    // An agent came or went or has another name, or a workspace fell asleep or woke: the agents' keys are counted again (Tynn #1616),
+    // and what woke is looked at. The registry is written for much more than that.
+    const awake = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const));
+    stores.onEvent((event) => {
+        if (event.store !== 'registry') return;
+        const now = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const)), woke = [...now.keys()].some((id) => !awake.has(id));
+        if (!woke && now.size === awake.size && [...now].every(([id, name]) => awake.get(id) === name)) return;
+        awake.clear(); for (const [id, name] of now) awake.set(id, name);
+        void attachHost.refresh();
+        if (woke) void agentKeys.look();
     });
     void githubOpening.then((account) => { account.onChange(() => { void attachHost.refresh(); }); void attachHost.refresh(); }, () => {});
     void keychainOpening.then((opened) => { opened.keychain.onAnswerChange(() => { void attachHost.refresh(); }); }, () => {});
     void tynnOpening.then((account) => {
-        account.onChange(() => { void tynnRecovery?.recover(); });
+        account.onChange(() => { void tynnRecovery?.recover().then(() => tynnRecovery?.kick()); });
         // A sign-in landed, or a sign-out: what is missing is looked at again (P7.3).
         account.onChange(() => { void attachHost.refresh(); });
         void attachHost.refresh();
