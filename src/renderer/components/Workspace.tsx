@@ -172,11 +172,9 @@ export interface WorkspaceOpsProps {
     readonly agentFiles?: {
         readonly report: AgentFilesReport | null;
         readonly results: readonly SyncResult[] | null;
-        /** Sync now was clicked and has not answered yet (Tynn #1238). */
-        readonly syncing: boolean;
         /** Why the last Sync now did not run; null = it ran, or none was asked. */
         readonly problem: string | null;
-        readonly onSync: () => void;
+        readonly onSync: () => unknown;
     } | undefined;
     /**
      * APPS AND SCRIPTS (genie#1345): this workspace's sites, processes and script keys that may report to its agents, and
@@ -359,7 +357,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         tabsBase.current = { raw: tabsBase.current.raw, state: next };
         saveTabs(next);
     };
-    const [designNotice, setDesignNotice] = useState<string | null>(null);
+    /** The designed tab being removed: once it is gone, whoever is still on it goes to the dashboard, and never reads that it is missing. */
+    const [leavingTab, setLeavingTab] = useState<string | null>(null);
+    const goneFrom = leavingTab !== null && view === `tab:${leavingTab}` && !designed.tabs.some((t) => t.id === leavingTab);
+    useEffect(() => { if (goneFrom) { setLeavingTab(null); onViewChange?.('home'); } }, [goneFrom]);
     // THE WORKSPACE DASHBOARD (q_09d1f4a0): what waits on you, the work in flight, the last finished — no file changes.
     // THE WORKSPACE DASHBOARD (beta.33 item 10): a lane per agent — heartbeat, plan, now, its own waiting-on-you, its live
     // feed. The minute tick slides the heartbeat while nothing is pushed.
@@ -956,7 +957,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {settingsShown && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {settingsShown && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {settingsShown && ops?.agentFiles ? (
-                <AgentFilesCard {...ops.agentFiles} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
+                <AgentFilesCard {...ops.agentFiles} workspaceId={workspace.id} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
             {settingsShown && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
@@ -1034,6 +1035,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {onScreen.startsWith('tab:') ? (() => {
                 const tab = designed.tabs.find((t) => `tab:${t.id}` === view);
                 if (!tab) {
+                    if (goneFrom) return null;
                     return (
                         <div data-designed-tab-missing="" className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-[var(--fg-3)]">
                             <p>This tab is not in {label} any more.</p>
@@ -1045,13 +1047,14 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     <ErrorBoundary surface={tab.name || 'This tab'} resetKeys={[tab.id]}>
                     <DesignedTab
                         tab={tab}
-                        notice={designNotice}
+                        tabs={designed}
                         looking={looking}
-                        onLayout={(l) => { const r = setLayout(designed, tab.id, l); setDesignNotice(r.dropped.length > 0 ? `${r.dropped.length} panel${r.dropped.length === 1 ? '' : 's'} did not fit the new grid and ${r.dropped.length === 1 ? 'was' : 'were'} removed` : null); saveTabs(r.state); }}
-                        onPlace={(cell, p) => saveTabs(placePanel(designed, tab.id, cell, p))}
-                        onClear={(cell) => saveTabs(clearCell(designed, tab.id, cell))}
-                        onRename={(name) => ops?.settings?.onSet('workspace_tabs', serializeTabs(renameTab(designed, tab.id, name)))}
-                        onRemove={() => { saveTabs(removeTab(designed, tab.id)); onViewChange?.('home'); }}
+                        press={saving('workspace_tabs')}
+                        onSave={async (next, removed) => {
+                            if (removed) setLeavingTab(tab.id);
+                            let saved = false;
+                            try { const answer = await ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); saved = !isNo(answer); return answer; } finally { if (removed && !saved) setLeavingTab(null); }
+                        }}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.
                             if (p.kind === 'terminal') {

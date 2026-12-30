@@ -136,6 +136,10 @@ export const HOST_ACTIONS = {
     'update.install': progress,
     'update.open-launcher': check,
     'whats-new.open': check,
+    // The host refuses a second one: its folder is there by then, or its name is taken.
+    'workspace.add': check,
+    // Reads the folder, and writes nothing.
+    'workspace.read-source': check,
     // A second one would ask every agent there for a handoff again.
     'workspace.hibernate': answer,
     // Where its folder is now. Told again, it is there already.
