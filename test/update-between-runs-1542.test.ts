@@ -251,6 +251,41 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         await expect.poll(() => messages().find((m) => m.text === 'the older one'), { timeout: 5_000 }).toMatchObject({ delivered: false, queued: false });
         expect(g.all()).not.toContain('the older one');
     });
+
+    it('Start pressed right after the Stop: it is started once', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        expect(g.host.start(atlas, dir, { why: 'start' })).toEqual({ ok: true });
+        await over(g);
+        expect(g.of(atlas.id)).toHaveLength(2);
+        expect(g.host.probe(atlas.id)?.running).toBe(true);
+        expect(g.host.refusals.get(atlas.id)).toBeUndefined();
+    });
+
+    it('Start pressed once the old run has ended: it is started once', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        g.host.start(atlas, dir, { why: 'start' });
+        await wait(1_200);
+        expect(g.of(atlas.id)).toHaveLength(2);
+        expect(g.host.probe(atlas.id)?.running).toBe(true);
+    });
+
+    it.each(['goes on', 'is called off', 'is a quit'] as const)('an update after the Stop that %s: it stays stopped', async (how) => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        if (how !== 'is a quit') void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(300);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(false);
+        if (how === 'is called off') { g.drain.release(); await wait(1_200); } else await g.ends();
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.startedIds()).not.toContain(atlas.id);
+        expect([...await g.store.readRunningAtQuit(), ...await g.store.readInterruptedAtQuit()]).not.toContain(atlas.id);
+    });
 });
 
 describe('an update between its two runs, the rest', { timeout: 60_000 }, () => {
