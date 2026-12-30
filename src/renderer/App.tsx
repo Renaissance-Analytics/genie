@@ -1402,11 +1402,13 @@ function DesktopApp({ bridge }: AppProps) {
         }, address);
     };
     useEffect(() => { arriveNow(); }, [route]);
+    /** How often the page already shown was asked for again (Tynn #1543: a link to a file at its line, after scrolling away). */
+    const [pageAsked, setPageAsked] = useState(0);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
     const navigate = (asked: string): void => {
         const next = throughLink(asked);
         if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
-        if (next === route) arriveNow();
+        if (next === route) { arriveNow(); setPageAsked((n) => n + 1); }
     };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
@@ -2694,6 +2696,7 @@ function DesktopApp({ bridge }: AppProps) {
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
+            pageAsked={pageAsked}
             chatAsked={chatAsked}
             alertToasts={alertToasts}
             outsideExchanges={outsideList}

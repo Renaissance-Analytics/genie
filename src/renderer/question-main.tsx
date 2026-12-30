@@ -12,6 +12,7 @@ import { questionBridge, type QuestionBridge, type QuestionView } from './questi
 import { localTransport } from './local-transport.js';
 import { connectRemote } from './remote-bridge.js';
 import { registerAppIcons } from './icons.js';
+import { followLook } from './window-look.js';
 import './styles.css';
 // The editor's own sheet, for a file the question names: without it a text without colours is not in monospace letters (Tynn #1528).
 import '@particle-academy/fancy-code/styles.css';
@@ -186,6 +187,7 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
 
 registerAppIcons();
 initTheme();
+followLook();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from question.html');
 const bridge = window.genieQuestion && window.genieLocalProtocol
