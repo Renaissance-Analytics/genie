@@ -12,6 +12,9 @@ import { WorkstationChannel } from './workstation-channel.js';
 const CALL_TIMEOUT_MS = 20_000;
 /** Read again without a push this often: a network may let calls through and no socket. */
 export const CONTACTS_RECHECK_MS = 5 * 60_000;
+/** How often this host looks whether the clock went on without it, and by how much more than that it was asleep. */
+export const CONTACTS_WAKE_LOOK_MS = 15_000;
+const ASLEEP_MS = 30_000;
 
 export type WorkstationCall = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
 
@@ -93,7 +96,10 @@ export class HostContacts {
     readonly #call: WorkstationCall;
     #workstation: string | null = null;
     #cancelRecheck: (() => void) | null = null;
-    /** When Tynn last answered with the list. */
+    #cancelWakeLook: (() => void) | null = null;
+    /** When this host was last seen awake, by the wall clock. */
+    #awakeAt: number;
+    /** When Tynn last answered with the list; -Infinity again once something may have been missed. */
     #heardAt = -Infinity;
     /** The list of agents each contact was told last, so one Tynn did not take is not said over and over. */
     readonly #told = new Map<string, { readonly list: string; readonly at: number }>();
@@ -111,17 +117,43 @@ export class HostContacts {
 
     private constructor(ports: HostContactsPorts) {
         this.#ports = ports;
+        this.#awakeAt = this.#now();
         const workstation = (): string | null => this.#workstation;
         const call = this.#call = workstationCalls({ ...ports, workstation });
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
-            host: (method, path, body) => call(method, `/relationships${path}`, body),
+            host: (method, path, body) => { this.#slept(); return call(method, `/relationships${path}`, body); },
             onChange: () => { ports.onChange(); this.agentsChanged(); },
             onRead: () => { this.#heardAt = this.#now(); },
+            ...(ports.log ? { log: ports.log } : {}),
         });
         this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
         this.channel.on('relationship.changed', () => { void this.book.refresh(); });
         this.channel.onLive(() => { void this.book.refresh(); });
+        this.channel.onDown(() => { this.#missed(); void this.book.refresh(); });
+        this.#lookAwake();
+    }
+
+    /** What was rung meanwhile was not heard: nothing is taken by this list until Tynn has answered again. */
+    #missed(): void {
+        this.#heardAt = -Infinity;
+        this.book.outdate();
+    }
+
+    /** The clock went on much further than this host did: the machine slept. Asked at each use too, so it is known before a timer runs. */
+    #slept(): boolean {
+        const now = this.#now(), slept = now - this.#awakeAt > CONTACTS_WAKE_LOOK_MS + ASLEEP_MS;
+        this.#awakeAt = now;
+        if (slept) this.#missed();
+        return slept;
+    }
+
+    #lookAwake(): void {
+        this.#cancelWakeLook = this.#ports.schedule(() => {
+            if (this.#stopped) return;
+            if (this.#slept()) void this.book.refresh();
+            this.#lookAwake();
+        }, CONTACTS_WAKE_LOOK_MS);
     }
 
     mailGrant(relationship: string, popJwk: PopJwk): Promise<ContactGrant> {
@@ -133,8 +165,9 @@ export class HostContacts {
         return this.book.contacts().reduce((n, c) => n + connectionsOf(c).length, 0);
     }
 
-    /** What it holds is from now. After a sleep or without a network it is not, and nothing is taken by it. */
+    /** What it holds is from now. After a sleep, a channel that dropped, or ten minutes without an answer it is not, and nothing is taken by it. */
     fresh(): boolean {
+        if (this.#slept()) void this.book.refresh();
         return this.book.known() && this.#now() - this.#heardAt < 2 * CONTACTS_RECHECK_MS;
     }
 
@@ -193,6 +226,8 @@ export class HostContacts {
         this.#stopped = true;
         this.#cancelRecheck?.();
         this.#cancelRecheck = null;
+        this.#cancelWakeLook?.();
+        this.#cancelWakeLook = null;
         this.channel.stop();
     }
 

@@ -13,6 +13,9 @@ import type { Store, WorkspaceRecord } from './store.js';
 
 type RegistryFiles = Pick<Store, 'readWorkspaces' | 'readAgents'> & Partial<Pick<Store, 'unreadAgents' | 'damagedAgents'>>;
 
+/** `record` is null when this Genie cannot say who it is. */
+export interface MailStanding { readonly at: 'here' | 'away' | 'gone'; readonly record: AgentRecord | null }
+
 /**
  * GENIE-HOST'S OWN VIEW OF THE REGISTRY (the host split, P3.2). The host is the one writer of workspaces.json and
  * agents.json (windows write through it, agent-stores-host.ts); this is what it reads of them — the roster its tools and
@@ -133,6 +136,18 @@ export class HostRegistry {
     /** Off this computer's list for good: its id comes back to no agent. Said only of a list that was read whole; one asleep is on it. */
     goneForGood(id: string): boolean {
         return this.#unreadList === null && this.#damaged.length === 0 && this.#unread.size === 0 && !this.#agents.some((a) => a.id === id);
+    }
+
+    /**
+     * Whether mail between this agent and another person's can go now (Tynn #1556). `away`: it is still an agent here and
+     * cannot be reached for now: its workspace is hibernated, or its entry or the list cannot be read. `gone` is for good: it
+     * has left a list that was read whole, or takes mail from nobody.
+     */
+    mailStanding(id: string): MailStanding {
+        const record = this.anyAgent(id);
+        if (record === null) return { at: this.goneForGood(id) ? 'gone' : 'away', record };
+        if (record.accessScope === 'none') return { at: 'gone', record };
+        return { at: this.#unreadList !== null || this.#unread.has(id) || this.workspace(record.workspaceId)?.asleep === true ? 'away' : 'here', record };
     }
 
     listWorkspaces(): readonly WorkspaceRecord[] {

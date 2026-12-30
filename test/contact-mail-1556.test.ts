@@ -60,7 +60,7 @@ async function side(ws: string, which: 'desk' | 'harbour', names: [[string, Agen
     const make = ([name, agent]: [string, AgentId]) => agentRecord({ id: agent, workspaceId: `id-${workspace}`, provider: 'claude', name, accessScope: 'self' });
     const s: Side = { ws, inbox, dir, one: make(names[0]), two: make(names[1]), extra: [], contacts: told(which), next: null, known: true, reads: 0, fresh: true, reached: true, dials: 0, online: true, paused: new Set(), asleep: new Set(), timers: [], calls: [], registry: null, mail: null as never };
     s.mail = new ContactMail({
-        inbox, roster: () => s.registry?.listAgents() ?? [s.one, s.two, ...s.extra], asleep: () => new Set(),
+        inbox,
         agent: (id: string) => {
             if (s.registry) return s.registry.mailStanding(id);
             const record = [s.one, s.two, ...s.extra].find((a) => a.id === id) ?? null;

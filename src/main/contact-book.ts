@@ -16,8 +16,9 @@ export interface ContactBookPorts {
     /** A call signed with this workstation's key, under `/api/v1/workstations/{id}/relationships`. Throws when Tynn is not reached. */
     readonly host: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
     readonly onChange: () => void;
-    /** Tynn answered with the list, just now: before anybody is told of a change. */
+    /** Tynn answered with the list, asked for after the last `outdate`: before anybody is told of a change. */
     readonly onRead?: () => void;
+    readonly log?: (line: string) => void;
 }
 
 /** `nextAt`: when it can be tried again, where Tynn said so. */
@@ -30,10 +31,14 @@ export class ContactBook {
     readonly #ports: ContactBookPorts;
     #list: readonly Contact[] | null = null;
     readonly #cut = new Set<string>();
-    #reading: Promise<void> | null = null;
+    /** The cuts on disk are not the ones here: writing them failed. */
+    #unkept = false;
+    #reading: Promise<boolean> | null = null;
     #again = false;
     /** Bumped when this machine becomes another workstation: an answer asked for before says nothing any more. */
     #whose = 0;
+    /** Bumped by `outdate`. */
+    #since = 0;
 
     constructor(ports: ContactBookPorts) {
         this.#ports = ports;
@@ -66,17 +71,27 @@ export class ContactBook {
         this.#ports.onChange();
     }
 
-    /** Reads the list. Asked for while a read is out, it reads once more after it, so an older answer never lands last. */
-    refresh(): Promise<void> {
+    /** Something may have been missed: only an answer asked for from now on says how things are. */
+    outdate(): void {
+        this.#since += 1;
+    }
+
+    /**
+     * Reads the list. Asked for while a read is out, it reads once more after it, so an older answer never lands last. True:
+     * Tynn answered with the list to a question asked after this call.
+     */
+    refresh(): Promise<boolean> {
         if (this.#reading !== null) {
             this.#again = true;
             return this.#reading;
         }
         this.#reading = (async () => {
+            let answered: boolean;
             do {
                 this.#again = false;
-                await this.#read();
+                answered = await this.#read();
             } while (this.#again);
+            return answered;
         })().finally(() => { this.#reading = null; });
         return this.#reading;
     }
@@ -104,12 +119,14 @@ export class ContactBook {
         return this.#say(id, 'PUT', '/agents', { agents });
     }
 
-    /** `told`: Tynn has heard it. If not, it is told again on every read. */
+    /** `told`: Tynn has heard it. If not, it is told again on every read. Rejects when only this run of Genie knows of it. */
     async cut(id: string): Promise<{ readonly ok: true; readonly told: boolean }> {
         this.#cut.add(id);
         this.#ports.onChange();
-        await this.#keep();
-        return { ok: true, told: await this.#tellCut(id) };
+        const kept = await this.#keep();
+        const told = await this.#tellCut(id);
+        if (!kept && !told) throw new Error('It is cut for now, but that could not be written down here and Tynn could not be reached. Cut it again when one of them works.');
+        return { ok: true, told };
     }
 
     #find(id: string): Contact | null {
@@ -133,33 +150,38 @@ export class ContactBook {
         return { ok: false, reason: typeof said === 'string' && said !== '' && answer.status !== 404 ? said : answer.status === 404 ? 'This is no longer there.' : `Tynn answered with HTTP ${answer.status}.`, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
     }
 
-    async #read(): Promise<void> {
+    async #read(): Promise<boolean> {
         const whose = this.#whose;
         let answer: TynnAnswer;
+        let since: number;
         try {
-            answer = await this.#ports.host('GET', '');
+            const asked = this.#ports.host('GET', '');
+            // Read after asking: the call itself may find that something was missed, and it is the question that makes it good.
+            since = this.#since;
+            answer = await asked;
         } catch {
-            return;
+            return false;
         }
-        if (whose !== this.#whose) return;
+        if (whose !== this.#whose) return false;
         if (answer.status === 404) {
             // Tynn does not know this workstation (any more): what it said before counts for nothing.
             this.#list = null;
         } else {
             const list = good(answer.status) ? parseContacts(answer.body) : null;
-            if (list === null) return;
+            if (list === null) return false;
             this.#list = list;
-            this.#ports.onRead?.();
+            if (since === this.#since) this.#ports.onRead?.();
             await this.#settleCuts(list);
         }
         this.#ports.onChange();
+        return this.#list !== null && since === this.#since;
     }
 
     async #settleCuts(list: readonly Contact[]): Promise<void> {
         const listed = new Set(list.map((c) => c.id));
         const over = [...this.#cut].filter((id) => !listed.has(id));
         for (const id of over) this.#cut.delete(id);
-        if (over.length > 0) await this.#keep();
+        if (over.length > 0 || this.#unkept) await this.#keep();
         for (const id of this.#cut) await this.#tellCut(id);
     }
 
@@ -172,7 +194,16 @@ export class ContactBook {
         }
     }
 
-    #keep(): Promise<void> {
-        return writeJsonAtomic(this.#ports.file, { cut: [...this.#cut] });
+    /** False when it could not be written: tried again at the next read. */
+    async #keep(): Promise<boolean> {
+        try {
+            await writeJsonAtomic(this.#ports.file, { cut: [...this.#cut] });
+            this.#unkept = false;
+            return true;
+        } catch (error) {
+            this.#unkept = true;
+            this.#ports.log?.(`contacts: a cut could not be written down: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
+        }
     }
 }

@@ -21,6 +21,13 @@ describe('genie-host.ts', () => {
         expect(src).toMatch(/if \(IDLE_MS !== null\) \{\s*setInterval\(\(\) => \{\s*const step = hostIdleStep\(/);
     });
 
+    it('mail with a contact asks the registry whether an agent is here, away or gone, and looks again when that changes (Tynn #1556)', () => {
+        const src = host().replace(/\s+/g, ' ');
+        expect(src).toContain('new ContactMail({ inbox: own.inbox, agent: (id) => hostRegistry.mailStanding(id),');
+        expect(src).toContain("if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.changed(); });");
+        expect(src).toContain('refresh: async () => (await hostContactsNow?.book.refresh()) ?? false');
+    });
+
     it('no second reading of the clock is left beside it', () => {
         expect(host()).not.toMatch(/Date\.now\(\) - lastBusy/);
     });
