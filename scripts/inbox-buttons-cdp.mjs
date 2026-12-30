@@ -120,8 +120,12 @@ try {
 
     // A SEARCH HIT.
     check(await write(SEARCH, 'import') && await has(p, HIT), '3a-CONTROL-the-search-finds-it');
+    const places = () => p.evaluate(() => [...document.querySelectorAll('[data-inbox-search-hit]')].map((e) => { const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.height)]; }));
+    const before = await places();
     await whileStill('3-a-hit-is-opened', () => click(p, HIT), () => is(p, HIT, works), async () => {
         check(await value(SEARCH) === 'import' && !(await has(p, note(2), 500)), '3b-the-search-stays-until-it-is-there', await value(SEARCH));
+        const during = await places();
+        check(before.length === 6 && words(during) === words(before), '3d-and-no-hit-moves-or-grows', words([before, during]));
         await p.shot(join(OUT, '3-a-hit-is-opened.png'));
     });
     check(await has(p, `${note(2)}[data-focus="true"]`) && await value(SEARCH) === '', '3c-it-is-shown-in-its-thread');

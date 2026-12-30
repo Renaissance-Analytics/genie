@@ -406,7 +406,8 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                         variant="ghost"
                         data-inbox-search-hit={m.id}
                         title="Show it in the thread"
-                        className="w-full flex-col items-stretch justify-start rounded-lg border border-[var(--border-1)] px-3 py-2 text-left hover:bg-[var(--bg-2)]"
+                        // At work it is as high as before: the spinner lies in its corner, and the hits below stay where they are.
+                        className="relative w-full flex-col items-stretch justify-start rounded-lg border border-[var(--border-1)] px-3 py-2 text-left hover:bg-[var(--bg-2)] [&>.animate-spin]:absolute [&>.animate-spin]:right-3 [&>.animate-spin]:top-2"
                         labelClassName="flex w-full flex-col gap-1 whitespace-normal"
                     >
                         <span className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
