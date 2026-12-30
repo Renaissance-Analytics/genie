@@ -98,14 +98,40 @@ describe('the one line of a card', () => {
     });
 });
 
-describe('the switch offer', () => {
-    it('stands last, under everything the signed-in account can be asked, so nothing moves when it comes or goes', () => {
+describe('what comes and goes by itself', () => {
+    it('the switch offer stands last, under everything the signed-in account can be asked, so nothing moves when it comes or goes', () => {
         draw(view({ [MAIN]: 96, [LAB]: 5 }), OFFER); press();
         const pane = panel()!.querySelector('[data-accounts-pane="active"]')!, offer = pane.querySelector('[data-switch-offer]')!;
         expect(offer.textContent).toMatch(/Lab/);
         const after = [...pane.querySelectorAll('button, [data-account-line], [data-account-badges]')].filter((el) => !offer.contains(el) && (offer.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
         expect(after.map((el) => el.textContent)).toEqual([]);
         expect(pane.querySelectorAll('[data-action="check-usage"]').length).toBeGreaterThan(0);
+    });
+
+    /** The notices of the signed-in account's pane, and what of the account stands under the first of them. */
+    const notices = () => {
+        const pane = panel()!.querySelector('[data-accounts-pane="active"]')!, all = [...pane.querySelectorAll('[data-switch-offer], [data-accounts-still-on], [data-accounts-way-back]')], account = card(MAIN);
+        return { names: all.map((el) => ['switch-offer', 'accounts-still-on', 'accounts-way-back'].find((n) => el.hasAttribute(`data-${n}`))), under: all.filter((el) => (account.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).length };
+    };
+    const main = view({ [MAIN]: 96, [LAB]: 5 }), STILL = [{ accountId: LAB, label: 'Lab', count: 1 }], BACK = { back: true, words: 'Main has room again.' };
+    const withThese = (more: object) => ({ ...main, ...more }) as typeof main;
+
+    it('so do the agents that still switch, and the way back', () => {
+        draw(withThese({ stillOn: STILL })); press();
+        expect(notices()).toEqual({ names: ['accounts-still-on'], under: 1 });
+        draw(withThese({ stillOn: STILL, activeOut: BACK }));
+        expect(notices()).toEqual({ names: ['accounts-still-on', 'accounts-way-back'], under: 2 });
+        draw(main);
+        expect(notices()).toEqual({ names: [], under: 0 });
+    });
+
+    it('one that comes while another is there stands under it, whichever was first', () => {
+        draw(withThese({ stillOn: STILL })); press();
+        draw(withThese({ stillOn: STILL }), OFFER);
+        expect(notices().names).toEqual(['accounts-still-on', 'switch-offer']);
+        draw(main, OFFER);
+        draw(withThese({ stillOn: STILL }), OFFER);
+        expect(notices().names).toEqual(['switch-offer', 'accounts-still-on']);
     });
 });
 

@@ -20,6 +20,7 @@ import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { callFunction } from './cdp-call.mjs';
+import { stayed, stayFrom } from './account-cards-stay.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -210,40 +211,9 @@ try {
     const size = async (width, height) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(800); };
     const theme = (to) => page.call((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, to);
     const shots = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await sleep(250); await page.shot(`${name}-${to}`); } };
-    /**
-     * MEASURED IN EVERY FRAME, from here until `stayed`: the top left corner of each card and of each button in it, within what scrolls. `moved` holds
-     * what stood in another place than when it was first seen. Buttons under an open Why, in the offer or in a menu are not the card's.
-     */
-    const stay = (scope, cards) => page.call((s, c) => {
-        const seen = { frames: 0, base: {}, moved: [], on: true };
-        window.__stay1591 = seen;
-        const corner = (el) => {
-            let box = el.parentElement;
-            while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) box = box.parentElement;
-            const r = el.getBoundingClientRect(), of = box ? box.getBoundingClientRect() : { left: 0, top: 0 };
-            return [Math.round(r.left - of.left), Math.round(r.top - of.top + (box ? box.scrollTop : 0))];
-        };
-        const look = () => {
-            if (!seen.on || window.__stay1591 !== seen) return;
-            // A panel is far outside the window until its place is known: nobody sees it there.
-            const all = [...document.querySelectorAll(`${s} ${c}`)].filter((el) => el.getBoundingClientRect().left > -1000);
-            if (all.length > 0) seen.frames += 1;
-            for (const card of all) {
-                const id = card.getAttribute('data-account') ?? card.getAttribute('data-settings-account');
-                const items = [['card', card], ...[...card.querySelectorAll('[data-action], [data-row-menu]')].filter((b) => !b.closest('details, [data-switch-offer]')).map((b) => [b.getAttribute('data-action') ?? 'menu', b])];
-                for (const [name, el] of items) {
-                    const key = `${id.slice(-4)} ${name}`, at = corner(el).join();
-                    if (!(key in seen.base)) seen.base[key] = at;
-                    else if (seen.base[key] !== at && seen.moved.length < 12 && !seen.moved.some((m) => m.key === key && m.to === at)) seen.moved.push({ key, from: seen.base[key], to: at, card: card.textContent.slice(0, 160) });
-                }
-            }
-            requestAnimationFrame(look);
-        };
-        look();
-        return Object.keys(seen.base).length;
-    }, scope, cards);
-    const stayed = () => page.call(() => { const s = window.__stay1591; const { frames, base, moved } = s; return { frames, measured: Object.keys(base).length, moved }; });
-    const still = async (id, label, more = true) => { const s = await stayed(); check(id, more && s.frames > 20 && s.measured > 5 && s.moved.length === 0, label, s); };
+    /** What moves from here on, in any frame (account-cards-stay.mjs). */
+    const stay = (scope, cards) => page.call(stayFrom, scope, cards);
+    const still = async (id, label, more = true) => { const s = await page.call(stayed); check(id, more && s.frames > 20 && s.measured > 5 && s.moved.length === 0, label, s); };
 
     const a = place('claude', CLAUDE), b = place('codex', CODEX);
     const inPanel = (id) => `${a.pop} section[data-account="${id}"]`, inSettings = (id) => `[data-settings-account="${id}"]`;
@@ -265,7 +235,7 @@ try {
     await stay(a.pop, 'section[data-account]');
     await a.open();
     await readAll();
-    const first = await three([12, 33, 5]), then = await stayed();
+    const first = await three([12, 33, 5]), then = await page.call(stayed);
     console.log(`NOTE the very first readings: ${JSON.stringify(then)}`);
     await page.shot('restart-1-before');
     demand(await endApp(), 'the first Genie did not end');
@@ -393,7 +363,7 @@ try {
         // CONTROL: the measuring finds a card that is one line taller.
         await page.call((s) => { const made = document.createElement('div'); made.id = 'made1591'; made.style.height = '20px'; document.querySelector(s).append(made); }, inSettings(CLAUDE.main));
         await sleep(500);
-        const found = await stayed();
+        const found = await page.call(stayed);
         await page.call(() => { document.getElementById('made1591')?.remove(); window.__stay1591.on = false; });
         check(`${S}7`, found.moved.some((m) => m.key.endsWith(' card')), 'CONTROL: a row made 20 pixels taller is found by it', found.moved.map((m) => m.key));
         await page.evaluate("window.location.hash = '#/'; true"); await sleep(500);
