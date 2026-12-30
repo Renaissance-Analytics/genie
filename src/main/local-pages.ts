@@ -4,6 +4,8 @@ import { MAX_OPEN_PAGES, PAGE_KINDS, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, type Metada
 interface Pending { item: MetadataItem; bytes: number }
 interface Opened { id: string; resource: string; releaseBudget: () => void; source: PageSource | null; pending: Pending | null; busy: boolean; released: boolean }
 class OversizedRecord extends Error {}
+/** Every place on the connection is held: it can be asked again once one is free. */
+export class NoRoomError extends Error {}
 
 /**
  * A response and cursors over that same snapshot share a slot; other lists retain their own reservation. A full budget
@@ -12,13 +14,17 @@ class OversizedRecord extends Error {}
 export class LocalPageBudget {
     readonly #held = new Map<string, { count: number; label: string; since: number }>();
     readonly #now: () => number;
-    constructor(now: () => number = Date.now) { this.#now = now; }
+    readonly #changed: () => void;
+    /** `changed`: a place was taken or is free again. */
+    constructor(now: () => number = Date.now, changed: () => void = () => {}) { this.#now = now; this.#changed = changed; }
+    get size(): number { return this.#held.size; }
+    get full(): boolean { return this.#held.size >= MAX_OPEN_PAGES; }
     hold(key: string = randomUUID(), label = 'a list'): () => void {
         const entry = this.#held.get(key);
-        if (!entry && this.#held.size >= MAX_OPEN_PAGES) throw new Error(`only ${MAX_OPEN_PAGES} lists or responses may be held on this connection; held by ${this.holders()}`);
-        if (entry) entry.count++; else this.#held.set(key, { count: 1, label, since: this.#now() });
+        if (!entry && this.full) throw new NoRoomError(`only ${MAX_OPEN_PAGES} lists or responses may be held on this connection; held by ${this.holders()}`);
+        if (entry) entry.count++; else { this.#held.set(key, { count: 1, label, since: this.#now() }); this.#changed(); }
         let held = true;
-        return () => { if (!held) return; held = false; const e = this.#held.get(key); if (!e) return; if (e.count <= 1) this.#held.delete(key); else e.count--; };
+        return () => { if (!held) return; held = false; const e = this.#held.get(key); if (!e) return; if (e.count > 1) { e.count--; return; } this.#held.delete(key); this.#changed(); };
     }
     /** What holds the slots, by label, oldest first: `files.localOpen ×3 (oldest 4s)`. */
     holders(): string {
