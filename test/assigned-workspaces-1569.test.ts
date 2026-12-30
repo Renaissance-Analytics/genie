@@ -229,11 +229,61 @@ describe('its folder', () => {
 
     it('half cloned when this Genie ended: cloned anew', async () => {
         const m = machine();
-        await mkdir(join(m.dir, 'harbour.agi.part', 'half'), { recursive: true });
+        await mkdir(join(m.dir, '.genie-clone-harbour.agi', 'half'), { recursive: true });
         await m.start();
         await m.look();
         expect(await readdir(m.dir)).toEqual(['harbour.agi']);
         expect(existsSync(join(m.dir, 'harbour.agi', 'half'))).toBe(false);
+    });
+
+    it('while someone has a folder there that only looks like a half made one: that is left alone, also when the clone fails', async () => {
+        const m = machine();
+        await mkdir(join(m.dir, 'harbour.agi.part'), { recursive: true });
+        await writeFile(join(m.dir, 'harbour.agi.part', 'notes.txt'), 'someone else’s');
+        m.git.fails = { at: 'clone', error: new Error('fatal: early EOF') };
+        await m.start();
+        await m.look();
+        m.git.fails = null;
+        await m.ring('workspace.assigned', { projectId: 'p-harbour' });
+        expect((await readdir(m.dir)).sort()).toEqual(['harbour.agi', 'harbour.agi.part']);
+        expect(await readFile(join(m.dir, 'harbour.agi.part', 'notes.txt'), 'utf8')).toBe('someone else’s');
+    });
+
+    it.each([
+        ['a/..', 'quay', ['a.agi', 'quay-a.agi']],
+        ['../../etc', 'quay', ['etc.agi', 'quay-..-..-etc.agi']],
+        ['..\\harbour', '..', ['harbour.agi', 'harbour.agi']],
+        ['con', '../x', ['con.agi', 'x-con.agi']],
+        ['harbour.agi', 'quay', ['harbour.agi', 'quay-harbour.agi']],
+        ['harbour.agi.part', 'quay', ['harbour.agi.part.agi', 'quay-harbour.agi.part.agi']],
+    ] as const)('whatever its name in Tynn is, stays inside the folder for workspaces: %s of %s', async (slug, ownerSlug, folders) => {
+        const names: string[] = [];
+        for (const first of [true, false]) {
+            const m = machine();
+            await rm(m.dir, { recursive: true, force: true });
+            m.tynn.assigned = [{ ...HARBOUR, slug, ownerSlug }];
+            // The first name is taken: the second is used.
+            if (!first) await mkdir(join(m.dir, folders[0]), { recursive: true });
+            await m.start();
+            await m.look();
+            names.push(...m.listed.map((w) => w.path));
+            // Nothing beside that folder, and nothing else in it.
+            expect((await readdir(dir)).filter((name) => name !== 'genie')).toEqual(['workspaces']);
+            expect((await readdir(m.dir)).sort()).toEqual([...new Set(first ? [folders[0]] : folders)].sort());
+            await rm(join(dir, 'genie'), { recursive: true, force: true });
+        }
+        expect(names).toEqual([...new Set(folders)].map((f) => join(dir, 'workspaces', f)));
+    });
+
+    it.each(['..', '.', '/', '...', '   '])('with a name no folder can be made of (%j): nothing is made, and nothing here is put away', async (slug) => {
+        const m = machine();
+        await m.start();
+        await m.look();
+        m.tynn.assigned = [{ ...ORCHARD, slug }];
+        await m.look();
+        expect(m.listed.map((w) => w.id)).toEqual(['harbour']);
+        expect(await readdir(m.dir)).toEqual(['harbour.agi']);
+        expect(m.menu).toEqual([]);
     });
 });
 

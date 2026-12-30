@@ -278,7 +278,8 @@ export class AssignedWorkspaces {
         if (!/^(?:https:\/\/|ssh:\/\/|git@)/i.test(url)) throw new Stopped('cloning', 'Tynn gave an address for this workspace that Genie does not clone from.');
         const credentials = await this.#credentials();
         await this.#tell(w.id, { step: 'cloning', status: 'running' });
-        const part = `${path}.part`;
+        // What is there under this name is only ever Genie's own: nobody else picks it, and no workspace is named so.
+        const part = join(dirname(path), `.genie-clone-${basename(path)}`);
         let step: ProvisionStep = 'cloning';
         let access = gitAccess(null, []);
         let urls: readonly string[] = [url];
