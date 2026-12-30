@@ -199,10 +199,18 @@ try {
     await press('[data-compliance-next] [data-answer="no"]');
     await until(() => page(() => document.querySelector('[data-compliance-group="does_not_apply"] [data-help]') !== null), 15_000, 200);
     await press('[data-compliance-group="unresolved"] [data-action="toggle-group"]');
-    for (const width of [1440, 480]) {
+    // What kind of thing it is stays on one line beside a long name, whatever the width.
+    const oneLine = async (width) => {
+        const kept = await page(() => [...document.querySelectorAll('[data-workspace-body="compliance"] [data-obligation] [data-nature]')].map((e) => { return { of: e.closest('[data-obligation]').dataset.obligation, high: Math.round(e.getBoundingClientRect().height), in: e.getBoundingClientRect().right <= e.closest('[data-obligation]').getBoundingClientRect().right }; }));
+        const low = Math.min(...kept.map((k) => k.high));
+        check(kept.some((k) => k.of === 'OBL-NIST-SSDF') && kept.every((k) => k.high === low && k.in), `10-the-kind-stays-on-one-line-${width}`, JSON.stringify({ seen: kept.length, not: kept.filter((k) => k.high !== low || !k.in) }));
+    };
+    for (const width of [1440, 1000, 480]) {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
         await sleep(600);
         if (width < 900 && await page(() => document.querySelector('[aria-label="Close chat"]') !== null)) await press('[aria-label="Close chat"]');
+        await oneLine(width);
+        if (width === 1000) { await page(() => document.querySelector('[data-obligation="OBL-NIST-SSDF"]')?.scrollIntoView({ block: 'center' })); await shot('10-long-name-1000'); continue; }
         for (const theme of ['light', 'dark']) {
             await page((to) => { document.documentElement.classList.toggle('dark', to === 'dark'); document.documentElement.setAttribute('data-theme', to); }, theme);
             await why(`question-${width}-${theme}`, '[data-compliance-next] [data-help]');

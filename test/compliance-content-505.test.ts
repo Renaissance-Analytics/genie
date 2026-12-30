@@ -238,6 +238,14 @@ describe('law, corrected', () => {
         expect(requirement('REQ-FEDRAMP-PATH').summary).toMatch(/sponsor.*depends|depends.*sponsor/i);
     });
 
+    it('CMMC: what is behind its ? says that the assessments by outside assessors are paused, before anybody pays for one', () => {
+        const { why, source_ids } = obligation('OBL-CMMC').plain;
+        expect(why).toMatch(/Phase 2, the assessments by outside assessors, was paused in July 2026/);
+        expect(why).toMatch(/before you pay for one/);
+        expect(why).toMatch(/subcontractors/);
+        expect(source_ids).toContain('SRC-CMMC-PAUSE');
+    });
+
     it('CMMC: Phase 2 is paused, the duties are not, and the revision is Rev. 2', () => {
         const cmmc = said(obligation('OBL-CMMC'));
         expect(cmmc).toMatch(/paused/i);
