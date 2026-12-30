@@ -1,3 +1,5 @@
+import type { LocalServer } from './local-models.js';
+
 /**
  * A REQUEST OF CODEX ON ITS WAY TO A MODEL ON THIS COMPUTER (Tynn #1610). Pure: main/local-forwarder.ts carries it.
  *
@@ -8,7 +10,6 @@
  *
  * ALL ELSE STAYS AS IT WAS WRITTEN, to the byte: the text is cut and joined, never written anew from what was read.
  */
-export type ServerKind = 'ollama' | 'lmstudio';
 export interface ToolGroup { readonly namespace: string; readonly name: string }
 export type Carried = { readonly ok: true; readonly body: string; readonly groups: ReadonlyMap<string, ToolGroup> } | { readonly ok: false; readonly reason: string };
 
@@ -71,7 +72,7 @@ function textOf(message: Said): string | null {
     return parts.includes(null) ? null : parts.join('');
 }
 
-export function carryRequest(body: string, server: ServerKind): Carried {
+export function carryRequest(body: string, server: LocalServer): Carried {
     let read: Record<string, unknown>;
     try { read = JSON.parse(body) as Record<string, unknown>; } catch { return no('The request could not be read.'); }
     if (typeof read !== 'object' || read === null || Array.isArray(read) || !Array.isArray(read['input'])) return no('The request has no conversation in it.');

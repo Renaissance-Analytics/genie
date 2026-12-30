@@ -1,8 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createServer, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { carryRequest, giveBack, type ServerKind, type ToolGroup } from '../core/local-request.js';
+import type { LocalServer } from '../core/local-models.js';
+import { carryRequest, giveBack, type ToolGroup } from '../core/local-request.js';
+import { openLocal } from './local-http.js';
 
 /**
  * BETWEEN CODEX AND A MODEL ON THIS COMPUTER (Tynn #1610): core/local-request.ts says what is changed on the way, and why.
@@ -59,9 +60,8 @@ function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<
     answer.on('end', () => { if (answer.complete) res.end(rest); else res.destroy(); });
 }
 
-export async function startForwarder({ to, server }: { readonly to: string; readonly server: ServerKind }): Promise<Forwarder> {
-    const target = new URL(to), key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`);
-    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+export async function startForwarder({ to, server, roots }: { readonly to: string; readonly server: LocalServer; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }): Promise<Forwarder> {
+    const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`);
 
     const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         if (!timingSafeEqual(digest(req.headers.authorization ?? ''), right)) { say(res, 401, 'This address is for one agent of Genie only.'); return; }
@@ -77,8 +77,7 @@ export async function startForwarder({ to, server }: { readonly to: string; read
             groups = carried.groups;
         }
         const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
-        // A connection for each request: a kept one that the server closed meanwhile would read as "does not answer".
-        const up = send({ agent: false, protocol: target.protocol, hostname: target.hostname.replace(/^[[]|[\]]$/g, ''), port: target.port, method: req.method, path, headers }, (answer) => {
+        const up = openLocal(target + path, { method: req.method ?? 'POST', headers, ...(roots === undefined ? {} : { roots }) }, (answer) => {
             const status = answer.statusCode ?? 502;
             // Codex would follow it, with the whole conversation.
             if (status >= 300 && status < 400) { answer.resume(); say(res, 502, 'The server sends on to another address. Genie does not follow.'); return; }

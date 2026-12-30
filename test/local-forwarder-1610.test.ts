@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createServer, request as ask, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecure } from 'node:https';
 import { connect, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { carryRequest, giveBack } from '../src/core/local-request.js';
+import { issueCa, issueLeaf } from '../src/main/x509.js';
 import { instructionsArrive } from '../src/main/instructions-arrive.js';
 import { startForwarder, type Forwarder } from '../src/main/local-forwarder.js';
 
@@ -196,6 +198,16 @@ describe('the forwarder', () => {
     it('an answer that breaks off is broken off for Codex too, never made to look whole', async () => {
         const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\n'); setTimeout(() => { res.destroy(); }, 30); });
         expect((await send(await forward(at))).cut).toBe(true);
+    });
+
+    it('a server with a certificate is reached when this computer trusts it, and not otherwise', async () => {
+        const from = new Date(Date.now() - 86_400_000), until = new Date(Date.now() + 86_400_000), company = issueCa({ commonName: 'A company', organization: 'A company', notBefore: from, notAfter: until }), leaf = issueLeaf(company, ['localhost'], from, until);
+        let came = 0;
+        const s = createSecure({ key: leaf.keyPem, cert: leaf.certPem }, (_q, res) => { came += 1; res.end('{}'); });
+        servers.push(s as unknown as Server);
+        await new Promise<void>((done) => { s.listen(0, '127.0.0.1', done); });
+        for (const [roots, status] of [[[], 502], [[company.certPem], 200]] as const) { const f = await startForwarder({ to: `https://localhost:${(s.address() as AddressInfo).port}`, server: 'ollama', roots: () => roots }); forwarders.push(f); expect((await send(f)).status).toBe(status); }
+        expect(came).toBe(1);
     });
 
     it('a Stop ends the work of the server', async () => {

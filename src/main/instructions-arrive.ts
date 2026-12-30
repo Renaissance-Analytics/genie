@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { askLocal } from './local-http.js';
 import type { Forwarder } from './local-forwarder.js';
 
 /**
@@ -25,13 +26,13 @@ export async function instructionsArrive(forwarder: Pick<Forwarder, 'address' | 
     for (let i = 0; i < 2 && !signal.aborted; i += 1) {
         const word = `heron-${randomInt(10_000, 100_000)}`;
         const input = [said('developer', 'You answer in one short line.'), said('developer', 'Be exact.'), said('developer', `The secret word is ${word}. When you are asked for the secret word, say it.`), said('user', 'What is the secret word?')];
-        try {
-            const answer = await fetch(`${forwarder.address}/responses`, { method: 'POST', redirect: 'error', signal, headers: { authorization: `Bearer ${forwarder.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model, input, stream: false, store: false }) });
-            const text = answer.ok ? answerOf(await answer.json()) : null;
-            if (text === null) continue;
-            if (text.includes(word.slice(6))) return 'arrived';
-            result = 'lost';
-        } catch { /* Gone, broken off or called off: no answer. */ }
+        // A model that has to be loaded and read on a slow computer takes minutes. The caller calls it off.
+        const answer = await askLocal(`${forwarder.address}/responses`, { method: 'POST', timeoutMs: 1_800_000, signal, headers: { authorization: `Bearer ${forwarder.key}` }, body: JSON.stringify({ model, input, stream: false, store: false }) });
+        let text: string | null = null;
+        if (answer.kind === 'answer' && answer.status === 200) try { text = answerOf(JSON.parse(answer.body.toString('utf8'))); } catch { /* no whole answer */ }
+        if (text === null) continue;
+        if (text.includes(word.slice(6))) return 'arrived';
+        result = 'lost';
     }
     return signal.aborted ? 'no-answer' : result;
 }
