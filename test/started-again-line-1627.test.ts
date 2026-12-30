@@ -117,6 +117,7 @@ describe('the line of a restart, and a command that the helper wrote a little di
         ['of somebody else', 'npm run build', 'npm run build', 'a_other'],
     ])('CONTROL: %s is another command', (_what, before, now, owner?: string) => {
         expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again', owner ?? H)))]).toEqual([H]);
+        expect([...backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Again', owner ?? H)))]).toEqual([H]);
     });
 
     it('the same words go first: one that is alike does not take the place of one that is the same', () => {
