@@ -635,6 +635,8 @@ export interface GenieBridge {
      * refusals come back in words. `onChange` is a push from the host's watcher, never a poll.
      */
     files: {
+        /** Why this window has no files at all, for the person; absent where it has them. */
+        elsewhere?: string;
         /** The workspace tree without .git or node_modules; `null` for an unknown workspace. */
         tree(workspaceId: string): Promise<readonly TreeNode[] | null>;
         /** ONE folder's direct children (`''` = the root), listed when the panel opens it; `null` outside the workspace. Absent on an older host. */
@@ -818,6 +820,9 @@ export const SERVABLE: readonly Surface[] = ['dashboard', 'mail', 'agent', 'work
  * exists. Every call is a no-op and every list is empty, which is the honest answer: nothing
  * is opened, nothing is written, nothing is claimed. Never a fake terminal.
  */
+/** What a window says that shows another computer (Tynn #1360): nothing of its files crosses to here. */
+export const FILES_ELSEWHERE = 'This window shows another computer. Its files open only in Genie on that computer.';
+
 export const NO_FILES: GenieBridge['files'] = {
     tree: () => Promise.resolve(null),
     children: () => Promise.resolve(null),

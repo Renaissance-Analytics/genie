@@ -3,7 +3,7 @@ import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, typ
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
-import { unsavedDocuments, unsavedText, type DocumentNow, type SavedInWindow, type UnsavedFile } from '../../core/unsaved-files.js';
+import { unsavedDocuments, unsavedText, type DocumentContent, type DocumentNow, type SavedInWindow, type UnsavedFile } from '../../core/unsaved-files.js';
 import { notKeptWords, pauseAfter, sizeOf, type NotHanded, type ShelfAnswer, type UnsavedPlace } from '../../core/unsaved-shelf.js';
 import { CHANGED, keptFiles, newPanelId, panelOnScreen, useFilesMachine } from '../kept-files.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
@@ -23,6 +23,7 @@ import { FileOpModal } from './FileOpModal.js';
 import { useCopyText } from './CopyText.js';
 import { GitReadProblem } from './GitReadProblem.js';
 import { filesInFront, type FilesInFront } from '../files-in-front.js';
+import { FilesElsewhere } from './FilesElsewhere.js';
 import { FilesPanel, type FileConflict, type FilesEdit, type FilesPanelState, type OpenFile, type PluginTabView } from './FilesPanel.js';
 
 const ALL_KEPT: ShelfAnswer = { notKept: {}, others: [] };
@@ -77,6 +78,7 @@ export interface FilesPanelContainerProps {
 
 export function FilesPanelContainer(props: FilesPanelContainerProps) {
     const machine = useFilesMachine();
+    if (props.files.elsewhere !== undefined) return <FilesElsewhere words={props.files.elsewhere} onClose={props.onClose} />;
     // Another workspace, or the same one on another machine, is another panel: its tabs and what is typed in them are its own.
     return <PanelOfWorkspace key={`${machine} ${props.workspace.id}`} machine={machine} {...props} />;
 }
@@ -169,7 +171,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const at = useMemo(() => ({ machine, workspaceId: workspace.id }), [machine, workspace.id]);
     const handed = useRef<ReadonlyMap<string, UnsavedFile>>(new Map());
     /** Each plugin tab's document, read out of its editor; what was edited in them since; and how long the last reading took. */
-    const contents = useRef(new Map<string, () => DocumentNow>());
+    const contents = useRef(new Map<string, DocumentContent>());
     const edited = useRef(new Set<string>());
     const readingTook = useRef(0);
     /** The documents whose editor cannot give them, as last tried. */
@@ -217,7 +219,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         const w = benchRef.current, started = performance.now(), cannot: string[] = [];
         const documents = unsavedDocuments(w).flatMap((path): UnsavedFile[] => {
             if (!readOut && edited.current.has(path)) { const handedOver = handed.current.get(path); return handedOver === undefined ? [] : [handedOver]; }
-            const tab = w.plugins[path]!, now: DocumentNow = contents.current.get(path)?.() ?? { ok: false, opening: true };
+            const tab = w.plugins[path]!, now: DocumentNow = contents.current.get(path)?.now() ?? { ok: false, opening: true };
             if (now.ok) return [{ path, text: now.base64, read: { text: '', sha: now.sha }, editor: tab.editor.pluginId }];
             // What was handed over of it before, or what it opens with, is better than nothing; while it opens it is all there is.
             const before = handed.current.get(path) ?? tab.kept;
@@ -242,7 +244,14 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         said.current = now;
         keptFiles()?.notHanded?.(at, me, names);
     }, [at, me]);
+    /** The large documents that were edited, turned into bytes beside this window. `null`: there is none. */
+    const readAhead = useCallback((): Promise<boolean> | null => {
+        const asked = [...edited.current].flatMap((path) => contents.current.get(path)?.ahead() ?? []);
+        return asked.length === 0 ? null : Promise.all(asked).then((all) => all.every((same) => same));
+    }, []);
     const handOver = useCallback(async (readOut = true) => {
+        const ahead = readOut ? readAhead() : null;
+        if (ahead !== null) { await ahead; if (!here.current) return; }
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
         if (readOut && resting.current !== null) { clearTimeout(resting.current); resting.current = null; }
         const kept = keptFiles();
@@ -271,7 +280,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         setStanding(how);
         // Saved or discarded: another unsaved version of it comes now.
         for (const path of gone) takeOver(path);
-    }, [at, me, takeOver, setConflict, unsavedNow, sayWhatIsHere]);
+    }, [at, me, takeOver, setConflict, unsavedNow, sayWhatIsHere, readAhead]);
     const leave = useCallback(() => {
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
         if (resting.current !== null) { clearTimeout(resting.current); resting.current = null; }
@@ -283,10 +292,13 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         const look = () => {
             const left = touched.current + rest() - performance.now();
             resting.current = left > 0 ? setTimeout(look, left) : null;
-            if (left <= 0) void handOver();
+            if (left > 0) return;
+            const ahead = readAhead();
+            if (ahead === null) { void handOver(); return; }
+            void ahead.then((same) => { if (!here.current) return; if (same) void handOver(); else resting.current ??= setTimeout(look, rest()); });
         };
         resting.current ??= setTimeout(look, rest());
-    }, [handOver]);
+    }, [handOver, readAhead]);
     useEffect(() => {
         const now = () => { touched.current = performance.now(); };
         for (const kind of TOUCHES) window.addEventListener(kind, now, { capture: true, passive: true });

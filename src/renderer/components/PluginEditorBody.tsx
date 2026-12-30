@@ -1,12 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Callout } from '@particle-academy/react-fancy';
-import type { Deck } from '@particle-academy/fancy-slides';
-import type { WorkbookData } from '@particle-academy/fancy-sheets';
-import { joinFrontMatter, parseFrontMatter, supportsFrontMatter, type ParsedFrontMatter } from '../../core/front-matter.js';
+import { parseFrontMatter, supportsFrontMatter } from '../../core/front-matter.js';
 import { VETTED_FANCY_EDITORS } from '../../core/plugin-editors.js';
-import type { DocumentNow, UnsavedFile } from '../../core/unsaved-files.js';
+import type { DocumentContent, UnsavedFile } from '../../core/unsaved-files.js';
 import type { GenieBridge } from '../bridge.js';
-import type { WorkbookSource } from '../plugin-documents.js';
+import { writtenBeside } from '../document-beside.js';
+import { bytesOf, type DocumentModel } from '../document-model.js';
 
 /**
  * THE BODY OF A PLUGIN EDITOR TAB (beta.33 item 14; Genie 1 renderer/components/Plugins/PluginEditorBody.tsx).
@@ -39,42 +38,36 @@ export interface PluginEditorBodyProps {
     readonly onDirtyChange: (dirty: boolean) => void;
     /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. `true` once it is on disk. */
     readonly registerSave: (save: () => Promise<boolean>) => void;
-    /** The same for what is in the editor now. Answers at once: a window that closes has no time to wait. */
-    readonly registerContent?: ((content: () => DocumentNow) => void) | undefined;
+    /** The same for what is in the editor now. */
+    readonly registerContent?: ((content: DocumentContent) => void) | undefined;
     readonly kept?: UnsavedFile | undefined;
 }
 
-type Model =
-    | { kind: 'doc'; body: string; split: ParsedFrontMatter | null; frontMatter: string | null }
-    | { kind: 'sheet'; workbook: WorkbookData; source: WorkbookSource; readOnly: string | null }
-    | { kind: 'deck'; deck: Deck };
-
-/** The file as Save writes it; `written` is a text document's own text. */
-function bytesOf(docs: Awaited<ReturnType<typeof documents>>, path: string, m: Model): { readonly bytes: Uint8Array; readonly written: string | null } {
-    if (m.kind === 'sheet') return { bytes: docs.bytesFromWorkbook(path, m.workbook, m.source), written: null };
-    if (m.kind === 'deck') return { bytes: docs.bytesFromDeck(m.deck), written: null };
-    const written = m.split ? joinFrontMatter(m.split, m.frontMatter, m.body) : m.body;
-    return { bytes: docs.bytesFromMarkdown(path, written), written };
-}
+/** A file from this size on, in base64, is turned into bytes beside the window. */
+const BESIDE = 1_000_000;
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const words = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, files, onDirtyChange, registerSave, registerContent, kept }: PluginEditorBodyProps) {
     const vetted = (VETTED_FANCY_EDITORS as readonly string[]).includes(fancyExport);
-    const [model, setModel] = useState<Model | null>(null);
+    const [model, setModel] = useState<DocumentModel | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [conflict, setConflict] = useState<{ sha: string } | null>(null);
     const [presenting, setPresenting] = useState(false);
     // A reload (Take theirs, or the disk changed under a clean tab) re-reads by bumping this.
     const [rev, setRev] = useState(0);
     const sha = useRef<string | null>(null);
-    const modelRef = useRef<Model | null>(null);
+    const modelRef = useRef<DocumentModel | null>(null);
     modelRef.current = model;
     /** Loaded with the document, so that it can be read out without waiting. */
     const library = useRef<Awaited<ReturnType<typeof documents>> | null>(null);
     /** What was read out last, and of which state: the same one is not turned into bytes twice. */
-    const readOut = useRef<{ readonly of: Model; readonly base64: string } | null>(null);
+    const readOut = useRef<{ readonly of: DocumentModel; readonly base64: string } | null>(null);
+    /** Being turned into bytes beside the window; which state could not be, and is read here; and how long the file was last. */
+    const beside = useRef<{ readonly of: DocumentModel; readonly answer: Promise<boolean> } | null>(null);
+    const notBeside = useRef<DocumentModel | null>(null);
+    const size = useRef(0);
     const dirtyRef = useRef(onDirtyChange);
     dirtyRef.current = onDirtyChange;
 
@@ -94,8 +87,9 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             const docs = await documents();
             library.current = docs;
             const bytes = docs.base64ToBytes(read.base64);
+            size.current = read.base64.length;
             const kind = docs.editorKindOf(fancyExport);
-            let next: Model;
+            let next: DocumentModel;
             if (kind === 'doc') {
                 const markdown = docs.markdownFromBytes(path, bytes);
                 const split = supportsFrontMatter(path) ? parseFrontMatter(markdown) : null;
@@ -151,22 +145,38 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     useEffect(() => { registerSave(() => write(sha.current)); }, [registerSave, write]);
 
     useEffect(() => {
-        registerContent?.(() => {
+        const now: DocumentContent['now'] = () => {
             const m = modelRef.current, docs = library.current;
             if (m === null || docs === null || sha.current === null) return { ok: false, opening: true };
             try {
                 const base64 = readOut.current?.of === m ? readOut.current.base64 : docs.bytesToBase64(bytesOf(docs, path, m).bytes);
                 readOut.current = { of: m, base64 };
+                size.current = base64.length;
                 return { ok: true, base64, sha: sha.current };
             } catch (error) {
                 console.error('[genie] a document could not be read out of its editor:', error);
                 return { ok: false, opening: false };
             }
-        });
+        };
+        const ahead: DocumentContent['ahead'] = () => {
+            const m = modelRef.current;
+            if (m === null || size.current < BESIDE || readOut.current?.of === m || notBeside.current === m) return null;
+            if (beside.current?.of === m) return beside.current.answer;
+            const asked = writtenBeside(path, m);
+            if (asked === null) return null;
+            const answer = asked.then((base64) => {
+                if (modelRef.current !== m) return false;
+                if (base64 === null) notBeside.current = m; else { readOut.current = { of: m, base64 }; size.current = base64.length; }
+                return true;
+            });
+            beside.current = { of: m, answer };
+            return answer;
+        };
+        registerContent?.({ now, ahead });
     }, [registerContent, path]);
 
     // The ref moves with the key: what is read out right after it has it.
-    const change = (next: Model) => { modelRef.current = next; setModel(next); dirtyRef.current(true); };
+    const change = (next: DocumentModel) => { modelRef.current = next; setModel(next); dirtyRef.current(true); };
 
     if (!vetted) {
         return <p data-plugin-refused={path} className="m-4 text-sm text-[var(--fg-3)]">{pluginId} asked for {fancyExport}, which is not a Fancy editor Genie bundles; this file is not opened.</p>;

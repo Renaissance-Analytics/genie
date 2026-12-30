@@ -19,6 +19,12 @@ export interface UnsavedFile {
 /** What a document's editor hands over: the bytes as Save would write them, or why it cannot. */
 export type DocumentNow = { readonly ok: true; readonly base64: string; readonly sha: string } | { readonly ok: false; /** It is not there yet: what it opens with is what it has. */ readonly opening: boolean };
 
+/**
+ * A document in its editor. `now` answers at once: a window that closes has no time to wait. `ahead` has a large one turned into bytes
+ * beside the window first, so that `now` then has them; `false` where it was edited meanwhile, `null` where there is nothing to wait for.
+ */
+export interface DocumentContent { readonly now: () => DocumentNow; readonly ahead: () => Promise<boolean> | null }
+
 /** What main asks of a window before Genie closes (main/close-windows.ts), and what a save there came to. */
 export type AskedOfWindow =
     | { readonly what: 'hand-over' }
