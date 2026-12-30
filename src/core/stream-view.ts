@@ -187,10 +187,11 @@ export function comingBack(session: Pick<Partial<LiveSession>, 'account' | 'star
     return switchTo === null && !starts ? undefined : { switchTo, starts };
 }
 
-/** What the message of this row waits for now; `undefined` = it does not wait, or nothing is known of it. `deliveries`: how each message stands. */
-export function waitsFor(row: TimedEvent, deliveries: ReadonlyMap<string, PromptDelivery>, coming: ComingBack | undefined): string | null | undefined {
+/** What the message of this row waits for now; `undefined` = it does not wait, or nothing is known of it. `deliveries`: the row that says how each message
+ * stands now; one kept, sent and kept again has older rows, and what it waited for then is not known any more. */
+export function waitsFor(row: TimedEvent, deliveries: ReadonlyMap<string, string>, coming: ComingBack | undefined): string | null | undefined {
     const e = row.event;
-    if (coming === undefined || e.kind !== 'prompt_delivery' || deliveries.get(e.id) !== e.status) return undefined;
+    if (coming === undefined || e.kind !== 'prompt_delivery' || deliveries.get(e.id) !== row.id) return undefined;
     return e.status === 'carried' || (e.status === 'undelivered' && coming.starts) ? coming.switchTo : undefined;
 }
 

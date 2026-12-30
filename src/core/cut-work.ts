@@ -22,9 +22,9 @@ import type { TimedEvent } from './stream-view.js';
  *
  * Read from the run's own rows (this process's), nothing else; a subagent's own calls are not the agent's.
  */
-/** `owner`: the helper that started it, by id; absent = the agent itself. */
+/** `owner`: the helper that started it, by id; absent = the agent itself. `known`: what an earlier asking saw of it, for the agent (core/bring-back.ts). */
 export interface CutSubagent { readonly id: string; readonly description: string | null; readonly owner?: string }
-export interface CutTask { readonly id: string; readonly kind: string; readonly description: string | null; readonly command: string | null; readonly owner?: string; readonly watch?: true }
+export interface CutTask { readonly id: string; readonly kind: string; readonly description: string | null; readonly command: string | null; readonly owner?: string; readonly watch?: true; readonly known?: string }
 export interface CutJob { readonly id: string | null; readonly cron: string; readonly recurring: boolean; readonly prompt: string }
 export interface CutWork {
     readonly subagents: readonly CutSubagent[];

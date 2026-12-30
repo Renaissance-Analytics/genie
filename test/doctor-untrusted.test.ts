@@ -44,12 +44,13 @@ afterEach(async () => {
 
 function doctor() {
     const launches: Array<GenieInstructionFiles | undefined> = [];
-    let events: DriverEvents = {};
+    let events: DriverEvents = {}, began = (): void => {};
+    const over = new Promise<void>((r) => { began = r; });
     const driverFor: DriverFor = (_record, _cwd, _resume, extras) => {
         launches.push(extras?.untrusted);
         return ((options: { events: DriverEvents }) => {
             events = options.events;
-            return { start: () => {}, prompt: () => {}, kill: () => {}, get running() { return true; }, get cliSessionId() { return null; } };
+            return { start: () => { began(); }, prompt: () => {}, kill: () => {}, get running() { return true; }, get cliSessionId() { return null; } };
         }) as unknown as SessionDriverFactory;
     };
     const made = new DoctorRun({ genieHome: home, besideHome: join(home, 'doctor-beside'), genieRunning: () => ({ running: false, pid: null, agents: null }) as never, prepareOsaHome: async () => {}, driverFor, processTree: tree });
@@ -60,7 +61,8 @@ function doctor() {
         const r = await tool.handler(args as never, { server: 'genie', tool: name, headers: {} });
         return { isError: r.isError, json: JSON.parse(r.text) as Record<string, any> };
     };
-    const settled = async () => { for (let i = 0; i < 20 && launches.length === 0; i += 1) await new Promise((r) => setTimeout(r, 25)); await new Promise((r) => setTimeout(r, 25)); };
+    // The start itself is waited for, however long it takes: a start left behind goes on in the folder of the next test.
+    const settled = async () => { await over; await new Promise((r) => setTimeout(r, 25)); };
     return { call, launches, settled, ask: () => events.onRequestPermission!(shellAsk) };
 }
 
