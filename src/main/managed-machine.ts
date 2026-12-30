@@ -69,7 +69,7 @@ export type SignInAnswer =
     | { readonly kind: 'no-answer'; readonly reason: string };
 
 /** What a machine asks Tynn with its own key: no session, no cookies, no account. */
-export function machineTynnCalls(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response> }) {
+export function machineTynnCalls(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response>; log?: (line: string) => void }) {
     const url = (what: string): string => `${input.tynnHost.replace(/\/+$/, '')}/api/v1/workstations/${encodeURIComponent(input.workstationId)}/${what}`;
     const headers = async (): Promise<Record<string, string>> => withTynnVersion({ accept: 'application/json', authorization: await input.authHeader() });
     return {
@@ -88,7 +88,11 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
         },
         /** Whether remote access is on here, so its owner's list can say why it is not connected (Tynn #1574). `false`: not taken. */
         async remoteAccess(on: boolean): Promise<boolean> {
-            try { return (await input.fetch(url('remote-access'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ on }) })).ok; } catch { return false; }
+            const not = (why: string): false => { input.log?.(`Tynn was not told whether remote access is on here: ${why}; it is told again`); return false; };
+            try {
+                const res = await input.fetch(url('remote-access'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ on }) });
+                return res.ok || not(`HTTP ${res.status}`);
+            } catch (error) { return not(said(error)); }
         },
     };
 }
