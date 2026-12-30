@@ -109,7 +109,7 @@ describe('an engine and a process', () => {
 });
 
 describe('what the host answered', () => {
-    const hosting = (over: Partial<NonNullable<FeatureData['hosting']>>): FeatureData => ({ ...EMPTY_FEATURES, hosting: { sites: [], processes: [], ...over } });
+    const hosting = (over: Partial<NonNullable<FeatureData['hosting']>>): FeatureData => ({ ...EMPTY_FEATURES, hosting: { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'off' }, ...over } });
     const problems = [{ field: 'name', message: 'taken' }];
     const adding = { workspaceId: 'w', repoPath: '/w', defaults, problems };
     const form = { name: '', mode: 'proxy', devServer: null, hostPort: null, root: null, spa: false, phpVersion: null } as const;
