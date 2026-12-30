@@ -185,6 +185,8 @@ try {
     const SAID = '[data-chat-message][data-who="agent"] [data-pin-message]';
     check(await until(() => there(SAID), 40_000, 300), '2d-each-message-has-a-pin');
     check(await press(SAID) && await until(async () => (await attr(SAID, 'aria-pressed')) === 'true', 5_000, 50), '2e-one-click-pins-a-message', await attr(SAID, 'aria-pressed'));
+    const looks = await page((s) => { const b = document.querySelector(s), probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--violet-400)'; const want = getComputedStyle(probe).color; probe.remove(); return { want, is: b && getComputedStyle(b).color }; }, SAID);
+    check(looks.is === looks.want, '2e2-and-a-pinned-one-has-the-accent', looks);
     await press(`${BOARD} ${TAB}`);
     await until(async () => (await rows()).length === 3, 10_000, 100);
     const three = await rows();

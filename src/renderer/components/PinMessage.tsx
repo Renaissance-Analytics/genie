@@ -16,10 +16,11 @@ export function PinMessage({ id, agentId, who, at, text, from }: { id: string; a
     if (pins === null || looking || text.trim() === '') return null;
     const said = { agentId, who, at: at ?? null, text };
     const pin = pinOfMessage(pins, said);
+    // Pinned is told by its colour, so it goes over the kit's own grey.
     return pin ? (
         <HostButton action="pin.off" of={pin.id} size="xs" type="button" icon="pin" data-pin-message={id} aria-pressed="true" aria-label="Take this message off Pinned" title="Take off Pinned"
             run={() => act({ kind: 'off', id: pin.id })}
-            className={`${PLACE} border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--violet-400)] [&_svg]:fill-current`} />
+            className={`${PLACE} border-[color-mix(in_srgb,var(--accent)_50%,transparent)]! bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]! text-[var(--violet-400)]! [&_svg]:fill-current`} />
     ) : (
         <HostButton action="pin.message" of={id} size="xs" type="button" icon="pin" data-pin-message={id} aria-pressed="false" aria-label="Pin this message to the Dashboard" title="Pin to the Dashboard"
             run={() => act({ kind: 'message', ...said, ...(from === undefined ? {} : { from }) })}
