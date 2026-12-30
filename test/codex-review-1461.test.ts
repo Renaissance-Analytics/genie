@@ -22,11 +22,11 @@ const s = JSON.parse(readFileSync(at('scenario.json'), 'utf8')), args = process.
 const keep = (what) => appendFileSync(at('seen.jsonl'), JSON.stringify({ pid: process.pid, ...what }) + '\\n');
 keep({ args, env: process.env });
 if (args.includes('--version')) { console.log(s.version); process.exit(0); }
-if (s.leaves) process.exit(1);
+if (s.leaves) { if (s.says) console.error(s.says); process.exitCode = 1; }
 const own = args.map((a) => /^default_permissions="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
 let text = '';
-process.stdin.on('end', () => process.exit(0));
-process.stdin.on('data', (chunk) => {
+if (!s.leaves) process.stdin.on('end', () => process.exit(0));
+if (!s.leaves) process.stdin.on('data', (chunk) => {
     text += chunk;
     for (let n; (n = text.indexOf('\\n')) >= 0;) {
         const line = text.slice(0, n); text = text.slice(n + 1);
@@ -37,7 +37,7 @@ process.stdin.on('data', (chunk) => {
         const answer = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
-        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {} } });
+        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, ...s.more } });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
         else answer({});
@@ -130,6 +130,24 @@ describe('how Codex is launched for a review', () => {
         expect(settings(launch)).toEqual(expect.arrayContaining(['shell_environment_policy.inherit="none"', 'shell_environment_policy.set={PATH="/usr/local/bin:/usr/bin:/bin"}']));
     });
 
+    it('it has only the tools it needs (Tynn #1586)', async () => {
+        const { thread } = await started();
+        for (const one of (await launches()).slice(1)) expect(settings(one)).toEqual(expect.arrayContaining(['features.multi_agent=false', 'features.multi_agent_v2=false', 'features.goals=false']));
+        const given = thread['config'] as Record<string, unknown>;
+        // And said to the conversation.
+        expect(given).toMatchObject({ features: { apps: false, multi_agent: false, multi_agent_v2: false, goals: false } });
+        // What is no feature is said to be off by its own word.
+        expect(Object.values(given).filter((value) => value === 'disabled')).toHaveLength(1);
+    });
+
+    it('Codex itself gets the certificates this computer needs to reach its provider (Tynn #1586)', async () => {
+        const names = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+        for (const name of names) vi.stubEnv(name, `/certificates/${name}`);
+        const { launch } = await started();
+        for (const one of await launches()) for (const name of names) expect(one.env![name]).toBe(`/certificates/${name}`);
+        expect(settings(launch)).toContain('shell_environment_policy.set={PATH="/usr/local/bin:/usr/bin:/bin"}');
+    });
+
     it('it runs on the account that is chosen, under the same limits', async () => {
         const chosen = join(dir, 'work');
         await mkdir(chosen);
@@ -193,7 +211,7 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     });
 
     it('a command in it is not held to the limits', async () => {
-        for (const more of ['reads-outside', 'writes', 'has HOME', 'has CODEX_HOME', 'has https_proxy']) {
+        for (const more of ['reads-outside', 'writes', 'has HOME', 'has CODEX_HOME', 'has https_proxy', 'has SSL_CERT_FILE']) {
             expect(await refused({ exec: { stdout: `reads-the-workspace\n${more}\n` } }), more).toBe(`${NOT_HELD}${WHO}`);
         }
     });
@@ -204,6 +222,38 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     });
 
     it('it leaves at once', async () => { expect(await refused({ leaves: true })).toBe(`${NOT_HELD}${WHO}`); });
+
+    it('it does not know a setting of the review: this version does not work for one yet, and which it is (Tynn #1586)', async () => {
+        const NOT_YET = `Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`;
+        for (const says of ['Error: unknown configuration field `features.goals` for -c/--config. Use a dedicated flag or set the key in config.toml.', 'Error: Unknown feature flag: goals']) {
+            expect(await refused({ version: 'codex-cli 0.199.0', leaves: true, says }), says).toBe(NOT_YET);
+        }
+        // Any other end is not that.
+        expect(await refused({ version: 'codex-cli 0.199.0', leaves: true, says: 'Error: something else' })).toBe(`${NOT_HELD}${WHO}`);
+    });
+
+    describe('a provider of the person that needs a variable a review does not pass (Tynn #1586)', () => {
+        const mine = (provider: Record<string, unknown>) => ({ more: { model_provider: 'mine', model_providers: { mine: { name: 'Mine', ...provider }, other: { env_key: 'OTHER_KEY' } } } });
+        const needs = (name: string): string => `Codex takes a value from the variable ${name} here, and a review does not get it, so it did not start.${WHO}`;
+
+        it('its key: the name of the variable, never its value', async () => {
+            vi.stubEnv('PLANTED_KEY', 'planted-value');
+            expect(await refused(mine({ env_key: 'PLANTED_KEY' }))).toBe(needs('PLANTED_KEY'));
+            expect(JSON.stringify(await seen())).not.toContain('planted-value');
+        });
+
+        it('a header, where the variable is set; one that is not set is missing in every session', async () => {
+            const headers = mine({ env_http_headers: { 'X-A': 'PLANTED_HEAD' } });
+            expect(await refused(headers)).toBe('it started');
+            vi.stubEnv('PLANTED_HEAD', 'planted-value');
+            expect(await refused(headers)).toBe(needs('PLANTED_HEAD'));
+        });
+
+        it('one that a review passes, a provider that is not in use, and a name that is none: nothing is said', async () => {
+            vi.stubEnv('OTHER_KEY', 'planted-value');
+            for (const provider of [{}, { env_key: 'CODEX_HOME' }, { env_key: 'not a name' }, { env_key: 7 }, { env_http_headers: { 'X-A': '<b>' } }]) expect(await refused(mine(provider)), JSON.stringify(provider)).toBe('it started');
+        });
+    });
 
     it('it never answers: given up after its time, and ended', async () => {
         await is({ silent: true });
