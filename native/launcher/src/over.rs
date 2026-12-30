@@ -693,9 +693,24 @@ fn where_it_is(new: &[Track]) -> String {
     }
 }
 
-pub fn ended(result: &Result<(), Failed>, to: &str, running: bool) -> Value {
+/// What became of the agents, by the word of the host that runs now. `restarted`: what is taken of one that does not say it.
+pub fn agents_note(roots: &Roots, restarted: bool) -> &'static str {
+    let now = host::activity(roots).filter(|a| a["restored"].is_array());
+    let state = |s: &str| now.as_ref().map_or(false, |a| a["restored"].as_array().map_or(false, |all| all.iter().any(|one| one["state"] == s)));
+    let some = now.as_ref().map_or(restarted, |a| a["agents"].as_u64().unwrap_or(0) > 0 || state("back") || state("starting"));
+    if state("not-started") {
+        "Not every agent was started again. Open Genie to see which."
+    } else if some {
+        "Your agents were restarted and go on."
+    } else {
+        "No agent was running, so none was restarted."
+    }
+}
+
+/// `agents`: what is said of them once Genie is updated.
+pub fn ended(result: &Result<(), Failed>, to: &str, agents: &str) -> Value {
     match result {
-        Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": if running { "Your agents were restarted and go on." } else { "No agent was running, so none was restarted." }}),
+        Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": agents}),
         Err(Failed::NotChanged(why)) => json!({"screen": "failed", "title": "Genie was not updated", "lead": why, "note": "The Genie on this computer still works."}),
         Err(Failed::Unfinished { why, new }) => json!({"screen": "unfinished", "title": "The update did not finish", "lead": why, "note": where_it_is(new)}),
     }

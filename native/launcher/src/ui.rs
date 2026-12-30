@@ -371,7 +371,7 @@ pub fn run_over(run: &crate::over::Run) -> Result<u8, String> {
         return Err("no display".to_string());
     }
     let found = run.look();
-    let mut agents = over::host_runs(&run.roots);
+    let agents = over::host_runs(&run.roots);
     let mut first = over::screen_of(&found, agents);
     let mut code = match &found {
         Found::NotHere => return Ok(over::NOT_HERE),
@@ -437,12 +437,11 @@ pub fn run_over(run: &crate::over::Run) -> Result<u8, String> {
             Event::UserEvent(Resident::SetupEval(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
-            Event::UserEvent(Resident::OverEnded(result, restarted)) => {
+            Event::UserEvent(Resident::OverEnded(result, note)) => {
                 working = false;
-                agents = restarted;
                 code = if result.is_ok() { over::DONE } else { over::REFUSED };
                 let to = if let Found::Newer { from, to } = &found { to.beside(from) } else { String::new() };
-                let v = over::ended(&result, &to, agents);
+                let v = over::ended(&result, &to, note);
                 run.log(&format!("screen {v}"));
                 let _ = webview.evaluate_script(&over_shows(&v));
             }
@@ -488,7 +487,8 @@ pub fn run_over(run: &crate::over::Run) -> Result<u8, String> {
                                     let _ = proxy.send_event(Resident::SetupEval(over_shows(&over::working(s, agents))));
                                 }
                             });
-                            let _ = proxy.send_event(Resident::OverEnded(result, agents));
+                            let note = over::agents_note(&run.roots, agents);
+                            let _ = proxy.send_event(Resident::OverEnded(result, note));
                         });
                     }
                     _ => {}
@@ -552,8 +552,8 @@ enum Resident {
     /// The install finished: the profile installed, or why not.
     Installed(Result<Profile, String>),
     /// The update by a downloaded installer ended (`run_over`), or why it did not happen.
-    /// How it ended, and whether agents were restarted.
-    OverEnded(Result<(), crate::over::Failed>, bool),
+    /// How it ended, and what became of the agents.
+    OverEnded(Result<(), crate::over::Failed>, &'static str),
     /// The card's page has loaded: the window may be shown.
     CardLoaded,
     /// Not loaded within `CARD_LOAD_WAIT`: shown anyway, so a slow WebView2 never hides the card altogether.
