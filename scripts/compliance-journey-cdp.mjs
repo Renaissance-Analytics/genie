@@ -192,15 +192,16 @@ const drive = (c) => {
             writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
             say(`shot ${name}.png`);
         },
-        /** A real click, where the thing is: a covered or missing button is found here, not by a person. */
+        /** A real click, where the thing is once it stands still: a covered or missing button is found here, not by a person. */
         async press(sel) {
-            const at = await until(() => page((s) => {
+            let was = '';
+            const at = await until(async () => { const now = await page((s) => {
                 const e = document.querySelector(s);
                 if (!e || e.disabled) return null;
                 e.scrollIntoView({ block: 'center' });
                 const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
                 return e.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-            }, sel), 20_000, 200);
+            }, sel), same = now !== null && JSON.stringify(now) === was; was = JSON.stringify(now); return same ? now : null; }, 20_000, 120);
             if (!at) throw new Error(`${sel} cannot be clicked. The window says: ${(await text('body'))?.slice(0, 400)}`);
             for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
         },
