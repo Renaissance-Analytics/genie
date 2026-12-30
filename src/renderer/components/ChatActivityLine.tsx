@@ -22,7 +22,7 @@ export function ChatRunning({ words, since }: { words: string; since: number | n
 export function ChatActivityLine({ activity }: { activity: ChatActivity | null | undefined }) {
     return (
         <div data-chat-activity={activity?.words ?? ''} role="status" className="flex h-5 shrink-0 items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
-            {activity ? <ChatRunning words={activity.words} since={activity.since} /> : null}
+            {!activity ? null : activity.still ? <><Icon name="clock" size="xs" className="shrink-0" /><span className="min-w-0 truncate">{activity.words}</span></> : <ChatRunning words={activity.words} since={activity.since} />}
         </div>
     );
 }

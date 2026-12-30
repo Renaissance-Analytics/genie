@@ -1,5 +1,5 @@
 import { keyRefusedWords } from './account-key.js';
-import type { MoveAfter } from './account-move.js';
+import { restartingWords, type MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
@@ -198,7 +198,7 @@ export function overloadRetryWords(at: number, now: number): string {
 }
 
 /** `since`: epoch ms, `null` = not known. */
-export interface ChatActivity { readonly words: string; readonly since: number | null }
+export interface ChatActivity { readonly words: string; readonly since: number | null; /** Nothing goes on: it says what the message waits for, and does not move. */ readonly still?: true }
 
 export interface ChatThreadView {
     agentId: string;
@@ -593,7 +593,8 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         read = { ...conversation, rows: [...pages.rows, ...conversation.rows.slice(conversation.rows[0]?.event.kind === 'earlier' ? 1 : 0)] };
         start = lines !== undefined ? chatTailStart(read.rows, lines) : 0;
     }
-    const messages = read ? tailMessages(read, rows, start, more) : [];
+    const drawn = read ? tailMessages(read, rows, start, more) : [];
+    const activity = conversation ? chatActivity(conversation, drawn, coming) : null, messages = conversation ? withoutRestart(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
     return {
@@ -603,7 +604,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         unread: null,
         messages,
         context: detail ? chatContext(detail, coming) : null,
-        activity: conversation ? chatActivity(conversation, messages) : null,
+        activity,
         loaded: conversation !== null && !waiting,
         earlier: start > 0 || more,
         ...(pages?.loading ? { earlierLoading: true } : {}),
@@ -624,16 +625,47 @@ const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat =
  * WHAT THE AGENT IS DOING, FROM A MESSAGE TO ITS ANSWER (Tynn #1549; the owner: "I saw no activity until the response came"). What waits for
  * the person, for a limit or on a failure has its own words, and so has a compaction that runs: its line.
  */
-function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[]): ChatActivity | null {
+function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
     const s = detail.session;
-    if (!s || detail.agent.fidelity !== 'declared' || s.pendingApproval !== null || s.failure !== null || s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
+    if (detail.agent.fidelity !== 'declared' || (coming && s?.running !== true)) return null;
+    const owed = unanswered(detail.rows, messages), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
+    if (!s) return owed ? still : null;
+    if (s.pendingApproval !== null || s.failure !== null || s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
     if (messages.some((m) => m.runsSince !== undefined)) return null;
-    if (s.running && s.turnState === 'working') return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
-    const since = lastAt(detail.rows, saidByGenie);
-    if (s.account?.restarting === true) return { words: `Switching to ${s.account.movesTo?.label ?? s.account.label}`, since };
-    if (s.starting === true) return { words: 'Starting', since };
-    // Up on its new account, and what was sent to it is about to go: Genie's own line is not the last word on it.
-    return s.running && messages.at(-1)?.who === 'system' && messages.some((m) => m.queued === true) ? { words: 'Starting', since } : null;
+    if (s.running && (s.turnState === 'working' || s.inTurn === true)) return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
+    const said = lastAt(detail.rows, saidByGenie), sent = owed?.at ?? null, { account } = s;
+    // From the message on, through the wait for the switch and the restart: one line, one clock.
+    if (account?.restarting === true) return { words: `Switching to ${account.movesTo?.label ?? account.label}`, since: sent ?? said };
+    if (owed && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) {
+        return { words: `Switching to ${account.movesTo.label}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
+    }
+    if (s.starting === true) return { words: 'Starting', since: sent === null || (said !== null && said > sent) ? said : sent };
+    if (!owed) return null;
+    if (s.bringsBack === true) return { words: 'Starting its background work again', since: sent };
+    if (s.waitsForReading === true) return { words: 'Reading the account’s usage', since: sent };
+    return s.running ? { words: 'Sending', since: sent } : still;
+}
+
+/** The person's newest message that no turn has answered (Tynn #1549): one that waits, or one handed over whose turn is not over. */
+function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): ChatMessage | null {
+    const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true && x.unsure !== true && (x.delivered || x.queued === true));
+    if (!m || m.queued === true) return m ?? null;
+    const at = rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
+    // A run that began for an account move goes on with the same turn.
+    const over = (e: StreamEvent): boolean => e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'run' && e.quiet !== true) || (e.kind === 'message' && e.speaker === 'agent');
+    return at >= 0 && !rows.slice(at + 1).some((r) => over(r.event)) ? m : null;
+}
+
+/**
+ * While the last line says that it switches, Genie's own "Restarting on …" does not stand above it (Tynn #1549): one line for one thing. It is
+ * drawn as the record once that line is gone.
+ */
+function withoutRestart(messages: ChatMessage[], detail: ChatDetail, activity: ChatActivity | null): ChatMessage[] {
+    const account = detail.session?.account;
+    if (activity === null || account?.restarting !== true) return messages;
+    const to = account.movesTo?.label ?? account.label, words = [restartingWords(to, false), restartingWords(to, true)];
+    const at = messages.findLastIndex((m) => m.who === 'system' && words.includes(m.text));
+    return at < 0 || messages.slice(at + 1).some((m) => m.who === 'agent') ? messages : messages.toSpliced(at, 1);
 }
 
 /** Rows that say nothing new about the conversation: they arrive beside a reply without ending it. */

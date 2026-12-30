@@ -139,7 +139,7 @@ const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting, 
         if (!s || c.getBoundingClientRect().width === 0) return;
         const all = c.textContent, line = c.querySelector('[data-chat-activity]')?.dataset.chatActivity ?? null;
         const box = s.getBoundingClientRect(), first = [...s.querySelectorAll('[data-chat-message]')].find((m) => m.getBoundingClientRect().bottom > box.top + 1);
-        const now = { sent: all.includes(mine), line: line || null, runs: all.includes(compacting), answered: all.includes(ends) };
+        const now = { sent: all.includes(mine), line: line || null, runs: all.includes(compacting), answered: all.includes(ends), twice: (line ?? '').startsWith('Switching') && all.includes('Restarting on') };
         const key = JSON.stringify(now), last = seen.at(-1);
         const reading = first ? { id: first.dataset.chatMessage, top: Math.round(first.getBoundingClientRect().top - box.top) } : null;
         if (window.__reading && reading && (reading.id !== window.__reading.id || Math.abs(reading.top - window.__reading.top) > 2)) window.__moved ??= { from: window.__reading, to: reading, while: key };
@@ -164,7 +164,7 @@ async function told(what, wants) {
     const silent = open.filter((s) => s.line === null && !s.runs), says = [...new Set(open.map((s) => (s.runs ? COMPACTING : s.line)).filter(Boolean))];
     check(open.length > 0 && silent.every((s) => s.ms <= 300), `${what}-always-says-what-it-does`, { says, silent: silent.map((s) => s.ms) });
     check(wants.every((w) => says.some((s) => w.test(s))), `${what}-each-step-has-its-words`, { says, wants: wants.map(String) });
-    check(!all.some((s) => s.runs && s.line !== null), `${what}-the-words-stand-once`);
+    check(!all.some((s) => s.twice || (s.runs && s.line !== null)), `${what}-the-words-stand-once`);
     check(all.at(-1)?.line === null && all.at(-1)?.runs === false, `${what}-and-nothing-once-it-has-answered`, all.at(-1));
 }
 const state = (test, ms = 40_000) => until(async () => { const s = (await seen()).at(-1); return s !== undefined && !s.answered && test(s); }, ms, 100);
