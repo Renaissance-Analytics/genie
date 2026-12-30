@@ -155,6 +155,18 @@ describe('the env a workspace gets', () => {
         // Positive control above; here the ABSENCE is the claim: no engines, no service env.
         expect(other?.env ?? {}).not.toHaveProperty('DB_PORT');
     });
+    it('the same site asked for twice at once, by two windows: one is made and the other is refused (Tynn #1547)', async () => {
+        const make = () => handleFeatureAction(services, { kind: 'hosting.createSite', workspaceId: 'tynn', repoPath: join(dir, 'tynn'), form: { name: 'twice', mode: 'proxy' as const, devServer: { stack: 'node' as const, command: 'npm run dev -- --port {port}' }, hostPort: null, root: null, spa: false } }, state());
+        const answers = await Promise.allSettled([make(), make()]);
+        expect(services.sites.list().filter((site) => site.host.startsWith('twice'))).toHaveLength(1);
+        const said = answers.map((one) => (one.status === 'rejected' ? 'refused' : (one.value.hosting?.adding as { problems?: readonly unknown[] } | null | undefined)?.problems?.length ? 'refused' : 'made'));
+        expect(said.sort()).toEqual(['made', 'refused']);
+    });
+    it('the same engine asked for twice at once: there is one (Tynn #1547)', async () => {
+        const make = () => handleFeatureAction(services, { kind: 'services.create', form, consent: true }, state());
+        await Promise.all([make(), make()]);
+        expect(services.engines.list().filter((engine) => engine.engine === 'postgres')).toHaveLength(1);
+    });
 });
 
 describe('an engine that exists', () => {

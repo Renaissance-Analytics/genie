@@ -23,14 +23,14 @@ import { sessionsDir } from '../src/main/paths.js';
 let dir: string;
 let hosts: SessionHost[] = [];
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-647-')); hosts = []; });
-afterEach(async () => { for (const h of hosts) h.stopAll(); await Promise.all(hosts.map((h) => h.settled())); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const h of hosts) h.stopAll(); await Promise.all(hosts.map((h) => h.drained(20_000))); await rm(dir, { recursive: true, force: true }); });
 const tree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 
 function rig() {
     let events: DriverEvents = {};
     const driverFor: DriverFor = () => ((o: { events: DriverEvents }) => {
         events = o.events;
-        return { start: () => {}, prompt: () => {}, kill: () => {}, get running() { return true; }, get cliSessionId() { return null; } };
+        return { start: () => {}, prompt: () => {}, kill: () => { o.events.onExit?.(0, null); }, get running() { return true; }, get cliSessionId() { return null; } };
     }) as unknown as SessionDriverFactory;
     const host = new SessionHost({ userData: dir, driverFor, processTree: tree });
     hosts.push(host);

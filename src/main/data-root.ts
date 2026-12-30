@@ -174,7 +174,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // --- MACHINE: what is running, and what the last run left ---------------------------------------------------------
     machine('runtime/meter/', 'Windows: the counter’s own copy of the launcher’s program (Tynn #1439)'),
     machine('runtime/children.json', 'the processes this host started'),
-    machine('runtime/machine.json', 'how a cloud workstation is, for the program that keeps it (Tynn #1567)'),
+    machine('runtime/workstation-status.json', 'how a cloud workstation is, for the program that keeps it (Tynn #1567)'),
     machine('runtime/ptys.json', 'the terminals this host holds'),
     machine('runtime/safe-mode.json', 'whether the last run ended cleanly', { atStart: true }),
     machine('runtime/alive.json', 'this run’s heartbeat'),

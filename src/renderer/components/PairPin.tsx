@@ -18,11 +18,13 @@ export function pinTimeLeft(expiresAt: number, now: number): string {
 /** The one slot the QR and its ending share: the QR's 128 px and padding, so neither state moves what is below. */
 const SLOT = 'flex h-[152px] w-[152px] items-center justify-center';
 
-export function PairPin({ pin, pinEnded, pairUrl, now, onAction }: {
-    pin: { code: string; expiresAt: number } | null;
+export function PairPin({ pin, pinEnded, pairUrl, now, devices = [], onAction }: {
+    pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     pinEnded?: PinEnded | null | undefined;
     pairUrl: string;
     now?: number | undefined;
+    /** The paired devices, for the name of the one it replaces. */
+    devices?: readonly { readonly id: string; readonly label: string }[] | undefined;
     onAction: (action: FeatureAction) => void;
 }) {
     const [clock, setClock] = useState(() => now ?? Date.now());
@@ -39,10 +41,11 @@ export function PairPin({ pin, pinEnded, pairUrl, now, onAction }: {
     // This window's clock past the expiry reads as expired before the host's own push arrives: never a dead code at 0:00.
     const ended: PinEnded | null = pinEnded ?? (pin && clock >= pin.expiresAt ? { reason: 'expired', at: pin.expiresAt } : null);
     if (pin && !ended) {
-        const value = `${pairUrl}#pin=${pin.code}`;
+        const value = `${pairUrl}#pin=${pin.code}`, device = devices.find((d) => d.id === pin.replaces);
         return (
             <>
-                <span className="flex items-center gap-2">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                    {device ? <span data-pin-for={device.id} className="min-w-0 break-words text-xs text-[var(--fg-2)]">For {device.label}</span> : null}
                     <span data-pin={pin.code} className="font-mono text-lg tracking-[0.3em]">{pin.code}</span>
                     <span data-pin-left={pinTimeLeft(pin.expiresAt, clock)} className="inline-block min-w-[4ch] font-mono text-xs tabular-nums text-[var(--fg-3)]">{pinTimeLeft(pin.expiresAt, clock)}</span>
                 </span>

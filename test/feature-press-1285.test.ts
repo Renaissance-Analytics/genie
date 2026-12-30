@@ -34,7 +34,8 @@ describe('feature actions as presses', () => {
         expect(press.of.length).toBeLessThan(80);
         if (listed) expect(listed.work).toEqual(press);
         // An old Composer alias is known by its line: that is no value somebody gave, and the mark does not say it.
-        const which: readonly string[] = kind === 'toolchain.composerAlias' ? ['text'] : [];
+        // The mails that are deleted are what that press is about (Tynn #1547).
+        const which: readonly string[] = kind === 'toolchain.composerAlias' ? ['text'] : kind === 'mail.delete' ? ['ids'] : [];
         for (const value of VALUES.filter((v) => !which.includes(v))) expect([value, pressOfFeature(said(kind, { [value]: 'something else' })).of]).toEqual([value, press.of]);
     });
     it('another one is another press, and another action on the same one is too', () => {
@@ -50,6 +51,13 @@ describe('feature actions as presses', () => {
         const alias = (file: string, text: string) => pressOfFeature({ kind: 'toolchain.composerAlias', file, text, consent: true });
         expect(alias('/h/.bashrc', 'one')).toEqual(alias('/h/.bashrc', 'one'));
         expect([alias('/h/.bashrc', 'two'), alias('/h/.profile', 'one')]).not.toContainEqual(alias('/h/.bashrc', 'one'));
+        // Other mails are other presses, in whatever order they were picked; and so is a PIN for another device (Tynn #1547).
+        const remove = (...ids: string[]) => pressOfFeature({ kind: 'mail.delete', ids });
+        expect(remove('a', 'b')).toEqual(remove('b', 'a'));
+        expect([remove('a'), remove('b'), remove('ab')]).not.toContainEqual(remove('a', 'b'));
+        const pin = (replaces?: string) => pressOfFeature({ kind: 'remote.issuePin', ...(replaces ? { replaces } : {}) });
+        expect(pin('a')).toEqual(pin('a'));
+        expect([pin('b'), pin()]).not.toContainEqual(pin('a'));
         // Read as one list, not run together.
         expect(pressOfFeature({ kind: 'services.use', workspaceId: 'ab', serviceId: 'c' })).not.toEqual(pressOfFeature({ kind: 'services.use', workspaceId: 'a', serviceId: 'bc' }));
     });
