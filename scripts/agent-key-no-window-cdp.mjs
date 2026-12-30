@@ -147,13 +147,13 @@ try {
     const cdp = await Cdp.connect(page.webSocketDebuggerUrl);
     await until('window.genie', 30_000, () => cdp.evaluate('typeof window.genie === "object"'));
 
+    await waitForPageProbe(cdp);
     const snap = await cdp.evaluate('window.genieTest.snapshot()');
     const a = snap.agents.find((x) => x.provider === 'codex' && x.id !== B_ID);
     check(Boolean(a) && snap.agents.some((x) => x.id === B_ID), '1-the-seed-left-both-agents', a?.id ?? 'no agent A');
     check(!pgrep('stub-codex').length, '2-no-provider-before-anything-starts');
 
     say('starting A through the window');
-    await waitForPageProbe(cdp);
     await cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(a.id)}, "graceful"); true`);
     const first = await until('A\'s provider', 45_000, () => records()[0] ?? null);
     const genie = first?.servers?.genie;
