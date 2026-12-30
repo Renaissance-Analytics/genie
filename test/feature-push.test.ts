@@ -76,6 +76,23 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
         expect(third.services!.instances).toEqual([{ instance: PG, status: 'exited' }]);
     }, 15_000);
 
+    it('as Genie runs it: a Docker that takes well over a second does not make every picture take as long (Tynn #1629)', async () => {
+        let slow = false;
+        const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => {
+            if (slow) await sleep(1_400);
+            return [{ instance: PG, status: slow ? 'exited' : 'running' }];
+        } } as ComposedServices;
+        let late = 0;
+        const ports = { onEngineStatusesLate: () => { late += 1; } };
+        await featureSnapshot(s, state(), ports);
+        slow = true;
+        const at = performance.now();
+        await featureSnapshot(s, state(), ports);
+        expect(performance.now() - at).toBeLessThan(1_000);
+        await sleep(1_600);
+        expect(late).toBe(1);
+    });
+
     it('a late answer that changes NOTHING asks for no push: a Docker that is merely slow must not push forever (each push reads it again)', async () => {
         let slow = false;
         const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => {
