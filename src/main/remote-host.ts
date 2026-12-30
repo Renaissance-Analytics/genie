@@ -450,6 +450,8 @@ export class RemoteHost {
     #locked = false;
     /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
     #neverLocks = false;
+    /** A cloud workstation (Tynn #1567): reached through Tynn whatever the `remote_access` setting says. Known before anybody can ask. */
+    #alwaysOn = false;
     /**
      * WHO MAY ONLY WATCH (Tynn #732), by person (label), as the person at THIS machine set it. Kept for this run, not per
      * connection: leaving and coming back does not undo it.
@@ -923,6 +925,8 @@ export class RemoteHost {
     }
 
     neverLocks(): boolean { return this.#neverLocks; }
+    alwaysOn(): boolean { return this.#alwaysOn; }
+    setAlwaysOn(): void { this.#alwaysOn = true; this.#changed(); }
 
     /** A lock set before this was known is lifted; true = there was one. */
     setNeverLocks(on: boolean): boolean {

@@ -173,21 +173,48 @@ describe('reading the machine', () => {
     it('a listing without Genie itself in it is not a reading (it throws, and the tree answers null)', async () => {
         const { parseWin32Snapshot, parsePosixSnapshot } = await import('../src/core/process-tree.js');
         expect(() => parseWin32Snapshot('self|5\r\n7|1|1|x.exe', 100)).toThrow();
-        expect(() => parsePosixSnapshot('    7     1 Tue Oct 20 12:00:00 2026 sleep\n', 100)).toThrow();
+        expect(() => parsePosixSnapshot('    7     1 S Tue Oct 20 12:00:00 2026 sleep\n', 100)).toThrow();
     });
 
-    it('Linux/macOS: `ps -A -o pid=,ppid=,lstart=,comm=`, start time to the second, its own `ps` left out', async () => {
+    it('Linux/macOS: `ps -A -o pid=,ppid=,stat=,lstart=,comm=`, start time to the second, its own `ps` left out', async () => {
         const { parsePosixSnapshot } = await import('../src/core/process-tree.js');
         const out = [
-            '  100     1 Tue Oct 20 12:00:00 2026 electron',
-            '  200   100 Mon Oct  5 09:03:07 2026 claude',
-            '  300   100 Tue Oct 20 12:00:09 2026 ps',
-            '  400   200 Tue Oct 20 12:00:01 2026 /usr/bin/node',
+            '  100     1 Ssl  Tue Oct 20 12:00:00 2026 electron',
+            '  200   100 S+   Mon Oct  5 09:03:07 2026 claude',
+            '  300   100 R    Tue Oct 20 12:00:09 2026 ps',
+            '  400   200 Sl   Tue Oct 20 12:00:01 2026 /usr/bin/node',
         ].join('\n');
         const rows = parsePosixSnapshot(out, 100);
         expect(rows.map((p) => p.pid)).toEqual([100, 200, 400]);
         expect(rows[1]!.name).toBe('claude');
         expect(rows[1]!.started).toBe(new Date(2026, 9, 5, 9, 3, 7).getTime());
         expect(rows[2]!.started - rows[0]!.started).toBe(1_000);
+    });
+
+    it('a process that has ended and was not collected by its parent is not running', async () => {
+        const { parsePosixSnapshot } = await import('../src/core/process-tree.js');
+        const at = 'Tue Oct 20 12:00:00 2026';
+        const rows = parsePosixSnapshot([`100 1 Sl ${at} node`, `158 1 Z ${at} sleep`, `159 1 Zs ${at} sleep <defunct>`, `160 1 X ${at} sleep`, `161 1 T ${at} sleep`, `162 1 D ${at} sleep`,
+            `163 1 Zl ${at} node`, `164 1 Zsl+ ${at} node`, `165 1 Z+ ${at} sleep`].join('\n'), 100);
+        // Stopped, or waiting for a disk, is running; so is one whose main thread ended and whose others (l) go on.
+        expect(rows.map((p) => p.pid)).toEqual([100, 161, 162, 163, 164]);
+    });
+
+    it.runIf(process.platform === 'linux')('and so on a real machine: the shell became another program, which never collects the child', async () => {
+        const { spawn } = await import('node:child_process');
+        const { systemProcessTree } = await import('../src/core/process-tree.js');
+        const { readFileSync } = await import('node:fs');
+        const parent = spawn('sh', ['-c', 'sleep 0.2 & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        try {
+            const child = Number(await new Promise<string>((r) => parent.stdout.once('data', (d) => r(String(d)))));
+            const state = () => readFileSync(`/proc/${child}/stat`, 'utf8').split(') ')[1]![0];
+            for (let i = 0; i < 100 && state() !== 'Z'; i += 1) await new Promise((r) => setTimeout(r, 50));
+            expect(state()).toBe('Z'); // CONTROL: it is still in the machine's table.
+            const seen = (systemProcessTree.snapshot() ?? []).map((p) => p.pid);
+            expect(seen).toContain(parent.pid);
+            expect(seen).not.toContain(child);
+        } finally {
+            parent.kill('SIGKILL');
+        }
     });
 });

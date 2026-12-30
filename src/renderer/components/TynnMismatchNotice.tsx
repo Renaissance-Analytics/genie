@@ -2,6 +2,7 @@ import { HostButton } from './HostButton.js';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import type { TynnMismatchKind } from '../../core/tynn-api-version.js';
 import { isApart } from '../../core/tynn-apart.js';
+import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { updateGenieButton, type TynnUpdateControls } from '../../core/tynn-update-notice.js';
 
 export interface TynnMismatchShown { readonly kind: TynnMismatchKind; readonly reason: string }
@@ -52,7 +53,7 @@ export function TynnMismatchNotice({ shown, updates, onRecheck }: { shown: TynnM
             </span>
             <h2 className="text-[15px] font-semibold text-[var(--fg-1)]">{genie ? 'Update Genie to use this Tynn' : shown.kind === 'update-tynn' ? 'This Tynn needs an update' : 'Tynn’s version is not known'}</h2>
             <p data-tynn-mismatch-reason="" className="text-[12px] leading-relaxed text-[var(--fg-3)]">{shown.reason}</p>
-            {button && updates ? (
+            {genie && updates?.onTynn ? <p data-updated-on-tynn="" className="text-[11px] text-[var(--fg-3)]">{UPDATED_ON_TYNN}</p> : button && updates ? (
                 <div className="flex w-full flex-col items-center gap-2">
                     <HostButton
                         action={button.action === 'launcher' ? 'update.open-launcher' : button.action === 'download' || button.phase === 'downloading' ? 'update.download' : button.action === 'install' || button.phase === 'installing' ? 'update.install' : 'update.check'}

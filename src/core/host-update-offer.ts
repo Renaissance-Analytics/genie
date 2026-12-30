@@ -55,6 +55,11 @@ export function hostBehind(host: { readonly hostUpdate?: HostUpdateView | null |
     return order !== null && order < 0;
 }
 
+/** An update of this host may be started from this window: with full control of it, and never of a cloud workstation (Tynn #1567). */
+export function hostUpdatesFromHere(state: Parameters<typeof hasFullControl>[0] & { readonly hostUpdate?: HostUpdateView | null | undefined }): boolean {
+    return hasFullControl(state) && state.hostUpdate?.onTynn !== true;
+}
+
 /**
  * THE PROMPT ON CONNECTION: to whoever has full control of the host (it refuses `host.update` to anyone else), when the host is
  * behind, once per host until the person dismisses it. A link outside the support window is not `connected`, and is still
@@ -65,7 +70,7 @@ export function hostUpdateOffered(
     clientBuild: string | null,
     dismissed: readonly string[],
 ): boolean {
-    if (!state.host || !hasFullControl(state)) return false;
+    if (!state.host || !hostUpdatesFromHere(state)) return false;
     if (dismissed.includes(state.host)) return false;
     const updateOnly = !state.connected && state.hostUpdate?.compatible === false;
     if (!state.connected && !updateOnly) return false;
