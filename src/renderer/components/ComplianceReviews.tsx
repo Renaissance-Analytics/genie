@@ -68,7 +68,13 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly || value.cannot ? null : value.agent} cannot={readOnly ? null : value.cannot ?? null} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
+            {/* Said once, above them all (Tynn #1551); a window that only looks has no button it could be about. */}
+            {value.reviews.length > 0 && !readOnly && value.cannot ? (
+                <p data-reviews-cannot="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="info" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{value.cannot}</span></p>
+            ) : value.reviews.length > 0 && !readOnly && value.instead ? (
+                <p data-reviews-by="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{value.instead}</span></p>
+            ) : null}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly || value.cannot ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
@@ -88,8 +94,8 @@ const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; tou
     <Button size={touch ? 'md' : 'xs'} type="button" icon="file-text" data-action="open-report" onClick={() => onReport(id)} className={thumb(touch)}>{`Report of ${dayOf(id, on)}`}</Button>
 );
 
-/** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. `cannot`: why nobody is asked. */
-function Review({ review, reviews, agent, cannot, canStop, touch, onReport, onNavigate, form }: { review: SeenReview; reviews: Reviews; agent: string | null; cannot: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; onNavigate: ((route: string) => void) | undefined; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
+/** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
+function Review({ review, reviews, agent, canStop, touch, onReport, onNavigate, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; onNavigate: ((route: string) => void) | undefined; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
     const { id, running, last, report, needs } = review;
     /** What it needs is being filled in. It closes once it runs, and what was typed stays for the next time. */
     const [filling, setFilling] = useState(false);
@@ -121,9 +127,7 @@ function Review({ review, reviews, agent, cannot, canStop, touch, onReport, onNa
                             onClick={() => reviews.run(id)} className={thumb(touch)}>{last === null ? 'Run' : last.end.kind === 'no_report' ? 'Retry' : 'Run again'}</Button>
                     ) : null}
                 </div>
-                {running !== null ? <Running now={running} title={review.title} /> : cannot !== null ? (
-                    <p data-review-cannot="" className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="info" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{cannot}</span></p>
-                ) : null}
+                {running !== null ? <Running now={running} title={review.title} /> : null}
                 {filling && !runs && agent !== null && needs !== undefined ? (
                     <ComplianceForm {...form} flow={id} needs={needs} touch={touch} agent={agent} busy={busy !== null} running={pressed === 'run'} onRun={(given) => reviews.run(id, given)} />
                 ) : null}

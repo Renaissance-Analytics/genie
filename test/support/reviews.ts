@@ -6,7 +6,7 @@ import type { BuiltinFlowsDeps } from '../../src/main/builtin-flows.js';
 import { ComplianceFiles, type ComplianceFilePorts } from '../../src/main/compliance-files.js';
 import { ComplianceHeld } from '../../src/main/compliance-held.js';
 import { ComplianceHost } from '../../src/main/compliance-host.js';
-import { reviewRefusal } from '../../src/core/compliance/review-rules.js';
+import { reviewerOf } from '../../src/core/compliance/review-rules.js';
 import { HeldMail } from '../../src/main/compliance-mail.js';
 import { ComplianceRuns } from '../../src/main/compliance-runs.js';
 import { FlowStore } from '../../src/main/flow-store.js';
@@ -65,10 +65,9 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const name = over.agent === undefined ? 'wren' : over.agent;
     const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop'), platform = over.platform ?? 'win32';
     const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: (n === 'wren' ? over.provider : n === 'lark' ? over.second : undefined) ?? 'claude', name: n }));
-    const refusalOf = (id: string): string | null => { const a = agents.find((x) => x.id === id); return a ? reviewRefusal(a.provider, platform, agents.filter((x) => x.workspaceId === a.workspaceId && x.id !== a.id)) : null; };
     const host = new ComplianceHost({
         folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today, flows: () => service.builtins(), runs,
-        agentFor: (id) => (name === null ? null : id === 'shop' ? { id: `agent-${name}`, name, cannot: refusalOf(`agent-${name}`) } : { id: 'agent-finch', name: 'finch', cannot: null }),
+        agentFor: (id) => (name === null ? null : reviewerOf(id === 'shop' ? `agent-${name}` : 'agent-finch', agents.filter((a) => a.workspaceId === id), platform)),
     });
     const sessions: { readonly agent: string; readonly events: DriverEvents }[] = [];
     const review = new ReviewSessions({
