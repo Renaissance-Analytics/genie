@@ -357,7 +357,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
     return (
         <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
-                <Avatar size="lg" fallback={initial(account.label)} />
+                <Avatar size="lg" className="shrink-0" fallback={initial(account.label)} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span title={account.label} className="truncate text-sm font-semibold">{account.label}</span>
                     {account.email && account.email !== account.label ? <span data-account-email="" title={account.email} className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
@@ -390,7 +390,7 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }
     return (
         <section data-account={account.id} data-active="false" {...(rank !== undefined ? { 'data-switch-rank': rank } : {})} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
-                <Avatar size="xs" fallback={initial(account.label)} />
+                <Avatar size="xs" className="shrink-0" fallback={initial(account.label)} />
                 <span className="min-w-0 flex-1 truncate font-medium" title={[account.label, account.email].filter((x, i, all) => x && all.indexOf(x) === i).join(', ')}>{account.label}</span>
                 <PlanChip plan={account.plan} />
             </div>

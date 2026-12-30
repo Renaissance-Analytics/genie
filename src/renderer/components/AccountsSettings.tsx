@@ -250,7 +250,7 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
             {/* WHAT CAN BE PRESSED STANDS AT THE RIGHT, and the badges on a line of their own under the name (Tynn #1591): a longer badge moved the buttons. */}
             <div className="flex items-center gap-2">
                 <div className="flex h-7 min-w-0 flex-1 items-center gap-2">
-                <Avatar size="xs" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
+                <Avatar size="xs" className="shrink-0" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
                 {renaming === null ? (
                     <span data-account-name="" title={account.label} className="max-w-[70%] shrink-0 truncate font-medium">{account.label}</span>
                 ) : (
