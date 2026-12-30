@@ -16,6 +16,7 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { startForWork } from '../src/main/start-on-demand.js';
 import { startWait } from '../src/main/start-wait.js';
 import { TakeOverService } from '../src/main/take-over-service.js';
+import { recordShutdown } from '../src/main/shutdown-record.js';
 import { hostDrainAgents } from '../src/main/updates-host.js';
 import { startRefusal } from '../src/main/workspace-ops-host.js';
 import { EMPTY_SNAPSHOT, type AgentDetail } from '../src/renderer/bridge.js';
@@ -199,7 +200,8 @@ describe('what else ends it', () => {
         const c = computer(['atlas', 'bolt', 'comet']), sent = [c.send('hello'), c.send('hello', 1)];
         await flush(); c.host.stop(c.roster[1]!.id);
         let back: readonly AgentId[] = [];
-        await hostDrainAgents({ agents: () => c.roster, probe: orAboutToStart((id) => c.host.probe(id), c.starts.starting), writeRunningAtQuit: async (ids) => { back = ids; }, writeInterruptedAtQuit: async () => {}, stopAll: async () => { await c.host.stopAll(); } }).stopAll();
+        const who = { agents: () => c.roster, probe: orAboutToStart((id: AgentId) => c.host.probe(id), c.starts.starting) };
+        await hostDrainAgents({ ...who, record: () => recordShutdown({ ...who, markRunningAtQuit: async (ids) => { back = ids; }, markInterruptedAtQuit: async () => {} }), stopAll: async () => { await c.host.stopAll(); } }).stopAll();
         c.state.stopping = true;
         await c.go();
         for (const answer of await Promise.all(sent)) expect(answer).toMatchObject({ ok: false });

@@ -7,6 +7,7 @@ import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord }
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
 import { createPrivateFile, restrictPrivateFile } from './private-credentials.js';
+import type { AtQuitLists } from './shutdown-record.js';
 
 /**
  * WHAT GENIE REMEMBERS BETWEEN RUNS — workspaces and agent records.
@@ -427,12 +428,10 @@ export class Store {
         });
     }
 
-    /** Both lists after every change asked for so far, for the record of a stop (Tynn #1602): an agent just put on them, or taken off, counts. */
-    readAtQuit(): Promise<{ running: readonly string[]; interrupted: readonly string[] }> {
-        return this.#atQuit(async () => {
-            const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
-            return { running, interrupted };
-        });
+    /** Both lists, read and then written for the record of a stop (Tynn #1602), after every change asked for before it. */
+    atQuitStep<T>(work: (lists: AtQuitLists) => Promise<T>): Promise<T> {
+        const read = async () => { const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]); return { running, interrupted }; };
+        return work({ pending: () => this.#atQuit(read), markRunningAtQuit: (ids) => this.writeRunningAtQuit(ids), markInterruptedAtQuit: (ids) => this.writeInterruptedAtQuit(ids) });
     }
 
     /** The shutdown was called off, and it runs again. */

@@ -12,6 +12,9 @@ export interface ShutdownRecordPorts {
     markInterruptedAtQuit(ids: readonly AgentId[]): Promise<void>;
 }
 
+/** The two lists, as one record reads and writes them (store.ts `atQuitStep`). */
+export type AtQuitLists = Required<Pick<ShutdownRecordPorts, 'pending' | 'markRunningAtQuit' | 'markInterruptedAtQuit'>>;
+
 /**
  * EVERY SHUTDOWN — a quit or an upgrade — records who comes back and, separately, who was MID-TURN, before any session
  * ends. Ending the sessions is what cancels those turns; the next launch resumes the mid-turn agents and tells them to
@@ -49,13 +52,13 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
 
 /**
  * THE HOST'S OWN STOP, whoever asked for it (Tynn #1602): the tray, `genie shut-down`, the launcher, the system. The record is on
- * disk before anything is stopped. A Quit or an update may have made it already, and stopped the agents since: `ports.pending` is
+ * disk before anything is stopped. A Quit or an update may have made it already, and stopped the agents since: the record starts from
  * what stands on disk, so that one is kept. A record that fails, or a disk that does not answer, never keeps Genie from stopping.
  */
-export async function recordBeforeStop(ports: Required<ShutdownRecordPorts>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
+export async function recordBeforeStop(record: () => Promise<unknown>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
     let late: ReturnType<typeof setTimeout> | undefined;
     const waited = new Promise<never>((_, reject) => { late = setTimeout(() => { reject(new Error(`not written within ${waitMs} ms`)); }, waitMs); });
-    try { await Promise.race([recordShutdown(ports), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
+    try { await Promise.race([record(), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
 }
 
 /**
