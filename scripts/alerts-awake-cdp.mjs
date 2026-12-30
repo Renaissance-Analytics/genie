@@ -76,7 +76,13 @@ const PLACE = (s) => {
     return hit && b.contains(hit) ? { x, y } : null;
 };
 async function press(p, selector) {
-    const at = await until(() => p.evaluate(PLACE, selector), 30_000);
+    // Where it stays: the page is still laid out again after a change of its size or its place.
+    let last = null;
+    const at = await until(async () => {
+        const now = await p.evaluate(PLACE, selector), same = now !== null && last !== null && now.x === last.x && now.y === last.y;
+        last = now;
+        return same ? now : null;
+    }, 30_000);
     if (!at) throw new Error(`${selector} cannot be reached with the mouse`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 }
@@ -87,6 +93,11 @@ async function pictures(p, name) {
         for (const width of [1440, 480]) { await p.size(width, 900); await p.shot(join(OUT, `${name}-${to}-${width}.png`)); }
     }
     await p.size(1440, 900);
+}
+/** The hibernated workspace's page is there, or is not; else what the window says instead. */
+async function sleepsOnScreen(p, there, ms) {
+    const ok = await until(() => p.evaluate((want) => Boolean(document.querySelector('[data-surface="workspace-hibernated"]')) === want, there), ms);
+    return ok === true ? null : p.evaluate(() => ({ refused: [...document.querySelectorAll('[data-action-refused], [data-action-waits]')].map((e) => e.innerText), page: document.body.innerText.replace(/\s+/g, ' ').slice(0, 500) }));
 }
 /** Looks twice a second until `ms` have passed: which of the others' titles were seen, and the most that was counted. */
 async function watch(p, ms, others = OTHERS) {
@@ -139,7 +150,7 @@ try {
     open[SAMPLE] = [HERE_NEW, HERE_OLD]; open[BLOG] = [ASLEEP_NEW, ASLEEP_SECRET, ASLEEP_OLD, ASLEEP_ISSUE, ASLEEP_PR]; open[NOWHERE] = [ABSENT_OLD, ABSENT_ISSUE];
     await p.evaluate(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; });
     check(await until(async () => (keptOf(HERE_NEW)?.hands ?? []).some((h) => h.name === 'atlas' && h.stage === 'has') && keptOf(ASLEEP_SECRET) !== undefined, 120_000) === true, '3-CONTROL-the-new-ones-came-and-the-awake-one-s-agent-has-its-own', file().map((a) => [a.title, a.away ?? false, a.hands?.map((h) => `${h.name} ${h.stage}`) ?? []]));
-    check(await until(async () => (await p.evaluate(LOOK)).page.includes(HERE_NEW.title), 20_000) === true, '3b-CONTROL-its-row-is-in-activity');
+    check(await until(async () => (await heard(p)).ghsecurity === 1, 20_000) === true, '3b-CONTROL-its-row-is-in-activity', await heard(p));
     const later = await watch(p, 75_000);
     check(later.looks > 30 && later.seen.length === 0 && later.most <= 1, '4-longer-than-a-minute-nothing-of-the-others-and-one-counted', later);
     check((await items(p)).length === 2, '4b-two-alerts-in-all-are-listed', await items(p));
@@ -153,6 +164,8 @@ try {
     // WOKEN BY ITS BUTTON: its agent is given them; only the leaked secret asks.
     await goTo(p, 'workspace/blog');
     await press(p, '[data-action="wake-from-page"]');
+    const stays = await sleepsOnScreen(p, false, 45_000);
+    if (!check(stays === null, '5a-the-press-wakes-it', stays ?? '')) await p.shot(join(OUT, 'x-not-woken.png'));
     check(await until(async () => [ASLEEP_OLD, ASLEEP_NEW].every((a) => (keptOf(a)?.hands ?? []).some((h) => h.name === 'wren' && h.stage === 'has')), 90_000) === true, '5-awake-its-agent-is-given-its-alerts', file().map((a) => [a.title, a.away ?? false, a.hands?.map((h) => `${h.name} ${h.stage}`) ?? []]));
     await goTo(p, 'dashboard');
     const both = await until(async () => { const s = await p.evaluate(LOOK); return s.toasts.includes('2 security alerts need you') ? s : null; }, 60_000);
@@ -170,7 +183,8 @@ try {
     // HIBERNATED BY ITS BUTTON: they go.
     await goTo(p, 'workspace/blog?view=settings');
     await press(p, '[data-action="hibernate"]');
-    check(await until(() => p.evaluate(() => Boolean(document.querySelector('[data-surface="workspace-hibernated"]'))), 90_000) === true, '7-CONTROL-it-is-hibernated');
+    const goes = await sleepsOnScreen(p, true, 90_000);
+    if (!check(goes === null, '7-CONTROL-it-is-hibernated', goes ?? '')) await p.shot(join(OUT, 'x-not-hibernated.png'));
     await goTo(p, 'dashboard');
     check(await only(p) !== null && (await items(p)).length === 2, '8-its-alerts-went-with-it', await items(p));
     check(keptOf(ASLEEP_SECRET)?.handled === null, '8b-and-are-kept', keptOf(ASLEEP_SECRET) ?? 'gone');

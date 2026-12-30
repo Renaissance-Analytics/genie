@@ -178,7 +178,11 @@ describe('a workspace is put to sleep and woken while Genie runs', () => {
         r.sleep(SHOP);
         nothing(r, 'asleep');
         expect(told).toBeGreaterThan(0);
+        expect((r.disk.file as SecurityNoticeFile).alerts.map((a) => a.away)).toEqual([true, true]);
+        const before = r.reads.length;
         await r.wake(SHOP);
+        // Read from GitHub again: they may have been closed meanwhile.
+        expect(r.reads.slice(before)).toEqual([path(1), '/repos/acme/app/secret-scanning/alerts/3']);
         expect(why(r)).toEqual([LEAKED]);
         expect(r.book.items().find((i) => i.id === id(1))?.handled).toBe('atlas has it (still open on GitHub)');
         expect(r.given()).toEqual([]);
@@ -249,7 +253,7 @@ describe('what an earlier Genie kept', () => {
 
     it('what the person dismissed stays dismissed, asleep, woken and after a restart', async () => {
         const disk = old({ dismissed: [id(9)] });
-        const r = await rig({ disk, first: { [SHOP]: [], [BLOG]: [alert(9)] } });
+        const r = await rig({ disk, first: { [SHOP]: [], [BLOG]: [] } });
         await r.push(BLOG, [alert(9), alert(5)]);
         await r.wake(BLOG);
         expect(r.book.items().map((i) => i.id)).toEqual([id(5)]);
@@ -282,6 +286,15 @@ describe('the parts it is made of', () => {
         expect(book.add([securityAlertOf({ ...alert(1), repo: 'acme/app' } as Parameters<typeof securityAlertOf>[0], T0, BLOG)])).toBe(false);
         expect(book.here(new Set([SHOP, BLOG]))).toEqual(['acme/app:dependabot:1']);
         expect(book.here(new Set([SHOP, BLOG]))).toEqual([]);
+    });
+
+    it('one told again for a second project, whose workspace is awake, is raised', () => {
+        const of = (project: string) => [securityAlertOf({ ...alert(1), repo: 'acme/app' } as Parameters<typeof securityAlertOf>[0], T0, project)];
+        const book = new SecurityNoticeBook({ now: () => T0 });
+        book.here(new Set([SHOP]));
+        expect([book.add(of(BLOG)), book.items().length]).toEqual([false, 0]);
+        expect([book.add(of(SHOP)), book.items().length]).toEqual([true, 1]);
+        expect([book.add(of(SHOP)), book.items().length]).toEqual([false, 1]);
     });
 
     it('genie-host says which workspaces are awake, and says it again when the registry changes', () => {

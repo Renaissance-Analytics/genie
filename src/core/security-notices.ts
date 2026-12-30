@@ -402,7 +402,7 @@ export class SecurityNoticeBook {
     #settle(id: string, alert: SecurityAlert): 'same' | 'changed' | 'back' {
         const here = this.#isHere(alert), { away, since, ...rest } = alert;
         if (here === null || here === (away !== true)) return 'same';
-        this.#offered.delete(id);
+        if (here) this.#offered.delete(id);
         this.#alerts.set(id, here ? { ...rest, since: this.#now() } : { ...rest, away: true });
         return here ? 'back' : 'changed';
     }
@@ -465,7 +465,7 @@ export class SecurityNoticeBook {
         for (const key of keys) {
             const id = securityDeckId({ key });
             const alert = this.#alerts.get(id);
-            if (alert && this.#shown(alert) && !this.#offered.has(id)) this.#offered.set(id, this.#now());
+            if (alert && !this.#offered.has(id)) this.#offered.set(id, this.#now());
         }
     }
 
