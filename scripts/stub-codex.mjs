@@ -136,6 +136,21 @@ function replyScript() {
     } catch { return null; }
 }
 /**
+ * COMPACT MODE (scripts/chat-activity-cdp.mjs, Tynn #1549): while `<tmpdir>/genie-stub-codex-compact` holds `{ owner, before, ms,
+ * after, text }` with a live owner pid, a turn works for `before` ms, compacts its context for `ms` as Codex says it (a
+ * `contextCompaction` item, begun and done), works for `after` ms, answers with `text` and ends. Read at each turn.
+ * Without the file nothing below changes.
+ */
+function compactScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-compact');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        return typeof script.text === 'string' && [script.before, script.ms, script.after].every((n) => typeof n === 'number') ? script : null;
+    } catch { return null; }
+}
+/**
  * LIMITS MODE (scripts/notices-letters-cdp.mjs, Tynn #1342): while `<tmpdir>/genie-stub-codex-limits` holds `{ owner, usedPercent,
  * resetsAt }` with a live owner pid, a turn first says that much of the 5-hour window is used, as Codex does. Read at each turn.
  * Without the file nothing below changes.
@@ -494,6 +509,19 @@ function handle(frame) {
 
             if (quiet) {
                 send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
+                return;
+            }
+
+            const compacting = compactScript();
+            if (compacting) {
+                const turnId = TURN_ID, item = { type: 'contextCompaction', id: `stub_compact_${turnId}` };
+                const say = (method, params) => send({ jsonrpc: '2.0', method, params: { threadId, turnId, ...params } });
+                setTimeout(() => say('item/started', { item }), compacting.before);
+                setTimeout(() => say('item/completed', { item }), compacting.before + compacting.ms);
+                setTimeout(() => {
+                    say('item/completed', { item: { type: 'agentMessage', id: `stub_compacted_${turnId}`, text: compacting.text } });
+                    send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [], error: null } } });
+                }, compacting.before + compacting.ms + compacting.after);
                 return;
             }
 
