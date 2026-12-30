@@ -167,7 +167,7 @@ describe('while it cannot be told which chats are open', () => {
         expect([existsSync(old), k.view().unsure]).toEqual([false, null]);
     });
     it('AN OLDER CLAUDE CODE: nothing goes', async () => { await keepsAll({ version: async () => '2.1.309 (Claude Code)' }, { why: 'old', version: '2.1.309' }); });
-    it.each([['not there', async () => null], ['no version in it', async () => 'Claude Code'], ['it failed', async () => { throw new Error('no answer'); }]] as const)('A VERSION THAT CANNOT BE READ (%s): nothing goes', async (_name, version) => { await keepsAll({ version }, { why: 'version' }); });
+    it.each([['not there', async () => null], ['no version in it', async () => 'Claude Code'], ['it failed', async (): Promise<string | null> => { throw new Error('no answer'); }]] as const)('A VERSION THAT CANNOT BE READ (%s): nothing goes', async (_name, version) => { await keepsAll({ version }, { why: 'version' }); });
     it('ONE RUNS AND THE FOLDER OF THOSE FILES IS MISSING: nothing goes, until it is there or none runs', async () => {
         let runs: ReadonlySet<number> | null = new Set([process.pid]);
         const { old, k } = await keepsAll({ running: async () => runs }, { why: 'chats' });

@@ -293,6 +293,8 @@ try {
     await both('3-the-limit-on');
     const values = () => main.evaluate(() => [...document.querySelectorAll('[data-kept-choice="limit"] span.whitespace-nowrap > :last-child')].map((e) => Math.round(e.getBoundingClientRect().width)));
     const wide = await values();
+    const high = await main.evaluate(() => [...document.querySelectorAll('[data-kept-choice="limit"] span.whitespace-nowrap')].map((e) => Math.round(e.getBoundingClientRect().height)));
+    check('3. in a wide window each value stands beside its name', high.length === 2 && high.every((h) => h < 44), high);
     await main.send('Emulation.setDeviceMetricsOverride', { width: 480, height: 1000, deviceScaleFactor: 1, mobile: false });
     await both('3-the-limit-on-narrow');
     const narrow = await values();
