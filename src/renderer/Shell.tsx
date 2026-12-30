@@ -794,7 +794,9 @@ function ShellBody({
     // It may only look (Tynn #1265): what the updater says is read, in Settings; its update is offered nowhere and none of its verbs is held.
     const updates = useMemo(() => (readOnly ? { ...NO_UPDATES, state: givenUpdates.state, subscribe: givenUpdates.subscribe } : givenUpdates), [readOnly, givenUpdates]);
     const updaterSays = useUpdateState(updates);
-    const updateState = readOnly ? null : updaterSays;
+    // A cloud workstation, in its own window and its owner's (Tynn #1567): its update is started on tynn.ai and offered nowhere here.
+    const onTynn = features.remote?.alwaysOn === true;
+    const updateState = readOnly || onTynn ? null : updaterSays;
     useHostSays({ update: updateState ?? undefined });
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
@@ -848,6 +850,7 @@ function ShellBody({
         download: () => updates.download(),
         install: () => askInstall(),
         openLauncher: () => updates.openLauncher?.(),
+        ...(onTynn ? { onTynn } : {}),
     };
     // The update window (what is in the update): open from the header's update button until closed.
     const [updateOpen, setUpdateOpen] = useState(false);
@@ -868,6 +871,7 @@ function ShellBody({
             download: () => updates.download(),
             install: () => askInstall(),
             openLauncher: () => updates.openLauncher?.(),
+            ...(onTynn ? { onTynn } : {}),
         },
     };
     // Coming back to Genie while it is too old for Tynn asks Tynn again (at most once a minute).
@@ -1353,7 +1357,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check(), ...(onTynn ? { onTynn } : {}) }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 

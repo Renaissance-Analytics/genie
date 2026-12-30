@@ -1,7 +1,8 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useState } from 'react';
-import { ledgerRow, type TimedEvent } from '../../core/stream-view.js';
+import { ledgerRow, waitsFor, type ComingBack, type TimedEvent } from '../../core/stream-view.js';
 import { lastTurnAt, openCallState, type CallsNow } from '../../core/call-state.js';
+import type { PromptDelivery } from '../../core/prompt-delivery.js';
 import type { TurnCard } from '../../core/turn-cards.js';
 import { StreamRow } from './StreamRow.js';
 
@@ -10,6 +11,8 @@ import { StreamRow } from './StreamRow.js';
  * and the turn's rows inside when the card is open. The latest turn arrives open; a click on a header toggles.
  * Rows are the same `StreamRow` the ledger draws, so a turn reads the same either way.
  */
+
+const NO_DELIVERIES: ReadonlyMap<string, PromptDelivery> = new Map();
 
 const CHIP_TONE = { ok: 'text-[var(--success)]', violet: 'text-[var(--violet-400)]' } as const;
 
@@ -26,6 +29,9 @@ export interface TurnCardsProps {
     durations: ReadonlyMap<string, number>;
     /** What the session says of calls without an end (core/call-state.ts); absent = the ledger's word: running. */
     calls?: CallsNow | undefined;
+    /** How each queued message stands, and what the agent's next run begins with: what a kept message waits for. */
+    deliveries?: ReadonlyMap<string, PromptDelivery> | undefined;
+    coming?: ComingBack | undefined;
     /** The whole stream's newest turn is read from here, not from the rows a filter left. */
     activity: readonly TimedEvent[];
     agentName: string;
@@ -37,7 +43,7 @@ export interface TurnCardsProps {
     onSelect: (id: string) => void;
 }
 
-export function TurnCards({ cards, rows, durations, calls, activity, agentName, root, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
+export function TurnCards({ cards, rows, durations, calls, deliveries = NO_DELIVERIES, coming, activity, agentName, root, onPlan = false, selectedId, onSelect }: TurnCardsProps) {
     const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
     const byId = new Map(rows.map((r) => [r.id, r] as const));
     const turnAt = calls ? lastTurnAt(activity) : null;
@@ -68,7 +74,7 @@ export function TurnCards({ cards, rows, durations, calls, activity, agentName, 
                                 {card.rowIds.map((id) => {
                                     const row = byId.get(id);
                                     if (!row) return null;
-                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, root, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined })} selected={id === selectedId} onSelect={onSelect} />;
+                                    return <StreamRow key={id} row={ledgerRow(row, { agentName, root, onPlan, durationMs: row.event.kind === 'tool' ? durations.get(row.event.toolCallId) : undefined, open: calls ? openCallState(row, calls, turnAt) : undefined, waits: waitsFor(row, deliveries, coming) })} selected={id === selectedId} onSelect={onSelect} />;
                                 })}
                             </div>
                         ) : null}

@@ -17,6 +17,8 @@ export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
     readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
     readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain'>;
+    /** This machine has its own key and its own sign-in (Tynn #1567): it is reached whether or not that sign-in stands. */
+    readonly managed?: boolean;
     /** The `remote_access` setting. */
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
@@ -114,7 +116,7 @@ export class RelayHostService {
         if (!account) return;
         const host = account.host();
         const now = account.status();
-        if (!now.signedIn) {
+        if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
             this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', role: null };
         } else {

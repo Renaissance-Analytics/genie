@@ -1,4 +1,5 @@
-import { hasFullControl } from '../../core/full-control.js';
+import { hostUpdatesFromHere } from '../../core/host-update-offer.js';
+import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import { waitsWords, type AtWork } from '../../core/at-work.js';
 import { listWords, mainOffer, notLookedWords, type FeedLang } from '../../core/language-releases.js';
@@ -3003,6 +3004,8 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
 export interface UpdateCheckProps {
     readonly state: UpdateState | null;
     readonly onCheck: () => unknown;
+    /** A cloud workstation (Tynn #1567): where its update is started is said in place of the check. */
+    readonly onTynn?: boolean;
 }
 
 const updateClock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -3012,15 +3015,15 @@ const updateClock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 
  * where things stand, and the one verb that asks the feed now. Busy while a check, a download or an
  * install is already running — a second press would only queue the same question.
  */
-function UpdatesBlock({ state, onCheck }: UpdateCheckProps) {
+function UpdatesBlock({ state, onCheck, onTynn = false }: UpdateCheckProps) {
     const busy = state !== null && !canCheckNow(state.phase);
     return (
         <div data-updates className="flex items-center gap-4 border-b border-[var(--border-1)] px-5 py-3">
             <div className="flex-1">
                 <div className="text-sm font-medium">Updates</div>
-                <div data-update-status className="text-xs text-[var(--fg-3)]">{updateStatusLine(state, updateClock)}</div>
+                <div data-update-status className="text-xs text-[var(--fg-3)]">{onTynn ? UPDATED_ON_TYNN : updateStatusLine(state, updateClock)}</div>
             </div>
-            <HostButton action="update.check" data-action="update-check" size="sm" underWay={state?.phase === 'checking'} disabled={busy} run={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</HostButton>
+            {onTynn ? null : <HostButton action="update.check" data-action="update-check" size="sm" underWay={state?.phase === 'checking'} disabled={busy} run={onCheck}>{state?.phase === 'checking' ? 'Checking…' : 'Check for updates'}</HostButton>}
         </div>
     );
 }
@@ -3097,8 +3100,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
                 <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
-                {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={() => onUpgradeHost()}>Upgrade {state.host}</Button> : null}
-                <Button size="xs" type="button" className={`${onUpgradeHost && hasFullControl(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
+                {onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={() => onUpgradeHost()}>Upgrade {state.host}</Button> : null}
+                <Button size="xs" type="button" className={`${onUpgradeHost && hostUpdatesFromHere(state) && !upgrading ? '' : 'ml-auto '}${button}`} onClick={onDisconnect}>Disconnect</Button>
             </div>
         );
     }
@@ -3617,7 +3620,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
             {/* THIS MACHINE'S OWN, OR THE HOST THIS WINDOW DRIVES (Tynn #640; the owner: "that is for settings on the host I am
                 connected to"). Connecting to other machines is the title bar's host picker alone (Genie 1's HostsButton); a
                 connected window's Disconnect is its host badge's. Upgrading the host this window drives is about that host. */}
-            {connect?.state?.connected === true && connect.state.host && hasFullControl(connect.state) && connect.onUpgradeHost ? (
+            {connect?.state?.connected === true && connect.state.host && hostUpdatesFromHere(connect.state) && connect.onUpgradeHost ? (
                 <HostUpgradeRow host={connect.state.host} upgrade={connect.upgrade ?? null} onUpgradeHost={connect.onUpgradeHost} />
             ) : null}
             {remote === null && connect?.state?.connected === true && connect.state.host ? (
@@ -3629,19 +3632,24 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                 <>
                     {/* THE SWITCH (Tynn #820; the owner: "Off by default", as Genie 1 had it): off, nothing listens. It is ALSO what
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
-                    <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
+                    {remote.alwaysOn ? (
+                        // A machine nobody sits at (Tynn #1567): no switch, for turned off there nobody could turn it on again.
+                        <p data-remote-always-on="" className="text-sm">{remote.machineLock ? `Remote access is always on here, but nothing can reach ${remote.host} while it is locked.`
+                            : tynnTooOld.tooOld ? `Remote access is always on here, but ${remote.host} cannot be reached through Tynn until Genie is updated.`
+                            : `Remote access is always on here: ${remote.host} runs in the cloud and is only reached through Tynn. It cannot be turned off.`}</p>
+                    ) : <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>
                         <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
                         {remote.enabled ? <ActButton size="xs" type="button" data-action="remote-restart" className={button} ask={{ kind: 'remote.restart' }} onAction={onAction}>Restart</ActButton> : null}
-                    </div>
+                    </div>}
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}
-                    {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
+                    {remote.firewall && !remote.alwaysOn ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* TAILSCALE (Tynn #821; Genie 1's tailscale.status / install / up): remote access runs over the tailnet, so
                         where Tailscale stands, and the one action that moves it on. */}
-                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
+                    {remote.tailscale && !remote.alwaysOn ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
                     {/* THE TYNN NETWORK (Tynn #836): this machine registered with Tynn as a workstation — what a share, the
                         relay and the Tynn workstations list stand on — or why it is not. */}
                     {remote.tynnWorkstation ? (
@@ -3658,7 +3666,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                             {remote.tynnWorkstation.relay.state === 'reachable' ? `Reachable through the Tynn relay (${remote.tynnWorkstation.relay.relay.replace(/^wss?:\/\//, '')}).`
                                                 : remote.tynnWorkstation.relay.state === 'reconnecting' ? <>Reconnecting to the Tynn relay since <time dateTime={new Date(remote.tynnWorkstation.relay.since).toISOString()}>{sinceWords(remote.tynnWorkstation.relay.since, now)}</time>: {remote.tynnWorkstation.relay.reason}.</>
                                                 : remote.tynnWorkstation.relay.state === 'unavailable' ? `Not reachable through Tynn: ${remote.tynnWorkstation.relay.reason}`
-                                                : remote.tynnWorkstation.relay.state === 'connecting' ? 'Connecting to the Tynn relay…'
+                                                : remote.tynnWorkstation.relay.state === 'connecting' || remote.alwaysOn ? 'Connecting to the Tynn relay…'
                                                 : 'Turn on remote access to be reachable through Tynn.'}
                                         </span>
                                     ) : null}
@@ -3669,7 +3677,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         </div>
                     ) : null}
                     {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
-                    {!remote.enabled || remote.machineLock ? null : remote.url === null ? (
+                    {!remote.enabled || remote.machineLock || (remote.alwaysOn && remote.url === null) ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
                     ) : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
@@ -3679,7 +3687,8 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         <ActButton size="xs" type="button" className={button} ask={{ kind: remote.locked ? 'remote.unlock' : 'remote.lock' }} onAction={onAction}>{remote.locked ? 'Allow changes' : 'Block changes'}</ActButton>
                         <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Changes from other machines are refused until you allow them again; they can still look.' : 'Refuses changes from other machines until you allow them again; they can still look.'}</span>
                     </div>}
-                    <div>
+                    {/* No device pairs with one that is only reached through Tynn. */}
+                    {remote.alwaysOn && remote.devices.length === 0 ? null : <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
                         {remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (
                             <ul className="divide-y divide-[var(--border-1)]">
@@ -3704,7 +3713,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                 })}
                             </ul>
                         )}
-                    </div>
+                    </div>}
                     <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Connected now</h3>
                         {remote.connections.length === 0 ? <p className="text-sm text-[var(--fg-3)]">Nobody is connected.</p> : (

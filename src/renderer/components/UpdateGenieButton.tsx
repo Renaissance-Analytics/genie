@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { UPDATED_ON_TYNN } from '../../core/protocol-version.js';
 import { updateGenieButton, type TynnUpdateControls, type TynnUpdateSignal } from '../../core/tynn-update-notice.js';
 import type { GenieBridge } from '../bridge.js';
 import { HostButton } from './HostButton.js';
@@ -8,6 +9,7 @@ import type { TynnTooOldView } from './TynnTooOldNotice.js';
 
 /** Genie's own update in one small button, for a line that says this Genie is too old for Tynn (Tynn #1313). */
 export function UpdateGenieButton({ updates, hostOlder = null, className = '' }: { readonly updates: TynnUpdateControls; readonly hostOlder?: TynnTooOldView['hostOlder']; readonly className?: string }) {
+    if (updates.onTynn) return <span data-updated-on-tynn="" className="shrink-0 text-[11px] text-[var(--fg-3)]">{UPDATED_ON_TYNN}</span>;
     // A host older than this window is the launcher's to update: its Updates window, whatever the updater last said.
     const button = hostOlder ? { ...updateGenieButton(null), label: 'Open Updates', action: 'launcher' as const, icon: 'download', note: `The host that runs this agent is Genie ${hostOlder.host}; this window is ${hostOlder.client}.` } : updateGenieButton(updates.state);
     const act = (): unknown => {
@@ -47,5 +49,5 @@ export function UpdateGenieHere({ updates }: { readonly updates: GenieBridge['up
         return () => { live = false; off(); };
     }, [updates]);
     if (unsaved > 0) return <UnsavedThere files={unsaved} onAnswer={(answer) => (answer === 'anyway' ? install({ anyway: true }) : setUnsaved(0))} />;
-    return <UpdateGenieButton updates={{ state, check: () => updates.check(), download: () => updates.download(), install: () => install(), openLauncher: () => updates.openLauncher?.() }} />;
+    return <UpdateGenieButton updates={{ state, check: () => updates.check(), download: () => updates.download(), install: () => install(), openLauncher: () => updates.openLauncher?.(), onTynn: updates.onTynn?.() === true }} />;
 }

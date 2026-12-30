@@ -744,6 +744,8 @@ export interface GenieBridge {
         notes?(): Promise<UpdateState | null>;
         /** Under the launcher (L6): its Updates window opened (a local window's only); `false` = not opened. */
         openLauncher?(): Promise<boolean>;
+        /** This is a cloud workstation (Tynn #1567): its update is started on tynn.ai, and none of the above is offered. */
+        onTynn?(): boolean;
     };
 
     /**

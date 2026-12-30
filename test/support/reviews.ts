@@ -7,6 +7,7 @@ import { ComplianceFiles, type ComplianceFilePorts } from '../../src/main/compli
 import { ComplianceHeld } from '../../src/main/compliance-held.js';
 import { ComplianceHost } from '../../src/main/compliance-host.js';
 import { HeldMail, type HeldMailPorts } from '../../src/main/compliance-mail.js';
+import { reviewerOf } from '../../src/core/compliance/review-rules.js';
 import { ComplianceRuns } from '../../src/main/compliance-runs.js';
 import { FlowStore } from '../../src/main/flow-store.js';
 import { startFlowsEngine } from '../../src/main/flows-engine.js';
@@ -35,6 +36,12 @@ export interface ReviewsOver {
     /** Where the mails go; into `mails`, when a test says nothing. */
     readonly send?: HeldMailPorts['send'];
     readonly today?: () => string;
+    /** Whose agent wren is; Claude Code, when a test says nothing. */
+    readonly provider?: 'claude' | 'codex';
+    /** Whose agent lark is, the other one of that workspace; Claude Code, when a test says nothing. */
+    readonly second?: 'claude' | 'codex';
+    /** The system Genie is on; Windows, when a test says nothing. */
+    readonly platform?: string;
     /** In place of the look at the files. */
     readonly look?: BuiltinFlowsDeps['look'];
     /** Where a run's answers go; a test of reports has none. */
@@ -58,15 +65,15 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const runs = new ComplianceRuns({ file: join(dir, 'home', 'compliance-runs.json'), log: (line) => { logs.push(line); }, now: () => Date.parse(`${today()}T10:00:00.000Z`) });
     const service = new FlowsService();
     const name = over.agent === undefined ? 'wren' : over.agent;
+    const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop'), platform = over.platform ?? 'win32';
+    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: (n === 'wren' ? over.provider : n === 'lark' ? over.second : undefined) ?? 'claude', name: n }));
     const host = new ComplianceHost({
         folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today, flows: () => service.builtins(), runs,
-        agentFor: (id) => (name === null ? null : id === 'shop' ? { id: `agent-${name}`, name } : { id: 'agent-finch', name: 'finch' }),
+        agentFor: (id) => (name === null ? null : reviewerOf(id === 'shop' ? `agent-${name}` : 'agent-finch', agents.filter((a) => a.workspaceId === id), platform)),
     });
-    const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop');
-    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: 'claude', name: n }));
     const sessions: { readonly agent: string; readonly events: DriverEvents }[] = [];
     const review = new ReviewSessions({
-        file: null, platform: 'win32', trusted: () => true, folder: (id) => join(dir, id),
+        file: null, platform, trusted: () => true, folder: (id) => join(dir, id),
         agent: (id) => agents.find((a) => a.id === id) ?? null, agentsIn: (ws) => agents.filter((a) => a.workspaceId === ws),
         driver: over.driver ?? ((r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; }),
     });
@@ -82,7 +89,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {
-        host, runs, held, door, mail, mails, prompts, logs, engine, service,
+        host, agents, runs, held, door, mail, mails, prompts, logs, engine, service,
         /** The review that this agent does answers its step. */
         reply: (agent: string, text: string) => { of(agent).onUpdate!({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } as never); of(agent).onTurnEnd!({ isError: false, stopReason: 'end_turn' } as never); },
         /** Its step fails, as at a provider's limit. */

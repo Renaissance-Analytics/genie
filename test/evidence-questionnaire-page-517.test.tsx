@@ -53,6 +53,25 @@ const draw = async (bridge: ComplianceBridge = complianceBridge(g.host, g.runs),
 const replies = async (...said: object[]) => { for (const [i, one] of said.entries()) { await until(`step ${i + 1}`, () => g.prompts.length === i + 1); await act(async () => { g.reply('wren', JSON.stringify(one)); }); } };
 const cell = (row: string, column: string) => at(`[data-table-row="${row}"] [data-table-cell="${column}"]`)?.textContent ?? null;
 
+describe('who fills in and runs it when the default agent cannot (Tynn #1551)', () => {
+    const again = async (over: Parameters<typeof reviews>[1]) => { await g.stop(); g = await reviews(dir, over); await draw(); await until('the reviews are read', () => at(card(ASKED)) !== null); };
+
+    it('another can: the form is offered, and names the agent that really gets it', async () => {
+        await again({ provider: 'codex' });
+        for (const id of [PLAN, ASKED]) {
+            await click(`${card(id)} [data-action="fill-review"]`);
+            await until('the form', () => at(`${card(id)} [data-action="run-review"]`) !== null);
+            expect(at(`${card(id)} [data-action="run-review"]`)!.getAttribute('title')).toMatch(/^lark looks at the repo/);
+        }
+    });
+
+    it('nobody can: no form is offered that could only be refused', async () => {
+        await again({ provider: 'codex', second: 'codex' });
+        expect(box.querySelectorAll('[data-review]').length).toBe(4);
+        expect(box.querySelectorAll('[data-review] [data-action]').length).toBe(0);
+    });
+});
+
 describe('the customer questionnaire', () => {
     it('a person pastes the questions, answers what they know, and reads implemented, planned and unverified apart', async () => {
         await draw();
