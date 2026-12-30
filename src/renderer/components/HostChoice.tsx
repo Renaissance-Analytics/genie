@@ -57,7 +57,7 @@ export function HostChoice<V>({ action, of, during, value, run, className = '', 
         });
     };
     return (
-        <Popover open={work.refused !== null || work.held !== null} onOpenChange={() => {}} placement="bottom">
+        <Popover open={work.refused !== null} onOpenChange={() => {}} placement="bottom">
             <SaidAt className={`inline-flex min-w-0 max-w-full items-center gap-2 ${className}`}>
                 {children({ change, busy })}
                 {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}

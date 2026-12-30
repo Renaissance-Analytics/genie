@@ -187,6 +187,16 @@ describe('"is signed in" is not left beside an account its provider has refused 
         expect(signedInNoticesOver(undefined)).toEqual([]);
     });
 
+    it('a look that finds somebody else there, which can be from before the sign-in: it stays, until a read says so (Tynn #1579)', () => {
+        const elsewhere = { signedIn: false, elsewhere: true, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: 'signedOut', differences: [] } } as const;
+        const known = [{ id: B, provider: 'claude', label: 'Account 2', identity: { email: 'b@example.invalid', plan: null } }];
+        const seen = (usage: Parameters<typeof accountsView>[4]): AccountsSnapshot => ({ offers: [], providers: accountsView(known, [], { claude: B }, { [B]: elsewhere }, usage) });
+        // CONTROL: the card has its line all the same.
+        expect(seen({}).providers[0]!.accounts[0]!.usage).toMatchObject({ state: 'failed', code: 'home-other-account' });
+        expect(signedInNoticesOver(seen({}))).toEqual([]);
+        expect(signedInNoticesOver(seen({ usage: { [B]: { state: 'failed', code: 'home-other-account', reason: 'said', at: NOW } } }))).toEqual([signedInNotice(B)]);
+    });
+
     it('the window takes them away each time it has read the accounts', () => {
         const app = readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8');
         expect(app).toMatch(/useEffect\(\(\) => \{ setAlertToasts\(\(prev\) => withoutAbout\(prev, signedInNoticesOver\(accountsSnapshot\)\)\); \}, \[accountsSnapshot\]\);/);

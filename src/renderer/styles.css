@@ -15,6 +15,8 @@
 @source "../../node_modules/@particle-academy/fancy-slides/dist/**/*.js";
 /* The Repository panel's git components (beta.33 item 14). */
 @source "../../node_modules/@particle-academy/fancy-git-ui/dist/**/*.js";
+/* A comparison's lines (Tynn #1548): without it what was added and removed kept its light ground in a dark window, under light words. */
+@source "../../node_modules/@particle-academy/fancy-diff/dist/**/*.js";
 
 @import "./tokens.css";
 
@@ -95,6 +97,37 @@
     --font-mono: "Geist Mono", "Cascadia Code", Consolas, Menlo, ui-monospace, monospace;
     /* Same family, heavier weights. tokens.css's heading rules read it. */
     --font-display: Geist, "Segoe UI", -apple-system, ui-sans-serif, system-ui, sans-serif;
+}
+
+/*
+ * THE REPOSITORY PANEL (Tynn #1548). fancy-git-ui's own sheet, loaded in main.tsx, asks for the page's ground and words by names Genie
+ * does not have, and without them takes the computer's: white boxes in a dark Genie. Here they are Genie's.
+ * It also frames EVERY button reached with the keys, not only its own. `revert-layer` gives each what it had without that sheet.
+ */
+[data-repo-panel] {
+    --color-background: var(--bg-0);
+    --color-foreground: var(--fg-1);
+}
+
+/* Its line over the changes is Genie's own there, with a button that says what it does (RepoChangesPanel.tsx). */
+[data-repo-panel] [data-git-diff] > header {
+    display: none;
+}
+
+/* A long path goes on in a second line: whole, and never under the label beside it. */
+[data-repo-panel] [data-git-path] :has(> label) {
+    min-width: 0;
+}
+[data-repo-panel] [data-git-path] label {
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+@layer components {
+    :root button:focus-visible {
+        outline: revert-layer;
+        outline-offset: revert-layer;
+    }
 }
 
 html,
@@ -179,3 +212,7 @@ nav,
 [data-toast-room='list'][data-react-fancy-virtual-list-following='false']::after { content: ''; display: block; flex: none; grid-column: 1 / -1; height: calc(var(--toast-clear, 0px) + var(--toast-over, 0px)); }
 [data-toast-room='row'] { padding-bottom: calc(var(--toast-own, 0px) + var(--toast-clear, 0px)) !important; }
 [data-toast-room='list'][data-react-fancy-virtual-list-following='true'] { height: calc(100% - var(--toast-clear, 0px)) !important; }
+
+/* WHAT A BUTTON WAITS FOR HAS A LINE OF ITS OWN IN ITS ROW (Tynn #1285, HostButton.tsx): a row that does not wrap does so while it is said, and in a grid it goes from side to side. */
+:has(> [data-held-own-line]) { flex-wrap: wrap; }
+[data-held-own-line] { grid-column: 1 / -1; }

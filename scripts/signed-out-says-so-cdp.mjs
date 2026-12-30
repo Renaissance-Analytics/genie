@@ -15,6 +15,8 @@
  *   4 Sign in again opens the provider's own sign-in; afterwards Studio is signed in, with the usage of now
  *   5 Settings, open: Studio is signed out (Claude Code says so itself; Codex refuses it once more): the same change, with no reopening
  *   6 and Sign in again there makes it right again
+ *   6e Claude: Main is signed in and was read, and somebody else signs in to the main folder: found by the look that Lab's read brings, with
+ *     no press on Main's card, which says so and why; and the same way back (Tynn #1579)
  *   7 Claude: nobody is signed in to the main folder, so Main is signed out as well; then somebody else is, and it says so,
  *     after a press of its own and without one, found by the look that Lab's read brings (Tynn #1579)
  *   8 Codex: with no network the read fails and Studio stays signed in
@@ -276,6 +278,37 @@ try {
     // Claude Code's main folder with nobody signed in to it: signed out too, never "on another account now".
     const inMain = `${a.pop} [data-account="${CLAUDE.main}"]`;
     await a.open();
+    // A look at who is signed in, which no press on Main's card asked for: first everything asked has to be over, then Lab is read, more than
+    // 20 s later, and that brings the look.
+    const allQuiet = async () => {
+        let calls = -1;
+        const quiet = await maybe('nothing asked any more', async () => { const n = claudeCalls().length, same = n === calls; calls = n; await sleep(2_000); return same; }, 40_000);
+        await sleep(21_000);
+        return quiet === true;
+    };
+    const mainReads = () => claudeCalls().filter((x) => x.probe && x.dir === null).length;
+    const readLab = () => click(`${a.pop} [data-account="${CLAUDE.lab}"] [data-action="check-usage"]`);
+    // The usual case: signed in and read, and somebody else signs in elsewhere on this computer (Tynn #1579).
+    const wellRead = (x) => x.live === 'Signed in' && !x.reading && /[0-9]+%/.test(x.text) && !/on another account now/.test(x.text);
+    const wasIn = await a.when('Main signed in and read', inMain, wellRead);
+    await page.shot('07b-claude-main-signed-in-and-read');
+    let still = await allQuiet(), readsThen = mainReads();
+    await page.call((s) => {
+        const seen = { looks: 0, bare: [] }; window.__usual1579 = seen;
+        new MutationObserver(() => { const el = document.querySelector(s); if (!el) return; seen.looks += 1; if (el.querySelector('[data-account-live="elsewhere"]') && !el.querySelector('[data-account-usage-failed]') && seen.bare.length < 3) seen.bare.push(el.textContent.slice(0, 200)); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    }, inMain);
+    claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
+    let looked = await readLab();
+    c = await a.when('somebody else, from signed in', inMain, (x) => x.live === 'On another account now' && /is on another account now, so this one/.test(x.text), 30_000);
+    const usual = await page.call(() => window.__usual1579);
+    check('A6e', wasIn !== null && still && looked && c !== null && mainReads() === readsThen && usual.looks > 0 && usual.bare.length === 0, 'Main was signed in and read, and somebody else signs in: found by a look, the badge and the line that says why come together', { ...usual, quiet: still, reads: mainReads() - readsThen, before: wasIn, card: c ?? await a.read(inMain) });
+    await page.shot('07c-claude-main-somebody-else-from-signed-in');
+    still = await allQuiet(); readsThen = mainReads();
+    claudeHolds('', claudeAccount('main@example.invalid', null, 0.12));
+    looked = await readLab();
+    c = await a.when('its own again, by a look', inMain, wellRead);
+    check('A6f', still && looked && c !== null && mainReads() === readsThen && !(await has(`${inMain} [data-account-usage-failed]`)), 'its own sign-in is back: the next look takes the badge and the line away together', { quiet: still, reads: mainReads() - readsThen, card: c ?? await a.read(inMain) });
+    await page.shot('07d-claude-main-its-own-again-by-a-look');
     claudeHolds('', null);
     r = await refusedAfter(a, inMain, () => click(`${inMain} [data-action="check-usage"]`));
     check('A7', r.ok && r.c !== null && !/on another account now/.test(r.c.text), 'nobody is signed in to the main folder: Main says Not signed in, with Sign in again', { ms: r.ms, card: r.c ?? await a.read(inMain) });
@@ -292,20 +325,17 @@ try {
     claudeHolds('', null);
     r = await refusedAfter(a, inMain, () => click(`${inMain} [data-action="check-usage"]`));
     const nobodyLine = await a.when('nobody, read to the end', inMain, (x) => isOut(x) && !x.reading && /isn.t signed in to Claude Code/.test(x.text), 30_000);
-    let calls = -1;
-    const quiet = await maybe('nothing asked any more', async () => { const n = claudeCalls().length, same = n === calls; calls = n; await sleep(2_000); return same; }, 40_000);
-    await sleep(21_000);
-    const mainReads = () => claudeCalls().filter((x) => x.probe && x.dir === null).length, readsOfMain = mainReads();
+    const quiet = await allQuiet(), readsOfMain = mainReads();
     await page.call((s) => {
         const seen = { looks: 0, bare: [] }; window.__line1579 = seen;
         new MutationObserver(() => { const el = document.querySelector(s); if (!el) return; seen.looks += 1; if (!el.querySelector('[data-account-usage-failed], [data-account-usage-reading]') && seen.bare.length < 3) seen.bare.push(el.textContent.slice(0, 200)); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     }, inMain);
     const stand = () => page.call((s) => [...document.querySelectorAll(`${s} [data-action]`)].map((b) => `${b.getAttribute('data-action')} ${Math.round(b.getBoundingClientRect().top)}`).join(), inMain), stood = await stand();
     claudeHolds('', claudeAccount('somebody-else@example.invalid', null, 0.5));
-    const lab = await click(`${a.pop} [data-account="${CLAUDE.lab}"] [data-action="check-usage"]`);
+    const lab = await readLab();
     c = await a.when('somebody else, with no press', inMain, (x) => x.live === 'On another account now' && /is on another account now, so this one/.test(x.text), 30_000);
     const line = await page.call(() => window.__line1579);
-    check('A9', r.ok && nobodyLine !== null && quiet === true && lab && c !== null && mainReads() === readsOfMain && line.looks > 0 && line.bare.length === 0, 'found by a look, with no press on it: the badge and the line under it change together', { ...line, card: c ?? await a.read(inMain) });
+    check('A9', r.ok && nobodyLine !== null && quiet && lab && c !== null && mainReads() === readsOfMain && line.looks > 0 && line.bare.length === 0, 'found by a look, with no press on it: the badge and the line under it change together', { ...line, card: c ?? await a.read(inMain) });
     await page.shot('09b-claude-main-somebody-else-no-press');
     check('A9b', stood.includes('check-usage') && await stand() === stood, 'and no button of the card has moved', { before: stood, after: await stand() });
     // Its own sign-in again: the read that works says so on the badge as well, not the next look, and the line goes with nothing moving.
