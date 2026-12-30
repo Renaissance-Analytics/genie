@@ -105,7 +105,7 @@ describe('it is kept', () => {
         disk['note.md'] = { text: '# Theirs', sha: 's2' };
         await panel(); await until('the conflict', () => document.querySelector('[data-plugin-error]') !== null);
         expect(document.querySelector('[data-plugin-error]')!.textContent).toContain('note.md changed on disk since you edited it.');
-        expect([text(), document.querySelector('[data-action="keep-mine"]') !== null, wrote]).toEqual(['mine', true, []]);
+        expect([text(), [...document.querySelectorAll('[data-plugin-error] button')].map((b) => b.textContent), wrote]).toEqual(['mine', ['Reload from disk', 'Keep mine'], []]);
     });
 
     it('the file has it by now: there is nothing unsaved', async () => {
@@ -203,8 +203,8 @@ describe('a document its editor cannot give is renamed', () => {
     });
 
     it('a save that fails: nothing is renamed', async () => {
-        const p = await rename(true); await press('save-unsaved');
-        await until('why not', () => (p.now().problems ?? []).length > 0);
+        await rename(true); await press('save-unsaved');
+        await until('why not', () => document.querySelector('[data-plugin-error]')?.textContent?.includes('Not saved: cannot be written') === true);
         expect([renamed, wrote, text()]).toEqual([[], [], 'mine']);
     });
 
