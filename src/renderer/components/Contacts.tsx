@@ -35,7 +35,7 @@ const firstName = (name: string): string => name.split(' ')[0] || name;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** What the tab, its two buttons and its dialogs share; null in a window without contacts of its own. */
-export function useContacts(props: ContactsProps | undefined, shown: boolean) {
+export function useContacts(props: ContactsProps | undefined, shown: boolean, here: { /** Which workspaces and agents there are: with another one, more can be chosen. */ readonly mark: string; readonly addWorkspace: (() => void) | undefined }) {
     const api = props?.api;
     const [view, setView] = useState<ContactsView | null>(null);
     const [dialog, setDialog] = useState<'invite' | 'answer' | null>(null);
@@ -58,11 +58,13 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean) {
         return () => { turn.current += 1; };
     }, [there, shown, read]);
     useEffect(() => (there ? ask.current?.subscribe(() => { void read(false); }) : undefined), [there, read]);
+    const mark = useRef(here.mark);
+    useEffect(() => { if (mark.current === here.mark) return; mark.current = here.mark; if (there) void read(false); }, [here.mark, there, read]);
     const contact = view?.contacts?.find((c) => c.id === opened) ?? null;
     // It ended, here or on the other side: whoever looked at it is back at the list.
     useEffect(() => { if (opened !== null && view?.contacts && !contact) setOpened(null); }, [opened, view, contact]);
     if (!props) return null;
-    return { ...props, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
+    return { ...props, addWorkspace: here.addWorkspace, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
 }
 export type ContactsState = NonNullable<ReturnType<typeof useContacts>>;
 
@@ -208,17 +210,17 @@ interface Use { readonly whole: boolean; readonly workspaces: readonly string[] 
 const usable = (use: Use): boolean => use.whole || use.workspaces.length > 0;
 function firstUse(view: ContactsView, agentOpen: string | null, workspaces: Workspaces): Use {
     const at = view.agents.find((a) => a.id === agentOpen)?.workspaceIds ?? [];
-    // Never everything by itself, except where there is nothing smaller to choose.
-    return { whole: workspaces.length === 0, workspaces: workspaces.filter((w) => at.includes(w.id)).map((w) => w.id) };
+    // Never everything by itself, also where there is nothing smaller to choose.
+    return { whole: false, workspaces: workspaces.filter((w) => at.includes(w.id)).map((w) => w.id) };
 }
 function MayUse({ machine, workspaces, use, onUse }: { machine: string; workspaces: Workspaces; use: Use; onUse: (use: Use) => void }) {
     const tick = (id: string, on: boolean): void => onUse({ whole: false, workspaces: workspaces.map((w) => w.id).filter((w) => (w === id ? on : use.workspaces.includes(w))) });
     return (
         <div data-may-use="" className="flex flex-col gap-2">
-            <RadioGroup size="xs" label="What they may use" labelHidden className="gap-2" value={use.whole ? 'whole' : 'some'} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
+            <RadioGroup size="xs" label="What they may use" labelHidden className="gap-2" value={use.whole ? 'whole' : workspaces.length > 0 ? 'some' : ''} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
                 list={[{ value: 'whole', label: `The whole of ${machine}` }, ...(workspaces.length > 0 ? [{ value: 'some', label: 'Only these workspaces' }] : [])]} />
-            {!use.whole ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
-            {!usable(use) ? <p className={`${TONE} pl-6`}>Tick at least one workspace.</p> : null}
+            {!use.whole && workspaces.length > 0 ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
+            {!usable(use) ? <p className={workspaces.length > 0 ? `${TONE} pl-6` : TONE}>{workspaces.length > 0 ? 'Tick at least one workspace.' : 'There is no workspace here yet: pick the whole, or add a workspace and give only that.'}</p> : null}
         </div>
     );
 }
@@ -233,8 +235,18 @@ function AskEveryTime({ children }: { children: ReactNode }) {
     );
 }
 
+/** Nobody here to write to yet: they are accepted all the same, and the first step to an agent is one press away. */
+function NoAgentsYet({ add }: { add: (() => void) | undefined }) {
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p data-agents-none="" className={`${TONE} min-w-48 flex-1`}>You have no agents yet, so they see none of your agents. You can add them later.</p>
+            {add ? <Button type="button" size="xs" icon="plus" data-action="contacts-add-workspace" onClick={add}>Add a workspace</Button> : null}
+        </div>
+    );
+}
+
 /** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
-function AgentPick({ agents, picked, workspaces, off = false, onPick }: { agents: readonly OwnAgentHere[]; picked: readonly string[]; workspaces: Workspaces; off?: boolean; onPick: (ids: string[]) => void }) {
+function AgentPick({ agents, picked, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[]; picked: readonly string[]; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
     // Two of one name are told apart by where they are.
     const called = (a: OwnAgentHere): string => (agents.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name}, ${workspaces.find((w) => a.workspaceIds.includes(w.id))?.name ?? 'elsewhere'}` : a.name);
     const on = agents.filter((a) => picked.includes(a.id));
@@ -244,7 +256,7 @@ function AgentPick({ agents, picked, workspaces, off = false, onPick }: { agents
             {agents.length > 0 ? <div className="flex max-h-32 flex-wrap gap-x-4 gap-y-2 overflow-y-auto">
                 {agents.map((a) => <Checkbox key={a.id} size="xs" label={called(a)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
             </div> : null}
-            {on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
+            {agents.length === 0 ? <NoAgentsYet add={workspaces.length === 0 ? add : undefined} /> : on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
         </div>
     );
 }
@@ -282,7 +294,7 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
                         {visitsHere ? <>
                             <div className="flex flex-col gap-2.5"><Heading>What they may use</Heading><MayUse machine={view.machine} workspaces={workspaces} use={use} onUse={setUse} /></div>
                             <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
-                        </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} onPick={setPicked} />}
+                        </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />}
                         <p className={TONE}>The link works once, for 7 days. You send it yourself.</p>
                     </div>
                 ) : (
@@ -372,8 +384,9 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                     {here ? <>
                         <Heading>{first} asks for {offer.whole ? 'the whole workstation' : usedWords(offer, machine)}. You can give less.</Heading>
                         <MayUse machine={machine} workspaces={workspaces} use={use} onUse={setUse} />
+                        {view.agents.length === 0 ? <NoAgentsYet add={workspaces.length === 0 ? state.addWorkspace : undefined} /> : null}
                         <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
-                    </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} onPick={setPicked} />}
+                    </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} add={state.addWorkspace} onPick={setPicked} />}
                 </div>
             </Modal.Body>
             <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
@@ -434,7 +447,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                     {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
                 </> : (
                     <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids)}>
-                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} workspaces={workspaces} off={busy} onPick={change} />}
+                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} workspaces={workspaces} add={state.addWorkspace} off={busy} onPick={change} />}
                     </HostChoice>
                 )}
             </section>

@@ -42,12 +42,13 @@ const relation = (id, role, name, email, workstation, agents, rights, ours = [])
     rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false, ...rights }, asked_each_visit: rights.asked_each_visit ?? false, stands: true, paused: null, knocks: [], accepted_at: at(-3),
 });
 const SHOP = { id: WORKSPACE, name: 'Shop front' };
-const COMES = 'a1B2'.repeat(16), GOES = 'c3D4'.repeat(16), GONE = 'e5F6'.repeat(16);
+const COMES = 'a1B2'.repeat(16), GOES = 'c3D4'.repeat(16), GONE = 'e5F6'.repeat(16), FIRST = 'g7H8'.repeat(16);
 const NO_GOOD = 'This invitation does not work. Ask the person who sent it for a new one.';
 const offers = {
     [COMES]: { from: { name: 'Tobias Renner', workstation: 'Workshop laptop' }, you_become: 'client', they_become: 'service', rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [agent('agent_s', 'site-care')], expires_at: at(6) },
     [GOES]: { from: { name: 'Lena Voss', workstation: 'Gallery PC' }, you_become: 'service', they_become: 'client', rights: { on: 'theirs', capability: 'control', whole: false, workspaces: [{ id: 'gallery', name: 'Gallery site' }], asked_each_visit: false }, agents: [agent('agent_g', 'curator', 'gallery')], expires_at: at(6) },
 };
+offers[FIRST] = offers[GOES];
 const tynn = {
     /** `own`: these calls are there; `drop`: no answer; `older`: a Tynn without contacts; `out`: nobody is signed in. */
     mode: 'own', hold: null, made: 0, asked: [],
@@ -58,15 +59,17 @@ const tynn = {
     ],
     invitations: [],
 };
+/** Somebody who has just installed Genie and signed in: no workspace, no agent, no contact. */
+const newcomer = { made: 0, relations: [], invitations: [], accepted: null };
 const PAGE_CALLS = '/api/v1/this-workstation/relationships', HOST_CALLS = `/api/v1/workstations/${HOST_WORKSTATION}/relationships`;
 const refused = (status, error, message) => [status, { error, message }];
-function page(method, rest, body) {
-    if (method === 'GET' && rest === '') return [200, { relationships: tynn.relations, invitations: tynn.invitations }];
+function page(t, method, rest, body) {
+    if (method === 'GET' && rest === '') return [200, { relationships: t.relations, invitations: t.invitations }];
     if (method === 'POST' && rest === '') {
-        tynn.made += 1;
-        const invitation = { id: `inv_${tynn.made}`, role: body.role, agents: body.agents, rights: { on: body.role === 'client' ? 'theirs' : 'yours', capability: body.role === 'team' ? 'readonly' : 'control', whole: body.whole === true, workspaces: (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: 'Atlas docs' })), asked_each_visit: body.ask_each_visit ?? false }, expires_at: at(7) };
-        tynn.invitations = [...tynn.invitations, invitation];
-        return [201, { invitation, token: String(tynn.made).padStart(64, 'x') }];
+        t.made += 1;
+        const invitation = { id: `inv_${t.made}`, role: body.role, agents: body.agents, rights: { on: body.role === 'client' ? 'theirs' : 'yours', capability: body.role === 'team' ? 'readonly' : 'control', whole: body.whole === true, workspaces: (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: 'Atlas docs' })), asked_each_visit: body.ask_each_visit ?? false }, expires_at: at(7) };
+        t.invitations = [...t.invitations, invitation];
+        return [201, { invitation, token: String(t.made).padStart(64, 'x') }];
     }
     const offer = offers[body?.token];
     if (['/open', '/accept', '/decline'].includes(rest) && !offer) return refused(404, 'invitation_not_found', NO_GOOD);
@@ -76,23 +79,28 @@ function page(method, rest, body) {
         delete offers[body.token];
         const spaces = (body.workspaces ?? []).map((id) => (id === WORKSPACE ? SHOP : { id, name: id }));
         const made = relation('tobias', offer.they_become, offer.from.name, 'tobias@example.com', offer.from.workstation, offer.agents, { ...offer.rights, whole: body.whole === true, workspaces: spaces, asked_each_visit: body.ask_each_visit ?? false }, body.agents);
-        tynn.relations = [...tynn.relations, made];
+        t.relations = [...t.relations, made];
         return [201, { relationship: made }];
     }
-    const id = rest.slice(1), one = tynn.relations.find((r) => r.id === id);
-    if (method === 'DELETE' && tynn.invitations.some((i) => i.id === id)) { tynn.invitations = tynn.invitations.filter((i) => i.id !== id); return [200, { cut: true }]; }
+    const id = rest.slice(1), one = t.relations.find((r) => r.id === id);
+    if (method === 'DELETE' && t.invitations.some((i) => i.id === id)) { t.invitations = t.invitations.filter((i) => i.id !== id); return [200, { cut: true }]; }
     if (method === 'PATCH' && one) { if (body.ask_each_visit !== undefined) { one.asked_each_visit = body.ask_each_visit; one.rights.asked_each_visit = body.ask_each_visit; } return [200, { relationship: one }]; }
     return refused(404, 'not_found', 'This is no longer there.');
 }
-function machine(method, rest, body) {
-    if (method === 'GET' && rest === '') return [200, { relationships: tynn.relations }];
-    const [, id, what] = rest.split('/'), one = tynn.relations.find((r) => r.id === id);
+function machine(t, method, rest, body) {
+    if (method === 'GET' && rest === '') return [200, { relationships: t.relations }];
+    const [, id, what] = rest.split('/'), one = t.relations.find((r) => r.id === id);
     if (!one) return refused(404, 'not_found', 'This is no longer there.');
     if (method === 'PUT' && what === 'agents') { one.agents = body.agents; return [200, { ok: true }]; }
-    if (method === 'DELETE' && what === undefined) { tynn.relations = tynn.relations.filter((r) => r.id !== id); return [200, { cut: true }]; }
+    if (method === 'DELETE' && what === undefined) { t.relations = t.relations.filter((r) => r.id !== id); return [200, { cut: true }]; }
     return null;
 }
 async function answers(method, path, body, side) {
+    if (side === 'viewer' && path.startsWith(PAGE_CALLS)) {
+        if (path.endsWith('/accept')) newcomer.accepted = body;
+        return page(newcomer, method, path.slice(PAGE_CALLS.length), body);
+    }
+    if (side === 'machine' && !path.startsWith(HOST_CALLS)) return machine(newcomer, method, path.replace(/^.*?[/]relationships/, ''), body);
     const own = side === 'host' && path.startsWith(PAGE_CALLS), its = side === 'machine' && path.startsWith(HOST_CALLS);
     if (!own && !its) return null;
     tynn.asked.push([`${its ? 'machine ' : ''}${method} ${path.slice((own ? PAGE_CALLS : HOST_CALLS).length)}`, body]);
@@ -100,7 +108,7 @@ async function answers(method, path, body, side) {
     if (own && tynn.mode === 'out') return [401, { message: 'Unauthenticated.' }];
     if (own && tynn.mode === 'older') return [404, { message: 'Not Found' }];
     if (own && method !== 'GET' && tynn.hold) await tynn.hold;
-    return own ? page(method, path.slice(PAGE_CALLS.length), body) : machine(method, path.slice(HOST_CALLS.length), body);
+    return own ? page(tynn, method, path.slice(PAGE_CALLS.length), body) : machine(tynn, method, path.slice(HOST_CALLS.length), body);
 }
 const holding = () => { let go; tynn.hold = new Promise((r) => { go = r; }); return () => { tynn.hold = null; go(); }; };
 const said = (what) => tynn.asked.filter(([a]) => a === what).map(([, body]) => body);
@@ -266,8 +274,32 @@ try {
     check(await has(p, '[data-contacts="signed-out"]', 30_000) && await has(p, PERSON('mara')), '6b-signed-out-is-said-and-the-contacts-stay');
     await pictures(p, '7-signed-out');
     check(await click(p, act('sign-in')) && await has(p, '[data-settings-page="tynn"]'), '6c-and-leads-to-signing-in');
+
+    // ── SOMEBODY NEW: signed in, with no workspace yet ──
+    await g.viewer.start();
+    const n = g.viewer.page;
+    await uncover(g.viewer);
+    await go(n, 'genie://dashboard');
+    check(await has(n, '[data-onboarding]', 30_000) && await has(n, '[data-dashboard-tab="contacts"]', 60_000) && await n.evaluate(() => document.querySelectorAll('[data-onboarding]').length === 1), '7-the-first-steps-with-the-contacts-tab-beside-them');
+    await pictures(n, '8-somebody-new');
+    await click(n, '[data-dashboard-tab="contacts"]');
+    check(await until(async () => (await text(n, LIST))?.includes('No contacts yet'), 30_000), '7b-no-contacts-yet', await text(n, LIST));
+    await pictures(n, '8b-somebody-new-no-contacts');
+    await click(n, act('answer')); await has(n, '[data-invitation-typed]');
+    await type(n, FIRST);
+    await click(n, act('open-invitation'));
+    check(/You have no agents yet, so they see none of your agents/.test(await until(() => text(n, '[data-invitation-offer]'), 10_000) ?? ''), '7c-one-line-says-that-they-see-no-agent', await text(n, '[data-invitation-offer]'));
+    await pictures(n, '8c-somebody-new-accepts');
+    await click(n, act('add-workspace'));
+    check(await until(() => n.evaluate(() => { const at = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return at !== null && !at.closest('[data-invitation-offer]') && /workspace/i.test(at.closest('[role="dialog"], [data-react-fancy-modal]')?.textContent ?? ''); }), 10_000), '7d-the-button-adds-a-workspace');
+    await n.shot(join(OUT, '8d-adding-a-workspace.png'));
+    for (const key of ['keyDown', 'keyUp']) await n.send('Input.dispatchKeyEvent', { type: key, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(600);
+    check(await has(n, '[data-invitation-offer]', 5_000), '7e-and-the-invitation-is-still-open');
+    await click(n, act('accept'));
+    check(await has(n, `${LIST} [data-contact]`, 30_000) && JSON.stringify(newcomer.accepted?.agents) === '[]', '7f-accepted-without-an-agent', JSON.stringify(newcomer.accepted));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
-    await live?.host.page?.shot(join(OUT, '99-at-the-failure.png')).catch(() => {});
+    for (const x of live ? [live.host, live.viewer] : []) await x.page?.shot(join(OUT, `99-at-the-failure-${x.name}.png`)).catch(() => {});
 }
 await over();

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Shell } from '../src/renderer/Shell.js';
 import type { ContactsBridge } from '../src/core/contacts-page.js';
-import { EMPTY_FEATURES, type FeaturesData } from '../src/renderer/features.js';
+import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
 
 /**
@@ -51,7 +51,7 @@ describe('the first run', () => {
 
     it('signed in to Tynn: the same one invitation, with the Contacts tab beside it (Tynn #1555); signed out, no tab', () => {
         const contacts = { read: async () => ({ machine: 'alphar', contacts: [], invitations: [], agents: [], trouble: null }), subscribe: () => () => {} } as unknown as ContactsBridge;
-        const signed = (tynnSignedIn: boolean) => render(snapshot({ workspaces: [], agents: [] }), { contacts, features: { ...EMPTY_FEATURES, integrations: { tynnSignedIn, tynn: { user: null }, github: { status: 'signed-out' } } as unknown as FeaturesData['integrations'] } });
+        const signed = (tynnSignedIn: boolean) => render(snapshot({ workspaces: [], agents: [] }), { contacts, features: { ...EMPTY_FEATURES, integrations: { tynnSignedIn, tynn: { user: null }, github: { status: 'signed-out' } } as unknown as FeatureData['integrations'] } });
         expect(signed(true)).toContain('data-dashboard-tab="contacts"');
         expect(invitations(signed(true))).toBe(1);
         expect(signed(false)).not.toContain('data-dashboard-tab');

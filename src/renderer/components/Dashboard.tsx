@@ -8,7 +8,7 @@ import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/f
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
-import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -594,6 +594,8 @@ export interface DashboardProps {
     initialTab?: DashboardTab | undefined;
     /** This workstation's contacts (Tynn #1555); absent in a window that only looks, has one workspace, or shows another machine. */
     contacts?: ContactsProps | undefined;
+    /** The first steps, in the Agents tab's place while there is no workspace; only with `contacts`, whose tab is then there already. */
+    firstRun?: ReactNode;
     /** The clock the Activity tab reads its ages and days against; now by default (tests pass a fixed one). */
     activityNow?: number | undefined;
     /** The Activity tab's filter it opens with: All, every workspace, unless said. */
@@ -750,7 +752,7 @@ const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px]
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
 const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
-export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter , contacts }: DashboardProps) {
+export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter, contacts, firstRun }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
@@ -766,7 +768,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const [chosen, setTab] = useState<DashboardTab>(initialTab);
     // Without contacts of its own a window has no such tab, whatever was open before.
     const tab: DashboardTab = chosen === 'contacts' && !contacts ? 'agents' : chosen;
-    const people = useContacts(contacts, tab === 'contacts');
+    const people = useContacts(contacts, tab === 'contacts', { mark: [...(knownWorkspaces ?? []), ...reportedRows].map((x) => x.id).join(' '), addWorkspace: onAddWorkspace });
+    const starting = knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces;
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
@@ -884,7 +887,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
      * So: no table at all, because column headers over a void read as a list that failed to
      * load. One sentence that is true, and the single action that leads anywhere.
      */
-    if (knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces) {
+    if (starting && !(contacts && firstRun)) {
         return (
             <div data-dashboard="first-run" data-surface="dashboard" className="flex h-full flex-col items-center justify-center gap-4 px-8 text-center">
                 <h1 className="text-lg font-semibold tracking-tight">Nothing is being worked on yet</h1>
@@ -930,7 +933,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </div>
                 <div data-dashboard-controls="" className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 whitespace-nowrap @min-[460px]:gap-3">
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
-                {tab === 'agents' ? <>
+                {tab === 'agents' && !starting ? <>
                 {/* They come and go at the free end of the line, so no filter moves: at its left with one line, else at its right. */}
                 {!looking && ((waiting?.onDismissStale && staleItems.length > 0) || (waiting?.onDismissOlder && olderItems.length > 0)) ? <span className="order-last ml-auto flex shrink-0 items-center gap-1 @min-[460px]:gap-1.5 @min-[880px]:order-none @min-[880px]:ml-0">
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
@@ -1018,7 +1021,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     <Button size="xs" type="button" variant="ghost" icon="x" data-action="deck-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={() => setPutAway(refusal)} />
                 </div>
             </div> : null}
-            {tab === 'contacts' && people ? <><ContactsTab state={people} /><ContactsOver state={people} workspaces={named} /></> : tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
+            {tab === 'contacts' && people ? <><ContactsTab state={people} /><ContactsOver state={people} workspaces={named} /></> : tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : starting ? firstRun : <>
             {/*
              * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
              * agent, or to an agent with no row here, is a toast in the bottom-left column on every page (core/genie-notices.ts) -
