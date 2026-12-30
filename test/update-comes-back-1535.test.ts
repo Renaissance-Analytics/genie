@@ -31,9 +31,9 @@ const file = { refusing: false, refused: 0, until: Infinity };
 const fsp = createRequire(import.meta.url)('node:fs/promises') as Record<string, (...args: unknown[]) => Promise<unknown>>;
 const open = fsp['open']!;
 
-let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], atlas: AgentRecord, busy: AgentRecord;
+let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], ends: (() => void)[], atlas: AgentRecord, busy: AgentRecord;
 beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'genie-1535-back-')); hosts = []; drains = [];
+    dir = await mkdtemp(join(tmpdir(), 'genie-1535-back-')); hosts = []; drains = []; ends = [];
     atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
     busy = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'busy', provider: 'claude' });
     Object.assign(file, { refusing: false, refused: 0, until: Infinity });
@@ -49,6 +49,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
     file.refusing = false;
+    for (const end of ends) end();
     for (const d of drains) d.force();
     for (const h of hosts) { await h.stopAll(); await h.drained(1_000); }
     fsp['open'] = open; syncBuiltinESMExports();
@@ -61,6 +62,7 @@ function genie(options: { slow?: boolean; refuse?: () => StartRefused | null; ac
     let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
     let endNow: () => void = () => undefined;
     const ended = new Promise<void>((resolve) => { endNow = resolve; });
+    ends.push(() => { endNow(); });
     const killed = (targets: readonly ProcessInfo[]) => { const ids = new Set(targets.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: targets.length, refused: false }; };
     const tree: ProcessTree = {
         snapshot: () => [...processes], killTree: killed,
@@ -77,7 +79,7 @@ function genie(options: { slow?: boolean; refuse?: () => StartRefused | null; ac
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' }); onRun(record.id); },
                 prompt: (content) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, cancel: () => Promise.resolve(),
-                kill: () => { running = false; }, get running() { return running; }, get cliSessionId() { return null; },
+                kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
             };
             return driver;
         },
