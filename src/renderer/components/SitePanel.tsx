@@ -1,6 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AtWork } from '../../core/at-work.js';
+import type { Bounds } from '../../core/site-panel-views.js';
 import { HostButton } from './HostButton.js';
 import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js';
 
@@ -8,7 +9,8 @@ import { NO_SITE_STATE, SingleSiteBar, type SiteState } from './SingleSiteBar.js
 export interface SitePanelLive {
     /** `workspace:tab:cell` (core/workspace-tabs.ts `panelKey`). */
     readonly panelKey: string;
-    readonly onBounds: (panelKey: string, host: string, bounds: { x: number; y: number; width: number; height: number }) => void;
+    /** `moved`: the box alone moved, as what it is in was scrolled. */
+    readonly onBounds: (panelKey: string, host: string, bounds: Bounds, moved: boolean) => void;
     readonly onHide: (panelKey: string) => void;
     readonly onReload: (panelKey: string) => void;
     readonly onBack: (panelKey: string) => void;
@@ -86,7 +88,7 @@ function LiveSite({ host, live }: { host: string; live: SitePanelLive }) {
     useLayoutEffect(() => {
         const report = () => {
             const r = box.current?.getBoundingClientRect();
-            if (r) calls.current.onBounds(panelKey, host, { x: r.left, y: r.top, width: r.width, height: r.height });
+            if (r) calls.current.onBounds(panelKey, host, { x: r.left, y: r.top, width: r.width, height: r.height }, false);
         };
         report();
         const ro = new ResizeObserver(report);

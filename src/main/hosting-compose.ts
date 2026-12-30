@@ -77,12 +77,14 @@ export type FrontDoorStatus =
      * Off: no bundled Caddy or no CA (`reason` alone), or — `blocked` — a port the front door needs is held by another
      * process (or refused by the OS): Caddy is not started and not restarted until the person tries again.
      */
-    | { running: false; reason: string; blocked?: { port: FrontDoorPort; holder: string | null } };
+    | { running: false; reason: string; /** More about it, for who mends it: where Genie looked. */ detail?: string; blocked?: { port: FrontDoorPort; holder: string | null } };
 
 /** What the hosting is built with, beyond the supervisor and the settings: the same options compose has always taken. */
 export interface HostingOptions {
     /** Why there is no bundled Caddy, when the caller knows (genie-host: the launch input it lacks); the generic reason otherwise. */
     readonly noCaddyReason?: string;
+    /** More about it: where it looked. */
+    readonly noCaddyDetail?: string;
     /** What this hosting was started without, each with what goes without it — shown in Hosting (genie-host's launch inputs). */
     readonly problems?: readonly string[];
     /**

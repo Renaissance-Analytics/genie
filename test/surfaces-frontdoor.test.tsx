@@ -66,6 +66,12 @@ describe('the front door lines', () => {
         expect(html).not.toMatch(/Trust certificate|Set up/);
     });
 
+    it('a part of Genie is missing: the sentence stands alone, and where it looked is in closed details (Tynn #1648)', () => {
+        const html = render({ running: false, reason: 'Install Genie again.', detail: 'There is no Caddy at /opt/caddy' });
+        expect(lines(html)).toEqual(['data-frontdoor-line="off"']);
+        expect(html).toMatch(/Install Genie again[.]<[^]*<details(?![^>]* open)[^>]*><summary[^>]*>Details<[^]*There is no Caddy at [/]opt[/]caddy<[^]*<[/]details>/);
+    });
+
     it('no bundled Caddy: the reason, and nothing to click', () => {
         const html = render({ running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
         expect(lines(html)).toEqual(['data-frontdoor-line="off"']);

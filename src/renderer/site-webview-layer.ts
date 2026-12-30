@@ -32,6 +32,8 @@ interface LayerElement {
 
 export interface SiteWebviewLayer {
     show(panelKey: string, host: string, bounds: Bounds): Promise<Prepared>;
+    /** Its box is somewhere else in the window: a page that is shown goes along at once. */
+    move(panelKey: string, bounds: Bounds): void;
     hide(panelKey: string): void;
     reload(panelKey: string): void;
     back(panelKey: string): void;
@@ -129,6 +131,7 @@ export function siteWebviewLayer(options: { readonly doc: LayerDocument; readonl
             refused(panelKey, null);
             return views.show(panelKey, host, bounds);
         },
+        move() {},
         hide(panelKey) { ticket(panelKey); views.hide(panelKey); },
         reload(panelKey) { views.reload(panelKey); },
         back(panelKey) { pages.get(panelKey)?.back(); },

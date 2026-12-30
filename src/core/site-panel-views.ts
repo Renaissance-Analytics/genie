@@ -16,6 +16,8 @@ export interface Bounds {
     readonly y: number;
     readonly width: number;
     readonly height: number;
+    /** What of it can be seen: the rest is cut off (Tynn #1648). Not given: all of it. */
+    readonly seen?: Omit<Bounds, 'seen'>;
 }
 
 export interface PanelViewPort {
