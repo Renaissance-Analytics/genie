@@ -80,9 +80,26 @@ export class ProviderProblem extends Error {
 export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[]): Promise<Reply<{ readonly text: string }>>; now(): number }
 export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
 
+/**
+ * ONE SIGN-IN ON THE PROVIDER'S PAGE, IN THE PERSON'S BROWSER. The host makes all of it anew each time and catches the answer: the browser is
+ * where the person sits, which may be another computer than the host's, and an adapter is not to know. `ask` opens the page (https, and only
+ * at `pageHost`) and gives the code of the one answer with this `state`; it ends when the person stops it, and after a time.
+ */
+export interface BrowserSignIn {
+    /** An address on 127.0.0.1 at a port of its own. */
+    readonly redirectUri: string;
+    readonly state: string;
+    /** PKCE, S256. */
+    readonly challenge: string;
+    readonly verifier: string;
+    ask(pageUrl: string): Promise<Reply<{ readonly code: string }>>;
+}
+/** `http`: as in `open`, held to the adapter's hosts and without a sign-in. */
+export interface BrowserPorts extends Pick<SignInPorts, 'http' | 'now'> { readonly page: BrowserSignIn; readonly signal: AbortSignal }
+
 /** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
-    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[] }
+    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[]; /** The one host of the provider's sign-in page. It is no host of its API. */ readonly pageHost: string; /** Registers when the provider asks for it, asks the person, and changes the code for what is kept. */ signIn(ports: BrowserPorts): Promise<Reply<{ readonly kept: string }>> }
     | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[] }
     | { readonly how: 'key'; readonly pageUrl: string; readonly scopes: readonly string[] });
 

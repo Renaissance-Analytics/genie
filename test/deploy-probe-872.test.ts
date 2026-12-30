@@ -294,7 +294,7 @@ describe('a deploy hook', () => {
 /** A sign-in whose refresh token works once, as DigitalOcean's. */
 describe('a sign-in that renews itself', () => {
     const browser = (spent: string[]): ConnectWay => ({
-        how: 'browser', allows: 'x', registerUrl: null, scopes: [],
+        how: 'browser', allows: 'x', registerUrl: null, scopes: [], pageHost: 'cloud.example', signIn: async () => ({ ok: false, why: 'refused', reason: 'Not in this test.' }),
         open: async (kept, ports) => {
             const { refresh } = JSON.parse(kept!) as { refresh: string };
             if (spent.includes(refresh)) return { ok: false, why: 'sign-in-again', reason: 'This one was used before.' };
