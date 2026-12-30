@@ -277,7 +277,7 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     it('what Codex lists as on counts too: no start; nor where it does not list one (Tynn #1586)', async () => {
         for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) {
             expect(await refused({ listed: { [name]: true } }), name).toBe(`${REPLACED}${WHO}`);
-            expect(await refused({ listed: { [name]: null } }), `${name}, not listed`).toBe(`${NOT_HELD}${WHO}`);
+            expect(await refused({ version: 'codex-cli 0.199.0', listed: { [name]: null } }), `${name}, not listed`).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
         }
         // CONTROL: any other one is no matter of a review.
         expect(await refused({ listed: { another: true } })).toBe('it started');
