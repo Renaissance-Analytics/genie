@@ -47,7 +47,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     } as Partial<ProviderAdapter> as ProviderAdapter;
     const sessions = new ProviderSessions({ now: () => clock.now, markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (() => { throw new Error('nothing is sent here'); }) as unknown as typeof fetch });
     const targets = targetBook(join(dir, 'targets.json')), file = join(dir, 'audit.jsonl'), audit = new DeployAudit(file, { knownSecrets: () => [], now: () => clock.now }), adapterOf = () => adapter;
-    const newestCommit = async () => ({ ok: true, commit: COMMIT }) as const, rulesFor = () => rulesFrom([setup.rules]);
+    const newestCommit = async () => ({ ok: true, commit: COMMIT }) as const, rulesFor = () => rulesFrom([{ deeds: { again: 'alone', back: 'alone' } }, setup.rules]);
     const runner = new DeployRunner({ sessions, accounts, targets, audit, newestCommit, adapter: adapterOf, keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor }, file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: () => undefined, now: () => clock.now, wait: async () => undefined });
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter: adapterOf, newestCommit, now: () => clock.now });
     const callers: Record<string, Caller> = { atlas: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir }, birch: { agentId: 'a-2' as AgentId, agentName: 'birch', workspaceId: 'ws-2', workspacePath: dir }, app: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir, kind: 'app' } };
