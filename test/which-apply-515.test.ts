@@ -115,10 +115,19 @@ async function host(over: { files?: Partial<ComplianceFilePorts>; env?: () => Pr
     const answer = async (choose: (id: string) => string, by?: 'guest') => {
         const q = card(), ids = idsOn(q);
         await attention.answer(q.id, { selections: ids.map((id) => [choose(id)]), note: '', ...(by ? { by } : {}) });
-        await until('the next card, or its end', async () => !attention.pending().some((p) => p.id === q.id)); await settled();
+        await dealtWith(q);
         return ids;
     };
-    return { runs, attention, inbox, asking, compliance, held, door, mails, prompts, ask, look, reply, card, idsOn, answer, home };
+    /**
+     * What the person did with this card is done: written, the next card there or the asking over, and the note that it waits put away, which is the
+     * last of it. That takes as long as the disk does, and not a fixed time (Tynn #1605).
+     */
+    const dealtWith = (q: PendingQuestion) => until('the card to be dealt with', async () => {
+        if (attention.pending().some((p) => p.id === q.id)) return false;
+        try { return !(q.id in (JSON.parse(await readFile(join(home, 'questions.json'), 'utf8')) as object)); } catch { return false; }
+    });
+    const dismiss = async () => { const q = card(); await attention.dismiss(q.id); await dealtWith(q); };
+    return { runs, attention, inbox, asking, compliance, held, door, mails, prompts, ask, look, reply, card, idsOn, answer, dealtWith, dismiss, home };
 }
 const askOf = (id: string): string => OBLIGATIONS.flatMap((o) => o.questions).find((q) => q.id === id)!.ask;
 const standingIn = async (g: Awaited<ReturnType<typeof host>>, id: string) => { const s = await g.compliance.scope('shop'); if (!s.ok) throw new Error(s.reason); return s.scope.obligations.find((o) => o.id === id)!; };
@@ -189,8 +198,7 @@ describe('what a repo says is data', () => {
         const yes = (question: string, where?: string) => ({ question, shows: 'yes', seen: [{ text: 'It is there', ...(where ? { where } : {}) }] });
         await g.look([yes('Q-SOC2-ASKED', 'src/gone.ts:1'), yes('Q-ISO27001-ASKED', '../outside.ts:1'), yes('Q-US-AGENCY', join(dir, 'outside.ts')), yes('Q-CALIFORNIA', 'src/'), yes('Q-EU-FINANCE')]);
         expect(await saved()).toEqual({});
-        await g.attention.dismiss(g.card().id);
-        await settled();
+        await g.dismiss();
         expect(await g.look([yes('Q-US-DEFENSE', 'src/schema.ts:1')])).toMatch(/yes to Q-US-DEFENSE/);
     });
 
@@ -206,8 +214,7 @@ describe('what a repo says is data', () => {
         expect(mail).toContain(`${ALL.length} questions are for the person`);
         expect(await saved()).toEqual({});
         expect(JSON.stringify(g.attention.pending())).not.toMatch(/compliant/i);
-        await g.attention.dismiss(g.card().id);
-        await settled();
+        await g.dismiss();
         expect(await g.look('I had a look.')).toMatch(/not a list of findings. Nothing was saved/);
         expect(await g.look('{"found": "all of them"}')).toMatch(/not a list of findings. Nothing was saved, and nobody was asked/);
         expect([g.attention.pending(), await saved()]).toEqual([[], {}]);
@@ -221,8 +228,7 @@ describe('what a repo says is data', () => {
         expect(asked).toContain('Genie left out what the review wrote about this place');
         expect(mail).toMatch(/Genie left out the words of 2 findings, because they may hold a secret\. Not checked: whether a value of the workspace's env/);
         expect(asked + mail + await readFile(join(g.home, 'questions.json'), 'utf8')).not.toContain(KEY);
-        await g.attention.dismiss(g.card().id);
-        await settled();
+        await g.dismiss();
     });
 
     it('its text is shown as it is: no link, no picture, no heading of its own', () => {
@@ -252,7 +258,8 @@ describe('whose answer stays', () => {
         await until('the prompt', () => g.prompts.length === 1);
         await g.compliance.answer('shop', { [CARD]: 'no' }, 'person');
         g.reply(JSON.stringify({ found: [STRIPE, NO_HEALTH] }));
-        await until('the card', () => g.attention.pending().length === 1);
+        // The review's own mail comes after its card. On a busy machine it came after this answer's too, and was read as that one (Tynn #1605).
+        await until('the card and the mail', () => g.attention.pending().length === 1 && g.mails.length === 1);
         expect((await saved())[CARD]).toEqual({ answer: 'no', by: 'person', on: TODAY });
         await g.compliance.answer('shop', { [PHI]: 'yes' }, 'person');
         await g.answer((id) => (id === PHI ? 'No' : 'Not sure'), 'guest');
@@ -305,8 +312,7 @@ describe('the person is asked the rest', () => {
         const first = await g.answer(() => 'Not sure');
         expect(await saved()).toEqual({});
         expect(g.idsOn(g.card()).some((id) => first.includes(id))).toBe(false);
-        await g.attention.dismiss(g.card().id);
-        await settled();
+        await g.dismiss();
         expect([g.attention.pending(), await saved()]).toEqual([[], {}]);
         // The next run asks what is open, from the start, and one card is enough.
         await g.look([]);
@@ -358,7 +364,7 @@ describe('the person is asked the rest', () => {
         const q = g.card();
         await g.attention.answer(q.id, { selections: q.questions.map(() => ['Yes']), note: '' });
         await until('the mail', () => g.mails.length > n);
-        await settled();
+        await g.dealtWith(q);
         expect(g.mails.slice(n)).toEqual([expect.stringMatching(/what was answered about .* could not be saved\. Not saved\. .*Too much waits/s)]);
         expect([g.attention.pending(), await saved(), g.held.items()]).toEqual([[], {}, []]);
     });
@@ -371,7 +377,7 @@ describe('the person is asked the rest', () => {
         const q = g.card();
         await g.attention.answer(q.id, { selections: q.questions.map(() => ['Yes']), note: '' });
         await until('the mail', () => g.mails.length > n);
-        await settled();
+        await g.dealtWith(q);
         expect(g.mails.slice(n)).toEqual([expect.stringMatching(/what was answered about .* could not be saved/)]);
         expect([g.attention.pending(), await saved()]).toEqual([[], {}]);
     });
