@@ -87,7 +87,7 @@ describe('the button, pressed', () => {
         expect(calls).toBe(2);
     });
 
-    it('while it opens, the button says so (busy); a failure is said beside it with Retry, and Retry asks again', async () => {
+    it('while it opens, the button says so (busy); a failure is said at the button, which asks again when pressed', async () => {
         let release: (r: Opened) => void = () => {};
         let calls = 0;
         const open = () => { calls += 1; return new Promise<Opened>((resolve) => { release = resolve; }); };
@@ -97,16 +97,12 @@ describe('the button, pressed', () => {
         await act(async () => { release({ ok: false, reason: 'no shell' }); });
         await flush();
         expect(terminalButton()!.getAttribute('aria-busy')).toBeNull();
-        const said = host.querySelector('[data-scratch-terminal-error]');
-        expect(said?.textContent).toContain('no shell');
-        const retry = host.querySelector('[data-action="open-scratch-terminal-retry"]') as HTMLButtonElement | null;
-        expect(retry).not.toBeNull();
-        expect(retry!.hasAttribute('data-react-fancy-button')).toBe(true);
-        await act(async () => { retry!.click(); });
+        expect(document.querySelector('[data-action-refused="terminal.open"]')?.textContent).toContain('no shell');
+        await act(async () => { terminalButton()!.click(); });
         expect(calls).toBe(2);
         await act(async () => { release({ ok: true }); });
         await flush();
         // Control: the failure is gone once one opened.
-        expect(host.querySelector('[data-scratch-terminal-error]')).toBeNull();
+        expect(document.querySelector('[data-action-refused]')).toBeNull();
     });
 });

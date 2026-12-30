@@ -8,6 +8,7 @@ import { processTools, type ProcessToolsDeps } from './mcp-tools-processes.js';
 import { flowTools, type FlowToolsDeps } from './mcp-tools-flows.js';
 import { complianceTools, type ComplianceToolDeps } from './mcp-tools-compliance.js';
 import { computerLoadTools, type ComputerLoadToolDeps } from './mcp-tools-computer-load.js';
+import { pinTools, type PinToolDeps } from './mcp-tools-pin.js';
 import { councilTools, type CouncilToolDeps } from './mcp-tools-council.js';
 import { mailTools, type MailToolsDeps } from './mcp-tools-mail.js';
 import { workspaceTabsTools, type WorkspaceTabsToolDeps } from './mcp-tools-workspace-tabs.js';
@@ -45,6 +46,8 @@ export interface AllToolsDeps {
     readonly playwright?: PlaywrightToolDeps;
     /** `council` (Tynn #865): this host's councils. Absent = not registered (the window, doctor mode). */
     readonly council?: CouncilToolDeps;
+    /** `pin` (Tynn #1611): what agents pin for the person. Absent = not registered (the window, doctor mode). */
+    readonly pin?: PinToolDeps;
     /** `compliance` (Tynn #512): this host's compliance answers. Absent = not registered (the window, doctor mode). */
     readonly compliance?: ComplianceToolDeps;
     /** `computerLoad` (Tynn #1439): what uses this computer. Absent = not registered (the window, doctor mode). */
@@ -79,6 +82,7 @@ export function allGenieTools(deps: AllToolsDeps, catalog: Catalog = genieCatalo
     if (deps.pages) bind(pagesTools(deps.pages));
     if (deps.playwright) bind(playwrightTools(deps.playwright));
     if (deps.council) bind(councilTools(deps.council));
+    if (deps.pin) bind(pinTools(deps.pin));
     if (deps.compliance) bind(complianceTools(deps.compliance));
     if (deps.computerLoad) bind(computerLoadTools(deps.computerLoad));
     bind(pluginTools({ ...deps.plugins, plugins: { ...deps.plugins.plugins, tools: () => refs.filter((ref) => admitted.has(ref.pluginId)) } }));
