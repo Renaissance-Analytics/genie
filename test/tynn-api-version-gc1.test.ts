@@ -388,6 +388,7 @@ describe('no Genie caller of Tynn forgets the header', () => {
     /** Files that build an `/api/v1/` URL for their OWN fetch (not TynnAccount.request), and the API they talk to. */
     const OWN_FETCH: Record<string, 'tynn' | 'not-tynn' | 'through-request'> = {
         'main/tynn-account.ts': 'tynn',
+        'main/managed-machine.ts': 'tynn', // a cloud workstation asks as itself, with no account (Tynn #1567)
         'main/crash-report-host.ts': 'tynn',
         'main/tynn-network.ts': 'tynn',
         'main/host-contacts.ts': 'tynn', // signed with the workstation's key, nobody has to be signed in (Tynn #1555)

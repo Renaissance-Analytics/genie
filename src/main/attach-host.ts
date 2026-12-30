@@ -36,6 +36,8 @@ export interface AttachHostPorts {
 
 /** The accounts and services, given once the host has made them (`wire`). Until then there are no items. */
 export interface AttachSources {
+    /** A cloud workstation (Tynn #1567): its key came in a file and it signs in by itself, so neither is ever missing from the keychain. */
+    readonly managed?: boolean;
     /** The Tynn account, once it has opened: is one on record (signed in or not), and is it signed in now. `null` = not open yet. */
     readonly tynn: () => { readonly onRecord: boolean; readonly signedIn: boolean } | null;
     /** The GitHub login on record, signed in or expired; `null` = none, or not open yet. */
@@ -154,10 +156,10 @@ export class AttachHost {
         return {
             attach: this.#record.attach,
             keychainAnswers: answers,
-            tynn: { onRecord: tynn?.onRecord === true, held: !answers || tynn === null || !tynn.onRecord || await held('tynn/pairing'), signedIn: tynn?.signedIn === true },
+            tynn: { onRecord: tynn?.onRecord === true, held: p.managed === true || !answers || tynn === null || !tynn.onRecord || await held('tynn/pairing'), signedIn: tynn?.signedIn === true },
             github: { login, held: !answers || login === null || await held('github/access') },
             agentKeys: { needs },
-            workstation: { recordedId: workstation.id, held: !answers || workstation.id === null || await held(workstation.secret) },
+            workstation: { recordedId: workstation.id, held: p.managed === true || !answers || workstation.id === null || await held(workstation.secret) },
             devices,
             remade: this.#record.remade,
             sites: p.sites(),

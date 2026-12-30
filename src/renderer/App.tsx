@@ -136,7 +136,7 @@ const NO_PLUGIN_EDITORS: readonly ClaimingEditor[] = [];
 import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
 import { hasFullControl } from '../core/full-control.js';
-import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
+import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
@@ -2772,8 +2772,8 @@ function DesktopApp({ bridge }: AppProps) {
                 onDisconnect: remote.disconnect,
                 // The visitor's agents and the ones there (Tynn #1268); never for the owner's own machine.
                 ...(remote.agentMail && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
-                // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else.
-                ...(hasFullControl(remote.state) ? {
+                // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else. None for a cloud workstation.
+                ...(hostUpdatesFromHere(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },
                     updatePrompt: remote.hostUpdate.offered ? { hostBuild: remote.state.hostBuild ?? null, clientBuild: remote.hostUpdate.ownBuild, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start, onDismiss: remote.hostUpdate.dismiss } : null,
                 } : {}),
