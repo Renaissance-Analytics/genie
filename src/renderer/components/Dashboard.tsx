@@ -743,6 +743,38 @@ const TAB_TOTAL = (crowded: boolean) => (crowded ? `${TAB_PILL} hidden @lg:inlin
 /** Something in it the person has not seen. */
 const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
 
+/** The chosen tab wholly in its bar, where the tabs are wider than it is. Only the bar scrolls, never the page. */
+function showChosenTab(bar: Element): void {
+    const chosen = bar.querySelector('[data-dashboard-tab][data-selected="true"]')?.getBoundingClientRect(), box = bar.getBoundingClientRect();
+    if (!chosen) return;
+    if (chosen.left < box.left) bar.scrollLeft -= box.left - chosen.left;
+    else if (chosen.right > box.right) bar.scrollLeft += chosen.right - box.right;
+}
+/**
+ * THE CHOSEN TAB IS ALWAYS WHOLE IN VIEW (Tynn #1555): when another is chosen, when the bar or a count in it changes, and after
+ * the person scrolled the bar by hand and then went on elsewhere - a press on Dashboard or on a notice, a jump, back from another window.
+ */
+function useChosenTabInView(top: HTMLElement | null, tab: DashboardTab): void {
+    useEffect(() => {
+        const list = top?.querySelector('[data-dashboard-tabs]'), bar = list?.parentElement;
+        if (!list || !bar) return;
+        const show = () => showChosenTab(bar);
+        const elsewhere = (e: Event) => { if (!(e.target instanceof Node && bar.contains(e.target))) show(); };
+        show();
+        const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(show);
+        sized?.observe(bar); sized?.observe(list);
+        document.addEventListener('pointerdown', elsewhere, true);
+        document.addEventListener('focusin', elsewhere);
+        window.addEventListener('focus', show); window.addEventListener('hashchange', show);
+        return () => {
+            sized?.disconnect();
+            document.removeEventListener('pointerdown', elsewhere, true);
+            document.removeEventListener('focusin', elsewhere);
+            window.removeEventListener('focus', show); window.removeEventListener('hashchange', show);
+        };
+    }, [top, tab]);
+}
+
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter, contacts, firstRun }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
@@ -766,6 +798,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const starting = knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces;
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
+    const [tabsRow, setTabsRow] = useState<HTMLDivElement | null>(null);
+    useChosenTabInView(tabsRow, tab);
     const crowded = tabCounts.fresh + tabCounts.needs > 0;
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
@@ -976,10 +1010,10 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              * themselves: every row went 43 px down and up again, under a press on its way. This row is always there and has one
              * height, so nothing that comes or goes in it moves a row.
              */}
-            <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
+            <div ref={setTabsRow} data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
             {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
             <Tabs className="-mb-px min-w-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
-                <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
+                <Tabs.List data-dashboard-tabs="" className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
                         <Icon name="users" size="sm" className="hidden @2xl:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
                     </Tabs.Tab>
@@ -992,7 +1026,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
                             <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" />Pinned
                             {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
-                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={`${TAB_PILL} ${pinsFresh(pins) ? PILL_FRESH : ''}`}>{pins.length}</span> : null}
+                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={pinsFresh(pins) ? `${TAB_PILL} ${PILL_FRESH}` : TAB_TOTAL(crowded)}>{pins.length}</span> : null}
                         </Tabs.Tab>
                     ) : null}
                     {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
