@@ -27,7 +27,7 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     underWay?: boolean | undefined;
     /** What it says while it is under way; its own words when absent. */
     busyWords?: string | undefined;
-    /** Why not is said at the foot of the page, after this name: where what stands under the button has to be read with it. */
+    /** Why not is said beside what was pressed; at the foot of the page, after this name, only where it would cover something with a meaning of its own or an action on another thing (another agent's row). */
     refusedAtFoot?: string | undefined;
 }
 
