@@ -5,7 +5,7 @@ import type { AuditActor } from './deploy-audit.js';
 import { repositoryAt, repositoryKey } from './deploy-branch.js';
 import { handleOf } from './deploy-connect.js';
 import type { CloudProvider, ResourceKind } from './deploy-plan.js';
-import type { ChoiceQuestion, Choices, CostReading, DeployReading, FieldAsked, HealthReading, LogPage, ProviderAdapter, ProviderRef, ProviderSession, Reply, ServiceReading, TargetSpec, Want } from './deploy-provider.js';
+import type { BesideThere, ChoiceQuestion, Choices, CostReading, DeployReading, FieldAsked, HealthReading, LogPage, ProviderAdapter, ProviderBeside, ProviderRef, ProviderSession, Reply, ServiceReading, TargetSpec, Want } from './deploy-provider.js';
 import type { DeployItem, DeployRunner, Looked, Proposed } from './deploy-runner.js';
 import type { ProviderSessions } from './deploy-session.js';
 import type { KeptTarget, TargetBook } from './deploy-targets.js';
@@ -140,6 +140,16 @@ export class DeployDesk {
     async choices(workspaceId: string, accountId: string, question: ChoiceQuestion): Promise<Said<{ readonly choices: Choices }>> {
         const at = this.#reach(workspaceId, accountId);
         return at.ok ? this.#fresh(`choices/${accountId}/${JSON.stringify([question.field, question.picked])}`, FRESH_MS, () => at.call((s) => at.adapter.choices(s, question))) : at;
+    }
+
+    /** What can stand beside a service at this account, and what of that is there. */
+    async beside(workspaceId: string, accountId: string): Promise<Said<{ readonly makes: ProviderBeside['makes']; readonly there: readonly BesideThere[] }>> {
+        const at = this.#reach(workspaceId, accountId);
+        if (!at.ok) return at;
+        const { beside } = at.adapter;
+        if (!beside) return { ok: true, makes: [], there: [] };
+        const read = await this.#fresh(`beside/${accountId}`, FRESH_MS, () => at.call((s) => beside.there(s)));
+        return read.ok ? { ok: true, makes: beside.makes, there: read.there } : no(read.reason);
     }
 
     /* ---------- wants ---------- */

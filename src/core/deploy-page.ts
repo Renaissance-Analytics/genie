@@ -110,13 +110,16 @@ export interface AccountCosts {
 
 export interface FoundService { readonly id: string; readonly name: string; readonly environment: string | null; readonly live: boolean; readonly repo: { readonly url: string; readonly branch: string | null; readonly folder: string | null } | null }
 export type ServiceKind = 'web' | 'worker' | 'static';
+/** What can stand beside a service. */
+export type BesideKind = 'database' | 'cache' | 'domain';
+export interface PageBeside { readonly id: string; readonly kind: string; readonly name: string; readonly says: string | null; readonly asks: readonly PageField[] }
 export type DeployQuestion =
-    | { readonly ask: 'services'; readonly accountId: string }
+    | { readonly ask: 'services' | 'beside'; readonly accountId: string }
     | { readonly ask: 'fields'; readonly accountId: string; readonly kind: ServiceKind; readonly picked: Readonly<Record<string, string>> }
     | { readonly ask: 'choices'; readonly accountId: string; readonly field: string; readonly picked: Readonly<Record<string, string>> };
 export interface PageField { readonly field: string; readonly label: string; readonly kind: 'choice' | 'number' | 'text' | 'yes-no'; readonly needed: boolean }
 export interface PageChoice { readonly value: string; readonly label: string }
-export type DeployAnswer = Said<{ readonly services: readonly FoundService[] } | { readonly fields: readonly PageField[] } | { readonly choices: readonly PageChoice[] | null; readonly source: string | null }>;
+export type DeployAnswer = Said<{ readonly services: readonly FoundService[] } | { readonly fields: readonly PageField[] } | { readonly choices: readonly PageChoice[] | null; readonly source: string | null } | { /** What an agent can have made there. */ readonly makes: readonly BesideKind[]; readonly there: readonly PageBeside[] }>;
 
 /* ---------- what the person does ---------- */
 
@@ -135,16 +138,20 @@ export interface NewPlace {
     readonly build: string | null;
     readonly start: string | null;
     readonly fields: Readonly<Record<string, string>>;
+    /** Databases and caches that are there, to connect: by id, with what that one asks for. */
+    readonly beside: readonly { readonly id: string; readonly fields: Readonly<Record<string, string>> }[];
     /** Settings and passwords its code reads. They go to the provider with the plan, and are held in memory only until then. */
     readonly variables: Readonly<Record<string, string>>;
 }
-export type Change = Pick<NewPlace, 'kind' | 'build' | 'start' | 'fields' | 'variables'>;
+export type Change = Pick<NewPlace, 'kind' | 'build' | 'start' | 'fields' | 'beside' | 'variables'>;
 export type DeployAct =
     | { readonly do: 'connect'; readonly provider: CloudName; readonly how: ConnectHow; readonly key?: string; readonly expiresAt?: string; readonly workspaces: readonly string[] }
     | { readonly do: 'stop-connecting' }
     | { readonly do: 'check' | 'disconnect'; readonly accountId: string }
     | { readonly do: 'share'; readonly accountId: string; readonly workspaces: readonly string[] }
     | { readonly do: 'add'; readonly place: NewPlace }
+    /** One that is there comes on the list, and goes on running as it does. */
+    | { readonly do: 'take'; readonly accountId: string; readonly serviceId: string }
     /** Only what is given is another; the rest stays as it is. */
     | { readonly do: 'change'; readonly placeId: string; readonly change: Change }
     | { readonly do: 'forget' | 'stop-managing'; readonly placeId: string }
@@ -214,6 +221,22 @@ export function backTo(now: PlaceNow | null): SeenDeploy | null {
 
 /** "engines / pricing-and-quotation". */
 export const repoWords = (repo: NonNullable<PagePlace['repo']>): string => (repo.folder === null || repo.folder === '' ? repo.name : `${repo.name} / ${repo.folder}`);
+
+/* ---------- what an agent is asked to prepare ---------- */
+
+export const BESIDE_NEW: Readonly<Record<BesideKind, string>> = { database: 'a new database', cache: 'a new cache', domain: 'a domain of its own' };
+export interface AskedFor { readonly name: string; readonly environment: string | null; readonly at: string; readonly accountId: string; readonly account: string; /** Null: it is not there yet. */ readonly placeId: string | null; readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null } | null }
+const ofWords = (of: AskedFor): string => `${of.name}${of.environment === null ? '' : `, ${of.environment}`}, at ${of.at}${of.account === '' ? '' : ` (${of.account})`}`;
+const idWords = (of: AskedFor): string[] => [
+    of.placeId === null ? `It is not there yet: add it to the account ${of.accountId}.` : `Its target is ${of.placeId}.`,
+    ...(of.repo === null ? [] : [`It runs ${of.repo.url}, branch ${of.repo.branch}${of.repo.folder === null ? '' : `, folder ${of.repo.folder}`}.`]),
+];
+/** The person reads it and sends it. No setting of the service is in it, by name or by value. `set`: what is picked in the form so far. */
+export const askForBeside = (kind: BesideKind, of: AskedFor, set: readonly (readonly [string, string])[] = []): string => [
+    `Prepare ${BESIDE_NEW[kind]} for ${ofWords(of)}.`, ...idWords(of), ...(set.length === 0 ? [] : [`Picked so far: ${set.map(([k, v]) => `${k} ${v}`).join(', ')}.`]),
+    kind === 'domain' ? 'Ask me for the domain.' : 'Show me what there is to pick, with its price, and ask me.', 'Then make one plan with the `deploy` tool. I approve it. Passwords I type myself on the Deployment tab.',
+].join('\n');
+export const askForVersion = (of: AskedFor): string => [`Deploy another version of ${ofWords(of)}.`, ...idWords(of), 'Show me the last commits of that branch and ask me which. Then deploy it with the `deploy` tool.'].join('\n');
 
 /** What stands first: what is broken, then what is under way or waits, then the rest as it was added. */
 const RANK: Readonly<Record<Light, number>> = { red: 0, amber: 1, green: 2, grey: 2 };

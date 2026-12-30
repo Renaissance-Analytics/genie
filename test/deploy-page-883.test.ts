@@ -124,11 +124,37 @@ describe('the host', () => {
         await w.act({ do: 'add', place: { ...w.place, accountId, repo: SHOP_REPO, folder: null, serviceId: 'app-1', name: 'shop', fields: {} } });
         const { id, kind } = (await w.page()).places[0]!;
         expect(kind).toBeNull();
-        expect(await w.act({ do: 'change', placeId: id, change: { kind: 'worker', build: null, start: null, fields: { size: 's-2' }, variables: { TOKEN: `${KEY}-two` } } })).toMatchObject({ ok: true, planId: expect.any(String) as string });
+        expect(await w.act({ do: 'change', placeId: id, change: { kind: 'worker', build: null, start: null, fields: { size: 's-2' }, beside: [], variables: { TOKEN: `${KEY}-two` } } })).toMatchObject({ ok: true, planId: expect.any(String) as string });
         expect(w.did.wants.at(-1)).toMatchObject({ kind: 'be', spec: { name: 'shop', kind: 'worker', start: null, fields: { size: 's-2' }, env: [{ name: 'TOKEN', secret: true }] } });
         expect((await w.page()).places[0]!.kind).toBe('worker');
         expect([JSON.stringify(w.said), filesText(w.home)].filter((x) => x.includes(KEY))).toEqual([]);
-        expect((await w.act({ do: 'change', placeId: id, change: { kind: 'web', build: null, start: null, fields: {}, variables: {} } }, 'ws-2')).ok).toBe(false);
+        expect((await w.act({ do: 'change', placeId: id, change: { kind: 'web', build: null, start: null, fields: {}, beside: [], variables: {} } }, 'ws-2')).ok).toBe(false);
+    });
+
+    it('a database that is there is connected as the provider names it, and of what was typed only what it asks for is taken', async () => {
+        const w = pageWorld(), accountId = await w.connect();
+        expect(await w.host.ask('ws-1', { ask: 'beside', accountId })).toEqual({ ok: true, makes: ['database', 'domain'], there: [{ id: 'db-9', kind: 'database', name: 'ledger', says: 'Postgres 17', asks: [{ field: 'variable', label: 'Its variable', kind: 'text', needed: true }] }] });
+        const add = (id: string) => w.act({ do: 'add', place: { ...w.place, accountId, beside: [{ id, fields: { variable: 'DATABASE_URL', size: 'huge' } }] } });
+        expect(await add('db-9')).toMatchObject({ ok: true, planId: expect.any(String) as string });
+        expect(w.did.wants.at(-1)).toMatchObject({ kind: 'be', spec: { resources: [{ kind: 'database', name: 'ledger', fields: { size: 'as-it-is', variable: 'DATABASE_URL' } }] } });
+        const places = (await w.page()).places.length;
+        expect(await add('db-gone')).toEqual({ ok: false, reason: 'A database or cache you picked is not there any more. Pick again.' });
+        expect((await w.page()).places).toHaveLength(places);
+        expect((await w.host.ask('ws-2', { ask: 'beside', accountId })).ok).toBe(false);
+    });
+
+    it('a service comes on the list as it is: nothing is planned and nothing is changed there', async () => {
+        const w = pageWorld(), accountId = await w.connect();
+        expect(await w.act({ do: 'take', accountId, serviceId: 'app-1' })).toEqual({ ok: true });
+        const page = await w.page();
+        expect([page.places.map((p) => [p.name, p.unmanaged]), page.plans, w.did.wants, w.did.applied]).toEqual([[['shop', true]], [], [], []]);
+        expect((await w.act({ do: 'take', accountId, serviceId: 'app-1' }, 'ws-2')).ok).toBe(false);
+    });
+
+    it('what is beside a service comes in as its id and what it asks for, and as nothing else', () => {
+        const act = (beside: unknown) => readAct({ do: 'change', placeId: 'p', change: { kind: 'web', build: null, start: null, fields: {}, beside, variables: {} } });
+        expect(act([{ id: 'db', fields: { variable: 'X' } }])).toMatchObject({ change: { beside: [{ id: 'db', fields: { variable: 'X' } }] } });
+        for (const wrong of [undefined, {}, [{ id: 'db' }], [{ id: 1, fields: {} }], [{ id: 'db', fields: {}, kind: 'bucket' }]]) expect(act(wrong)).toBeNull();
     });
 
     it('a service that is there is offered with the workspace\'s own address of its repository', async () => {

@@ -27,6 +27,7 @@ export function pageWorld(setup: Setup = {}) {
         ways: [{ how: 'key', allows: 'What you tick for the key.', pageUrl: 'https://cloud.example/keys', scopes: ['Deploy'], open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}) }) }],
         can: { goBack: 'own', costs: true, trialRun: false, buildLogs: true, runLogs: true }, costsEvery: { ms: 3_600_000, price: null }, variables: 'It does not hide them.',
         identity: async () => ({ ok: true, identity: { id: who, name: who } }), probeScopes: async () => ({ ok: true, scopes: { capabilities: [{ capability: 'deploy', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, expiresAt: null } }),
+        beside: { makes: ['database', 'domain'], there: async () => ({ ok: true, there: [{ ref: { id: 'db-9', kind: 'database', name: 'ledger' }, says: 'Postgres 17', fields: { size: 'as-it-is' }, asks: [{ field: 'variable', label: 'Its variable', kind: 'text', needed: true }] }] }) },
         services: async () => ({ ok: true, services: setup.services ?? [shop] }), live: async () => ({ ok: true, live: { service: null, state: 'a' } }),
         deploys: async () => (setup.deploysFail === undefined ? { ok: true, deploys: [{ id: 'd-2', commit: COMMIT, branch: 'main', state: 'live', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: false, why: 'live' } }, { id: 'd-1', commit: 'a'.repeat(40), branch: 'main', state: 'replaced', startedAt: NOW - 9, endedAt: NOW - 9, why: null, goBack: { can: true } }] } : { ok: false, why: 'unreachable', reason: setup.deploysFail }),
         health: async () => ({ ok: true, health: { state: 'green', why: 'It answers.', at: NOW } }),
@@ -49,6 +50,6 @@ export function pageWorld(setup: Setup = {}) {
     const page = async (workspaceId = 'ws-1') => { const read = await host.page(workspaceId); said.push(read); if (!read.ok) throw new Error(read.reason); return read.page; };
     /** An account by a key, as the person connects it. */
     const connect = async (provider: CloudProvider = 'laravel-cloud', workspaces: readonly string[] = []): Promise<string> => { const done = await act({ do: 'connect', provider, how: 'key', key: KEY, workspaces }); if (!done.ok || done.accountId === undefined) throw new Error(JSON.stringify(done)); return done.accountId; };
-    const place = { repo: ENGINES_REPO, branch: 'main', folder: 'pricing', serviceId: null, name: 'pricing', environment: 'Staging', kind: 'web' as const, build: null, start: null, fields: { size: 's-1' }, variables: {} };
+    const place = { repo: ENGINES_REPO, branch: 'main', folder: 'pricing', serviceId: null, name: 'pricing', environment: 'Staging', kind: 'web' as const, build: null, start: null, fields: { size: 's-1' }, beside: [], variables: {} };
     return { home, host, deployment, did, clock, held, told, act, page, connect, said, place, away };
 }

@@ -8,7 +8,7 @@ import { connectInBrowser, type BrowserAt } from './deploy-browser.js';
 import { checkAccount, connectAccount, disconnectAccount } from './deploy-connect.js';
 import { planRead } from './deploy-deck.js';
 import type { DeployHost } from './deploy-host.js';
-import type { CostReading, ProviderAdapter, Want } from './deploy-provider.js';
+import type { CostReading, ProviderAdapter, TargetSpec, Want } from './deploy-provider.js';
 import type { Proposed } from './deploy-runner.js';
 import type { RulePlace } from './deploy-rule-book.js';
 import type { KeptTarget } from './deploy-targets.js';
@@ -38,7 +38,7 @@ export interface Asker { readonly open: BrowserAt['open'] | null }
 const PERSON = { kind: 'person' } as const;
 const no = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason });
 const NOT_HERE = 'There is no such place to deploy to in this workspace.';
-const WRITTEN: ReadonlySet<DeployAct['do']> = new Set(['disconnect', 'share', 'add', 'forget']);
+const WRITTEN: ReadonlySet<DeployAct['do']> = new Set(['disconnect', 'share', 'add', 'take', 'forget']);
 /** A connection's end is shown this long, for a window that was away meanwhile. */
 const CONNECTED_FOR_MS = 60_000;
 
@@ -62,7 +62,7 @@ export function costsOf(reading: CostReading, readAt: number, places: readonly {
 }
 
 /** Every typed setting is taken for a secret: its name is in the plan, its value never. */
-const asked = ({ kind, build, start, fields, variables }: Change) => ({ kind, build, start, fields, resources: [], env: Object.keys(variables).map((name) => ({ name, mark: '', secret: true })) });
+const asked = ({ kind, build, start, fields, variables }: Change, resources: TargetSpec['resources']) => ({ kind, build, start, fields, resources, env: Object.keys(variables).map((name) => ({ name, mark: '', secret: true })) });
 
 export class DeployPageHost {
     readonly #ports: DeployPagePorts;
@@ -155,6 +155,7 @@ export class DeployPageHost {
             const [found, repos] = await Promise.all([desk.found(workspaceId, q.accountId), this.#ports.repos(workspaceId)]);
             return found.ok ? { ok: true, services: found.services.map((s) => ({ id: s.ref.id, name: s.ref.name, environment: s.environment, live: s.lastDeploy !== null, repo: s.repo === null ? null : { ...s.repo, url: repoNamed(repos, s.repo.url).url } })) } : found;
         }
+        if (q.ask === 'beside') { const read = await desk.beside(workspaceId, q.accountId); return read.ok ? { ok: true, makes: read.makes, there: read.there.map(({ ref, says, asks }) => ({ id: ref.id, kind: ref.kind, name: ref.name, says, asks })) } : read; }
         if (q.ask === 'fields') { const read = await desk.fields(workspaceId, q.accountId, q.kind, q.picked); return read.ok ? { ok: true, fields: read.fields } : read; }
         const read = await desk.choices(workspaceId, q.accountId, { field: q.field, picked: q.picked });
         return !read.ok ? read : read.choices.listed ? { ok: true, choices: read.choices.choices.map(({ value, label }) => ({ value, label })), source: read.choices.source } : { ok: true, choices: null, source: null };
@@ -190,7 +191,13 @@ export class DeployPageHost {
                 return accounts.update(act.accountId, { workspaces }) === null ? no('This account is not connected any more.') : { ok: true };
             }
             case 'add': return this.#add(workspaceId, act.place);
-            case 'change': { const want = desk.beWant(workspaceId, act.placeId, asked(act.change)); return want.ok ? this.#propose(workspaceId, act.placeId, want.want, act.change.variables) : want; }
+            case 'take': { const made = await desk.adopt(workspaceId, act.accountId, act.serviceId); return made.ok ? { ok: true } : made; }
+            case 'change': {
+                const target = desk.target(workspaceId, act.placeId), beside = target === null ? no(NOT_HERE) : await this.#beside(workspaceId, target.accountId, act.change.beside);
+                if (!beside.ok) return beside;
+                const want = desk.beWant(workspaceId, act.placeId, asked(act.change, beside.resources));
+                return want.ok ? this.#propose(workspaceId, act.placeId, want.want, act.change.variables) : want;
+            }
             case 'forget': {
                 if (!desk.target(workspaceId, act.placeId)) return no(NOT_HERE);
                 if (runner.items(workspaceId).some((i) => i.targetId === act.placeId && i.state === 'running')) return no('Genie is working on it. Wait until that ends.');
@@ -236,13 +243,25 @@ export class DeployPageHost {
         }
     }
 
+    /** The picked ones as the provider names them now. Of what was typed only what that one asks for is taken: it cannot be made another. */
+    async #beside(workspaceId: string, accountId: string, picked: Change['beside']): Promise<Said<{ readonly resources: TargetSpec['resources'] }>> {
+        if (picked.length === 0) return { ok: true, resources: [] };
+        const read = await this.#ports.deployment.desk.beside(workspaceId, accountId);
+        if (!read.ok) return read;
+        const found = picked.map(({ id, fields }) => ({ one: read.there.find((b) => b.ref.id === id), fields }));
+        if (found.some(({ one }) => one === undefined)) return no('A database or cache you picked is not there any more. Pick again.');
+        return { ok: true, resources: found.map(({ one, fields }) => ({ kind: one!.ref.kind as TargetSpec['resources'][number]['kind'], name: one!.ref.name, fields: { ...one!.fields, ...Object.fromEntries(one!.asks.flatMap((a) => (fields[a.field] ? [[a.field, fields[a.field]!]] : []))) } })) };
+    }
+
     async #add(workspaceId: string, place: NewPlace): Promise<Acted> {
-        const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } = place;
+        const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, beside: picked, variables } = place;
+        const beside = await this.#beside(workspaceId, accountId, picked);
+        if (!beside.ok) return beside;
         const made: Said<{ readonly target: KeptTarget; readonly asItWas?: boolean }> = serviceId === null ? desk.add(workspaceId, { accountId, name, environment, repo, branch, folder }) : await desk.adopt(workspaceId, accountId, serviceId, { repo, branch, folder });
         if (!made.ok) return made;
         // One that runs this repository already is only deployed; anything else has to become it.
-        const want = serviceId !== null && made.asItWas === true && Object.keys(variables).length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
-            : desk.beWant(workspaceId, made.target.id, asked({ kind, build, start, fields, variables }));
+        const want = serviceId !== null && made.asItWas === true && Object.keys(variables).length === 0 && picked.length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
+            : desk.beWant(workspaceId, made.target.id, asked({ kind, build, start, fields, beside: picked, variables }, beside.resources));
         const done = want.ok ? await this.#propose(workspaceId, made.target.id, want.want, variables) : want;
         // What could not even be planned leaves nothing in the list; the person mends the form and asks again.
         if (!done.ok) targets.remove(made.target.id);

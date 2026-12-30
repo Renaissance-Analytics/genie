@@ -962,7 +962,7 @@ function ShellBody({
         const agent = agentToAsk(workspaceId);
         return (
             <ErrorBoundary surface="Deployment" resetKeys={[workspaceId]}>
-                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the deploy') } : undefined}
+                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { name: agent.name, run: (text, label) => askAgent(agent.id, text, label) } : undefined}
                     onSave={(name, text) => saveBytes(name, [new TextEncoder().encode(text)])} />
             </ErrorBoundary>
         );

@@ -31,21 +31,24 @@ const isHow = (v: unknown): v is ConnectHow => v === 'browser' || v === 'tool' |
 export function readQuestion(v: unknown): DeployQuestion | null {
     if (!isFields(v) || !isText(v.accountId)) return null;
     const { ask, accountId, kind, field, picked } = v;
-    if (ask === 'services') return { ask, accountId };
+    if (ask === 'services' || ask === 'beside') return { ask, accountId };
     if (!isTextByName(picked)) return null;
     return ask === 'fields' && isKind(kind) ? { ask, accountId, kind, picked } : ask === 'choices' && isText(field) ? { ask, accountId, field, picked } : null;
 }
 
+/** Each with what it asks for, and nothing else of it. */
+const areBeside = (v: unknown): v is NewPlace['beside'] => Array.isArray(v) && v.length <= MANY && v.every((x) => isFields(x) && isText(x.id) && isTextByName(x.fields) && Object.keys(x).length === 2);
+
 function readPlace(v: unknown): NewPlace | null {
     if (!isFields(v)) return null;
-    const { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } = v;
-    return isText(accountId) && isText(repo) && isText(branch) && isTextOrNull(folder) && isTextOrNull(serviceId) && isText(name) && isText(environment) && isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && isTextByName(variables)
-        ? { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } : null;
+    const { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, beside, variables } = v;
+    return isText(accountId) && isText(repo) && isText(branch) && isTextOrNull(folder) && isTextOrNull(serviceId) && isText(name) && isText(environment) && isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && areBeside(beside) && isTextByName(variables)
+        ? { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, beside, variables } : null;
 }
 function readChange(v: unknown): Change | null {
     if (!isFields(v)) return null;
-    const { kind, build, start, fields, variables } = v;
-    return isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && isTextByName(variables) ? { kind, build, start, fields, variables } : null;
+    const { kind, build, start, fields, beside, variables } = v;
+    return isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && areBeside(beside) && isTextByName(variables) ? { kind, build, start, fields, beside, variables } : null;
 }
 function readRulesOf(v: unknown): RulesOf | null {
     if (!isFields(v)) return null;
@@ -63,6 +66,7 @@ export function readAct(v: unknown): DeployAct | null {
         case 'check': case 'disconnect': return isText(accountId) ? { do: v.do, accountId } : null;
         case 'share': return isText(accountId) && areTexts(v.workspaces) ? { do: v.do, accountId, workspaces: v.workspaces } : null;
         case 'add': { const place = readPlace(v.place); return place === null ? null : { do: v.do, place }; }
+        case 'take': return isText(accountId) && isText(v.serviceId) ? { do: v.do, accountId, serviceId: v.serviceId } : null;
         case 'change': { const change = readChange(v.change); return isText(placeId) && change !== null ? { do: v.do, placeId, change } : null; }
         case 'forget': case 'stop-managing': return isText(placeId) ? { do: v.do, placeId } : null;
         case 'deploy': return isText(placeId) && isTextOrNull(v.commit) ? { do: v.do, placeId, commit: v.commit } : null;

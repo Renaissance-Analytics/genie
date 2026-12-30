@@ -2,7 +2,7 @@ import { Button, Callout, Card, Chart, Dropdown, Icon } from '@particle-academy/
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CAPABILITY_WORDS, type ConnectHow } from '../../core/deploy-account.js';
-import { aboutWords, agoWords, allCostsWords, backTo, COSTS_OLD_MS, inOrder, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
+import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, type CloudName } from '../../core/deploy-view.js';
 import { useOnlyLook } from '../only-look.js';
 import { useOnPage } from '../on-page.js';
@@ -31,7 +31,7 @@ export interface DeployTabProps {
     /** Opened for one place, from elsewhere. `seq`: another opening of the same is one more. */
     readonly open?: { readonly placeId: string; readonly seq: number } | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
-    readonly ask?: { readonly name: string; run(text: string): void } | undefined;
+    readonly ask?: { readonly name: string; /** `label`: what the words are for, in a word or two. */ run(text: string, label: string): void } | undefined;
     /** Saves a table for the person. Absent: this window cannot. */
     readonly onSave?: ((name: string, text: string) => void) | undefined;
 }
@@ -66,7 +66,7 @@ export function DeployTab({ bridge, workspaceId, touch = false, open, ask, onSav
     if (may && view.at === 'rules') return <DeployPageFrame bare={touch} title="Rules" right={<Button type="button" size={touch ? 'md' : 'sm'} variant="ghost" icon="x" aria-label="Close" data-action="close" onClick={() => go({ at: 'list' })} />}><DeployRules page={page} start={view.of} act={host.act} onClose={() => go({ at: 'list' })} touch={touch} /></DeployPageFrame>;
     if (may && view.at === 'connect') return <DeployPageFrame bare={touch}><DeployConnect page={page} here={here} workspaceId={workspaceId} act={host.act} start={view.provider} how={view.how} touch={touch} onClose={() => go({ at: view.back })} /></DeployPageFrame>;
     const changed = view.at === 'add' && view.change !== undefined ? page.places.find((p) => p.id === view.change) ?? null : undefined;
-    if (may && view.at === 'add' && changed !== null) return <DeployPageFrame bare={touch}><DeployAdd change={changed} page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
+    if (may && view.at === 'add' && changed !== null) return <DeployPageFrame bare={touch}><DeployAdd ask={ask} change={changed} page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
     if (page.accounts.length === 0 && page.places.length === 0) return may ? <DeployPageFrame bare={touch}><Empty page={page} touch={touch} onPick={(provider) => go({ at: 'connect', provider, back: 'list' })} /></DeployPageFrame> : <DeployPageFrame bare={touch}><p className="text-[13px] text-[var(--fg-3)]">Nothing is deployed from this workspace.</p></DeployPageFrame>;
     return <List at={open} host={host} page={page} may={may} guest={guest} looking={looking} bridge={bridge!} workspaceId={workspaceId} touch={touch} ask={may ? ask : undefined} onSave={guest ? undefined : onSave} go={go} />;
 }
@@ -188,32 +188,33 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
                 </span>
                 <span className={`flex flex-col whitespace-nowrap text-[13px] ${NARROW_OFF}`}>{last?.commit ? <Commit of={last.commit} /> : null}<span className={MUTED}>{agoWords(last?.at ?? null, clock)}</span></span>
                 <span className={`flex flex-col items-end gap-1 ${NARROW_OFF}`}>{costs === null ? null : <><span className={`text-[13px] tabular-nums ${costs.known ? '' : 'text-[var(--fg-3)]'}`}>{costs.says}</span>{costs.days.length > 1 ? <Chart.Sparkline data={[...costs.days]} width={80} height={14} color="var(--fg-3)" /> : null}</>}</span>
-                {guest ? <span /> : <Menu place={place} now={seen} may={may} touch={touch} press={press} onOpen={onOpen} onRules={onRules} onChange={onChange} />}
+                {guest ? <span /> : <Menu place={place} now={seen} may={may} touch={touch} press={press} onOpen={onOpen} onRules={onRules} onChange={onChange} onVersion={ask && place.made && place.repo !== null ? { name: ask.name, run: () => ask.run(askForVersion({ name: place.name, environment: place.environment, at: CLOUD_NAMES[place.provider], accountId: place.accountId, account: account ?? '', placeId: place.id, repo: place.repo }), 'Another version') } : null} />}
             </div>
             {refused === null ? null : <p role="alert" data-deploy-refused="" className="px-3 pb-3 text-[13px] text-[var(--danger)]">{refused}</p>}
-            {open ? <Detail place={place} state={state} now={now} may={may} guest={guest} touch={touch} press={press} bridge={bridge} workspaceId={workspaceId} ask={ask} ended={ended} clock={clock} /> : null}
+            {open ? <Detail place={place} state={state} now={now} may={may} guest={guest} touch={touch} press={press} bridge={bridge} workspaceId={workspaceId} ask={ask} ended={ended} clock={clock} onChange={onChange} /> : null}
         </li>
     );
 }
 
 /** What can be done with it; what cannot be done with this one is not in it. */
-function Menu({ place, now, may, touch, press, onOpen, onRules, onChange }: { place: PagePlace; now: PlaceNow | null; may: boolean; touch: boolean; press: Pressing; onOpen: () => void; onRules: () => void; onChange: () => void }) {
-    const back = backTo(now), at = CLOUD_NAMES[place.provider], open = (url: string): void => { window.open(url, '_blank', 'noreferrer'); }, acts = may && !place.working, own = now?.own[0];
+function Menu({ place, now, may, touch, press, onOpen, onRules, onChange, onVersion }: { /** Any version but the newest is an agent's to look up. */ onVersion: { readonly name: string; run(): void } | null; place: PagePlace; now: PlaceNow | null; may: boolean; touch: boolean; press: Pressing; onOpen: () => void; onRules: () => void; onChange: () => void }) {
+    const back = backTo(now), at = CLOUD_NAMES[place.provider], open = (url: string): void => { window.open(url, '_blank', 'noreferrer'); }, acts = may && !place.working, own = now?.own ?? [];
     return (
         <HostMenu asks={[{ action: 'deploy.plan', of: place.id }, { action: 'deploy.forget', of: place.id }]}>{({ busy }) => (
             <Dropdown placement="bottom-end">
                 <Dropdown.Trigger><Button type="button" size={touch ? 'md' : 'xs'} variant="ghost" icon="ellipsis" loading={busy} data-action="place-menu" aria-label={`What to do with ${place.name}`} /></Dropdown.Trigger>
                 <Dropdown.Items className="min-w-52">
-                    {acts ? <HostItem action="deploy.plan" of={place.id} run={() => press.run({ do: 'deploy', placeId: place.id, commit: null })}><MenuLine icon="rocket">{place.made ? 'Deploy the newest version' : 'Make a plan'}</MenuLine></HostItem> : null}
+                    {acts && place.made ? <HostItem action="deploy.plan" of={place.id} run={() => press.run({ do: 'deploy', placeId: place.id, commit: null })}><MenuLine icon="rocket">Deploy the newest version</MenuLine></HostItem> : null}
                     {acts && back ? <HostItem action="deploy.plan" of={place.id} run={() => press.run({ do: 'go-back', placeId: place.id, deployId: back.id })}><MenuLine icon="undo-2">Go back to {back.commit?.slice(0, 7) ?? 'the one before'}</MenuLine></HostItem> : null}
+                    {acts && onVersion ? <Dropdown.Item onClick={onVersion.run}><MenuLine icon="message-square">Ask {onVersion.name} for another version</MenuLine></Dropdown.Item> : null}
                     <Dropdown.Item onClick={onOpen}><MenuLine icon="scroll-text">Log and versions</MenuLine></Dropdown.Item>
-                    {acts && place.made ? <Dropdown.Item onClick={onChange}><MenuLine icon="settings">Change its settings</MenuLine></Dropdown.Item> : null}
+                    {acts ? <Dropdown.Item onClick={onChange}><MenuLine icon="settings">{place.made ? 'Change its settings' : 'Set it up'}</MenuLine></Dropdown.Item> : null}
                     {may ? <Dropdown.Item onClick={onRules}><MenuLine icon="sliders-horizontal">Rules</MenuLine></Dropdown.Item> : null}
                     {now?.url ? <Dropdown.Item onClick={() => open(now.url!)}><MenuLine icon="globe">Open it</MenuLine></Dropdown.Item> : null}
                     {now?.pageUrl ? <Dropdown.Item onClick={() => open(now.pageUrl!)}><MenuLine icon="external-link">Open at {at}</MenuLine></Dropdown.Item> : null}
                     {acts ? <Dropdown.Separator /> : null}
                     {acts ? <HostItem action="deploy.forget" of={place.id} run={() => press.run({ do: 'forget', placeId: place.id })}><MenuLine icon="eye-off">{place.made ? `Take off this list. It stays at ${at}` : 'Take off this list'}</MenuLine></HostItem> : null}
-                    {acts && own ? <HostItem action="deploy.plan" of={place.id} danger run={() => press.run({ do: 'destroy', placeId: place.id, ids: [own.id] })}><MenuLine icon="trash-2">Destroy</MenuLine></HostItem> : null}
+                    {acts ? own.map((one, i) => <HostItem key={one.id} action="deploy.plan" of={place.id} danger run={() => press.run({ do: 'destroy', placeId: place.id, ids: [one.id] })}><MenuLine icon="trash-2">{i === 0 ? 'Destroy' : `Destroy its ${one.kind} ${one.name}`}</MenuLine></HostItem>) : null}
                 </Dropdown.Items>
             </Dropdown>
         )}</HostMenu>
@@ -222,7 +223,7 @@ function Menu({ place, now, may, touch, press, onOpen, onRules, onChange }: { pl
 const MenuLine = ({ icon, children }: { icon: string; children: ReactNode }) => <span className="flex items-center gap-2"><Icon name={icon} size="xs" className="shrink-0" /><span>{children}</span></span>;
 
 /** e. One place, opened: what is wrong, its log, and the way on. */
-function Detail({ place, state, now, may, guest, touch, press, bridge, workspaceId, ask, ended, clock }: Pick<RowProps, 'place' | 'state' | 'now' | 'may' | 'guest' | 'touch' | 'press' | 'bridge' | 'workspaceId' | 'ask' | 'ended' | 'clock'>) {
+function Detail({ place, state, now, may, guest, touch, press, bridge, workspaceId, ask, ended, clock, onChange }: Pick<RowProps, 'onChange' | 'place' | 'state' | 'now' | 'may' | 'guest' | 'touch' | 'press' | 'bridge' | 'workspaceId' | 'ask' | 'ended' | 'clock'>) {
     const seen = typeof now === 'object' ? now : null, live = liveDeploy(seen), back = backTo(seen), size = touch ? 'md' : 'sm', at = CLOUD_NAMES[place.provider];
     // The log that says what is wrong: of the deploy that failed, else what it writes while it runs, else of its last deploy.
     const last = seen?.deploys?.[0] ?? null, of = state.failed ? (seen?.logs.build ? state.failed.id : undefined) : seen?.logs.run && place.made ? null : seen?.logs.build && last ? last.id : undefined;
@@ -241,8 +242,11 @@ function Detail({ place, state, now, may, guest, touch, press, bridge, workspace
             {seen?.deploys && seen.deploys.length > 0 ? <Versions deploys={seen.deploys} clock={clock} may={may && !place.working} touch={touch} busy={press.busy} onBack={(d) => { void press.press(`back:${place.id}`, { do: 'go-back', placeId: place.id, deployId: d.id }); }} /> : null}
             <div className="flex flex-wrap items-center gap-2">
                 {may && state.down && back ? <Button type="button" size={size} color="blue" icon="undo-2" loading={press.busy === `back:${place.id}`} onClick={() => { void press.press(`back:${place.id}`, { do: 'go-back', placeId: place.id, deployId: back.id }); }}>Go back to {back.commit?.slice(0, 7) ?? 'the one before'}</Button> : null}
-                {ask && (why !== null || ended !== null) ? <Button type="button" size={size} {...(state.down && back ? {} : { color: 'blue' as const })} icon="message-square" data-action="ask-agent" onClick={() => ask.run(words())}>Let {ask.name} mend it</Button> : null}
+                {ask && (why !== null || ended !== null) ? <Button type="button" size={size} {...(state.down && back ? {} : { color: 'blue' as const })} icon="message-square" data-action="ask-agent" onClick={() => ask.run(words(), 'Mend the deploy')}>Let {ask.name} mend it</Button> : null}
                 {may && state.failed ? <Button type="button" size={size} icon="rotate-ccw" loading={press.busy === `deploy:${place.id}`} onClick={() => { void press.press(`deploy:${place.id}`, { do: 'deploy', placeId: place.id, commit: state.failed!.commit }); }}>Try again</Button> : null}
+                {may && ended !== null && !state.failed && !place.working ? (place.made
+                    ? <Button type="button" size={size} icon="rotate-ccw" loading={press.busy === `deploy:${place.id}`} onClick={() => { void press.press(`deploy:${place.id}`, { do: 'deploy', placeId: place.id, commit: null }); }}>Try again</Button>
+                    : <Button type="button" size={size} icon="settings" data-action="set-up" onClick={onChange}>Set it up again</Button>) : null}
                 {seen?.pageUrl ? <Button type="button" size={size} variant="ghost" href={seen.pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open at {at}</Button> : null}
             </div>
         </div>

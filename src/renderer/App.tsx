@@ -1185,9 +1185,11 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     }
     if (view.kind === 'deployment') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
+        const whom = chatSubjectInScope(null, { kind: 'workspace', workspaceId: view.workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces), helper = snapshot.agents.find((a) => a.id === whom);
         return (
             <OnlyLookProvider reason={lookWords}><MobileDeployment workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
-                <DeployTab bridge={bridge.deploy} workspaceId={view.workspaceId} open={view.placeId === undefined ? undefined : { placeId: view.placeId, seq: 0 }} touch />
+                <DeployTab bridge={bridge.deploy} workspaceId={view.workspaceId} open={view.placeId === undefined ? undefined : { placeId: view.placeId, seq: 0 }} touch
+                    ask={helper && lookWords === null ? { name: helper.name, run: (text) => { councilAsk.ask(helper.id, text); go({ kind: 'agent', agentId: helper.id }); } } : undefined} />
             </MobileDeployment></OnlyLookProvider>
         );
     }

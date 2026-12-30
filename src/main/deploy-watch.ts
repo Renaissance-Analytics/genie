@@ -2,8 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { renameOverSync } from '../core/atomic-rename.js';
 import type { DeckItem } from '../core/deck.js';
 import { accountWarnings } from '../core/deploy-account.js';
-import { accountNotice, DEPLOY_NOTICE_PREFIX, placeNotice } from '../core/deploy-notices.js';
-import { placeState } from '../core/deploy-page.js';
+import { accountNotice, DEPLOY_NOTICE_PREFIX, placeNotice, stoppedNotice } from '../core/deploy-notices.js';
+import { backTo, liveDeploy, placeState, type PlaceNow } from '../core/deploy-page.js';
+import { deployPlanView } from '../core/deploy-view.js';
+import type { KeptTarget } from './deploy-targets.js';
 import type { DeployHost } from './deploy-host.js';
 
 /**
@@ -55,7 +57,26 @@ export class DeployWatch {
             if (!this.#since.has(key)) this.#since.set(key, now);
             return [accountNotice(a, at, warning, this.#since.get(key)!)];
         });
-        return [...ofAccounts, ...places].filter((i) => !this.#away.has(i.id));
+        const found = new Map(places.map((i) => [i.id.slice(DEPLOY_NOTICE_PREFIX.length).split(':')[1]!, i] as const));
+        const stopped = awake.flatMap((ws) => targets.forWorkspace(ws)).flatMap((target) => {
+            const mine = this.#stopped(target), seen = found.get(target.id);
+            // One incident is one item: what the provider says of the same deploy adds none. What went wrong after it is another.
+            if (mine === null || (seen !== undefined && seen.at > mine.at)) return [];
+            found.delete(target.id);
+            return [mine];
+        });
+        return [...ofAccounts, ...stopped, ...found.values()].filter((i) => !this.#away.has(i.id));
+    }
+
+    /** The last plan of a place, when it did not get to its end. */
+    #stopped(target: KeptTarget): DeckItem | null {
+        const last = this.#ports.deployment.runner.items(target.workspaceId).filter((i) => i.targetId === target.id && i.state !== 'waiting').sort((a, b) => b.at - a.at)[0];
+        if (!last || (last.state !== 'failed' && last.state !== 'unknown')) return null;
+        const { steps } = deployPlanView({ target: { provider: target.provider, account: '', service: target.name, environment: target.environment, deployedBefore: target.deployedBefore }, steps: last.plan.steps, first: [], trial: null, why: '', type: [] }, this.#now());
+        return stoppedNotice({ id: target.id, workspaceId: target.workspaceId, name: target.name, environment: target.environment }, {
+            id: last.id, state: last.state, why: last.said ?? last.steps.find((s) => s.reason !== null)?.reason ?? '', made: target.service !== null,
+            steps: steps.map((s, i) => { const how = last.steps[i]?.state; return { words: `${s.does.charAt(0).toLowerCase()}${s.does.slice(1)} ${s.name}`, state: how === 'done' ? 'done' as const : how === 'unknown' || how === 'working' ? 'unknown' as const : 'not' as const }; }),
+        }, last.endedAt ?? last.at);
     }
 
     dismiss(id: string): boolean {
@@ -82,14 +103,14 @@ export class DeployWatch {
             const [health, deploys] = await Promise.all([desk.health(workspaceId, target.id), desk.deploys(workspaceId, target.id)]).catch(() => [null, null] as const);
             if (!health?.ok || !deploys?.ok) continue;
             const list = deploys.deploys.map((d) => ({ id: d.id, commit: d.commit, state: d.state, at: d.endedAt ?? d.startedAt, why: d.why, goBack: d.goBack.can }));
-            const state = placeState({ made: true, working: false }, { health: health.health, deploys: list, url: null, pageUrl: null, logs: { build: false, run: false }, own: [] }, false);
+            const is: PlaceNow = { health: health.health, deploys: list, url: null, pageUrl: null, logs: { build: false, run: false }, own: [] }, state = placeState({ made: true, working: false }, is, false);
             if (state.light !== 'red') { if (state.light !== 'grey') this.#over(target.id); continue; }
             const incident = state.failed ? `deploy-${state.failed.id}` : 'down';
             if (!state.failed && !this.#once.has(target.id) && !this.#wrong.has(target.id)) { this.#once.set(target.id, now); continue; }
             const at = state.failed?.at ?? this.#once.get(target.id) ?? now, had = this.#wrong.get(target.id);
             this.#once.delete(target.id);
-            const next = placeNotice({ id: target.id, workspaceId, name: target.name, environment: target.environment }, incident, state, state.failed ? state.failed.why ?? 'The provider did not say why.' : health.health.why, at);
-            if (had?.id !== next.id) this.#wrong.set(target.id, next);
+            const next = placeNotice({ id: target.id, workspaceId, name: target.name, environment: target.environment }, incident, { state, live: liveDeploy(is), back: backTo(is) }, state.failed ? state.failed.why ?? 'The provider did not say why.' : health.health.why, had?.id === `${DEPLOY_NOTICE_PREFIX}place:${target.id}:${incident}` ? had.at : at);
+            this.#wrong.set(target.id, next);
         }
         if (JSON.stringify(this.items()) !== before) this.#ports.changed();
     }

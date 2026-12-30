@@ -40,6 +40,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },
     'components/CouncilsPage.tsx': { 'Your reason': 'open', 'council-name': 'open', 'council-domain': 'open', 'council-subjects': 'open', 'council-kind': 'open' },
     'components/DeployAdd.tsx': { 'Folder': 'kept', 'Branch': 'kept', 'Name': 'kept', 'Environment': 'kept', 'Start command': 'kept', 'Build command': 'kept', 'Start command, if it needs one': 'kept', 'f.label': 'kept' },
+    'components/DeployBeside.tsx': { 'a.label': 'kept' },
     'components/DeployConnect.tsx': { 'Key': 'secret', 'key-ends': 'secret' },
     'components/DeployPlanCard.tsx': { '`Type ${name}`': 'confirm' },
     'components/DeployVariables.tsx': { 'Name of a setting': 'secret', 'Value of a setting': 'secret' },

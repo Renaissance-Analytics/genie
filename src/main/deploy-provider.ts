@@ -1,3 +1,4 @@
+import type { BesideKind } from '../core/deploy-page.js';
 import type { AccountIdentity, ConnectHow, ScopeReading } from '../core/deploy-account.js';
 import type { Money, StepPrice } from '../core/deploy-estimate.js';
 import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
@@ -219,6 +220,17 @@ export interface LogPage { readonly lines: readonly { readonly at: number | null
 /** What the provider's API has. False: the host shows no such button (no option that does nothing). */
 export interface ProviderCan { readonly goBack: 'own' | 'redeploy' | false; readonly costs: boolean; readonly trialRun: boolean; readonly buildLogs: boolean; readonly runLogs: boolean }
 
+/**
+ * What stands beside a service (Tynn #883). `there` lists the databases and caches of the account; `fields` name one so that a plan with it
+ * makes none, and connects this one. `asks`: what has to be said to connect it, such as the name of the variable that gets its address.
+ */
+export interface BesideThere { readonly ref: ProviderRef; /** "Postgres 17, Frankfurt". */ readonly says: string | null; readonly fields: Readonly<Record<string, string>>; readonly asks: readonly FieldAsked[] }
+export interface ProviderBeside {
+    /** What a plan can make there. */
+    readonly makes: readonly BesideKind[];
+    there(s: ProviderSession): Promise<Reply<{ readonly there: readonly BesideThere[] }>>;
+}
+
 export interface ProviderAdapter {
     readonly provider: CloudProvider;
     /** The only hosts its session may reach. A pattern has one leading "*.". */
@@ -233,6 +245,8 @@ export interface ProviderAdapter {
      */
     readonly hook?: { readonly field: string; readonly commitIn: string };
     readonly can: ProviderCan;
+    /** Absent: a service stands there alone. */
+    readonly beside?: ProviderBeside;
     /** One plain sentence where variables are typed, when the provider keeps them otherwise than a person would think, as when it does not hide them. */
     readonly variables?: string;
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */

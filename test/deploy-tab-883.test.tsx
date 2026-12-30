@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Acted, DeployAct, DeployBridge, DeployPage, FoundService, PageAccount, PagePlace, PlaceNow } from '../src/core/deploy-page.js';
+import type { Acted, DeployAct, DeployBridge, DeployPage, FoundService, PageAccount, PageBeside, PagePlace, PlaceNow } from '../src/core/deploy-page.js';
 import { DeployTab, type DeployTabProps } from '../src/renderer/components/DeployPage.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
@@ -34,7 +34,7 @@ const type = (el: Element | null, text: string) => act(async () => {
     el.dispatchEvent(new Event(select ? 'change' : 'input', { bubbles: true })); await flush();
 });
 
-interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; answers?: (what: DeployAct) => Acted; props?: Partial<DeployTabProps> }
+interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; there?: readonly PageBeside[]; answers?: (what: DeployAct) => Acted; props?: Partial<DeployTabProps> }
 async function open(setup: Setup = {}) {
     let page = setup.page ?? pageOf(), listener: (id: string) => void = () => undefined;
     const acts: DeployAct[] = [], asks: unknown[] = [];
@@ -43,7 +43,7 @@ async function open(setup: Setup = {}) {
         place: async () => { const is = setup.now ?? now(); return typeof is === 'string' ? { ok: false, reason: is } : { ok: true, now: is }; },
         costs: async () => ({ ok: true, costs: { spent: [{ amount: '6.10', currency: 'USD' }], end: null, asOf: null, readAt: NOW, places: { 'p-1': { spent: [{ amount: '4', currency: 'USD' }], days: [1, 3] } } } }),
         logs: async () => ({ ok: true, page: { lines: [{ at: null, text: 'Error: it cannot start' }], next: null } }), record: async () => ({ ok: true, csv: 'a,b' }),
-        ask: async (_ws, question) => { asks.push(question); return question.ask === 'services' ? { ok: true, services: setup.services ?? [] } : question.ask === 'fields' ? { ok: true, fields: [{ field: 'region', label: 'Region', kind: 'choice', needed: true }, { field: 'copies', label: 'Copies', kind: 'number', needed: false }] } : { ok: true, choices: [{ value: 'fra', label: 'Frankfurt' }], source: 'x' }; },
+        ask: async (_ws, question) => { asks.push(question); return question.ask === 'services' ? { ok: true, services: setup.services ?? [] } : question.ask === 'beside' ? { ok: true, makes: ['database', 'domain'], there: setup.there ?? [] } : question.ask === 'fields' ? { ok: true, fields: [{ field: 'region', label: 'Region', kind: 'choice', needed: true }, { field: 'copies', label: 'Copies', kind: 'number', needed: false }] } : { ok: true, choices: [{ value: 'fra', label: 'Frankfurt' }], source: 'x' }; },
         act: async (_ws, what) => { acts.push(what); return setup.answers?.(what) ?? { ok: true }; },
         onChange: (l) => { listener = l; return () => undefined; },
     };
@@ -165,7 +165,7 @@ describe('deploying a repository', () => {
         await type(q('[aria-label="Name of a setting"]'), 'TOKEN'); await type(q('[aria-label="Value of a setting"]'), 'v-1');
         expect(words()).toContain('It does not hide variables.');
         await click(seePlan());
-        expect(w.acts).toEqual([{ do: 'add', place: { accountId: 'a-1', repo: ENGINES, branch: 'trunk', folder: null, serviceId: null, name: 'engines', environment: 'production', kind: 'web', fields: { region: 'fra' }, build: null, start: null, variables: { TOKEN: 'v-1' } } }]);
+        expect(w.acts).toEqual([{ do: 'add', place: { accountId: 'a-1', repo: ENGINES, branch: 'trunk', folder: null, serviceId: null, name: 'engines', environment: 'production', kind: 'web', fields: { region: 'fra' }, build: null, start: null, beside: [], variables: { TOKEN: 'v-1' } } }]);
         expect(q('[data-deploy-add]')).toBeNull();
     });
 
@@ -184,7 +184,58 @@ describe('deploying a repository', () => {
         expect([q('[data-deploy-add] h2')!.textContent, field('Repository'), seePlan().disabled]).toEqual(['Change shop, Production', null, true]);
         await type(field('Region'), 'fra');
         await click(seePlan());
-        expect(w.acts).toEqual([{ do: 'change', placeId: 'p-1', change: { kind: 'web', fields: { region: 'fra' }, build: null, start: null, variables: {} } }]);
+        expect(w.acts).toEqual([{ do: 'change', placeId: 'p-1', change: { kind: 'web', fields: { region: 'fra' }, build: null, start: null, beside: [], variables: {} } }]);
+    });
+
+    const LEDGER: PageBeside = { id: 'db-9', kind: 'database', name: 'ledger', says: 'Postgres 17', asks: [{ field: 'variable', label: 'Its variable', kind: 'text', needed: true }] };
+    it('a database that is there is picked in the form, and says what it still needs', async () => {
+        const w = await add({ there: [LEDGER] });
+        await type(field('Region'), 'fra'); await click(q('[data-beside="db-9"]'));
+        expect([seePlan().disabled, words().includes('Still needed: Its variable (ledger)')]).toEqual([true, true]);
+        await type(field('Its variable'), 'DATABASE_URL'); await click(seePlan());
+        expect(w.acts).toMatchObject([{ do: 'add', place: { beside: [{ id: 'db-9', fields: { variable: 'DATABASE_URL' } }] } }]);
+    });
+
+    it('a new database is asked of the agent: the request is written, nothing is sent to a provider, and no setting is in it', async () => {
+        const asked: string[][] = [], w = await add({ props: { ask: { name: 'Mira', run: (text, label) => { asked.push([text, label]); } } } });
+        await type(field('Region'), 'fra');
+        await click(q('[data-action="add-setting"]')); await type(q('[aria-label="Name of a setting"]'), 'TOKEN'); await type(q('[aria-label="Value of a setting"]'), 'v-secret');
+        await click(button('Ask Mira for a new database'));
+        expect([asked.length, asked[0]![1], w.acts]).toEqual([1, 'Prepare a deployment', []]);
+        for (const part of ['Prepare a new database for shop, production, at Render (Main team).', 'the account a-1', SHOP, 'branch main', 'Region fra', 'its price']) expect(asked[0]![0]).toContain(part);
+        expect(asked[0]![0]).not.toMatch(/TOKEN|v-secret/);
+        expect(q('[data-ask-for="cache"]')).toBeNull();
+    });
+
+    it('with no agent to ask it says who makes a new one, and shows no button that does nothing', async () => {
+        await add();
+        expect([q('[data-ask-for]'), words().includes('For a new database or a domain of its own, ask an agent of this workspace.')]).toEqual([null, true]);
+    });
+
+    it('a service that runs something else is only listed, when the person wants no more', async () => {
+        const w = await add();
+        await type(field('Repository'), 'engines'); await click(q('[data-action="other-service"]')); await type(field('Another service'), 's-2');
+        await click(q('[data-action="take"]'));
+        expect(w.acts).toEqual([{ do: 'take', accountId: 'a-1', serviceId: 's-2' }]);
+    });
+
+    it('another version is asked of the agent, and a database of its own is destroyed by itself', async () => {
+        const asked: string[] = [], own = [{ id: 'app-1', kind: 'app', name: 'shop' }, { id: 'db-1', kind: 'database', name: 'orders' }];
+        const w = await open({ now: now({ own }), props: { ask: { name: 'Mira', run: (text) => { asked.push(text); } } } });
+        await click(q('[data-action="place-menu"]')); await click(button('Ask Mira for another version'));
+        expect(asked[0]).toContain('Its target is p-1.');
+        await click(q('[data-action="place-menu"]')); await click(button('Destroy its database orders'));
+        expect(w.acts).toEqual([{ do: 'destroy', placeId: 'p-1', ids: ['db-1'] }]);
+    });
+
+    it('one that is not made yet is set up in the form, with all it needs; no press there leads nowhere', async () => {
+        const w = await open({ page: pageOf({ places: [place({ made: false })], ended: [{ placeId: 'p-1', at: NOW, state: 'failed', said: 'The name is taken.' }] }) });
+        await click(q('[data-action="place-menu"]'));
+        expect([button('Deploy the newest version'), button('Set it up') !== undefined]).toEqual([undefined, true]);
+        await click(q('[data-action="open-place"]')); await click(q('[data-action="set-up"]')); await act(flush);
+        expect([q('[data-deploy-add] h2')!.textContent, words().includes('Still needed: Region')]).toEqual(['Set up shop, Production', true]);
+        await type(field('Region'), 'fra'); await click(seePlan());
+        expect(w.acts).toMatchObject([{ do: 'change', placeId: 'p-1', change: { fields: { region: 'fra' } } }]);
     });
 
     it('another service: what is replaced is said in red before the plan', async () => {
@@ -193,7 +244,7 @@ describe('deploying a repository', () => {
         await click(q('[data-action="other-service"]'));
         expect(seePlan().disabled).toBe(true);
         await type(field('Another service'), 's-2');
-        expect(q('[data-deploy-replaces="s-2"]')!.textContent).toBe('This replaces storefront in Production. It is live there now. After the deploy, engines runs in its place.');
+        expect(q('[data-deploy-replaces="s-2"]')!.textContent).toContain('This replaces storefront in Production. It is live there now. After the deploy, engines runs in its place.');
     });
 
     it('what was typed is there again; a password is not, and what the host refused stays with its reason', async () => {
