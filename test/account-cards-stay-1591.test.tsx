@@ -92,8 +92,8 @@ describe('the one line of a card', () => {
         draw(view({ [MAIN]: 10 }, { usage: { [STUDIO]: failed('server_error') } })); press();
         const line = card(STUDIO).querySelector('[data-account-line]'), why = line?.querySelector('details[data-usage-why]') as HTMLDetailsElement | null | undefined;
         expect(why?.open).toBe(false);
-        expect(why!.querySelector('summary')!.textContent).toBe("Claude's service had an errorWhy");
-        expect(why!.querySelector('summary')!.getAttribute('title')).toBe("Claude's service had an error");
+        expect(why!.querySelector('summary')!.textContent).toBe('Claude had an errorWhy');
+        expect(why!.querySelector('summary')!.getAttribute('title')).toBe('Claude had an error');
         expect(why!.querySelector('[data-account-usage-failed]')!.textContent).toContain("Claude's service had an error, so this account's usage couldn't be read.");
     });
 });

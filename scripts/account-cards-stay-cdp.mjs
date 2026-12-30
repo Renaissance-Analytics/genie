@@ -171,7 +171,8 @@ try {
     const click = async (sel, words = null) => {
         const find = () => page.call((s, w) => {
             const el = [...document.querySelectorAll(s)].find((e) => w === null || e.textContent.trim() === w);
-            if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
+            // An entry of a menu is off while the same is under way; a press on it does nothing, and the menu stays.
+            if (!el || el.disabled || el.closest('[aria-disabled="true"]')) return null;
             el.scrollIntoView({ block: 'nearest' });
             const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
             return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
@@ -224,7 +225,8 @@ try {
         };
         const look = () => {
             if (!seen.on || window.__stay1591 !== seen) return;
-            const all = [...document.querySelectorAll(`${s} ${c}`)];
+            // A panel is far outside the window until its place is known: nobody sees it there.
+            const all = [...document.querySelectorAll(`${s} ${c}`)].filter((el) => el.getBoundingClientRect().left > -1000);
             if (all.length > 0) seen.frames += 1;
             for (const card of all) {
                 const id = card.getAttribute('data-account') ?? card.getAttribute('data-settings-account');
