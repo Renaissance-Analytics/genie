@@ -215,7 +215,7 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
             )}</SaidAtButton>
             {refused !== null && refusedAtFoot !== undefined
                 ? <PageRefusals><div data-action-refused={action} className="max-w-full"><PageRefusal action="refusal-dismiss" onPutAway={asked.clear}><span id={`${me}why`}>{refusedAtFoot}: {refusalWords(refused)}</span></PageRefusal></div></PageRefusals>
-                : <HostSaid action={action} me={me} refused={refused} held={quietly ? null : asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
+                : <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
         </Popover>
     );
 }
