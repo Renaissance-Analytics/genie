@@ -19,7 +19,7 @@ function rig(over: Partial<RelayHostServicePorts> = {}, state: { signedIn?: bool
     const ensured: unknown[] = [];
     const starts: Array<{ host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }> = [];
     let changes = 0;
-    const handle = { status: () => ({ state: 'connecting' }) as RelayHostStatus, stop: () => { calls.push('stop'); }, revalidate: async () => { calls.push('revalidate'); } };
+    const handle = { status: () => ({ state: 'connecting' }) as RelayHostStatus, stop: () => { calls.push('stop'); }, revalidate: async () => { calls.push('revalidate'); }, judge: () => { calls.push('judge'); } };
     const ports: RelayHostServicePorts = {
         account: () => ({ host: () => TYNN, status: () => ({ signedIn: s.signedIn }), request: async () => ({ ok: true, status: 200, json: async () => ({}) }) as never }),
         workstation: {
@@ -110,6 +110,8 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(r.service.status().relay).toEqual({ state: 'connecting' });
         await r.service.call('revalidate', []);
         expect(r.calls).toContain('revalidate');
+        r.service.judge();
+        expect(r.calls).toContain('judge');
     });
 });
 

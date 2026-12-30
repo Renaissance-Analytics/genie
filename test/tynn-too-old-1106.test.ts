@@ -377,7 +377,7 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
             workstation: { identity: async () => ({ workstationId: 'ws_me', fingerprint: 'fp' }), ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null },
             enabled: () => true,
             readRole: async () => null,
-            start: () => ({ status: () => ({ state: 'off' }), stop: () => {}, revalidate: async () => {} }),
+            start: () => ({ status: () => ({ state: 'off' }), stop: () => {}, revalidate: async () => {}, judge: () => {} }),
             onChange: () => {},
         };
         const service = new RelayHostService(ports);

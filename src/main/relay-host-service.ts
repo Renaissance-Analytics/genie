@@ -241,6 +241,11 @@ export class RelayHostService {
         this.#relay = { state: 'off' };
     }
 
+    /** Whom this machine lets in changed here: who it no longer does is out now, and nobody is asked about the others. */
+    judge(): void {
+        this.#handle?.judge();
+    }
+
     /** From a local window, over `engine.relayHost`; `start`, `stop` and `health` are the handlers `genie.relay-host` names. */
     async call(method: string, args: readonly unknown[]): Promise<unknown> {
         switch (method) {

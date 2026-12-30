@@ -76,6 +76,8 @@ export interface RelayHostLink extends ServerTransport {
     close(): void;
     state(): RelayLinkState;
     revalidate(): Promise<void>;
+    /** End now the sessions this machine by itself no longer lets in (a contact was cut). Tynn is not asked, so nobody else's session depends on its answer. */
+    judge(): void;
 }
 
 const MAX_PENDING_FRAMES = 64;
@@ -573,12 +575,14 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         return session.checking;
     };
 
-    const revalidate = async () => {
-        // What this machine knows by itself ends a session now; whether a grant still holds is Tynn's to say, and may take a while.
+    const judge = () => {
         for (const [sid, session] of [...sessions]) {
             const who = principalOf(asNow(session.grant), deps.signedInHere(), deps.knowsContact);
             if (!who.ok) reject(sid, who.reason);
         }
+    };
+
+    const revalidate = async () => {
         for (const [sid, session] of [...sessions]) {
             await recheck(sid, session);
             if (state !== 'open') return;
@@ -608,6 +612,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         },
         state: () => state,
         revalidate,
+        judge,
     };
 }
 

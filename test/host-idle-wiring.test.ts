@@ -29,7 +29,7 @@ describe('genie-host.ts', () => {
     });
 
     it('a contact that no longer stands ends what it has open here at once (Tynn #1555)', () => {
-        expect(host().replace(/\s+/g, ' ')).toContain("onLost: () => { void relayHostService.call('revalidate', []).catch(");
+        expect(host().replace(/\s+/g, ' ')).toContain('onLost: () => { relayHostService.judge(); },');
     });
 
     it('no second reading of the clock is left beside it', () => {

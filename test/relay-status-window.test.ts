@@ -87,7 +87,7 @@ describe('genie-host\'s relay status, which every window shows (Tynn #656)', () 
         const r = rig((input) => {
             onStatus = input.onStatus;
             input.onStatus({ state: 'connecting' });
-            return { status: () => ({ state: 'connecting' }), stop: () => {}, revalidate: async () => {} };
+            return { status: () => ({ state: 'connecting' }), stop: () => {}, revalidate: async () => {}, judge: () => {} };
         });
         await r.service.register(null);
         expect(r.service.status().relay).toEqual({ state: 'connecting' });
@@ -106,7 +106,7 @@ describe('genie-host numbers its relay host\'s views', () => {
             workstation: { identity: async () => ({ workstationId: 'ws_me', fingerprint: 'fp' }), ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null },
             enabled: () => true,
             readRole: async () => 'drone',
-            start: (input) => { onStatus = input.onStatus; input.onStatus({ state: 'connecting' }); return { status: () => ({ state: 'connecting' }), stop: () => {}, revalidate: async () => {} }; },
+            start: (input) => { onStatus = input.onStatus; input.onStatus({ state: 'connecting' }); return { status: () => ({ state: 'connecting' }), stop: () => {}, revalidate: async () => {}, judge: () => {} }; },
             onChange: () => { events.push(service!.status()); },
         });
         await service.register();

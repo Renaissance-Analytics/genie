@@ -30,7 +30,7 @@ function ports(account: PrivateFieldAccount): RelayHostServicePorts {
         },
         enabled: () => false,
         readRole: async (request) => (await readWorkstationRoleOutcome(request)).role,
-        start: () => ({ status: () => ({ state: 'off' }) as never, stop: () => {}, revalidate: async () => {} }),
+        start: () => ({ status: () => ({ state: 'off' }) as never, stop: () => {}, revalidate: async () => {}, judge: () => {} }),
         onChange: () => {},
     };
 }
