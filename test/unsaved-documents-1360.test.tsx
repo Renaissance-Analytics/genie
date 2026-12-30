@@ -11,6 +11,7 @@ import type { FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { filesOf, keepFilesWith } from '../src/renderer/kept-files.js';
+import type { DocumentModel } from '../src/renderer/document-model.js';
 import { bytesToBase64 } from '../src/renderer/plugin-documents.js';
 import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
 import { filesWindowsRig } from './helpers/unsaved-port.js';
@@ -20,13 +21,14 @@ import { filesWindowsRig } from './helpers/unsaved-port.js';
  * another page and after Genie closed. One whose editor cannot give them is said, and is what the question before closing is about.
  * The panel and the plugin's tab are the real ones; the page's text editor is a plain field.
  */
-const drawn = vi.hoisted(() => ({ panels: [] as unknown[], cannot: false, written: 0 }));
+const drawn = vi.hoisted(() => ({ panels: [] as unknown[], cannot: false, written: 0, beside: null as null | ((path: string, model: DocumentModel) => Promise<string | null>), asked: 0 }));
 vi.mock('../src/renderer/components/FilesPanel.js', async (original) => ({ ...(await original<object>()), FilesPanel: (props: FilesPanelProps) => { drawn.panels.push(props); return <div>{props.pluginTabs?.map((t) => <div key={t.path}>{t.node}</div>)}</div>; } }));
 vi.mock('../src/renderer/components/DocumentEditor.js', () => ({ DocumentEditor: ({ value, onChange }: { value: string; onChange: (text: string) => void }) => <textarea data-doc="" value={value} onChange={(e) => onChange(e.target.value)} /> }));
 vi.mock('../src/renderer/plugin-documents.js', async (original) => {
     const real = await original<typeof import('../src/renderer/plugin-documents.js')>();
     return { ...real, bytesFromMarkdown: (path: string, text: string) => { if (drawn.cannot) throw new Error('cannot be written'); drawn.written += 1; return real.bytesFromMarkdown(path, text); } };
 });
+vi.mock('../src/renderer/document-beside.js', () => ({ writtenBeside: (path: string, model: DocumentModel) => { if (drawn.beside === null) return null; drawn.asked += 1; return drawn.beside(path, model); } }));
 
 registerAppIcons();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,7 +40,7 @@ let wrote: unknown[][];
 let renamed: string[][];
 let mounted: Root[];
 beforeEach(() => {
-    rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.cannot = false; drawn.written = 0; wrote = []; renamed = []; window.localStorage.clear();
+    rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.cannot = false; drawn.written = 0; drawn.beside = null; drawn.asked = 0; wrote = []; renamed = []; window.localStorage.clear();
     disk = { 'note.md': { text: '# Note', sha: 's1' }, '.env': { text: 'KEY=', sha: 's1' }, 'plain.txt': { text: '', sha: 's1' } };
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -158,6 +160,47 @@ describe('it is kept', () => {
         await until('the text on disk', () => kept().some(([path]) => path === 'plain.txt'));
         expect([drawn.written, kept()]).toEqual([0, [['plain.txt', 'words']]]);
         await until('both on disk', () => kept().length === 2);
+    });
+
+    describe('a large one is turned into bytes beside the window, which goes on meanwhile', () => {
+        const LARGE = 'x'.repeat(1_000_000), body = (m: DocumentModel) => (m.kind === 'doc' ? m.body : '');
+        beforeEach(() => { disk['note.md'] = { text: LARGE, sha: 's1' }; });
+
+        it('at rest, and not once in the window itself', async () => {
+            drawn.beside = async (_path, m) => b64(body(m));
+            const p = await panel(); await open(p); await edit(`${LARGE} mine`); await until('it on disk', () => kept().length === 1);
+            expect([drawn.asked, drawn.written, kept()]).toEqual([1, 0, [['note.md', b64(`${LARGE} mine`)]]]);
+        });
+
+        it('somebody types on meanwhile: that answer is not used, and the newest is kept', async () => {
+            const answers: (() => void)[] = [];
+            drawn.beside = (_path, m) => new Promise((r) => { answers.push(() => r(b64(body(m)))); });
+            const p = await panel(); await open(p); await edit(`${LARGE} a`); await until('the first question', () => answers.length === 1);
+            await edit(`${LARGE} ab`); await act(async () => { answers[0]!(); }); await wait(300);
+            expect([drawn.written, kept()]).toEqual([0, []]);
+            await until('the second question', () => answers.length === 2); await act(async () => { answers[1]!(); });
+            await until('it on disk', () => kept().length === 1);
+            expect([drawn.written, kept()]).toEqual([0, [['note.md', b64(`${LARGE} ab`)]]]);
+        });
+
+        it('the page is left meanwhile: nothing is lost', async () => {
+            drawn.beside = () => new Promise(() => {});
+            const p = await panel(); await open(p); await edit(`${LARGE} mine`); await until('the question', () => drawn.asked === 1);
+            await p.go();
+            expect(kept()).toEqual([['note.md', b64(`${LARGE} mine`)]]);
+        });
+
+        it('it cannot be done there: it is read in the window, and not asked for twice', async () => {
+            drawn.beside = async () => null;
+            const p = await panel(); await open(p); await edit(`${LARGE} mine`); await until('it on disk', () => kept().length === 1);
+            expect([drawn.asked, drawn.written, kept()]).toEqual([1, 1, [['note.md', b64(`${LARGE} mine`)]]]);
+        });
+
+        it('CONTROL: a small one is read at once, in the window', async () => {
+            disk['note.md'] = { text: '# Note', sha: 's1' }; drawn.beside = async (_path, m) => b64(body(m));
+            const p = await panel(); await open(p); await edit('mine'); await until('it on disk', () => kept().length === 1);
+            expect([drawn.asked, drawn.written]).toEqual([0, 1]);
+        });
     });
 
     it('its window may close, and Dock it back asks nothing: it goes along', async () => {
