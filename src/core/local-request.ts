@@ -1,4 +1,5 @@
 import type { LocalServer } from './local-models.js';
+import { trueWords } from './local-words.js';
 
 /**
  * A REQUEST OF CODEX ON ITS WAY TO A MODEL ON THIS COMPUTER (Tynn #1610). Pure: main/local-forwarder.ts carries it.
@@ -11,7 +12,7 @@ import type { LocalServer } from './local-models.js';
  * ALL ELSE STAYS AS IT WAS WRITTEN, to the byte: the text is cut and joined, never written anew from what was read.
  */
 export interface ToolGroup { readonly namespace: string; readonly name: string }
-export type Carried = { readonly ok: true; readonly body: string; readonly groups: ReadonlyMap<string, ToolGroup> } | { readonly ok: false; readonly reason: string };
+export type Carried = { readonly ok: true; readonly body: string; readonly groups: ReadonlyMap<string, ToolGroup>; /** For the log, with no word of the request. */ readonly note?: string } | { readonly ok: false; readonly reason: string };
 
 /** Where one part of a JSON text stands. Only used on a text that JSON.parse took. */
 interface Part { readonly from: number; readonly to: number }
@@ -72,7 +73,7 @@ function textOf(message: Said): string | null {
     return parts.includes(null) ? null : parts.join('');
 }
 
-export function carryRequest(body: string, server: LocalServer): Carried {
+export function carryRequest(body: string, server: LocalServer, system: NodeJS.Platform): Carried {
     let read: Record<string, unknown>;
     try { read = JSON.parse(body) as Record<string, unknown>; } catch { return no('The request could not be read.'); }
     if (typeof read !== 'object' || read === null || Array.isArray(read) || !Array.isArray(read['input'])) return no('The request has no conversation in it.');
@@ -114,12 +115,13 @@ export function carryRequest(body: string, server: LocalServer): Carried {
         return [cut(body, part)];
     });
     if (unread) return no('An instruction in the request holds more than text.');
-    const first = [...instructions, ...aboutGroups].filter((t) => t !== '').join('\n\n');
+    const given = (Array.isArray(read['tools']) ? read['tools'] as readonly Said[] : []).flatMap((t) => [t, ...(Array.isArray(t?.tools) ? t.tools as readonly Said[] : [])]).map((t) => String(t?.name));
+    const { text: first, note } = trueWords([...instructions, ...aboutGroups].filter((t) => t !== '').join('\n\n'), new Set(given), system);
     if (moved || first !== '') edits.push({ from: input.from, to: input.to, text: `[${[...(first === '' ? [] : [JSON.stringify({ type: 'message', role: 'system', content: [{ type: 'input_text', text: first }] })]), ...kept].join(',')}]` });
 
     let out = body;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.text + out.slice(e.to);
-    return { ok: true, body: out, groups };
+    return { ok: true, body: out, groups, ...(note === undefined ? {} : { note }) };
 }
 
 /** One line of a streamed answer: a call of a tool that was taken out of its group gets the group back. */

@@ -69,8 +69,9 @@ function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<
     answer.on('end', () => { guarded(() => { if (answer.complete) res.end(done(Buffer.concat(held))); else res.destroy(); }); });
 }
 
-export async function startForwarder({ to, server, serverKey, roots, limits }: { readonly to: string; readonly server: LocalServer; /** The key a person saved for THIS address (main/model-servers.ts). */ readonly serverKey?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[]; readonly limits?: Partial<typeof LIMITS> }): Promise<Forwarder> {
+export async function startForwarder({ to, server, serverKey, roots, limits, system = process.platform, log }: { readonly to: string; readonly server: LocalServer; /** The key a person saved for THIS address (main/model-servers.ts). */ readonly serverKey?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[]; readonly limits?: Partial<typeof LIMITS>; /** Where the agent's commands run. */ readonly system?: NodeJS.Platform; readonly log?: (line: string) => void }): Promise<Forwarder> {
     const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`), most = { ...LIMITS, ...limits };
+    let noted = false;
 
     const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         if (!timingSafeEqual(digest(req.headers.authorization ?? ''), right)) { say(res, 401, 'This address is for one agent of Genie only.'); return; }
@@ -80,10 +81,11 @@ export async function startForwarder({ to, server, serverKey, roots, limits }: {
         if (path === '/v1/responses') {
             const text = req.headers['content-encoding'] === undefined ? await whole(req, most.request) : null;
             if (text === null) { say(res, 413, 'Genie could not read this request.'); return; }
-            const carried = carryRequest(text, server);
+            const carried = carryRequest(text, server, system);
             if (!carried.ok) { say(res, 422, carried.reason); return; }
             body = Buffer.from(carried.body, 'utf8');
             groups = carried.groups;
+            if (carried.note !== undefined && !noted) { noted = true; log?.(carried.note); }
         }
         const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(serverKey === undefined ? {} : { authorization: `Bearer ${serverKey}` }), ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
         const up = openLocal(target + path, { method: req.method ?? 'POST', headers, ...(roots === undefined ? {} : { roots }) }, (answer) => {
