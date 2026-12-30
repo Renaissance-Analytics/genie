@@ -78,7 +78,7 @@ export const MAIL_COPY_LONGEST_MS = 15 * 60_000;
 export const MAIL_COPY_SOON_MS = 1_000;
 /**
  * A CLEAN STOP WAITS FOR ITS COPY while it goes on (Tynn #1577): no longer than STANDS once it stands still, and never longer than AT_STOP
- * in all. That is below what the launcher gives a step of the host's stop that does not move (native/launcher/src/host.rs, StopBounds):
+ * in all, which is also how long one is tried again that another program holds. That is below what the launcher gives a step of the host's stop that does not move (native/launcher/src/host.rs, StopBounds):
  * above it, a slow disk would have Genie ended in the middle of an update.
  */
 export const MAIL_COPY_AT_STOP_MS = 30_000;
@@ -113,8 +113,8 @@ export class MailCopier {
     #stopped = false;
     /** When the copy was last heard to go on. */
     #moved = 0;
-    /** The last try failed because another program has the file. */
-    #held = false;
+    /** Why the last try failed, when another program has the file. */
+    #held: string | null = null;
 
     constructor(ports: MailCopyPorts) {
         this.#ports = ports;
@@ -155,8 +155,10 @@ export class MailCopier {
             const said = await this.#ask();
             // Nobody reads the database now: what a deletion could not empty meanwhile.
             this.#ports.db.wipe();
-            this.#held = 'failed' in said && HELD.test(said.failed);
+            this.#held = 'failed' in said && HELD.test(said.failed) ? said.failed : null;
             if ('failed' in said) {
+                // A stop tries this one again, and says it once.
+                if (this.#stopped && this.#held !== null) return;
                 this.#ports.say(`the copy of the mail for older versions was not written: ${said.failed}`);
                 // Not at once: the reason is mostly still there. The next change, or this wait, asks again.
                 if (!this.#stopped) this.changed();
@@ -215,8 +217,7 @@ export class MailCopier {
         const last = async (): Promise<null> => {
             for (;;) {
                 await this.copy();
-                // One that is held is no copy that goes on: it has no more time than one that stands still.
-                if (!this.#held || over || performance.now() - began + HELD_AGAIN_MS >= standsMs) return null;
+                if (this.#held === null || over) return null;
                 await new Promise((r) => { setTimeout(r, HELD_AGAIN_MS); });
                 if (over) return null;
             }
@@ -224,7 +225,7 @@ export class MailCopier {
         const why = await Promise.race([last(), late]);
         over = true;
         clearTimeout(timer);
-        if (why !== null) this.#ports.say(`the copy of the mail for older versions ${why}; the one before stays`);
+        if (why !== null) this.#ports.say(`the copy of the mail for older versions ${this.#held === null ? why : `was not put in place within ${longestMs} ms of the stop, because another program held the file (${this.#held})`}; the one before stays`);
         await this.#worker?.terminate();
     }
 }
