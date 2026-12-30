@@ -152,6 +152,8 @@ export class KeptFiles {
     /** When each agent's turn was last heard: it is asked at every change of an agent, so this is all it costs. */
     readonly #turned = new Map<string, number>();
     #shown: KeptView | null = null;
+    #noticeShown = false;
+    readonly #onNotice = new Set<() => void>();
     #line: Promise<void> = Promise.resolve();
 
     private constructor(options: KeptFilesOptions) { this.#o = options; }
@@ -175,7 +177,16 @@ export class KeptFiles {
     /** Made anew when something here changed, not each time it is asked: the snapshot of a busy host is made often. */
     view(): KeptView { return (this.#shown ??= this.#drawn()); }
     /** Something is different: here, or an agent was started. */
-    tell(): void { this.#shown = null; this.#o.changed(); }
+    tell(): void {
+        this.#shown = null;
+        this.#o.changed();
+        const due = this.notice() !== null;
+        if (due === this.#noticeShown) return;
+        this.#noticeShown = due;
+        for (const listener of this.#onNotice) listener();
+    }
+    /** The one notice came or went: the Deck reads it again at once. */
+    onNotice(listener: () => void): () => void { this.#onNotice.add(listener); return () => { this.#onNotice.delete(listener); }; }
 
     #drawn(): KeptView {
         const rows = this.#rows(), all = rows.flatMap((r) => r.look.files), sum = (kind: KeptFile['kind']): number => all.reduce((n, f) => n + (f.kind === kind ? f.bytes : 0), 0);

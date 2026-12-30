@@ -248,11 +248,16 @@ describe('by itself afterwards', () => {
         let now = NOW, free = 1_000;
         helper(A, 'a1', 9_000, 25);
         const { k, on } = await kept({ now: () => now, free: async () => free });
+        let told = 0;
+        k.onNotice(() => { told += 1; });
         expect(k.notice()).toBeNull();
         await k.lookAtDisk();
+        await k.lookAtDisk();
+        // Said once that it came, and once that it was put away: the Deck is read again for each.
+        expect(told).toBe(1);
         expect(k.notice()).toEqual({ free: 1_000, kept: 9_000 });
         await k.notNow();
-        expect(k.notice()).toBeNull();
+        expect([k.notice(), told]).toEqual([null, 2]);
         now += DAY_MS;
         expect(k.notice()).not.toBeNull();
         await on();

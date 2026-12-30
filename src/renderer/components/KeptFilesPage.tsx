@@ -134,7 +134,7 @@ function Choice({ name, on, off, title, text, onPick, children }: { name: string
     return (
         <div data-kept-choice={name} data-on={on ? '' : undefined} className={`rounded-lg border px-3 py-2.5 ${on ? 'border-[var(--primary)] bg-[var(--bg-1)]' : 'border-[var(--border-1)]'}`}>
             <label className={`flex items-start gap-2.5 ${off ? '' : 'cursor-pointer'}`}>
-                <input type="radio" name="kept-how-much" value={name} checked={on} disabled={off} onChange={() => { if (!on) onPick(); }} className="mt-1 shrink-0 accent-[var(--primary)]" />
+                <input type="radio" name="kept-how-much" value={name} checked={on} disabled={off} onChange={() => { if (!on) onPick(); }} className="mt-1 shrink-0 accent-[var(--primary)] dark:[color-scheme:dark]" />
                 <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium">{title}</span>
                     <span className="block text-xs text-[var(--fg-3)]">{text}</span>
@@ -149,8 +149,8 @@ function Choice({ name, on, off, title, text, onPick, children }: { name: string
 function Fields({ rule, off, onChange }: { rule: KeepRule; off: boolean; onChange: (rule: KeepRule) => void }) {
     return (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 pl-6 text-sm text-[var(--fg-2)]">
-            <span className="flex items-center gap-2">At most <Select size="sm" aria-label="At most for each agent" disabled={off} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined && gb !== rule.gb) onChange({ ...rule, gb }); }} /></span>
-            <span className="flex items-center gap-2">Always keep the last <Select size="sm" aria-label="Always keep the last" disabled={off} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined && days !== rule.days) onChange({ ...rule, days }); }} /></span>
+            <span className="flex items-center gap-2 whitespace-nowrap">At most <Select size="sm" aria-label="At most for each agent" disabled={off} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined && gb !== rule.gb) onChange({ ...rule, gb }); }} /></span>
+            <span className="flex items-center gap-2 whitespace-nowrap">Always keep the last <Select size="sm" aria-label="Always keep the last" disabled={off} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined && days !== rule.days) onChange({ ...rule, days }); }} /></span>
         </div>
     );
 }

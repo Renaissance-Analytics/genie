@@ -263,6 +263,7 @@ try {
     const set = { last: await words('[data-kept-last]'), waits: await words('[data-kept-waits]'), choices: await choices(), files: there(Object.keys(FILES)), fields: await words('[data-kept-choice="limit"]') };
     check('3. what the question named is gone, and nothing else', set.files.oldest === false && Object.entries(set.files).every(([n, is]) => n === 'oldest' || is) && !existsSync(FILES.oldest.replace(/[.]jsonl$/, '.meta.json')), set.files);
     check('3. the page says so, and what is still kept for the running agent', /1 file, 900([.]0)? MB, of 1 agent/.test(set.last ?? '') && /800([.]0)? MB is still kept because 1 agent is open/.test(set.waits ?? '') && set.choices.limit?.on && !set.choices.everything?.on, set);
+    check('3. the names of the two values stand on one line, and each agent names its workspace', await main.evaluate(() => { const tall = [...document.querySelectorAll('[data-kept-choice="limit"] span.whitespace-nowrap')].map((e) => { const r = document.createRange(); r.selectNode(e.firstChild); return r.getClientRects().length; }); return tall.length === 2 && tall.every((n) => n === 1); }) && (await rows()).every((r) => /orbit-api$/.test(r[0])), await rows());
     check("3. no agent's own chat was touched", [ATLAS, MERIDIAN, BIRCH].every((a, i) => readFileSync(chatOf(a), 'utf8') === chats[i]));
     await both('3-the-limit-on');
     await main.send('Emulation.setDeviceMetricsOverride', { width: 480, height: 1000, deviceScaleFactor: 1, mobile: false });
