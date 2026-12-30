@@ -146,6 +146,7 @@ import { nodeSaveGit, workspaceSaveOps } from './workspace-save-host.js';
 import { elementSourcesFor } from './workspace-save-sources.js';
 import { cloneRestorePorts, nodeCloneFiles } from './workspace-clone-ports.js';
 import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './workspace-clone-restore-host.js';
+import { ComesBack } from './comes-back.js';
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scheduleScratchSweep, scratchArea } from './scratch-area.js';
@@ -1388,7 +1389,6 @@ async function main(): Promise<void> {
     const notStarted = new NotStarted(join(runtime, 'not-started.json'));
     const holdWaiting = (): void => { toolLanes.hold(true); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
     const releaseWaiting = (): void => { toolLanes.release(); hostFeatures?.release(); };
-    let endedOnList: Promise<unknown> = Promise.resolve();
     const agentShutdown = new AgentShutdownDrain({
         agents: () => hostRegistry.listAgents().map(({ id, name }) => {
             const session = host.probe(id as AgentId);
@@ -1398,23 +1398,8 @@ async function main(): Promise<void> {
         notify: (id, text) => { host.handOff(id as AgentId, text, 'genie', { retold: true }); },
         hold: () => host.holdForShutdown(),
         release: () => { host.releaseAfterShutdown(); updateHold.over(); releaseWaiting(); },
-        end: (id, interrupted) => {
-            // On the lists first: whoever records this shutdown finds it there, and it comes back.
-            endedOnList = Promise.all([endedOnList, registryStore.addToAtQuit(id, interrupted).catch((error: unknown) => { say(`an agent stopped for the shutdown could not be recorded: ${error instanceof Error ? error.message : String(error)}`); })]);
-            lifecycleLog(`${hostRegistry.find(id)?.name ?? id} is ready for the shutdown and stopped now`); host.endForShutdown(id as AgentId); phoneRegistryNow?.touch();
-        },
-        // Called off: each comes back as after a restart, with what was held for it; one cut in a turn is told to go on.
-        restart: (ended) => {
-            for (const { id, interrupted } of ended) void (async () => {
-                const record = hostRegistry.find(id);
-                if (!record) return;
-                await host.ended(record.id);
-                const started = await startAgent(record, phoneCwd(record), { why: 'called-off' });
-                if (!started.ok) throw new Error(started.reason);
-                await registryStore.dropFromAtQuit(id);
-                await host.deliverKept(record.id, interrupted ? { text: RESUME_AFTER_CALLED_OFF, by: 'genie', turn: true } : undefined);
-            })().catch((error: unknown) => { const line = `${hostRegistry.find(id)?.name ?? id} did not start again after the shutdown was called off: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
-        },
+        end: (id, interrupted) => { comesBack.end(id, interrupted); },
+        restart: (ended) => { comesBack.restart(ended); },
     });
     // A HOST THE LAUNCHER STARTED (Tynn #1058 L6) gets its updates from the launcher, never from the `--updater` helper,
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
@@ -1448,7 +1433,7 @@ async function main(): Promise<void> {
                 agents: () => hostRegistry.listAgents(),
                 probe: orAboutToStart((id) => host.probe(id), aboutToStart),
                 waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
-                    await endedOnList;
+                    await comesBack.written();
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
                         say(line); lifecycleLog(line);
@@ -2925,6 +2910,11 @@ async function main(): Promise<void> {
     waitingStarts = sessionStarts;
     host.setWaitingStarts(sessionStarts);
     const startAgent: AgentStart = sessionStarts.start;
+    /** Who was stopped early for an update or a quit: on the lists, and started again when it is called off (Tynn #1535). */
+    const comesBack = new ComesBack({
+        host, lists: registryStore, drain: () => agentShutdown, find: (id) => hostRegistry.find(id), goOn: RESUME_AFTER_CALLED_OFF, say, log: lifecycleLog,
+        start: (record) => startAgent(record, phoneCwd(record), { why: 'called-off' }), changed: () => { phoneRegistryNow?.touch(); },
+    });
     const trustRestart = trustRestartOf({
         host, find: (id) => hostRegistry.find(id),
         folderGone: (record) => missingFolderRefusal(missingWorkspaces, record),
