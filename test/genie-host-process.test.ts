@@ -180,6 +180,8 @@ describe('genie-host as its own process', () => {
         const pty = first.spawn.ptyPort();
         const pids: number[] = [];
         pty.onPid?.((_id, pid) => pids.push(pid));
+        let printed = '';
+        pty.onData((_id, data) => { printed += data; });
         // A script file, run WITHOUT a shell: no quoting goes through cmd.exe. On Windows `cmd /d /s /c` strips the line's
         // first and last quote, so a line that starts and ends quoted ("node" -e "...") is mangled and the shell exits at
         // once (unit (windows), 2026-11-01: the positive control below read the pid dead at 123 ms).
@@ -187,6 +189,8 @@ describe('genie-host as its own process', () => {
         const started = pty.open({ cwd: workspace, command: `"${process.execPath}" ticker.cjs`, tag: { kind: 'process', processId: 'worker:ticks', workspaceId: 'ws' } });
         const pid = await until('the process pid', () => pids[0] ?? null, 30_000);
         expect(pidAlive(pid)).toBe(true); // positive control: the gauge sees it alive while its window is there
+        // It has printed: a busy machine takes longer than the 2 s below to start it, and then the next window has nothing to find.
+        await until('its first line', () => (/tick \d+/.test(printed) ? true : null), 30_000);
 
         first.transport.close(); // the window goes
         await sleep(2_000);
