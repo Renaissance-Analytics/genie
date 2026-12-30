@@ -27,6 +27,8 @@ export interface DeployHostPorts {
     /** To the agent that asked: how its plan ended. */
     tell(agentId: string, mail: { readonly key: string; readonly subject: string; readonly level: AppLevel; readonly text: string }): Promise<void>;
     log(line: string): void;
+    /** The newest commit of a branch. As it is: asked of the repository itself. */
+    readonly newestCommit?: typeof newestCommitAt;
 }
 export interface DeployHost {
     readonly accounts: CloudAccountBook;
@@ -65,7 +67,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
         run: async () => ({ ok: false, why: 'refused', reason: 'Genie does not have the program of this provider.' }),
     });
     const adapter = (provider: CloudProvider): ProviderAdapter | null => adapters.get(provider) ?? null;
-    const newestCommit = (repo: { readonly url: string; readonly branch: string }): ReturnType<typeof newestCommitAt> => { mkdirSync(folder, { recursive: true }); return newestCommitAt(repo, folder); };
+    const newestCommit = (repo: { readonly url: string; readonly branch: string }): ReturnType<typeof newestCommitAt> => { mkdirSync(folder, { recursive: true }); return (ports.newestCommit ?? newestCommitAt)(repo, folder); };
     const runner = new DeployRunner({
         sessions, accounts, targets, rules, audit, file: file('plans.json'), log: ports.log,
         adapter, newestCommit,

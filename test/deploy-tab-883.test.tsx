@@ -1,0 +1,199 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Acted, DeployAct, DeployBridge, DeployPage, FoundService, PageAccount, PagePlace, PlaceNow } from '../src/core/deploy-page.js';
+import { DeployTab, type DeployTabProps } from '../src/renderer/components/DeployPage.js';
+import { OnlyLookProvider } from '../src/renderer/only-look.js';
+
+/** THE DEPLOYMENT TAB (Tynn #883; pictures f1, f1b, f2, f2b, c0 to c4), over a bridge that is no host. */
+const NOW = Date.now(), SHOP = 'https://git.example/team/shop.git', ENGINES = 'https://git.example/team/engines.git', KEY = 'a-pasted-key-31c9';
+const account = (over: Partial<PageAccount> = {}): PageAccount => ({ id: 'a-1', provider: 'render', label: 'Main team', how: 'key', status: 'ok', may: [{ capability: 'deploy', access: 'allowed', needs: [] }, { capability: 'costs', access: 'denied', needs: [] }], warnings: [], expiresAt: null, workspaces: ['ws-1'], costs: true, ...over });
+const place = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', accountId: 'a-1', provider: 'render', name: 'shop', environment: 'Production', repo: { name: 'shop', url: SHOP, branch: 'main', folder: null }, made: true, managed: null, unmanaged: false, working: false, ...over });
+const now = (over: Partial<PlaceNow> = {}): PlaceNow => ({ health: { state: 'green', why: 'It answers.', at: NOW }, deploys: [{ id: 'd-2', commit: '4f2a91c0', state: 'live', at: NOW - 60_000, why: null, goBack: false }, { id: 'd-1', commit: '91b47b04', state: 'replaced', at: NOW - 90_000, why: null, goBack: true }], url: null, pageUrl: null, logs: { build: true, run: true }, own: [{ id: 'app-1', kind: 'app', name: 'shop' }], ...over });
+const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
+    places: [place()], accounts: [account()], repos: [{ name: 'shop', url: SHOP, branch: 'main' }, { name: 'engines', url: ENGINES, branch: 'trunk' }], plans: [], ended: [],
+    providers: [{ provider: 'render', variables: 'It does not hide variables.', ways: [{ how: 'key', allows: 'What you tick.', pageUrl: 'https://render.example/keys', scopes: ['Deploy'] }] }, { provider: 'digitalocean', variables: null, ways: [{ how: 'browser', allows: 'What it needs.' }] }],
+    workspaces: [{ id: 'ws-1', name: 'import' }, { id: 'ws-2', name: 'handbook' }], connecting: null, rules: { workspace: {}, repos: {}, places: {} }, problem: null, ...over,
+});
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let host: HTMLDivElement, root: Root;
+beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; Element.prototype.scrollIntoView = () => undefined; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
+const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+const click = (el: Element | null | undefined) => act(async () => { if (!el) throw new Error('nothing to click'); (el as HTMLElement).click(); await flush(); });
+const q = (selector: string) => document.body.querySelector(selector);
+const words = () => document.body.textContent ?? '';
+const button = (text: string) => [...document.body.querySelectorAll('button, a, [role="menuitem"]')].find((b) => b.textContent?.trim() === text);
+const field = (label: string) => { const l = [...host.querySelectorAll('label')].find((one) => one.textContent?.trim().startsWith(label)); return (l?.getAttribute('for') ? document.getElementById(l.getAttribute('for')!) : l?.querySelector('input, select')) as HTMLInputElement | null; };
+const type = (el: Element | null, text: string) => act(async () => {
+    if (!el) throw new Error('no such field');
+    const select = el instanceof HTMLSelectElement;
+    Object.getOwnPropertyDescriptor(select ? HTMLSelectElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event(select ? 'change' : 'input', { bubbles: true })); await flush();
+});
+
+interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; answers?: (what: DeployAct) => Acted; props?: Partial<DeployTabProps> }
+async function open(setup: Setup = {}) {
+    let page = setup.page ?? pageOf(), listener: (id: string) => void = () => undefined;
+    const acts: DeployAct[] = [], asks: unknown[] = [];
+    const bridge: DeployBridge = {
+        page: async () => ({ ok: true, page, here: setup.here ?? true, guest: setup.guest ?? false }),
+        place: async () => { const is = setup.now ?? now(); return typeof is === 'string' ? { ok: false, reason: is } : { ok: true, now: is }; },
+        costs: async () => ({ ok: true, costs: { spent: [{ amount: '6.10', currency: 'USD' }], end: null, asOf: null, readAt: NOW, places: { 'p-1': { spent: [{ amount: '4', currency: 'USD' }], days: [1, 3] } } } }),
+        logs: async () => ({ ok: true, page: { lines: [{ at: null, text: 'Error: it cannot start' }], next: null } }), record: async () => ({ ok: true, csv: 'a,b' }),
+        ask: async (_ws, question) => { asks.push(question); return question.ask === 'services' ? { ok: true, services: setup.services ?? [] } : question.ask === 'fields' ? { ok: true, fields: [{ field: 'region', label: 'Region', kind: 'choice', needed: true }, { field: 'copies', label: 'Copies', kind: 'number', needed: false }] } : { ok: true, choices: [{ value: 'fra', label: 'Frankfurt' }], source: 'x' }; },
+        act: async (_ws, what) => { acts.push(what); return setup.answers?.(what) ?? { ok: true }; },
+        onChange: (l) => { listener = l; return () => undefined; },
+    };
+    await act(async () => { root.render(<OnlyLookProvider reason={setup.looking ?? null}><DeployTab bridge={bridge} workspaceId="ws-1" {...setup.props} /></OnlyLookProvider>); await flush(); });
+    return { acts, asks, show: (next: DeployPage) => act(async () => { page = next; listener('ws-1'); await flush(); }) };
+}
+
+describe('the list', () => {
+    it('says where each repository runs, how it is and what it costs, and an unknown cost is not known', async () => {
+        await open({ page: pageOf({ places: [place(), place({ id: 'p-2', name: 'mail', repo: null })] }) });
+        const row = (id: string) => q(`[data-deploy-place="${id}"]`)!;
+        for (const text of ['shop', 'Production', 'Healthy', '4f2a91c', '1 min ago', '$4.00']) expect(row('p-1').textContent).toContain(text);
+        expect(row('p-2').textContent).toContain('Not known');
+        expect(row('p-2').textContent).not.toContain('$0');
+        expect(q('[data-deploy-sum]')!.textContent).toBe('$6.10 this month');
+    });
+
+    it('a provider that does not answer leaves its place grey, and never green', async () => {
+        await open({ now: 'It did not answer.' });
+        expect(q('[data-deploy-place="p-1"]')!.getAttribute('data-light')).toBe('grey');
+        await click(q('[data-action="open-place"]'));
+        expect(words()).toContain('Genie does not know how it is.');
+    });
+
+    it('an account whose sign-in ended stands above, and its press leads to a new key', async () => {
+        await open({ page: pageOf({ accounts: [account({ status: 'sign-in-again' })] }) });
+        expect(q('[data-deploy-needs-you="a-1"]')!.textContent).toContain('the key does not work any more');
+        await click(button('Give a new key'));
+        expect(q('[data-deploy-connect="render"] input[type="password"]')).not.toBeNull();
+    });
+
+    it('a failed deploy: what is wrong, its log, and what was asked of the agent goes to its chat', async () => {
+        const run = vi.fn();
+        await open({ now: now({ deploys: [{ id: 'd-3', commit: 'bad00000', state: 'failed', at: NOW, why: 'The build failed.', goBack: false }, ...now().deploys!] }), props: { ask: { name: 'atlas', run } } });
+        await click(q('[data-action="open-place"]'));
+        expect(q('[data-deploy-detail="p-1"]')!.textContent).toContain('The build failed. 4f2a91c is still live.');
+        expect(q('[data-deploy-log]')!.textContent).toContain('it cannot start');
+        await click(button('Let atlas mend it'));
+        expect(run.mock.calls[0]![0]).toContain('it cannot start');
+    });
+
+    it('going back is asked for once, however often it is pressed, and what the host says no to is said', async () => {
+        const w = await open({ answers: () => ({ ok: false, reason: 'It is not there any more.' }) });
+        await click(q('[data-action="open-place"]'));
+        const back = button('Go back')!;
+        await act(async () => { (back as HTMLElement).click(); (back as HTMLElement).click(); await flush(); });
+        expect(w.acts).toEqual([{ do: 'go-back', placeId: 'p-1', deployId: 'd-1' }]);
+        expect(q('[data-deploy-refused]')!.textContent).toBe('It is not there any more.');
+    });
+
+    it('it can be opened for one place', async () => {
+        await open({ page: pageOf({ places: [place(), place({ id: 'p-2', name: 'mail' })] }), props: { open: { placeId: 'p-2', seq: 1 } } });
+        expect([...document.querySelectorAll('[data-deploy-detail]')].map((d) => d.getAttribute('data-deploy-detail'))).toEqual(['p-2']);
+    });
+
+    it.each([['a window that only looks', { looking: 'This window only looks.' }], ['a guest', { guest: true }]] as const)('%s has no press that changes anything', async (_who, setup) => {
+        await open(setup);
+        for (const action of ['add', 'connect', 'rules', 'account-menu']) expect(q(`[data-action="${action}"]`), action).toBeNull();
+        await click(q('[data-action="open-place"]'));
+        expect(button('Go back')).toBeUndefined();
+    });
+});
+
+describe('connecting', () => {
+    const connected = () => pageOf({ accounts: [account({ id: 'a-9', label: 'New team' })] });
+    it('with nothing connected it asks only where it runs', async () => {
+        await open({ page: pageOf({ places: [], accounts: [] }) });
+        expect([...document.querySelectorAll('[data-provider]')].map((b) => b.getAttribute('data-provider'))).toEqual(['render', 'digitalocean']);
+    });
+
+    it('a key is sent once and is in the window no more; then what it allows, and where', async () => {
+        const w = await open({ page: pageOf({ places: [], accounts: [] }), answers: (what) => (what.do === 'connect' ? { ok: true, accountId: 'a-9' } : { ok: true }) });
+        await click(q('[data-provider="render"]'));
+        await type(q('input[type="password"]'), KEY);
+        await click(q('[data-action="connect-key"]'));
+        expect(w.acts).toEqual([{ do: 'connect', provider: 'render', how: 'key', key: KEY, workspaces: ['ws-1'] }]);
+        expect((q('input[type="password"]') as HTMLInputElement | null)?.value ?? '').toBe('');
+        await w.show(connected());
+        expect(q('[data-deploy-allows]')!.textContent).toBe('DeployYesSee costsNo access');
+        const [mine, other] = [...document.querySelectorAll('[data-deploy-workspaces] input')] as HTMLInputElement[];
+        expect([mine!.checked, mine!.disabled, other!.checked]).toEqual([true, true, false]);
+        await click(other);
+        await click(q('[data-action="done"]'));
+        expect(w.acts.at(-1)).toEqual({ do: 'share', accountId: 'a-9', workspaces: ['ws-1', 'ws-2'] });
+        expect(document.documentElement.outerHTML).not.toContain(KEY);
+    });
+
+    it('DigitalOcean from a window that is not at the computer: said, and no button', async () => {
+        await open({ page: pageOf({ places: [], accounts: [] }), here: false });
+        await click(q('[data-provider="digitalocean"]'));
+        expect(q('[data-deploy-elsewhere]')!.textContent).toBe('Connect DigitalOcean in Genie on a computer.');
+        expect(q('[data-action="sign-in"]')).toBeNull();
+    });
+
+    it('in the browser: it waits, can be stopped, and an older answer is not taken for this one', async () => {
+        const empty = pageOf({ places: [], accounts: [] }), w = await open({ page: { ...empty, connecting: { state: 'failed', provider: 'digitalocean', reason: 'An older no.' } } });
+        await click(q('[data-provider="digitalocean"]'));
+        expect(words()).not.toContain('An older no.');
+        await click(q('[data-action="sign-in"]'));
+        await w.show({ ...empty, connecting: { state: 'waiting', provider: 'digitalocean' } });
+        expect(words()).toContain('Say yes in your browser.');
+        await click(q('[data-action="stop"]'));
+        expect(w.acts).toEqual([{ do: 'connect', provider: 'digitalocean', how: 'browser', workspaces: ['ws-1'] }, { do: 'stop-connecting' }]);
+    });
+});
+
+describe('deploying a repository', () => {
+    const SERVICES: readonly FoundService[] = [{ id: 's-1', name: 'engines-live', environment: 'Production', live: true, repo: { url: ENGINES, branch: 'trunk', folder: null } }, { id: 's-2', name: 'storefront', environment: 'Production', live: true, repo: { url: SHOP, branch: 'main', folder: 'web' } }];
+    const add = async (setup: Setup = {}) => { const w = await open({ services: SERVICES, ...setup }); await click(q('[data-action="add"]')); await act(flush); return w; };
+    const seePlan = () => q('[data-action="see-plan"]') as HTMLButtonElement;
+
+    it('it says what is still needed, and asks the host for a plan with what was picked', async () => {
+        const w = await add();
+        await type(field('Repository'), 'engines');
+        expect([field('Branch')!.value, field('Name')!.value]).toEqual(['trunk', 'engines']);
+        expect([seePlan().disabled, words().includes('Still needed: Region')]).toEqual([true, true]);
+        await type(field('Region'), 'fra');
+        await click(q('[data-action="add-setting"]'));
+        await type(q('[aria-label="Name of a setting"]'), 'TOKEN'); await type(q('[aria-label="Value of a setting"]'), 'v-1');
+        expect(words()).toContain('It does not hide variables.');
+        await click(seePlan());
+        expect(w.acts).toEqual([{ do: 'add', place: { accountId: 'a-1', repo: ENGINES, branch: 'trunk', folder: null, serviceId: null, name: 'engines', environment: 'production', kind: 'web', fields: { region: 'fra' }, build: null, start: null, variables: { TOKEN: 'v-1' } } }]);
+        expect(q('[data-deploy-add]')).toBeNull();
+    });
+
+    it('one that runs this folder now is offered as that, and is only deployed', async () => {
+        const w = await add();
+        await type(field('Repository'), 'engines');
+        await click(q('[data-service="s-1"]'));
+        expect(field('Region')).toBeNull();
+        await click(seePlan());
+        expect(w.acts[0]).toMatchObject({ do: 'add', place: { serviceId: 's-1', fields: {}, variables: {} } });
+    });
+
+    it('another service: what is replaced is said in red before the plan', async () => {
+        await add();
+        await type(field('Repository'), 'engines');
+        await click(q('[data-action="other-service"]'));
+        expect(seePlan().disabled).toBe(true);
+        await type(field('Another service'), 's-2');
+        expect(q('[data-deploy-replaces="s-2"]')!.textContent).toBe('This replaces storefront in Production. It is live there now. After the deploy, engines runs in its place.');
+    });
+
+    it('what was typed is there again; a password is not, and what the host refused stays with its reason', async () => {
+        const w = await add({ answers: () => ({ ok: false, reason: 'The name is taken.' }) });
+        await type(field('Name'), 'my-own-name'); await type(field('Region'), 'fra');
+        await click(q('[data-action="add-setting"]')); await type(q('[aria-label="Name of a setting"]'), 'TOKEN'); await type(q('[aria-label="Value of a setting"]'), 'v-secret');
+        await click(seePlan());
+        expect([w.acts.length, words().includes('The name is taken.'), field('Name')!.value]).toEqual([1, true, 'my-own-name']);
+        await click(q('[data-action="close"]')); await click(q('[data-action="add"]')); await act(flush);
+        expect([field('Name')!.value, q('[aria-label="Value of a setting"]')]).toEqual(['my-own-name', null]);
+    });
+});
