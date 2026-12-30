@@ -104,7 +104,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { notLetIn, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { overForGood, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -533,6 +533,8 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
 
     // The last dial's answer was Tynn's that the way in is over (Tynn #1320): it is said, not dialled again.
     const wayInOver = useRef(false);
+    /** Why the machine or the relay ended the connection this window had (Tynn #1587); `null` when it said nothing. */
+    const endedBecause = useRef<string | null>(null);
     // `entered`: the address the person typed in the form. A window opened on a machine, or a link made again, has none.
     const connectWith = ({ host, pin, label, entered }: { host: string; pin: string; label: string; entered?: string }): Promise<boolean> => {
             const url = remoteUrl(host);
@@ -544,6 +546,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 if (!net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'Tynn workstations open from Genie on a desktop' })); return Promise.resolve(false); }
                 last.current = { url: url.url, label };
                 wayInOver.current = false;
+                endedBecause.current = null;
                 setRelayConnect({ kind: 'working', step: 'tynn' });
                 // Main says when Tynn gave the way in and it is reaching the machine.
                 const offStep = net.onOpenStep?.((id, step) => { if (id === workstationId) setRelayConnect({ kind: 'working', step }); });
@@ -551,13 +554,14 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                     offStep?.();
                     if (!opened.ok) {
                         wayInOver.current = opened.over === true;
-                        if (notLetIn(opened.reason) !== null) wayInOver.current = true;
+                        if (overForGood(opened.reason)) wayInOver.current = true;
                         setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
                         return false;
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
+                    transport.onClose(() => { endedBecause.current = transport.closedBecause(); });
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
                     const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
@@ -574,7 +578,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                         // The relay's or the host's own words beat the protocol's generic close.
                         if (!r.ok) {
                             const reason = transport.closedBecause() ?? r.reason;
-                            if (notLetIn(reason) !== null) wayInOver.current = true;
+                            if (overForGood(reason)) wayInOver.current = true;
                             setRelayConnect({ kind: 'failed', step: 'host', reason });
                             setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         }
@@ -765,8 +769,10 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         wasConnected.current = false;
         // A call it refused as not a bridge method, after the welcome: the same skew (remote-bridge.ts `minBuild`).
         if (state?.skew) { hostSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
-        setRelayConnect({ kind: 'failed', step: 'host', reason: state?.lastRefusal ?? 'The connection dropped.' });
-        if (leaving.current || companionTicket.current !== null) return;
+        const why = endedBecause.current ?? state?.lastRefusal ?? 'The connection dropped.';
+        setRelayConnect({ kind: 'failed', step: 'host', reason: why });
+        // Over for good is said, with Retry; anything else is dialled again.
+        if (leaving.current || companionTicket.current !== null || overForGood(why)) return;
         hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).

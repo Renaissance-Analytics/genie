@@ -394,7 +394,7 @@ export function relayHostLink(deps: RelayHostLinkDeps): RelayHostLink {
         }
         const refusal = !check.ok ? check.reason : renewalRefusal(asNow(session.grant), asNow(check.grant), deps.signedInHere(), deps.knowsContact);
         if (refusal !== null || !check.ok) {
-            reject(sid, `grant renewal refused: ${refusal ?? 'invalid'}`);
+            reject(sid, !check.ok && check.refusedByTynn ? check.reason : `grant renewal refused: ${refusal ?? 'invalid'}`);
             return;
         }
         session.grant = check.grant;

@@ -55,6 +55,9 @@ const ANSWERS: Record<Mood, () => Promise<Response>> = {
 
 let mood: Mood;
 let asked: number[];
+/** The grant asked about last, and the only one Tynn still takes (null: any). */
+let lastAsked: string;
+let onlyGrant: string | null;
 let lastYes: number;
 let narrow: boolean;
 let relay: ReturnType<typeof fakeRelay>;
@@ -66,14 +69,16 @@ const seconds = async (n: number) => { await vi.advanceTimersByTimeAsync(n * 100
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    mood = 'yes'; asked = []; lastYes = 0; narrow = false; connections = [];
+    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; lastYes = 0; narrow = false; connections = [];
     relay = fakeRelay(verifyHost);
     const ports = relayHostPorts({
         tynnHost: 'https://tynn.example.com', workstationId: WS_ID, authHeader: () => 'x',
-        fetch: async (url) => {
+        fetch: async (url, init) => {
             const now = mood;
             if (url.endsWith('/grants/public-keys')) return now === 'yes' ? json(200, { keys: [tynnJwk] }) : ANSWERS[now]();
             asked.push(Date.now());
+            lastAsked = (JSON.parse(String(init?.body)) as { token: string }).token;
+            if (onlyGrant !== null && lastAsked !== onlyGrant) return ANSWERS['device removed']();
             if (now === 'yes') lastYes = Date.now();
             return ANSWERS[now]();
         },
@@ -272,6 +277,15 @@ describe('a renewal that meets a silence', () => {
         mood = 'busy'; await seconds(12); mood = how; await seconds(45);
         expect(t.closedBecause()).toBe(words);
     });
+});
+
+it('a renewal that Tynn refuses because the device was removed ends it in those words, and no others', async () => {
+    const t = await guest(true);
+    onlyGrant = lastAsked;
+    await seconds(9 * 60 + 50);
+    expect(await works(t)).toBe(true);
+    await seconds(20);
+    expect(t.closedBecause()).toBe('This device was removed in Tynn, so the connection ended. Sign in again to use it.');
 });
 
 it('Tynn’s keys are not forgotten because it was busy when somebody came with a new one', async () => {

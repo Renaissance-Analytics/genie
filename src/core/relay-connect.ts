@@ -42,6 +42,13 @@ export function notLetIn(reason: string): string | null {
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 
+/** What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587). */
+export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
+export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
+
+/** Dialling again by itself cannot help: said at once. As the machine says it, and as Tynn answers a removed device. */
+export const overForGood = (reason: string): boolean => notLetIn(reason) !== null || /^This device was removed\b/.test(reason);
+
 /** A machine with no name we know is "your workstation" — never its id. */
 const shown = (name: string | null): string => (name && name.trim() !== '' ? name.trim() : 'your workstation');
 

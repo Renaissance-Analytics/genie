@@ -1,3 +1,4 @@
+import { DEVICE_REMOVED, NOT_ALLOWED } from '../core/relay-connect.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import type { ServerTransport } from '../core/remote-protocol.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
@@ -154,8 +155,8 @@ export const GRANT_UNANSWERED = 'Tynn did not answer whether this access still h
 export interface RelayHostPorts {
     ticket(): Promise<{ ticket: string; relayEndpoint: string }>;
     keys(): Promise<TynnJwk[]>;
-    /** Whether Tynn says the grant still holds; throws {@link TynnUnansweredError} when it does not say. */
-    introspect(token: string): Promise<boolean>;
+    /** Whether Tynn says the grant still holds, or that its device was removed; throws {@link TynnUnansweredError} when it does not say. */
+    introspect(token: string): Promise<boolean | 'device removed'>;
 }
 
 /** The host's own calls to Tynn: its proof header, no session, no cookies. */
@@ -194,13 +195,14 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             }
             if (res.status === 408 || res.status === 429 || res.status >= 500) throw new TynnUnansweredError(`Tynn answered ${res.status}`);
             // Any other answer that does not say active is a no.
-            return ((await res.json().catch(() => null)) as { active?: unknown } | null)?.active === true;
+            const said = (await res.json().catch(() => null)) as { active?: unknown; device_removed?: unknown } | null;
+            return said?.active === true || (said?.device_removed === true && 'device removed');
         },
     };
 }
 
 /** Tynn's signature first (keys fetched again once for a new key id), then still active — a forged grant never asks. */
-export function grantValidator(input: { workstationId: string; keys: () => Promise<TynnJwk[]>; introspect: (token: string) => Promise<boolean> }): (token: string) => Promise<GrantCheck> {
+export function grantValidator(input: { workstationId: string; keys: () => Promise<TynnJwk[]>; introspect: RelayHostPorts['introspect'] }): (token: string) => Promise<GrantCheck> {
     let keys: TynnJwk[] | null = null;
     const refresh = async () => { keys = await input.keys().catch(() => keys ?? []); };
     return async (token) => {
@@ -212,7 +214,8 @@ export function grantValidator(input: { workstationId: string; keys: () => Promi
         }
         if (!check.ok) return check;
         try {
-            return (await input.introspect(token)) ? check : { ok: false, reason: 'grant is no longer active' };
+            const holds = await input.introspect(token);
+            return holds === true ? check : { ok: false, reason: holds === 'device removed' ? DEVICE_REMOVED : NOT_ALLOWED, refusedByTynn: true };
         } catch {
             return { ok: false, reason: GRANT_UNANSWERED, unanswered: true };
         }
