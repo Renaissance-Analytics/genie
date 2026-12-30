@@ -295,7 +295,9 @@ export class ClaudeAccountsLive extends AccountsLive {
         const since = this.#p.signedOut?.mark() ?? 0, next: Record<string, ClaudeAccountLive> = {};
         const claude = this.#p.accounts().filter((a) => a.provider === 'claude' && !withoutSignIn(a)), own = claude.find((a) => a.configDir !== undefined && a.configDir === configDir);
         if (own) await this.#tell(next, own, status, configDir);
-        else await this.#home(next, claude.filter((a) => a.configDir === undefined), status, configDir, since);
+        // Of a folder that is nobody's here any more (its account was forgotten while it was asked) it says nothing of the main one (Tynn #1579).
+        else if (configDir === this.#p.defaultDir()) await this.#home(next, claude.filter((a) => a.configDir === undefined), status, configDir, since);
+        else return;
         this.take(next, since);
     }
 
