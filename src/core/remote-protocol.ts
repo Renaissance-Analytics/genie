@@ -58,6 +58,9 @@ export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
  * are for the owner's clients and a guest of the whole host; a guest of one workspace is refused all three, since a council
  * holds what agents of other workspaces said. `act` is the owner's alone, and main/council-page.ts checks it again.
  */
+/** What is pinned for the person on this host (Tynn #1611, core/pins.ts): read by whoever may see the host, changed with full control of it. */
+export const PINS_METHODS = ['pins.list', 'pins.act'] as const;
+export type PinsMethod = (typeof PINS_METHODS)[number];
 export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'councils.act'] as const;
 export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 
@@ -295,6 +298,7 @@ export const REMOTE_METHODS = [
     ...ACCOUNTS_METHODS,
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
+    ...PINS_METHODS,
     ...COMPLIANCE_METHODS,
     ...ACCESS_METHODS,
 ] as const;
@@ -358,6 +362,8 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     activityLog: 'local-activity-log',
     // That something of the councils changed (Tynn #867): every window of this machine reads them again.
     councils: 'local-councils',
+    // That something was pinned, changed or taken off (Tynn #1611): every window of this machine reads the pins again.
+    pins: 'local-pins',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
     compliance: 'local-compliance' } as const;
 
@@ -366,6 +372,8 @@ export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
+/** That the pins changed (Tynn #1611), to another machine's window: it reads them again. A signal, no rows. */
+export const PINS_EVENT = 'pins';
 
 /** That the accounts of this host changed (Tynn #1285), to another machine's window that may read them now: it reads them again. A counter, and nothing of any account. */
 export const ACCOUNTS_EVENT = 'accounts';
@@ -599,6 +607,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'councils.overview': 'read',
     'councils.proposal': 'read',
     'councils.act': 'write',
+    'pins.list': 'read',
+    'pins.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
     'activityLog.clear': 'read',
@@ -675,6 +685,8 @@ export interface PreAuth {
     readonly station?: string;
     /** A mail grant (Tynn #426): the connection carries agent mail from `station` and nothing else, whatever its hello says. Never with `isOwner`. */
     readonly mail?: true;
+    /** Only with `mail`: the relationship with another person it was made for (Tynn #1556). Absent = the owner's own workstations. */
+    readonly relationship?: string;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
@@ -757,14 +769,15 @@ export type WireMessage =
      * `code` (Tynn #894): `unsupported`, the other side does not know the method (the call settles, nothing hangs);
      * `version`, the connection is outside the support window and may only read the version and ask for the update.
      * `no-address`, `scope` (P9, core/cross-station.ts `DefiniteRefusal`): another workstation's mail was refused for good,
-     * for nobody at that address or for the recipient's scope. A refusal with no code is not definite.
+     * for nobody at that address or for the recipient's scope. `later` (`NotNow`): that one message is not taken now, others may
+     * be. A refusal with no code is not definite, nor is one with a code its reader does not know: it is left out.
      */
     | { kind: 'result'; id: number; ok: false; reason: string; code?: ResultCode }
     | { kind: 'event'; channel: string; payload: unknown };
 
 export type RefusalCode = 'version' | 'locked';
-export type ResultCode = 'unsupported' | 'version' | 'no-address' | 'scope';
-const RESULT_CODES: readonly ResultCode[] = ['unsupported', 'version', 'no-address', 'scope'];
+export type ResultCode = 'unsupported' | 'version' | 'no-address' | 'scope' | 'later';
+const RESULT_CODES: readonly ResultCode[] = ['unsupported', 'version', 'no-address', 'scope', 'later'];
 
 /** Why a frame was not parsed. A CALL to a method this side does not know keeps its `id`, so the answer can carry it. */
 export type FrameRefusal = { ok: false; reason: string; id?: number; method?: string; code?: 'unsupported' };

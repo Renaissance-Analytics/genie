@@ -70,7 +70,16 @@ const connect = async (url: string) => {
     await act(async () => { props()!.remoteConnect!.onConnect({ host: url, pin: '', label: '' }); });
     await until(() => mark() === url && (props()!.snapshot.deckItems ?? []).length === 1, () => `the window shows "${String(mark())}", not ${url}`);
 };
-const said = () => ({ busy: props()!.deckBusy ?? null, refused: props()!.deckFormRefusal ?? null });
+const refused = () => props()!.deckFormRefusal ?? null;
+/** Pressed as the button does it: at work for as long as what it was given is not over. */
+const pressed = async () => {
+    const press = { atWork: true };
+    let answer: unknown;
+    await act(async () => { answer = props()!.onAnswerDeckItem(NOTICE, 'yes'); });
+    expect(answer).toBeInstanceOf(Promise);
+    void (answer as Promise<unknown>).finally(() => { press.atWork = false; });
+    return press;
+};
 
 it('what was pressed on the first is not at work on the second, nor is its refusal; it is there again on the first', async () => {
     (window as { genie?: unknown }).genie = desktop();
@@ -78,18 +87,19 @@ it('what was pressed on the first is not at work on the second, nor is its refus
     await until(() => mark() === 'own', () => 'the window never showed its own computer');
     await connect(FIRST);
     expect(props()!.remoteConnect!.state?.host).toBe('studio');
-    await act(async () => { props()!.onAnswerDeckItem(NOTICE, 'yes'); });
+    const first = await pressed();
     await until(() => asked.length === 1, () => 'the first was not asked');
     // CONTROL: here it is at work.
-    expect(said()).toEqual({ busy: { itemId: NOTICE.id, optionId: 'yes' }, refused: null });
+    expect([first.atWork, refused()]).toEqual([true, null]);
     // Switched: the link to the first is closed, and that refuses what it had not answered.
     await connect(SECOND);
     expect(props()!.remoteConnect!.state?.host).toBe('studio');
-    expect(said()).toEqual({ busy: null, refused: null });
-    await act(async () => { props()!.onAnswerDeckItem(NOTICE, 'yes'); });
+    expect([first.atWork, refused()]).toEqual([false, null]);
+    const second = await pressed();
     await until(() => asked.length === 2, () => 'the second was not asked');
+    expect(second.atWork).toBe(true);
     await act(async () => { emit(asked[1]!.link, { kind: 'result', id: asked[1]!.id, ok: false, reason: 'The disk is full.' }); await new Promise((r) => { setTimeout(r, 0); }); });
-    expect(said()).toEqual({ busy: null, refused: { itemId: NOTICE.id, reason: 'The disk is full.' } });
+    expect([second.atWork, refused()]).toEqual([false, { itemId: NOTICE.id, reason: 'The disk is full.' }]);
     await connect(FIRST);
-    expect(said()).toEqual({ busy: null, refused: { itemId: NOTICE.id, reason: expect.stringContaining('closed') } });
+    expect([first.atWork, refused()]).toEqual([false, { itemId: NOTICE.id, reason: expect.stringContaining('closed') }]);
 });

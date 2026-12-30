@@ -23,6 +23,9 @@
  * rest waiting; and a launcher that was kept, why and Retry on its row, while the host goes on. With nothing to update there
  * is no update button, and it says Up to date.
  *
+ * WHOM THE UPDATE WAITS FOR (Tynn #1535), with idle and working agents together: only those are named, the others are a count, in the
+ * wait and after it.
+ *
  * Out: <out>/<name>.png and measure.json. Exit 0 every check passed, 1 one failed, 2 cannot run.
  */
 import { spawnSync } from 'node:child_process';
@@ -60,6 +63,8 @@ const hostView = (phase, n) => ({ ...VIEW, hostUpdate: {
     said: phase === 'rolled-back' ? `The new host did not answer in time, so Genie went back to 2026.12.18-1. ${n - 2 * Math.floor(n / 5)} of your ${n} agents are back, ${Math.floor(n / 5)} are starting, ${Math.floor(n / 5)} did not start. The host's log: /tmp/genie-host.log` : null,
     agents: { count: n, names: agentsOf(n), states: agentsOf(n).map((name, i) => ({ name, state: STATES[i % 5] })) },
 } });
+// As a host that says whom it waits for: `waiting` agents of the `n` (Tynn #1535).
+const waitView = (phase, n, waiting) => { const v = hostView(phase, n), { count, names } = v.hostUpdate.agents; return { ...v, hostUpdate: { ...v.hostUpdate, agents: { count, names, waiting: names.slice(1, 1 + waiting), ready: n - waiting } } }; };
 // The same after a host update that went back: a newer build ready, or the failed one still on offer (Tynn #1232).
 const FAILED = '2026.12.18-2';
 const wentBack = (n, newer) => {
@@ -96,6 +101,11 @@ const SHOTS = [
     { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
     { name: 'launcher-first-up-to-date', width: 520, height: 640, open: false, current: true, view: { ...firstView(false, Object.fromEntries(LABELS.map((t) => [t, { state: 'up-to-date', offer: null }]))), ready: 0, tools: { host: true, checkedAt: 1, checking: false, rows: [] } } },
     { name: 'tool-notice-nowhere-to-go', width: 520, height: 640, open: false, notice: NO_FIXES, view: { ...VIEW, tools: { ...VIEW.tools, rows: [{ tool: 'php', label: 'PHP', installed: '8.1.33', to: null, tone: 'security-update', advisory: NO_FIXES }] } } },
+    { name: 'host-waits-for-1-of-14', width: 520, height: 640, open: false, waits: { rows: ['builder-2'], ready: '13 other agents are ready.' }, view: waitView('draining', 14, 1) },
+    { name: 'host-waits-for-3-of-30-short', width: 520, height: 569, open: false, waits: { rows: ['builder-2', 'reviewer-3', 'writer-4'], ready: '27 other agents are ready.' }, view: waitView('draining', 30, 3) },
+    { name: 'host-waits-for-nobody', width: 520, height: 640, open: false, waits: { rows: [], ready: '14 agents are ready.' }, view: waitView('draining', 14, 0) },
+    { name: 'host-swapping-14', width: 520, height: 640, open: false, waits: { rows: [], ready: 'All 14 agents are stopped at a safe point.' }, view: waitView('swapping', 14, 0) },
+    { name: 'host-starting-14', width: 520, height: 640, open: false, waits: { rows: [], ready: '14 agents are coming back.' }, view: waitView('starting', 14, 0) },
     ...[14, 15, 30].flatMap((n) => [640, 569].flatMap((height) => [
         { name: `host-updating-${n}-agents-${height}`, width: 520, height, agents: n, list: 'host-agents', view: hostView('draining', n) },
         { name: `host-went-back-${n}-agents-${height}`, width: 520, height, agents: n, list: 'back-agents', view: hostView('rolled-back', n) },
@@ -158,7 +168,8 @@ app.whenReady().then(async () => {
             const host = document.querySelector('#ulist [data-track="host"]'), earlier = host && host.querySelector('.earlier');
             const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
             const pill = document.getElementById('ready-pill');
-            return { tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button') && host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
+            const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, foot: box(document.querySelector('#s-host .foot')) };
+            return { waited, tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button') && host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
                 vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
         })()\`);
@@ -196,6 +207,11 @@ for (const m of measured) {
         continue;
     }
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
+    if (m.waits) {
+        check(m.screen.join() === 's-host' && JSON.stringify(m.waited.rows) === JSON.stringify(m.waits.rows) && m.waited.ready === m.waits.ready, `${m.name}: names only whom the update waits for, and counts the others`, m.waited);
+        check(m.waited.foot.bottom <= m.vh, `${m.name}: the foot is in the window`, m.waited.foot);
+        continue;
+    }
     if (m.current) {
         check(!m.all.shown && m.pill === 'Up to date' && m.tracks.length === 4 && m.tracks.every((t) => t.button === null), `${m.name}: nothing to update: no update button anywhere, and it says Up to date`, { pill: m.pill, all: m.all, tracks: m.tracks });
         continue;

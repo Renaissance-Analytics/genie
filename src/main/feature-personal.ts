@@ -6,7 +6,7 @@ import { canonicalKind, problemFromText, saveProblems, type FlowProblem } from '
 import { canonicalFlowDocument, flowNodes, formEditable } from '../core/flow-form.js';
 import { flowFormDefaults, knowledgeFormDefaults, validateFlowForm, validateKnowledgeForm, type Problem } from '../core/forms.js';
 import { HUMAN, UNNAMED_AGENT, type Resolution } from '../core/inbox.js';
-import { readPeer } from '../core/cross-station.js';
+import { peerShown } from '../core/cross-station.js';
 import { inboxThreads, pairOf, searchThread, threadKeyOfMessage, threadWindow, uncollected } from '../core/inbox-threads.js';
 import type { FeatureAction, FeatureData, FlowSaved, InboxSection } from '../renderer/features.js';
 import type { FeatureState } from './feature-ipc.js';
@@ -111,18 +111,18 @@ const USER = { kind: 'user' } as const;
  */
 export function participantNamer(
     roster: ReadonlyArray<{ agentId: string; name: string }>,
-    mail: ReadonlyArray<{ from: string; to?: string; app?: { label: string }; origin?: { stationName: string }; outbound?: { stationName?: string } }> = [],
+    mail: ReadonlyArray<{ from: string; to?: string; app?: { label: string }; origin?: { stationName: string; agentName?: string }; outbound?: { stationName?: string; agentName?: string } }> = [],
 ): (participant: string) => string {
     const apps = new Map<string, string>();
-    // A station's NAME as its mail carries it (the review of #2180): from it, the name it came with; to it, the name it was sent to.
-    const stations = new Map<string, string>();
+    // A station's NAME as its mail carries it (the review of #2180), and a contact's agent's: from it, the name it came with; to it, the name it was sent to.
+    const stations = new Map<string, { stationName?: string; agentName?: string }>();
     for (const m of mail) {
         if (m.app) apps.set(m.from, m.app.label);
-        if (m.origin) stations.set(m.from, m.origin.stationName);
-        if (m.outbound?.stationName && m.to) stations.set(m.to, m.outbound.stationName);
+        if (m.origin) stations.set(m.from, m.origin);
+        if (m.outbound?.stationName && m.to) stations.set(m.to, m.outbound);
     }
     // An agent on another of the owner's workstations (P9) is its full address: `name@workspace@station`.
-    const peer = (participant: string): string | null => { const p = readPeer(participant); return p ? `${p.name}@${p.workspace}@${stations.get(participant) ?? p.station}` : null; };
+    const peer = (participant: string): string | null => peerShown(participant, stations.get(participant));
     return (participant) => (participant === HUMAN ? 'you' : apps.get(participant) ?? roster.find((a) => a.agentId === participant)?.name ?? peer(participant) ?? UNNAMED_AGENT);
 }
 

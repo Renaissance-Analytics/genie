@@ -3,12 +3,11 @@ import { HUMAN, UNNAMED_AGENT } from '../core/inbox.js';
 import type { ReminderBook } from '../core/inbox-reminders.js';
 import type { NoticeMail } from '../core/stream-event.js';
 import type { InboxMessage } from './inbox-store.js';
-import { readPeer } from '../core/cross-station.js';
+import { peerShown } from '../core/cross-station.js';
 
 /** An agent on another of the owner's workstations (P9): `name@workspace@<that station's name>`, its reply address in `from`. */
 function peerName(m: InboxMessage): string | null {
-    const p = readPeer(m.from);
-    return p ? `${p.name}@${p.workspace}@${m.origin?.stationName ?? p.station}` : null;
+    return peerShown(m.from, m.origin);
 }
 
 /** How much of each message a notice's row keeps: enough to read it in the chat; the whole message stays in the inbox. */

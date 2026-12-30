@@ -31,6 +31,9 @@ export function promptDeliveries(rows: readonly { event: StreamEvent }[]): Map<s
     return states;
 }
 
+/** Held for the agent's next run (a move, a restart, an update): the chat says it is sent when the agent is back. */
+export const waitsForNextRun = (status: PromptDelivery | undefined): boolean => status === 'queued' || status === 'carried';
+
 /** One the next run is owed: never delivered, or given to a run that ended before it was read. */
 export const isOwed = (status: PromptDelivery | undefined): boolean => status === 'queued' || status === 'undelivered' || status === 'carried';
 

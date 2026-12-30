@@ -56,7 +56,7 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
     const toolsReady = new Promise<FlowToolCall>((resolve) => { handTools = resolve; });
     // Late-bound: the file source is started below, after the scheduler that its events start flows on.
     let expectArrival: (path: string) => void = () => {};
-    const scheduler = new FlowScheduler({
+    const scheduler: FlowScheduler = new FlowScheduler({
         store: deps.store,
         now: deps.now,
         ...(deps.safeMode ? { safeMode: deps.safeMode } : {}),
@@ -65,6 +65,7 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
         run: createFlowRunner({
             now: deps.now,
             asleep: deps.asleep,
+            mayStep: () => scheduler.mayStep(),
             ports: (flow) => ({
                 ...(deps.escapesPromptValues ? { escapesPromptValues: deps.escapesPromptValues } : {}),
                 promptAgent: agentPrompter({ sessions: deps.sessions, resolve: deps.resolve, agent: deps.agent, asleep: deps.asleep, by: flowSender(flow.name) }),
@@ -114,6 +115,7 @@ export function startFlowsEngine(deps: FlowsEngineDeps): FlowsEngine {
         run: createFlowRunner({
             now: deps.now,
             asleep: deps.asleep,
+            mayStep: () => scheduler.mayStep(),
             ports: (flow) => builtinPorts(
                 (_agent, text) => brings.review.ask(flow.workspaceId, text),
                 // A value never names a skill to it: what a step hands on came out of the repo.

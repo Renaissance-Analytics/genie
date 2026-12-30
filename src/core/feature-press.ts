@@ -1,5 +1,6 @@
 import type { FeatureAction } from '../renderer/features.js';
 import { markOf, type AtWork } from './at-work.js';
+import type { HostActionName } from './host-actions.js';
 
 type Kind = FeatureAction['kind'];
 type Of<K extends Kind> = Extract<FeatureAction, { kind: K }>;
@@ -74,6 +75,11 @@ export const FEATURE_PRESSES = {
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.restore': { ids: (a) => [a.workspaceId, a.trashId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.cleanUp': { ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'kept.measure': { lanes: on('kept') },
+    'kept.plan': { lanes: on('kept') },
+    'kept.forget': { ...quiet, lanes: NONE },
+    'kept.confirm': { ...once, ids: (a) => [a.planId], lanes: on('kept') },
+    'kept.everything': { lanes: NONE },
     'storage.emptyTrash': { ...once, ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
     'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo], lanes: (a) => [`issues ${a.workspaceId}`] },
     'whatsNew.show': { ...quiet, lanes: own('news') },
@@ -241,6 +247,17 @@ export const pressOfSetting = (key: string): AtWork => ({ action: 'setting.save'
 /** A package of the Marketplace, downloaded for its review or installed: one piece of work, wherever its button is. */
 export const marketplacePress = (packageId: string): AtWork => ({ action: 'marketplace.install', of: markOf(packageId) });
 
+/** Something done to a workspace, and to which part of it: a setting by its key, a repo by its name. */
+export const workspacePress = (action: Extract<HostActionName, `workspace.${string}`>, workspaceId: string, ...part: readonly string[]): AtWork => ({ action, of: markOf(workspaceId, ...part) });
+
+/** A workspace being added, which has no id yet: by where it will be, or by what it is made from. */
+export const addPress = {
+    made: (parent: string, name: string): AtWork => workspacePress('workspace.add', 'new', parent, name),
+    built: (source: string): AtWork => workspacePress('workspace.add', 'built', source),
+    listed: (folder: string): AtWork => workspacePress('workspace.add', 'listed', folder),
+    cloned: (url: string, parent: string): AtWork => workspacePress('workspace.add', 'cloned', url, parent),
+};
+
 /** Which press a feature action is, by its name on the list and what it is about: the same one, wherever its button is. */
 export function pressOfFeature(action: FeatureAction): AtWork {
     if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));
@@ -255,6 +272,9 @@ export function listedFeature(action: FeatureAction): { readonly work: AtWork; r
     // One that lacks what it is about is refused by whoever does it, in its own words.
     try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined, stays: row.long === true }; } catch { return null; }
 }
+
+/** Whether it installs, updates, repairs, removes or otherwise changes a tool of this machine: none begins during an update (Tynn #1535). */
+export const changesTools = (action: FeatureAction): boolean => /^(?:toolchain[.](?:install|remove|update$|repair|startDocker$|composerAlias$|setDefault$|machinePath$)|tailscale[.]install$)/.test(action.kind);
 
 /** A stop or a cancel, which waits for nothing asked before it. */
 export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;
@@ -284,7 +304,7 @@ export function sameFeature(action: FeatureAction): string | undefined {
 
 const LANE_WORDS: Readonly<Record<string, string>> = {
     sites: 'the last change of a site', site: 'this site’s last action', proc: 'this process’s last action', procs: 'the last new process', service: 'this engine’s last action', engines: 'the last change of the workspace’s engines',
-    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
+    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', kept: 'the last look at what is kept', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
     tynn: 'the Tynn sign-in', github: 'the GitHub sign-in', tailscale: 'Tailscale', firewall: 'the firewall change', remote: 'the last remote access change', plugin: 'this plugin’s last change', keyring: 'the keyring',
 };
 /** What it is, for whoever waits for it in that lane. */

@@ -4,9 +4,11 @@ import { act, useState, type Dispatch, type SetStateAction } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentFilesHealth, agentFilesStepName, agentFilesWhen, type AgentFilesReport } from '../src/core/agent-files-health.js';
+import { pressOfFeature } from '../src/core/feature-press.js';
 import { signedOutGithubView } from '../src/core/github.js';
 import type { SyncResult } from '../src/core/integrations.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
+import { hostSays } from '../src/renderer/components/HostButton.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type TrustStepView, withAnswer } from '../src/renderer/features.js';
 import { useAgentFiles } from '../src/renderer/use-agent-files.js';
@@ -90,6 +92,15 @@ describe('the card on a workspace’s Settings', () => {
         expect([sync().textContent, sync().disabled]).toEqual(['Sync now', false]);
     });
 
+    it('asked for in another window, it is under way here too; and it is this workspace’s alone (Tynn #1285)', async () => {
+        const at = (workspaceId: string) => act(async () => { hostSays({ featuresAtWork: [pressOfFeature({ kind: 'workspace.syncAgentFiles', workspaceId, workspacePath: W })] }); });
+        await draw(dataWith([report()])); await at('orbit');
+        expect([sync().textContent, sync().disabled]).toEqual(['Syncing…', true]);
+        await at('cargo');
+        expect([sync().textContent, sync().disabled]).toEqual(['Sync now', false]);
+        await act(async () => { hostSays({ featuresAtWork: [] }); });
+    });
+
     it('then says the result: by you, what was written and what was not, each once', async () => {
         await draw(dataWith([report()], { seq: 1 }));
         await press();
@@ -115,6 +126,8 @@ describe('the card on a workspace’s Settings', () => {
         await press();
         expect(sent).toHaveLength(2);
         expect(box.querySelector('[data-agent-files-problem]')).toBeNull();
+        // Answered too: a sync still under way would be so in the next test's window.
+        await act(async () => { calls[1]!.settle(dataWith([report({ source: 'you' })])); });
     });
 
     it('a reason that is already on a row is not said twice', async () => {

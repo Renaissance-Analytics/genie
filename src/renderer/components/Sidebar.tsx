@@ -3,11 +3,15 @@ import { countRender } from '../render-count.js';
 import { useState } from 'react';
 import type { RateLimitAlert } from '../../core/headroom.js';
 import { mailRoute } from '../../core/person-inbox.js';
+import { workspacePress } from '../../core/feature-press.js';
 import { deckBadge, filterRail, type RailItem, type RailSurface } from '../../core/rail-view.js';
 import { folderName } from '../../core/workspace-name.js';
 import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
+import { HostRow } from './HostRow.js';
 import { latestUnseen, type SoundCue } from '../../core/sound-cues.js';
 import { useSoundCues } from '../sound-cues-context.js';
+import { pinsShown } from '../../core/pins.js';
+import { usePinned } from '../use-pins.js';
 import { CueCorner, CueIcon, CueSlot, cueWords } from './SoundCues.js';
 
 export type { RailSurface };
@@ -66,7 +70,7 @@ export interface SidebarProps {
     /** The person collapsed or expanded it. */
     onCollapse?: ((collapsed: boolean) => void) | undefined;
     /** A ghost row requests redocking; it never navigates into hibernated data. */
-    onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
+    onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
     /** Add a workspace (Tynn #283): the `+` in the rail's tools, any time. Absent = no `+` (a control that does nothing is not offered). */
     onAddWorkspace?: (() => void) | undefined;
     /**
@@ -78,7 +82,7 @@ export interface SidebarProps {
      * THE GENIE BROWSER WINDOW (beta.35 item 36): on this machine the Browser row opens it (Genie 1's own window) rather
      * than a surface in this one. Absent (a window driving another machine) = the row is the browser surface, as before.
      */
-    onOpenBrowser?: (() => void) | undefined;
+    onOpenBrowser?: (() => unknown) | undefined;
     /** Where the collapsed state is remembered; `undefined` = the window's localStorage, `null` = nowhere (tests pass their own). */
     railStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
     /** A row's process / site indicator opens that workspace's config (Genie 1's Processes and Site Manager modals). */
@@ -197,17 +201,18 @@ function NavRow({
 }
 
 /** The Browser row as a door to the Genie browser window: never "current" — the window is elsewhere. */
-function BrowserDoor({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
+function BrowserDoor({ onOpen, compact = false }: { onOpen: () => unknown; compact?: boolean }) {
     return (
-        <FancySidebar.Item
+        <HostRow action="browser.open" run={onOpen}>{({ busy, press }) => <FancySidebar.Item
             data-open-browser-window=""
-            onClick={onOpen}
-            icon={<Icon name="globe" size="sm" className="shrink-0 text-[var(--fg-4)]" />}
+            aria-busy={busy ? true : undefined}
+            onClick={press}
+            icon={<Icon name={busy ? 'loader' : 'globe'} size="sm" className={`shrink-0 text-[var(--fg-4)]${busy ? ' animate-spin' : ''}`} />}
             {...(compact ? { 'aria-label': 'Browser' } : {})}
             className={compact ? RAIL_ITEM_COMPACT : RAIL_ITEM}
         >
             Browser
-        </FancySidebar.Item>
+        </FancySidebar.Item>}</HostRow>
     );
 }
 
@@ -255,6 +260,8 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     // or the Dashboard's for what belongs to no workspace.
     const { cues, osAgentId } = useSoundCues();
     const machineCue = latestUnseen(cues, 'machine');
+    // What is pinned for the person (Tynn #1611), of the workspaces that are awake: counted apart from what waits on them.
+    const pinCount = pinsShown(usePinned().pins ?? [], new Set(workspaces.filter((w) => w.asleep === true).map((w) => w.id))).length;
     const genieCue = osAgentId ? latestUnseen(cues, { agentId: osAgentId }) : null;
     const has = (s: RailSurface): boolean => available.includes(s);
     const storage = railStorage === undefined ? browserStorage() : railStorage;
@@ -284,10 +291,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     const shown = filterRail(workspaces.filter((w) => showAsleep || w.asleep !== true).map((workspace) => workspace.asleep
         ? { id: workspace.id, path: workspace.path, ...(workspace.name ? { name: workspace.name } : {}), asleep: true, count: null, alert: null }
         : workspace), collapsed ? '' : query);
-    const openWorkspace = (workspace: RailItem): void => {
-        if (workspace.asleep) onWakeWorkspace?.(workspace.id);
-        else onNavigate(`genie://workspace/${workspace.id}`);
-    };
+    /** A hibernated one is woken, and says so until it is (Tynn #1285); any other is opened. */
+    const row = (w: RailItem, draw: (press: () => void, waking: boolean) => React.ReactNode) => (w.asleep !== true
+        ? draw(() => onNavigate(`genie://workspace/${w.id}`), false)
+        : <HostRow key={w.id} {...workspacePress('workspace.wake', w.id)} run={() => onWakeWorkspace?.(w.id)}>{({ busy, press }) => draw(press, busy)}</HostRow>);
+    /** Its moon, or that it is being woken. */
+    const moon = (waking: boolean, className = '') => <Icon name={waking ? 'loader' : 'moon'} size="sm" className={`${waking ? 'animate-spin ' : ''}${className}`.trim()} />;
     const asleepLabel = `${showAsleep ? 'Hide' : 'Show'} ${asleepCount} hibernated workspace${asleepCount === 1 ? '' : 's'}`;
     // THE HIBERNATED TOOL (Tynn #282): an eye, no words — its count and action are its name and tooltip.
     const asleepTool = asleepCount > 0 ? (
@@ -332,9 +341,10 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                     const name = w.name ?? folderName(w.path);
                     const working = (w.working ?? 0) > 0;
                     const pulsed = pulsing?.has(w.id) === true;
-                    return (
+                    return row(w, (press, waking) => (
                         <FancySidebar.Item
                             key={w.id}
+                            {...(waking ? { 'aria-busy': true } : {})}
                             data-nav={route_}
                             data-workspace={w.id}
                             {...(w.asleep === true ? { 'data-asleep': 'true' } : {})}
@@ -343,11 +353,11 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                             // THE PULSE (Genie 1's glow): its agents are working — their sessions say so, not a terminal.
                             {...(working ? { 'data-agent-active': 'true' } : {})}
                             {...(pulsed ? { 'data-workspace-pulse': 'true' } : {})}
-                            onClick={() => openWorkspace(w)}
+                            onClick={press}
                             {...(w.alert === true ? { dot: 'amber' as const, dotLabel: 'needs you' } : { 'aria-label': name })}
                             icon={
                                 <span className="font-mono text-[11px] font-semibold uppercase">
-                                    {w.asleep === true ? <Icon name="moon" size="sm" /> : name.slice(0, 2)}
+                                    {w.asleep === true ? moon(waking) : name.slice(0, 2)}
                                     {/* What sounded here, not seen yet (Tynn #1057): at the corner. */}
                                     {w.asleep === true ? null : <CueCorner cue={latestUnseen(cues, { workspaceId: w.id })} />}
                                     {/* Its colour (genie#1300): a bar under the letters — the letters stay the cue. */}
@@ -358,7 +368,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         >
                             {name}
                         </FancySidebar.Item>
-                    );
+                    ));
                 })}
                 </FancySidebar>
                 <div className="mt-auto flex flex-col items-center gap-1">
@@ -406,11 +416,16 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                  * What is WAITING on the person (Tynn #730: the Deck merged into the Dashboard, so its count lives here). Zero
                  * renders nothing — a badge that is sometimes `0` is furniture, and furniture is what people learn not to read.
                  */}
+                {pinCount > 0 ? (
+                    <span data-pins-badge={pinCount} title={`${pinCount} pinned`} className="ml-auto flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] px-1.5 font-mono text-[11px] tabular-nums text-[var(--violet-400)]">
+                        <Icon name="pin" size="xs" />{pinCount}
+                    </span>
+                ) : null}
                 {badge !== null ? (
                     <span
                         data-deck-badge={badge}
                         aria-hidden="true"
-                        className="ml-auto rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]"
+                        className={`${pinCount > 0 ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]`}
                     >
                         {badge}
                     </span>
@@ -420,7 +435,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                     <span
                         data-deck-stale-badge={deckStaleCount}
                         title={`${deckStaleCount} from earlier runs, still unanswered`}
-                        className={`${badge !== null ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--bg-2)] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-3)]`}
+                        className={`${badge !== null || pinCount > 0 ? 'ml-1' : 'ml-auto'} rounded-sm bg-[var(--bg-2)] px-1 font-mono text-[10px] tabular-nums text-[var(--fg-3)]`}
                     >
                         {deckStaleCount}
                     </span>
@@ -483,9 +498,10 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 const pulsed = pulsing?.has(w.id) === true;
 
                 const pills = (w.processes !== undefined ? 1 : 0) + (w.sitesTitle !== undefined ? 1 : 0);
-                return (
+                return row(w, (press, waking) => (
                     <div key={w.id} className="relative">
                     <FancySidebar.Item
+                        {...(waking ? { 'aria-busy': true } : {})}
                         data-nav={route_}
                         data-workspace={w.id}
                         {...(w.asleep === true ? { 'data-asleep': 'true' } : {})}
@@ -499,12 +515,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         {...(w.alert === null ? {} : { 'data-alert': String(w.alert) })}
                         {...((w.working ?? 0) > 0 ? { 'data-agent-active': 'true' } : {})}
                         {...(pulsed ? { 'data-workspace-pulse': 'true' } : {})}
-                        onClick={() => openWorkspace(w)}
+                        onClick={press}
                         {...(w.alert === true ? { dot: 'amber' as const, dotLabel: 'needs you' } : {})}
                         {...(w.count !== null ? { badgeLabel: `${w.count} agent${w.count === 1 ? '' : 's'}` } : {})}
                         // NO FOLDER (Tynn #1057; the owner: "The folder icon in the sidebar items is useless"): the slot is the
                         // workspace's live cue — the icon of its most recent unseen event — or nothing. A hibernated row keeps its moon.
-                        icon={w.asleep === true ? <Icon name="moon" size="sm" className="shrink-0 text-[var(--fg-4)]" /> : <CueSlot cue={latestUnseen(cues, { workspaceId: w.id })} />}
+                        icon={w.asleep === true ? moon(waking, 'shrink-0 text-[var(--fg-4)]') : <CueSlot cue={latestUnseen(cues, { workspaceId: w.id })} />}
                         badge={
                             <span className="flex shrink-0 items-center gap-1.5">
                                 {/*
@@ -551,7 +567,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                         </span>
                     ) : null}
                     </div>
-                );
+                ));
             })}
             </FancySidebar>
             </div>
