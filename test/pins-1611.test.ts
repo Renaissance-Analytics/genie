@@ -70,7 +70,7 @@ describe('the host keeps them', () => {
         const file = join(dir, 'runtime', 'pins.json');
         await writeFile(file, '{"v":1,"pins":[{"id":7}]}');
         const { store, logged } = await rig();
-        expect(store.list()).toMatchObject({ pins: [], problem: expect.stringContaining('left as it was') });
+        expect(store.list()).toMatchObject({ pins: [], problem: expect.stringContaining('left as it is') });
         expect(await store.add(A, 'info', INFO)).toMatchObject({ ok: false, reason: expect.stringContaining('nothing was changed') });
         expect(await readFile(file, 'utf8')).toBe('{"v":1,"pins":[{"id":7}]}');
         expect(logged).toHaveLength(1);
@@ -250,7 +250,7 @@ describe('the `pin` tool', () => {
     const CALLERS: Record<string, Caller> = Object.fromEntries([['key-a', A, 'atlas'], ['key-b', B, 'wren']].map(([key, who, name]) => [key as string, { ...(who as typeof A), agentName: name as string, workspaceName: 'x' } as unknown as Caller]));
     const tool = async () => {
         const r = await rig(), [t] = pinTools({ resolveCaller: (key) => CALLERS[key] ?? null, pins: r.store });
-        const as = (key: string) => async (args: Record<string, unknown>) => { const a = await t!.handler(args as never, { server: 'genie', tool: 'pin', headers: { 'genie-session': key } }); return { ...(JSON.parse(a.text) as Record<string, any>), isError: a.isError }; };
+        const as = (key: string) => async (args: Record<string, unknown>) => { const a = await t!.handler(args as never, { server: 'genie', tool: 'pin', headers: { 'genie-session': key } }); return { ...JSON.parse(a.text), isError: a.isError }; };
         return { ...r, a: as('key-a'), b: as('key-b'), nobody: as('key-z'), definition: t!.definition };
     };
     it('pins, lists, changes and takes off the caller’s own, whoever it says it is', async () => {

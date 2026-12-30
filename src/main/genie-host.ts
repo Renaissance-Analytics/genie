@@ -686,15 +686,15 @@ async function main(): Promise<void> {
     let phoneRegistryNow: Registry | null = null;
     const hostRegistry = new HostRegistry(registryStore);
     await hostRegistry.refresh();
+    // Before any agent comes back, and again while Genie runs (Tynn #1286).
+    void chatDates.look();
+    setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
     // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
     const pins = await PinStore.open({
         home, log: say, agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         workspaceName: (id) => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; },
         tell: (agentId, text) => own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }),
     });
-    // Before any agent comes back, and again while Genie runs (Tynn #1286).
-    void chatDates.look();
-    setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
     const missingWorkspaces = nodeMissingWorkspaces(() => hostRegistry.workspaceStates(), say);
     missingWorkspaces.onChange(() => { phoneRegistryNow?.touch(); });

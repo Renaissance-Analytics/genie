@@ -1450,7 +1450,7 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const activityLog = useActivityLog(resolvedBridge?.activityLog);
     // What is pinned for the person (Tynn #1611): the Dashboard's tab, the chat's pins and the sidebar's count.
-    const pinned = usePins(resolvedBridge?.pins);
+    const personPins = usePins(resolvedBridge?.pins);
     /** What was said of a security alert, by its item's id, as this window saw it (Tynn #1118): kept after the item is gone. */
     const handledSeen = useRef(new Map<string, CueHandled>());
     // Going to it sees it: a workspace's page what happened there, an agent's page that agent's (the pulse's rule).
@@ -2704,7 +2704,7 @@ function DesktopApp({ bridge }: AppProps) {
             </div>
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
-        <PinsContext.Provider value={pinned}>
+        <PinsContext.Provider value={personPins}>
         <Shell
             pageAsked={pageAsked}
             chatAsked={chatAsked}
