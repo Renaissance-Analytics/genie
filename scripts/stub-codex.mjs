@@ -32,7 +32,7 @@
 
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { providerTickLine } from './provider-ticks.mjs';
 
@@ -148,6 +148,18 @@ function limitsScript() {
         process.kill(script.owner, 0);
         return typeof script.usedPercent === 'number' && typeof script.resetsAt === 'number' ? script : null;
     } catch { return null; }
+}
+/**
+ * A REVIEW (Tynn #1461): launched with a permission profile of Genie's, it says what the real Codex 0.180.0 says of one in force, for
+ * the look Genie takes before each review. `<tmpdir>/genie-stub-codex-review` with `{ owner, version }` and a live owner pid makes
+ * it another version. Launched without a profile nothing below changes.
+ */
+const REVIEW = process.argv.map((a) => /^default_permissions="(genie-review-.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
+if (REVIEW !== null && process.argv.includes('--version')) {
+    let version = '0.180.0';
+    try { const s = JSON.parse(readFileSync(join(tmpdir(), 'genie-stub-codex-review'), 'utf8')); process.kill(s.owner, 0); version = s.version; } catch { /* the usual one */ }
+    console.log(`codex-cli ${version}`);
+    process.exit(0);
 }
 /** The `genie` MCP server this provider was given (thread/start or thread/resume): `{ url, headers }`, or null. */
 let genieServer = null;
@@ -410,7 +422,7 @@ function handle(frame) {
 
     switch (method) {
         case 'initialize':
-            respond(id, { serverInfo: { name: 'stub-codex', version: '0.0.0' }, capabilities: {} });
+            respond(id, { serverInfo: { name: 'stub-codex', version: '0.0.0' }, capabilities: {}, ...(REVIEW === null ? {} : { codexHome: dirname(process.argv[1]) }) });
             return;
 
         case 'initialized':
@@ -419,7 +431,12 @@ function handle(frame) {
 
         case 'config/read':
             // This fixture has no inherited MCP servers or shell-policy overrides.
-            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {} } });
+            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {}, ...(REVIEW === null ? {} : { default_permissions: REVIEW }) } });
+            return;
+
+        case 'command/exec':
+            if (REVIEW === null) { recordMethod(method, true); note(`unhandled request ${method}`); respond(id, {}); return; }
+            respond(id, { exitCode: 0, stdout: 'reads-the-workspace\nhas PATH\nhas PWD\n', stderr: '' });
             return;
 
         case 'account/rateLimits/read':
@@ -431,7 +448,7 @@ function handle(frame) {
             recordServers(frame?.params);
             recordThreadConfig('thread/start', frame?.params);
             keepGenieServer(frame?.params);
-            respond(id, { thread: { id: threadId } });
+            respond(id, { thread: { id: threadId }, ...(REVIEW === null ? {} : { approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: REVIEW } }) });
             return;
 
         case 'thread/resume':

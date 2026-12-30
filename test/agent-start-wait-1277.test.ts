@@ -18,7 +18,8 @@ const REQUEST_MS = 30_000;
 let now = 0;
 beforeEach(() => { now = 1_800_000_000_000; vi.spyOn(Date, 'now').mockImplementation(() => now); });
 afterEach(() => { vi.restoreAllMocks(); });
-const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((done) => setTimeout(done, 0)); };
+// Turns of the event loop, not timers: Windows makes 15 ms of each setTimeout(0), and the slowest test here stood at its 5 seconds.
+const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done)); };
 
 type Mode = 'answers' | 'never' | 500 | 429 | 403 | 404 | 'nonsense' | { readonly after: number };
 async function rig(names: readonly string[], begin: Mode = 'answers') {

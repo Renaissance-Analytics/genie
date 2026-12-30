@@ -24,15 +24,34 @@ export function reviewPrompt(provider: string, step: string): string {
 const NAMES: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex' };
 const SYSTEMS: Readonly<Record<string, string>> = { win32: 'Windows', darwin: 'macOS' };
 
+/** Why a review with Codex did not start (main/codex-review.ts), and from which Codex on one does. */
+export const CODEX_REVIEW = {
+    from: '0.180.0',
+    old: (version: string): string => `Codex reviews need Codex ${CODEX_REVIEW.from} or newer, and this computer has ${version}. Update it in Settings, Toolchain.`,
+    unknown: 'Codex did not say which version it is, so the review did not start.',
+    replaced: 'This computer\'s own Codex settings replace the limits of a review, so it did not start.',
+    noSandbox: 'Codex\'s sandbox does not run on this computer, so the review did not start.',
+    notHeld: 'Genie could not see that Codex keeps to the limits of a review, so it did not start.',
+} as const;
+
+/** The one of them that is mended in Toolchain. */
+export class CodexTooOld extends Error {}
+
+type Other = { readonly name: string; readonly provider: string };
+/** Who in the workspace gets a review everywhere. */
+export function whoCanReview(others: readonly Other[]): string {
+    const can = others.filter((a) => a.provider === 'claude').map((a) => a.name);
+    return can.length > 0 ? `Ask ${can.join(' or ')} in this workspace, who can run it.` : 'An agent on Claude Code can, and this workspace has none.';
+}
+
 /**
  * Why this agent's provider gets no review here, with the way out, or null. A provider is here only where its session was
- * measured to refuse every write, command that changes something, and connection: Claude Code everywhere, Codex on Linux.
+ * measured to refuse every write, command that changes something, and connection: Claude Code everywhere, Codex on Linux, where
+ * the version and the limits are looked at as the review starts (main/codex-review.ts).
  */
-export function reviewRefusal(provider: string, platform: string, others: readonly { readonly name: string; readonly provider: string }[]): string | null {
+export function reviewRefusal(provider: string, platform: string, others: readonly Other[]): string | null {
     if (provider === 'claude' || (provider === 'codex' && platform === 'linux')) return null;
-    const name = NAMES[provider] ?? provider, can = others.filter((a) => a.provider === 'claude').map((a) => a.name);
-    const out = can.length > 0 ? `${can.join(' or ')} in this workspace can: ask there.` : 'An agent on Claude Code can, and this workspace has none.';
-    return `A review runs in a session that can only read, and ${name} cannot be held to that${provider === 'codex' ? ` on ${SYSTEMS[platform] ?? platform}` : ''}. ${out}`;
+    return `A review runs in a session that can only read, and ${NAMES[provider] ?? provider} cannot be held to that${provider === 'codex' ? ` on ${SYSTEMS[platform] ?? platform}` : ''}. ${whoCanReview(others)}`;
 }
 
 /** The names in an inline table, from after its `{` to its `}`; not those of the tables in it. */
