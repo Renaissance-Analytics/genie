@@ -72,6 +72,16 @@ describe('a refusal about one version', () => {
         expect(box.querySelector('[data-node-version="22.1.0"]')!.getAttribute('data-default')).toBe('true');
         expect(box.querySelector('[data-node-version="22.1.0"] [data-remove-held]')).not.toBeNull();
     });
+    it('the row that is the default says so on the line it has: in a narrow one the word alone, and all of it when pointed at', async () => {
+        await draw({ ...tc(), defaults: { ...NONE, node: '22.1.0' } } as Tc);
+        const row = box.querySelector('[data-node-version="22.1.0"]')!, held = row.querySelector('[data-remove-held]')!;
+        expect(row.className.split(' ')).toContain('@container');
+        expect(held.textContent).toBe('Default: choose another first');
+        const rest = held.querySelector('span')!;
+        expect(rest.textContent).toBe(': choose another first');
+        expect(rest.className.split(' ')).toEqual(expect.arrayContaining(['hidden', '@min-[500px]:inline']));
+        expect(held.getAttribute('title')).toBe('Node 22.1.0 is the default: make another version the default first');
+    });
     it('no answer came to a removal: that too, until it is put away', async () => {
         answer = async () => { throw new Error('the connection to this machine was lost'); };
         await draw(tc()); const before = drawnOf();
