@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEVICE_REMOVED, NOT_ALLOWED, notLetIn, overForGood, relayConnectView } from '../src/core/relay-connect.js';
+import { DEVICE_REMOVED, dialsOnSignIn, NOT_ALLOWED, notLetIn, overForGood, relayConnectView } from '../src/core/relay-connect.js';
 import { remoteWindowSearch } from '../src/core/remote-window.js';
 import { principalOf, type HostGrant } from '../src/main/relay-grant.js';
 import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
@@ -98,6 +98,14 @@ describe('a connection that ended because the device was removed (Tynn #1587)', 
         for (const reason of [DEVICE_REMOVED, TYNN_SAYS]) expect([overForGood(reason), relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem]).toEqual([true, reason]);
         expect(overForGood('this workstation admits a guest only through a share link')).toBe(true);
         for (const reason of [NOT_ALLOWED, 'The connection dropped.', 'grant expired']) expect(overForGood(reason), reason).toBe(false);
+    });
+    it('signing in again on that device connects the window that says it, without a restart', () => {
+        const held = { failed: true, connected: false, dialling: false, left: false, takeOver: false };
+        expect(dialsOnSignIn(held)).toBe(true);
+        // Already up or on its way, closed by its person, or a Take Over window, whose ticket was used.
+        for (const not of [{ failed: false }, { connected: true }, { dialling: true }, { left: true }, { takeOver: true }]) expect(dialsOnSignIn({ ...held, ...not }), JSON.stringify(not)).toBe(false);
+        expect(app).toMatch(/watchTynnSignIn\(features, \(signedIn\) => \{ read\(\); if \(signedIn\) onSignedIn\.current\(\); \}\)/);
+        expect(app).toMatch(/onSignedIn\.current = \(\) => \{\s*if \(bound === null \|\| relayWorkstationOf\(bound\) === null\) return;\s*if \(dialsOnSignIn\(\{ failed: relayConnect\.kind === 'failed', connected: state\?\.connected === true, dialling: hostHoldNow\.current !== null, left: leaving\.current, takeOver: companionTicket\.current !== null \}\)\) hostRedial\.retryNow\(\);\s*\};/);
     });
     it('the window that was open says it, not that the machine is restarting', () => {
         // Heard before the client hears the close, so the drop is judged with it.
