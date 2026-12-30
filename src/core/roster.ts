@@ -96,6 +96,8 @@ export interface LiveSession {
      * with Working. Display only: `turnState` is `idle` and nothing waits for it. Absent = not cooling (or an older host).
      */
     cooling?: boolean | undefined;
+    /** Since when its provider compacts the conversation (Tynn #1549), by Genie's clock: the Dashboard, the agent's row and its page say so. Absent/`null` = it does not. */
+    compactingSince?: number | null | undefined;
     /** When this running session became Idle after Cooling; display only, never a work gate. */
     idleSince?: number | null | undefined;
     /** Its person stopped the last turn; the process may still be alive. Display only here. */
@@ -259,6 +261,7 @@ export function agentRowFor(
         // time is a fact; an idle row's would be the age of a session that is no longer doing
         // anything with it.
         duration: state === 'working' ? durationOf(session?.startedAt ?? null, now) : null,
+        ...(state === 'working' && session?.compactingSince != null ? { compacting: durationOf(session.compactingSince, now) } : {}),
         ask: session?.pendingApproval?.question ?? null,
         reason: session?.failure?.reason ?? null,
         fixes: session?.failure?.fixes ?? [],

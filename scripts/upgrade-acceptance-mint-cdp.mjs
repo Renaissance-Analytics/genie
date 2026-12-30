@@ -147,7 +147,8 @@ async function launch(command, args) {
 }
 const signedIn = (cdp) => cdp.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)');
 const start = async (cdp, id) => { await waitForPageProbe(cdp); return cdp.evaluate(`window.genieTest.agents.restart(${JSON.stringify(id)}, "graceful"); true`); };
-const newRun = (seen) => until('a new run of the provider', 60_000, () => records().find((r) => !seen.has(r.pid)) ?? null);
+/** The runs after the `seen` first ones: each run of the provider adds its own line, and a number can come back. */
+const newRun = (seen) => until('a new run of the provider', 60_000, () => records()[seen] ?? null);
 
 try {
     const resolved = execFileSync('getent', ['hosts', 'tynn.ai'], { encoding: 'utf8' }).trim().split(/\s+/)[0];
@@ -183,9 +184,9 @@ try {
     const said = await old.evaluate(`(window.genieTest ?? window.genie).features.act({ kind: 'integrations.tynnCode', code: ${JSON.stringify(signInCode())} }).then((r) => r.tynnMessage ?? null)`);
     if (said) say(`Tynn said: ${String(said).slice(0, 160)}`);
     check(Boolean(await until('beta.56 to be signed in', 60_000, () => signedIn(old))), '2-beta56-signed-in');
-    const seenOld = new Set(records().map((r) => r.pid));
+    const seenOld = records().length;
     await start(old, codex.id);
-    const first = await until('A with its key, under beta.56', 90_000, () => records().find((r) => !seenOld.has(r.pid) && r.servers?.tynn?.bearer) ?? null);
+    const first = await until('A with its key, under beta.56', 90_000, () => records().slice(seenOld).find((r) => r.servers?.tynn?.bearer) ?? null);
     const keyA = first?.servers?.tynn?.bearer ?? null;
     check(Boolean(publicIdOf(keyA)), '3-beta56-minted-a-real-key-for-A');
     if (!keyA) throw new Error('beta.56 gave A no key, so nothing below would prove anything');
@@ -200,7 +201,7 @@ try {
     say('S7: this build, the same key, no new mint');
     const cdp = await launch(require('electron'), ['.']);
     check(Boolean(await until('the account', 60_000, () => signedIn(cdp))), 'S7.0-still-signed-in');
-    const seen = new Set(records().map((r) => r.pid));
+    const seen = records().length;
     await start(cdp, codex.id);
     const afterMove = await newRun(seen);
     check(afterMove?.servers?.tynn?.bearer === keyA, 'S7.1-A-starts-on-its-old-key');
@@ -215,7 +216,7 @@ try {
     if (!main) throw new Error('no Electron main to kill');
     const genie = afterMove?.servers?.genie;
     if (!genie) throw new Error('A has no genie server to mail through');
-    const seenMail = new Set(records().map((r) => r.pid));
+    const seenMail = records().length;
     cdp.close();
     process.kill(main, 'SIGKILL');
     await until('the window to go', 15_000, () => !alive(main));
@@ -229,7 +230,7 @@ try {
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, opened.session);
     const mailed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'agentinbox', arguments: { action: 'send', to: 'newcomer', text: 'wake up: this is the mint check' } } }, opened.session);
     check(mailed.status === 200, 'S5.0-A-mailed-B-with-no-window', `http ${mailed.status}`);
-    const woken = await until("B with its key", 90_000, () => records().find((r) => !seenMail.has(r.pid) && r.servers?.tynn?.bearer) ?? null);
+    const woken = await until("B with its key", 90_000, () => records().slice(seenMail).find((r) => r.servers?.tynn?.bearer) ?? null);
     const keyB = woken?.servers?.tynn?.bearer ?? null;
     check(Boolean(publicIdOf(keyB)) && keyB !== keyA, 'S5.1-B-holds-a-key-of-its-own');
     const tokensMinted = tokensOf(project.id);
@@ -244,7 +245,7 @@ try {
     check(revoked.startsWith('2'), 'S6.0-revoked-on-tynn-gen', `http ${revoked}`);
     const again = await launch(require('electron'), ['.']);
     await until('the account', 60_000, () => signedIn(again));
-    const seenRevoked = new Set(records().map((r) => r.pid));
+    const seenRevoked = records().length;
     await start(again, B_ID);
     const restarted = await newRun(seenRevoked);
     check(Boolean(restarted) && restarted.servers?.tynn?.bearer !== keyB, 'S6.1-the-revoked-key-is-not-handed-out', restarted ? `tynn given: ${Boolean(restarted.servers?.tynn?.enabled)}` : 'B did not start');

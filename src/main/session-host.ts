@@ -816,6 +816,8 @@ interface Running {
     saidDoes?: string | undefined;
     /** This run is a move's: its chat is told once it is up. */
     sayRunning?: boolean;
+    /** What it is owed is being looked up in its chat, to be handed over. */
+    handing?: number;
     /** Genie wants to start it again to reconnect a tool server (`whenBetween`, Tynn #1483): it waits for a moment that cuts nothing. */
     restartAsk?: { due: boolean; timer: ReturnType<typeof setTimeout> | undefined; look: ReturnType<typeof setTimeout> | undefined; readonly done: (may: boolean) => void } | undefined;
     /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
@@ -3859,7 +3861,14 @@ export class SessionHost {
             return handed;
         };
         // The words need nothing of the record but their place, after what waited in it.
-        const deliver = async (): Promise<number> => { try { return await waited(); } finally { await this.#handWords(agentId, only); } };
+        const deliver = async (): Promise<number> => {
+            const entry = this.#running.get(agentId);
+            if (entry) { entry.handing = (entry.handing ?? 0) + 1; if (entry.session.behindRunBefore) this.#emit(agentId); }
+            try { return await waited(); } finally {
+                if (entry) { entry.handing = (entry.handing ?? 1) - 1; if (entry.session.behindRunBefore) this.#emit(agentId); }
+                await this.#handWords(agentId, only);
+            }
+        };
         return this.#inOrder(agentId, deliver);
     }
 
@@ -4751,9 +4760,11 @@ export class SessionHost {
             // of this probe all read the same status. Display only: `turnState` is `idle` while it is true.
             cooling: session.cooling,
             idleSince: session.idleSince,
+            compactingSince: session.compactingSince,
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
-            starting: session.starting,
+            // Also while what waits for it cannot be read yet, because the run before is still writing (Tynn #1575).
+            starting: session.starting || ((entry.handing ?? 0) > 0 && session.behindRunBefore && !session.inTurn),
             ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
             ...(entry.bring?.holds === true ? { bringsBack: true as const } : {}),
             startedAt,

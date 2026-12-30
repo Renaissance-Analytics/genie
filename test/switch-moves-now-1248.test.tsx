@@ -132,6 +132,8 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         const account = (id: AgentId) => host.probe(id)?.account as Record<string, unknown> | undefined;
         const thread = (id: AgentId) => chatThreadFrom({ agent: { id, name: 'atlas', provider, fidelity: 'declared', cwd: dir }, session: host.probe(id), turns: 1, cost: null, refusal: null, rows: host.ledgerFor(id) } as unknown as AgentDetail, id, [], () => Date.now());
         const chat = (id: AgentId) => thread(id).messages.map((m) => m.text);
+        /** What the chat's end says the agent is doing. */
+        const last = (id: AgentId) => thread(id).activity?.words ?? '';
         /** What every window is shown of these agents at each change, as the alerts and the red marks read it. */
         const watch = (...ids: AgentId[]) => {
             const seen = { states: [] as string[], reasons: [] as (string | null)[], alerts: [] as Alert[], refused: 0 };
@@ -148,7 +150,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             look();
             return { seen, look };
         };
-        return { A, B, host, runs, start, switchTo, moveTo, of, said, account, thread, chat, watch };
+        return { A, B, host, runs, start, switchTo, moveTo, of, said, account, thread, chat, last, watch };
     }
 
     const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
@@ -420,7 +422,11 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             expect(read).not.toContain(null);
             await step(200);
             expect(w.account(id)).toEqual({ id: w.B.id, label: 'Account 2', restarting: true });
-            await arrives(() => w.chat(id).join('\n'), 'Restarting on Account 2.');
+            // While it goes on the chat's end says it, once (Tynn #1549); the line in the chat is the record of it.
+            await arrives(() => w.last(id), 'Switching to Account 2');
+            // Recorded already, and read back from the disk: only the chat leaves it out for now.
+            await arrives(() => JSON.stringify(w.host.ledgerFor(id)), 'Restarting on Account 2.');
+            expect(w.chat(id).join('\n')).not.toContain('Restarting on Account 2');
             expect(w.chat(id).join('\n')).not.toContain('Running on Account 2');
             w.runs[1]!.ready(true);
             await arrives(() => w.chat(id).join('\n'), 'Running on Account 2 now.');
