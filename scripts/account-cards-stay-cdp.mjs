@@ -213,7 +213,7 @@ try {
     const WIDTHS = [[1440, 900], [480, 900]];
     const size = async (width, height) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(800); };
     const theme = (to) => page.call((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, to);
-    const shots = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await sleep(250); await page.shot(`${name}-${to}`); } };
+    const shots = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await sleep(250); if (!name.startsWith('restart')) await maybe('nothing being read', async () => !(await has('[data-account-usage-reading]')), 15_000); await page.shot(`${name}-${to}`); } };
     /** What moves from here on, in any frame (account-cards-stay.mjs). */
     const stay = (scope, cards) => page.call(stayFrom, scope, cards);
     const still = async (id, label, more = true) => { const s = await page.call(stayed); check(id, more && s.frames > 20 && s.measured > 5 && s.moved.length === 0, label, s); };
@@ -339,8 +339,8 @@ try {
         await settings(a);
         const set = async (id, ok) => ((await click(`${inSettings(id)} [data-row-menu]`)) && (await click('[data-row-item]', 'Check usage now')) ? a.when(`${id} in Settings at ${w}`, inSettings(id), ok, 60_000) : null);
         const there = async (id) => page.call((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); }, inSettings(id));
-        const names = await page.call(() => [...document.querySelectorAll('[data-settings-account] [data-account-name]')].map((el) => ({ name: el.textContent, whole: el.scrollWidth <= el.clientWidth })));
-        check(`${S}0`, names.length >= 3 && names.every((n) => n.whole || n.name === LONG.name), 'Settings: each name is whole, and its address gives way', names);
+        const names = await page.call(() => [...document.querySelectorAll('[data-settings-account] [data-account-name]')].map((el) => { const r = el.previousElementSibling?.getBoundingClientRect(); return { name: el.textContent, whole: el.scrollWidth <= el.clientWidth, round: r !== undefined && Math.abs(r.width - r.height) < 1 }; }));
+        check(`${S}0`, names.length >= 3 && names.every((n) => n.round && (n.whole || n.name === LONG.name)), 'Settings: each name is whole, its letter is round, and its address gives way', names);
         await there(CLAUDE.studio); await shots(`${w}-settings-1-signed-in`);
         await stay('body', '[data-settings-account]');
         studio(0.33, { fail: 'oauth_org_not_allowed' });
