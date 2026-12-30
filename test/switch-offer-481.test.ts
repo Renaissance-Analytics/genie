@@ -7,7 +7,7 @@ import { memoryPair } from '../src/core/line-transport.js';
 import { SETTINGS } from '../src/core/settings.js';
 import { sectionOf } from '../src/core/settings-nav.js';
 import {
-    SWITCH_OFFER_LEFT_PCT, SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService, SwitchOfferWatcher, nearLimit, offerWatches, parseSwitchOfferWindows, switchTargets,
+    SWITCH_OFFER_GONE_PCT, SWITCH_OFFER_LEFT_PCT, SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService, SwitchOfferWatcher, nearLimit, offerWatches, parseSwitchOfferWindows, switchTargets,
     type KnownAccount, type SwitchOffer, type SwitchOfferWindows,
 } from '../src/core/switch-offer.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
@@ -173,6 +173,28 @@ describe('S8: the host service (what a window is offered)', () => {
         state.readings = [reading(A, [live('5h', 1, T0 + HOUR)]), state.readings[1]!];
         s.check();
         expect(s.offers()).toEqual([]);
+    });
+    it('goes when a reading has more room again, is back when the same window is near again, and never after Not now (Tynn #1591)', () => {
+        const near = [reading(A, [live('5h', 5, T0 + HOUR)])], room = [reading(A, [live('5h', 40, T0 + HOUR)])];
+        const state = { readings: near, active: { claude: A }, choice: 'both', now: T0 };
+        const s = service(state), look = (readings: AccountHeadroom[]) => { state.readings = readings; s.check(); return s.offers().map((o) => o.leftPct); };
+        expect([look(near), look(room), look(near)]).toEqual([[5], [], [5]]);
+        s.dismiss(s.offers()[0]!.id);
+        expect([look(near), look(room), look(near)]).toEqual([[], [], []]);
+    });
+    it('does not come and go between two readings close to the limit, nor close to where it goes (Tynn #1591)', () => {
+        const state = { readings: [] as AccountHeadroom[], active: { claude: A }, choice: 'both', now: T0 }, kept: { saved?: unknown } = {};
+        const start = () => new SwitchOfferService({ readings: () => state.readings, known: () => KNOWN, active: () => state.active, choice: () => state.choice, now: () => state.now, load: () => kept.saved, save: (saved) => { kept.saved = JSON.parse(JSON.stringify(saved)); } });
+        let s = start();
+        const look = (...left: number[]) => left.map((pct) => { state.readings = [reading(A, [live('5h', pct, T0 + HOUR)])]; s.check(); return s.offers().length; });
+        expect(look(SWITCH_OFFER_LEFT_PCT + 1), 'not near yet').toEqual([0]);
+        expect(look(10, 11, 10, 12, 10, SWITCH_OFFER_GONE_PCT), 'near, and around it').toEqual([1, 1, 1, 1, 1, 1]);
+        expect(look(SWITCH_OFFER_GONE_PCT + 1, SWITCH_OFFER_GONE_PCT, SWITCH_OFFER_GONE_PCT + 1, 11), 'gone, and around that').toEqual([0, 0, 0, 0]);
+        s = start();
+        expect(look(12), 'nor after Genie was started anew').toEqual([0]);
+        expect(look(10, 12), 'near once more: it is there with no press').toEqual([1, 1]);
+        s.dismiss(s.offers()[0]!.id);
+        expect(look(12, 20, 10, 5), 'after Not now it never is').toEqual([0, 0, 0, 0]);
     });
     it('an offer whose account is no longer the active one, or whose window has reset, is no longer offered', () => {
         const state = { readings: [reading(A, [live('5h', 5, T0 + HOUR)])], active: { claude: A } as Record<string, string>, choice: '5h', now: T0 };

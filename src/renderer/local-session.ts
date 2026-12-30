@@ -20,7 +20,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'pins' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -353,6 +353,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             proposal: (council, ref) => read((bridge) => bridge.councils!.proposal(council, ref)),
             act: (action) => requestBridge((bridge) => bridge.councils!.act(action)),
             subscribe: (listener) => subscribe((bridge) => bridge.councils!.subscribe(listener)),
+        },
+        // What is pinned for the person (Tynn #1611).
+        pins: {
+            list: async () => { const r = await requestBridge((bridge) => bridge.pins!.list()); return r !== null && 'pins' in r ? r : null; },
+            act: (action) => requestBridge((bridge) => bridge.pins!.act(action)),
+            subscribe: (listener) => subscribe((bridge) => bridge.pins!.subscribe(listener)),
         },
         // The activity history (Tynn #1139): genie-host's, over this window's connection; heard again after every reconnect.
         activityLog: {

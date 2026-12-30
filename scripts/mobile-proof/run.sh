@@ -9,6 +9,8 @@
 #   MOBILE_PROOF=pages … — the chat of an agent whose newest rows hold no message goes back to its first one, on a slow
 #   link (drive-pages.mjs, Tynn #1254). Evidence: mobile-evidence/pages/.
 #   MOBILE_PROOF=long … — a phone opens agents with a long history (drive-long.mjs, Tynn #1260). Evidence: mobile-evidence/long/.
+#   MOBILE_PROOF=pinned … — what is pinned, read, ticked and taken off on the phone (drive-pinned.mjs, Tynn #1611). Evidence:
+#   mobile-evidence/pinned/.
 #   MOBILE_PROOF=start … — the phone's page when its script does not arrive (drive-start.mjs). Evidence: mobile-evidence/start/.
 #
 # 1. Build Genie. 2. Give the VM a tailnet address: a CGNAT IPv4 on its loopback, and a `tailscale` on PATH whose
@@ -92,6 +94,10 @@ if [ "${MOBILE_PROOF:-}" = pages ]; then
     node "$TREE/scripts/mobile-proof/seed-pages.mjs" || exit 1
 fi
 
+if [ "${MOBILE_PROOF:-}" = pinned ]; then
+    node "$TREE/scripts/mobile-proof/seed-pinned.mjs" || exit 1
+fi
+
 if [ "${MOBILE_PROOF:-}" = long ]; then
     node "$TREE/scripts/mobile-proof/seed-long.mjs" || exit 1
 fi
@@ -162,6 +168,8 @@ elif [ "${MOBILE_PROOF:-}" = pages ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-pages.mjs
 elif [ "${MOBILE_PROOF:-}" = long ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-long.mjs
+elif [ "${MOBILE_PROOF:-}" = pinned ]; then
+    TAILNET_IP="$IP" node scripts/mobile-proof/drive-pinned.mjs
 elif [ "${MOBILE_PROOF:-}" = start ]; then
     TAILNET_IP="$IP" node scripts/mobile-proof/drive-start.mjs
 else
