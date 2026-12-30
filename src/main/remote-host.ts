@@ -1218,8 +1218,6 @@ export class RemoteHost {
         const auth = connection.auth!;
         const ok = (value: unknown): WireMessage => ({ kind: 'result', id, ok: true, value });
         const refuse = (reason: string): WireMessage => ({ kind: 'result', id, ok: false, reason });
-        // A MAIL GRANT (Tynn #426), before anything else is asked of the call: agent mail, and which Genie this is.
-        if (connection.socket.preAuth?.mail && !isCrossStationMethod(method) && method !== 'host.version') return refuse(STATION_LINK_ONLY);
         // UPDATE-ONLY outside the support window (Tynn #894): the version and the update, nothing else. The update is
         // `host.update` (the launcher's, later) or this host's own updater today (`updates.*`, the upgrade class, Tynn #822).
         const updating = method === 'host.version' || method === 'host.update' || (!(CONTROL_METHOD_LIST as readonly string[]).includes(method) && capabilityOf(method as RemoteMethod) === 'upgrade');
@@ -1264,6 +1262,7 @@ export class RemoteHost {
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }
+        // Another station's link, and with it every mail grant (Tynn #426): agent mail, answered above, and which Genie this is.
         if (connection.stationLink && method !== 'host.version') return refuse(STATION_LINK_ONLY);
         /*
          * MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268): whether it may is decided here for every call, from this
