@@ -9,6 +9,7 @@ import { planName } from './plan-name.js';
 import type { SwitchOffer } from './switch-offer.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
 import { cloudWhere, type CloudPlace, type CloudTestState } from './cloud-accounts.js';
+import { homeOtherAccount } from './usage-failure.js';
 import type { UsageProbeState } from './usage-probe.js';
 
 /**
@@ -119,6 +120,17 @@ export interface KnownAccountRecord {
     readonly cloud?: CloudPlace;
 }
 
+/**
+ * WHY AN ACCOUNT CANNOT BE READ IS SAID WITH ITS BADGE (Tynn #1579): both come from the one answer that somebody else is signed in where it
+ * was, so a card never has the one without the other, whatever its last read said and if it never had one. Being read stays that.
+ */
+function usageSaid(provider: string, live: ClaudeAccountLive | undefined, last: UsageProbeState | undefined): UsageProbeState | undefined {
+    if (live?.elsewhere !== true || last?.state === 'reading') return last;
+    const { code, detail } = homeOtherAccount(provider);
+    // When a read said so too: only that is more than a look (signed-in-notice.ts).
+    return { state: 'failed', code, reason: detail, ...(last?.state === 'failed' && last.at !== undefined ? { at: last.at } : {}) };
+}
+
 export function accountsView(known: readonly KnownAccountRecord[], readings: readonly AccountHeadroom[], active: Readonly<Record<string, string>>, live: Readonly<Record<string, ClaudeAccountLive>> = {}, extras: AccountsViewExtras = {}): ProviderAccountsView[] {
     const providers = [...new Set(known.map((a) => a.provider))].sort();
     const out: ProviderAccountsView[] = [];
@@ -137,7 +149,8 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
             const pays = accountPayment({ live: live[a.id], plan: a.identity.plan ?? r?.room.plan, method: a.method });
             const nobody = live[a.id] ? live[a.id]!.signedIn === false : !listed(a);
             const perUse = pays === 'perUse' ? { perUse: 'known' as const } : pays === 'unknown' && !nobody ? { perUse: 'unknown' as const } : {};
-            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(a.cloud ? { cloud: cloudWhere(a.cloud) } : {}), ...(extras.tests?.[a.id] ? { test: extras.tests[a.id]! } : {}), ...(a.method === 'key' && extras.keys?.[a.id] ? { key: extras.keys[a.id]! } : {}), ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
+            const usage = usageSaid(provider, live[a.id], extras.usage?.[a.id]);
+            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(a.cloud ? { cloud: cloudWhere(a.cloud) } : {}), ...(extras.tests?.[a.id] ? { test: extras.tests[a.id]! } : {}), ...(a.method === 'key' && extras.keys?.[a.id] ? { key: extras.keys[a.id]! } : {}), ...(live[a.id] ? { live: live[a.id]! } : {}), ...(usage ? { usage } : {}) };
         });
         const stillOn = (extras.stillOn?.[provider] ?? []).filter((s) => s.count > 0 && s.accountId !== active[provider]);
         out.push({ provider, accounts: [...accounts.filter((a) => a.active), ...accounts.filter((a) => !a.active)], ...(stillOn.length > 0 ? { stillOn } : {}) });

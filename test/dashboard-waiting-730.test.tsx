@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { DAY_MS, type DeckItem, type SignalState } from '../src/core/deck.js';
 import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Dashboard.js';
+import { PageFootContext } from '../src/renderer/components/PageRefusal.js';
 import { EMPTY_NOTICES, isNoticeToast, noticeReducer, noticeView } from '../src/core/genie-notices.js';
 import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
 import { needsYouRows } from '../src/core/waiting.js';
@@ -294,6 +295,19 @@ describe('nothing that comes or goes above the rows moves them (Tynn #1525; the 
         expect(said(), 'nor come back by itself').toBeNull();
         draw(waiting({ ...quiet, formRefusal: { ...refused } }));
         expect(said(), 'the next refusal is said again, with the same words').not.toBeNull();
+    });
+
+    it('it is at the foot of the page, where the Toolchain says its own, and lies on no row and no button', () => {
+        const foot = document.createElement('div'); document.body.append(foot);
+        act(() => root.render(<PageFootContext.Provider value={foot}><Dashboard rows={ROWS} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} waiting={waiting({ items: [APPROVAL], onDismissStale: noop, formRefusal: refused })} /></PageFootContext.Provider>));
+        expect(said()).toBeNull();
+        expect(foot.querySelector('[role="alert"] [data-deck-refusal="deck:stale"]')?.textContent).toBe('the host refused');
+        click(foot.querySelector('[data-action="deck-refusal-dismiss"]'));
+        expect(foot.childElementCount).toBe(0);
+        // With no window around it, it is the last of the page and in its flow.
+        draw(waiting({ items: [APPROVAL], onDismissStale: noop, formRefusal: { ...refused } }));
+        expect(host.querySelector('[data-surface="dashboard"]')!.lastElementChild!.contains(said())).toBe(true);
+        expect(said()!.closest('.absolute, .fixed')).toBeNull();
     });
 
     it('CONTROL: a refusal of one question is said at that question, not here', () => {

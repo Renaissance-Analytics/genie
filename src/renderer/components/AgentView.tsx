@@ -1462,7 +1462,7 @@ function AgentViewBody({
                                                     {outcomeFor('run')}
                                                 </div>
                                             ) : null}
-                                            {/* THE AGENT'S TUI (Tynn #851): Take Over on this agent, here and not on the sidebar's terminal button —
+                                            {/* THE AGENT'S TUI (Tynn #851): Take Over on this agent, here and not on a button that opens a terminal —
                                                 the owner: "a diagnostics ui only really and used for logins". */}
                                             {has.has('tui') && onTakeOver ? (
                                                 <div data-settings-row="tui" className={rowClass}>

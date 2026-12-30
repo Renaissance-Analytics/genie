@@ -99,6 +99,8 @@ export interface AgentRow {
     state: Exclude<AgentState, 'starting'>;
     /** `Working 12m` / `Idle 42m` — the duration half. */
     duration: string | null;
+    /** It compacts its conversation (Tynn #1549), and for how long; `null` = under a minute. Absent = it does not. */
+    compacting?: string | null | undefined;
     /** The question text, when waiting. */
     ask: string | null;
     /** Why it is broken, and what fixes it. */
@@ -257,6 +259,7 @@ export function statusOf(row: AgentRow): StatusCell {
         case 'broken':
             return { word: 'Broken', detail: row.reason, tone: 'bad' };
         case 'working':
+            if (row.compacting !== undefined) return { word: 'Compacting', detail: row.compacting, tone: 'ok', title: 'Compacting the conversation' };
             return { word: row.fidelity === 'observed' ? 'Active' : 'Working', detail: row.duration, tone: 'ok' };
         case 'cooling':
             return { word: 'Cooling', detail: null, tone: 'cool' };

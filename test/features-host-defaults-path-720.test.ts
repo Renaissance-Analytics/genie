@@ -39,7 +39,7 @@ describe('host defaults use the canonical link planner without a window (Tynn #7
             const data = await act({ kind: 'toolchain.setDefault', lang, version: '0.0.0' });
             expect(f.linkOps).toEqual(before); expect(f.defaultTarget(lang)).toBe(versionDir(f.toolchainDir, lang, f.versions[lang]));
             expect(data.toolchain?.defaults?.[lang]).toBe(f.versions[lang]);
-            expect(data.toolchain?.refusals).toEqual([{ tool: `${lang}-default`, reason: `${LANG_LABEL[lang]} 0.0.0 is not a version Genie manages here; install it in Toolchain first` }]);
+            expect(data.toolchain?.refusals).toEqual([{ tool: `${lang}-default`, version: '0.0.0', reason: `${LANG_LABEL[lang]} 0.0.0 is not a version Genie manages here; install it in Toolchain first` }]);
         });
     }
 });
