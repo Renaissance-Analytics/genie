@@ -3,7 +3,7 @@ import { getLanguage, registerLanguage } from '@particle-academy/fancy-code';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, COMPARE_MAX_CELLS, MARKS_MAX_CELLS, SLOW_ABOVE_CHARS, SLOW_WRAPPED_ABOVE_CHARS } from '../src/core/large-file.js';
+import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, MARKS_MAX_CELLS, SLOW_ABOVE_CHARS, SLOW_WRAPPED_ABOVE_CHARS } from '../src/core/large-file.js';
 import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
@@ -110,16 +110,11 @@ describe('what is left out above a size, and the line that says so', () => {
         expect(few.line()).toBeNull();
     });
 
-    it('A SMALL FILE OF MANY LINES HAS NO MARKS, and is compared all the same (CONTROL: at 1,500 lines each it has them)', async () => {
-        const old = lines(2_000), text = `b${NL}${old}`;
-        expect(text.length).toBeLessThan(50_000);
-        expect(sideOver(MARKS_MAX_CELLS) * 1.9).toBeLessThan(sideOver(COMPARE_MAX_CELLS));
-        const p = await panel({ path: 'a.txt', baseline: old, text, blindDiff: { path: 'a.txt', before: old } });
-        expect([p.marks(), p.line()]).toEqual([0, 'Shown without change marks.']);
-        expect(p.at('[data-blind-diff]')).not.toBeNull();
-        expect(p.at('[data-blind-diff]')?.textContent).not.toContain('too large');
-        const at = await panel({ path: 'a.txt', baseline: lines(1_490), text: `b${NL}${lines(1_490)}` });
+    it('A FILE OF 3,900 LINES HAS ITS MARKS, one of 4,200 has none and says so (Tynn #1528)', async () => {
+        const at = await panel({ path: 'a.txt', baseline: lines(3_900), text: `b${NL}${lines(3_900)}` });
         expect([at.marks() > 0, at.line()]).toEqual([true, null]);
+        const over = await panel({ path: 'a.txt', baseline: lines(4_200), text: `b${NL}${lines(4_200)}` });
+        expect([over.marks(), over.line()]).toEqual([0, 'Shown without change marks.']);
     });
 
     it('both missing: one line names both', async () => {

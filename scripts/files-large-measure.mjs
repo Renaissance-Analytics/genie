@@ -4,9 +4,10 @@
  * Genie of its own: how long until it can be typed in, how long one key and one Enter take until the page has drawn, how often the
  * page was laid out for it, the most memory the page's process held, and whether Save wrote what is on the page.
  *
- *   node scripts/files-large-measure.mjs [out-dir] [size,size,...] [wrap]     sizes: 20k 30k 40k 50k 58k 100k 200k 300k 500k 1m 2m 3m 8m, default 300k,1m,3m
+ *   node scripts/files-large-measure.mjs [out-dir] [size,size,...] [wrap]     sizes: 20k 30k 40k 50k 58k 60k 80k 100k 150k 200k 300k 500k 1m 2m 3m 8m, default 300k,1m,3m
  *
- * A size with `-short` after it has lines of 20 characters, not 80. `wrap`: with word wrap on, and in the middle of the file too.
+ * A size with `-short` after it has lines of 20 characters, not 80; with `-rows` too, and each line is another one. The keys at the start are
+ * one edit; those at the end come after them, so the marks then compare a text changed at its top and at its bottom. `wrap`: with word wrap on, and in the middle of the file too.
  *
  * It is no row of the gate: it judges no time. One line per measurement, `MEASURED <file> <what> :: <json>`; exit 1 when something
  * could not be measured, or a save did not write the text. The sizes from which typing is slow (src/core/large-file.ts) come from it.
@@ -29,10 +30,11 @@ import { Page, until } from './two-genies-relay.mjs';
 if (process.env.GENIE_TEST_MACHINE !== '1' && process.env.CI !== 'true') { console.error('refusing: this starts Electron; test machines only (GENIE_TEST_MACHINE=1)'); process.exit(2); }
 const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/files-large');
 const WRAP = process.argv[4] === 'wrap';
-const CHARS = { '20k': 20_000, '30k': 30_000, '40k': 40_000, '50k': 50_000, '58k': 58_000, '100k': 100_000, '200k': 200_000, '300k': 300_000, '500k': 500_000, '1m': 1_000_000, '2m': 2_000_000, '3m': 3_000_000, '8m': 8_000_000 };
+const CHARS = { '20k': 20_000, '30k': 30_000, '40k': 40_000, '50k': 50_000, '58k': 58_000, '60k': 60_000, '80k': 80_000, '100k': 100_000, '150k': 150_000, '200k': 200_000, '300k': 300_000, '500k': 500_000, '1m': 1_000_000, '2m': 2_000_000, '3m': 3_000_000, '8m': 8_000_000 };
 const sizes = (process.argv[3] ?? '300k,1m,3m').split(',');
 const LINE = 'abcdefghij klmnopqrst uvwxyz 0123456789 abcdefghij klmnopqrst uvwxyz 0123456789\n';
-const bare = (size) => size.replace(/-short$/, ''), lineOf = (size) => (size.endsWith('-short') ? 'abcdefghij klmnopqr\n' : LINE);
+const bare = (size) => size.replace(/-(short|rows)$/, ''), lineOf = (size) => (size.endsWith('-short') ? 'abcdefghij klmnopqr\n' : LINE);
+const textOf = (size) => (size.endsWith('-rows') ? Array.from({ length: CHARS[bare(size)] / 20 }, (_, i) => `row ${String(i + 1).padStart(6, '0')} abcdefgh\n`).join('') : lineOf(size).repeat(Math.floor(CHARS[bare(size)] / lineOf(size).length)));
 const AREA = '[data-file-column] textarea', SAVE = '[data-action="save-file"]', FILE = 'big.txt';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const middle = (all) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
@@ -69,7 +71,7 @@ async function measure(size, port) {
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: home, APPDATA: join(root, 'AppData', 'Roaming'), LOCALAPPDATA: join(root, 'AppData', 'Local'), GENIE_PAGE_PROBE: '1' };
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: workspace, env });
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 30_000 });
-    writeFileSync(join(workspace, FILE), lineOf(size).repeat(Math.floor(CHARS[bare(size)] / lineOf(size).length)));
+    writeFileSync(join(workspace, FILE), textOf(size));
     const log = openSync(join(OUT, `${size}.log`), 'a'), args = ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${join(root, 'profile')}`];
     if (!WIN) args.push('--no-sandbox', ...(['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE) ? [`--ozone-platform=${process.env.XDG_SESSION_TYPE}`] : []));
     const app = spawn(electron, args, { env, detached: !WIN, stdio: ['ignore', log, log] }), held = memory(app.pid);

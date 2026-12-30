@@ -16,15 +16,14 @@ export const COLOURS_MAX_CHARS = 100_000;
  */
 export const COMPARE_MAX_CELLS = 9_000_000;
 /**
- * THE MARKS OF CHANGED LINES are that comparison made again at every key, however small the file: 1,500 lines each. Measured with real keys
- * (scripts/files-large-measure.mjs, fancy-code 0.18.7, Linux): 0.08 s a key at 1,000 lines, 0.12 at 1,500, 0.18 at 2,000, 0.25 at 2,500 and
- * 0.33 at 2,900; without marks 0.03 to 0.07 s at 5,000 (Tynn #1528).
- *
- * IT GOES UP AGAIN when fancy-file-commons skips the lines that are equal at the start and the end before it compares (asked 2026-12-30):
- * until then a file between 1,500 and 3,000 lines, which had its marks, has none. Measure again with the release that does it, and also two
- * edits far apart, at the top and at the bottom of a long file: everything between them is still compared then, so some limit stays.
+ * THE MARKS OF CHANGED LINES are a comparison made again at every key, however small the file: 4,000 lines each. The editor's own comparison
+ * (fancy-file-commons 0.5.1) skips what is equal at the start and the end, so one edit is quick at any size; two edits far apart, at the top
+ * and at the bottom, still cost all the lines between them, and they set this limit. Measured with real keys (scripts/files-large-measure.mjs,
+ * the `-rows` sizes) with those two edits, on Linux and on Windows: 0.08 s a key on both at 3,000 lines, 0.12 and 0.11 at 4,000, 0.17 and 0.19
+ * at 5,000, 0.48 on both at 10,000; with one edit 0.03 to 0.06 s at all of them. The aim is 0.15 s (Tynn #1528). Compare has a limit of its
+ * own, which is lower: it is another comparison, and it draws every line.
  */
-export const MARKS_MAX_CELLS = 2_250_000;
+export const MARKS_MAX_CELLS = 16_000_000;
 /**
  * Above this many characters one key takes about 0.3 s even in plain text, and the line says so. Measured with real keys at the start of
  * the file, where they take longest (scripts/files-large-measure.mjs, fancy-code 0.18.7), on Linux and on Windows: 0.10 and 0.08 s at 500 KB,

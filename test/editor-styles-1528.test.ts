@@ -67,7 +67,9 @@ describe('the sheet of the Repository panel', () => {
 
     it('takes its ground and its words from Genie, not from the computer', () => {
         const asked = [...new Set([...sheet.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]!))].sort();
-        expect(asked).toEqual(['--color-background', '--color-foreground', '--color-ring']);
+        // The two of the kit's own colours have their green and red in the sheet itself; Genie sets neither.
+        expect(asked).toEqual(['--color-background', '--color-foreground', '--color-ring', '--fancy-p-danger-500', '--fancy-p-success-500']);
+        expect(own).not.toContain('--fancy-p-');
         const panel = /\[data-repo-panel\] \{([^}]*)\}/.exec(own)?.[1] ?? '';
         expect(panel).toContain('--color-background: var(--bg-0)');
         expect(panel).toContain('--color-foreground: var(--fg-1)');

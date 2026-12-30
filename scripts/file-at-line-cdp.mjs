@@ -73,8 +73,8 @@ writeFileSync(join(wsPath, FILES.short.path), code('bit', FILES.short.last));
 // A file that is changed on disk later on, for a comparison with its last commit.
 const CHANGED = 'notes/changed.ts';
 writeFileSync(join(wsPath, CHANGED), `${code('was', 12)}\n`);
-// Two small files, one on each side of the limit for the marks of changed lines (1,500 lines, core/large-file.ts).
-const MARKED = { 'notes/lines-1400.txt': 1400, 'notes/lines-2000.txt': 2000 };
+// Two small files, one on each side of the limit for the marks of changed lines (4,000 lines, core/large-file.ts).
+const MARKED = { 'notes/lines-3900.txt': 3900, 'notes/lines-4200.txt': 4200 };
 for (const [path, n] of Object.entries(MARKED)) writeFileSync(join(wsPath, path), Array.from({ length: n }, (_, i) => `row ${i + 1}`).join('\n'));
 for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a']]) {
     const r = spawnSync('git', args, { cwd: wsPath, encoding: 'utf8' });
@@ -331,7 +331,7 @@ try {
         await shot(main, `comparison-genie-${look}-computer-${computer}`);
     }
 
-    // THE MARKS OF CHANGED LINES (Tynn #1528): typed into a file of 1,400 lines the line is marked; in one of 2,000 there are none, and the tab says so.
+    // THE MARKS OF CHANGED LINES (Tynn #1528): typed into a file of 3,900 lines the line is marked; in one of 4,200 there are none, and the tab says so.
     for (const [path, n] of Object.entries(MARKED)) {
         const tab = `[data-file-column="${path}"]`;
         await main.evaluate((id, f) => { window.location.hash = `#genie://workspace/${id}?files=${encodeURIComponent(f)}`; return true; }, WS.id, path);
@@ -340,7 +340,7 @@ try {
         await main.send('Input.insertText', { text: 'new ' });
         await sleep(1_000);
         const at = await main.evaluate((sel) => { const e = document.querySelector(sel); return { typed: e.querySelector('textarea').value.startsWith('new row 1'), marks: e.querySelectorAll('[data-diff]').length, says: document.querySelector('[data-file-large]')?.textContent ?? null }; }, tab);
-        check(`marks: ${n} lines: ${n > 1500 ? 'none, and the tab says so' : 'the changed line has its mark, and the tab says nothing'}`, at.typed && (n > 1500 ? at.marks === 0 && at.says === 'Shown without change marks.' : at.marks > 0 && at.says === null), at);
+        check(`marks: ${n} lines: ${n > 4000 ? 'none, and the tab says so' : 'the changed line has its mark, and the tab says nothing'}`, at.typed && (n > 4000 ? at.marks === 0 && at.says === 'Shown without change marks.' : at.marks > 0 && at.says === null), at);
         await shot(main, `marks-${n}-lines`);
     }
 
@@ -366,10 +366,13 @@ try {
         const all = $$('[data-git-diff-lines]').flatMap((h) => { const right = h.querySelector('[data-git-diff-side="after"]'); return [...(right ?? h).querySelectorAll('[data-git-diff-line]')]; });
         const sides = ['before', 'after'].map((side) => $(`[data-git-diff-side="${side}"]`)).map((e) => (e ? box(e) : null));
         const files = $$('li[data-git-path]').map((e) => { const [name, label] = [words(e.querySelector('label')), box(e.lastElementChild)]; return { sameLine: Math.abs(name.middle - label.middle) < 4, apart: Math.round(label.left - name.right), inside: label.right <= box(e).right + 1 }; });
+        // Each line number with the room to the edges of its column, and the width a number of five digits needs there.
+        const numbers = $$('[data-git-line-no]').filter((e) => e.textContent.trim() !== '').map((e) => { const [own, text] = [box(e), words(e)], digits = e.textContent.trim().length; return { left: Math.round(text.left - own.left), right: Math.round(own.right - text.right), five: (text.right - text.left) / digits * 5 + 16 <= own.right - own.left }; });
         const head = $('[data-git-working-tree] header'), list = $('[data-git-working-tree]'), button = $('[data-action="repo-diff-mode"]'), changes = $('[data-repo-diff-head] strong'), edge = getComputedStyle(button);
         return {
             added: at(added[0]), gone: at(gone[0]), same: at(same[0]), words: paint([getComputedStyle(added[0]).color]), list: at(list), listWords: paint([getComputedStyle(list).color]),
             lines: all.length, rows: new Set(all.map((e) => Math.round(e.getBoundingClientRect().top))).size, beside: Boolean(sides[0] && sides[1] && sides[1].left >= sides[0].right - 1),
+            numbers: numbers.length, numbersWrong: numbers.filter((n) => n.left < 8 || n.right < 8 || !n.five).slice(0, 2),
             files: files.length, filesWrong: files.filter((f) => !f.sameLine || f.apart < 4 || !f.inside).length,
             branch: Math.round(box(head.lastElementChild).left - words(head.firstElementChild).right), changes: Math.round(box(button).left - words(changes).right),
             button: { says: button.innerText.trim(), edge: `${edge.borderTopWidth} ${edge.borderTopColor}`, ground: edge.backgroundColor, height: Math.round(box(button).height), onlyOne: $$('[data-git-diff-mode-toggle]').every((e) => e.offsetParent === null) },
@@ -389,6 +392,7 @@ try {
                 check(`${name}: what is new is green and what is gone is red`, drawn.added[1] > drawn.added[0] + 12 && drawn.gone[0] > drawn.gone[1] + 12, drawn);
                 check(`${name}: each line on its own${split ? ', before beside after' : ''}`, drawn.lines === (split ? 8 : 16) && drawn.rows === drawn.lines && drawn.beside === split, drawn);
                 check(`${name}: the ground is ${look}, its words readable on it`, ground(drawn.same) && ground(drawn.list) && !ground(drawn.words) && !ground(drawn.listWords), drawn);
+                check(`${name}: each line number has room on both sides, five digits too`, drawn.numbers > 0 && drawn.numbersWrong.length === 0, drawn);
                 check(`${name}: each file has its label beside it, and nothing runs together`, drawn.files > 2 && drawn.filesWrong === 0 && drawn.branch >= 8 && drawn.changes >= 8, drawn);
                 check(`${name}: one button, which says what it does`, drawn.button.says === (split ? 'Show one below the other' : 'Show side by side') && drawn.button.onlyOne && drawn.button.height >= 24, drawn.button);
                 await main.evaluate(() => { document.querySelector('[data-repo-diff-head]').scrollIntoView({ block: 'nearest' }); return true; });
