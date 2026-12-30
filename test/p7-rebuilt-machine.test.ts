@@ -34,7 +34,7 @@ interface AttachItem { readonly id: string; readonly title: string; readonly det
 interface AttachFacts {
     attach: AttachKind; keychainAnswers: boolean;
     tynn: { onRecord: boolean; held: boolean; signedIn: boolean }; github: { login: string | null; held: boolean };
-    agentKeys: { onRecord: number; missing: number }; workstation: { recordedId: string | null; held: boolean };
+    agentKeys: { needs: readonly { agentId: string; name: string; why: string | null }[] }; workstation: { recordedId: string | null; held: boolean };
     devices: Array<{ url: string; held: boolean }>; remade: { mailInboxes: number; proofKey: boolean };
     sites: number; engines: number; tynnWorkstationsUrl: string; notRemoved: string[];
 }
@@ -47,9 +47,9 @@ interface ReportModule {
 }
 type RegisterAgain = { ok: true; outcome: 'same' | 'new'; workstationId: string } | { ok: false; reason: string };
 interface AttachSources {
-    tynn: () => { onRecord: boolean; signedIn: boolean } | null; githubLogin: () => string | null; agentKeyIds: () => Promise<readonly string[]>;
+    tynn: () => { onRecord: boolean; signedIn: boolean } | null; githubLogin: () => string | null; agentKeys: () => Promise<readonly { agentId: string; publicId: string | null; name: string; state: string | null }[]>;
     workstation: () => Promise<{ id: string | null; secret: string }>; deviceUrls: () => readonly string[]; sites: () => number; engines: () => number; tynnWorkstationsUrl: string;
-    act: { tynnSignIn(): Promise<void>; githubSignIn(): Promise<void>; agentKeys(): Promise<{ ok: true; made: number } | { ok: false; reason: string }>; workstationRegister(): Promise<RegisterAgain> };
+    act: { tynnSignIn(): Promise<void>; githubSignIn(): Promise<void>; agentKey(id: string): Promise<{ ok: true; made: boolean } | { ok: false; reason: string }>; workstationRegister(): Promise<RegisterAgain> };
 }
 interface AttachHostInstance { noteProofKeyMade(): Promise<void>; wire(sources: AttachSources): Promise<void>; refresh(): Promise<void>; view(): readonly AttachItem[]; items(): DeckItem[]; onChange(l: () => void): () => void; answer(id: string, optionId: string): Promise<void> }
 interface AttachHostModule {
@@ -58,7 +58,7 @@ interface AttachHostModule {
 interface IdentityModule {
     registerWorkstationAgain(ports: { host: () => string; hostname: () => string; request: (path: string, init: { method: 'GET' | 'POST'; body?: unknown }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>; store: unknown; machineKey?: () => Promise<string | null> }): Promise<RegisterAgain>;
 }
-interface AgentIdentitiesModule { tynnAgentIdentities(ports: { file: string; secrets: unknown }): { lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> } } }
+interface AgentIdentitiesModule { tynnAgentIdentities(ports: { file: string; secrets: unknown }): { onRecord(userId: string | null): Promise<{ agentId: string; projectId: string; publicId: string | null }[]> } }
 
 // Loaded by a path the type checker does not follow, so each row fails on its own while a part is not there.
 const load = <T>(path: string): Promise<T> => import(path) as Promise<T>;
@@ -223,14 +223,14 @@ describe('the attach: how a start finds its root', () => {
 const allThere: AttachFacts = {
     attach: 'same', keychainAnswers: true,
     tynn: { onRecord: true, held: true, signedIn: true }, github: { login: 'octo', held: true },
-    agentKeys: { onRecord: 2, missing: 0 }, workstation: { recordedId: 'ws_1', held: true },
+    agentKeys: { needs: [] }, workstation: { recordedId: 'ws_1', held: true },
     devices: [{ url: 'wss://desk.tail/ws', held: true }], remade: { mailInboxes: 0, proofKey: false },
     sites: 2, engines: 1, tynnWorkstationsUrl: 'https://tynn.ai/account/workstations', notRemoved: [],
 };
 const gone: AttachFacts = {
     ...allThere, attach: 'machine-files-gone',
     tynn: { onRecord: true, held: false, signedIn: false }, github: { login: 'octo', held: false },
-    agentKeys: { onRecord: 2, missing: 2 }, workstation: { recordedId: 'ws_1', held: false },
+    agentKeys: { needs: [{ agentId: 'g1', name: 'atlas', why: null }, { agentId: 'g2', name: 'birch', why: null }] }, workstation: { recordedId: 'ws_1', held: false },
     devices: [{ url: 'wss://desk.tail/ws', held: false }, { url: 'wss://lap.tail/ws', held: true }], remade: { mailInboxes: 2, proofKey: true },
 };
 
@@ -239,7 +239,7 @@ describe('what could not be restored, in items', () => {
         const { attachItems } = await report();
         expect(attachItems(allThere)).toEqual([]);
         // Nothing on record is nothing missing either: a Genie that never signed in is not asked to sign in AGAIN.
-        expect(attachItems({ ...allThere, tynn: { onRecord: false, held: false, signedIn: false }, github: { login: null, held: false }, workstation: { recordedId: null, held: false }, devices: [], agentKeys: { onRecord: 0, missing: 0 } })).toEqual([]);
+        expect(attachItems({ ...allThere, tynn: { onRecord: false, held: false, signedIn: false }, github: { login: null, held: false }, workstation: { recordedId: null, held: false }, devices: [], agentKeys: { needs: [] } })).toEqual([]);
     });
 
     it('EVERY MISSING SECRET IS AN ITEM WITH WHAT TO DO: Tynn first, then GitHub, the agents’ keys, this machine, the paired machines', async () => {
@@ -250,7 +250,9 @@ describe('what could not be restored, in items', () => {
         expect(by('tynn')).toMatchObject({ title: 'Sign in to Tynn again', action: { id: 'tynn-sign-in', label: 'Open Tynn in your browser' }, standing: true });
         expect(by('github')).toMatchObject({ title: 'Sign in to GitHub again', action: { id: 'github-sign-in' }, standing: true });
         expect(by('github').detail).toContain('octo');
-        expect(by('agent-keys')).toMatchObject({ title: '2 agents’ Tynn keys are not in this computer’s keychain', action: { id: 'agent-keys', label: 'Make new keys' }, standing: true });
+        // Signed out no key can be made, so there is no button that could not do it (Tynn #1616).
+        expect(by('agent-keys')).toMatchObject({ title: '2 agents need a new Tynn key', action: null, standing: true });
+        expect(by('agent-keys').detail).toContain('Their keys are not in this computer’s keychain: atlas, birch.');
         expect(by('agent-keys').detail).toContain('Sign in to Tynn first');
         expect(by('workstation')).toMatchObject({ title: 'Register this machine with Tynn again', action: { id: 'workstation-register', label: 'Register this machine again' }, standing: true });
         // It says, before the click, what registering again may drop, and where Tynn lists it.
@@ -265,10 +267,11 @@ describe('what could not be restored, in items', () => {
 
     it('one agent reads as one; a signed-in Tynn is not told to sign in first', async () => {
         const { attachItems } = await report();
-        const items = attachItems({ ...gone, tynn: { onRecord: true, held: true, signedIn: true }, agentKeys: { onRecord: 2, missing: 1 } });
+        const items = attachItems({ ...gone, tynn: { onRecord: true, held: true, signedIn: true }, agentKeys: { needs: [{ agentId: 'g1', name: 'atlas', why: null }] } });
         expect(items.some((i) => i.title === 'Sign in to Tynn again')).toBe(false);
         const keys = items.find((i) => i.action?.id === 'agent-keys')!;
-        expect(keys.title).toBe('1 agent’s Tynn key is not in this computer’s keychain');
+        expect(keys.title).toBe('1 agent needs a new Tynn key');
+        expect(keys.detail).toContain('Its key is not in this computer’s keychain: atlas.');
         expect(keys.detail).not.toContain('Sign in to Tynn first');
         expect(items.find((i) => i.action?.id === 'workstation-register')!.detail).not.toContain('Sign in to Tynn first');
     });
@@ -317,7 +320,7 @@ describe('what could not be restored, in items', () => {
         const tynn = attachDeckItem(items[0]!, 42);
         expect(tynn).toMatchObject({ id: items[0]!.id, source: 'genie', agentId: null, blocking: false, at: 42, title: 'Sign in to Tynn again', detail: items[0]!.detail });
         expect(tynn.answer).toEqual({ kind: 'inline', options: [{ id: 'tynn-sign-in', label: 'Open Tynn in your browser', tone: 'ok' }, { id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] });
-        const devices = attachDeckItem(items.find((i) => i.action === null)!, 42);
+        const devices = attachDeckItem(items.find((i) => i.id.endsWith(':devices'))!, 42);
         expect(devices.answer).toEqual({ kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] });
         expect(attachAnswer('dismiss')).toEqual({ kind: 'dismiss' });
         expect(attachAnswer('workstation-register')).toEqual({ kind: 'act', action: 'workstation-register' });
@@ -337,7 +340,7 @@ function sourcesOf(over: Partial<AttachSources> = {}): AttachSources & { calls: 
         calls,
         tynn: () => ({ onRecord: true, signedIn: false }),
         githubLogin: () => 'octo',
-        agentKeyIds: async () => ['01AAAAAAAAAAAAAAAAAAAAAAAA', '01BBBBBBBBBBBBBBBBBBBBBBBB'],
+        agentKeys: async () => [{ agentId: 'g1', name: 'atlas', publicId: '01AAAAAAAAAAAAAAAAAAAAAAAA', state: null }, { agentId: 'g2', name: 'birch', publicId: '01BBBBBBBBBBBBBBBBBBBBBBBB', state: null }],
         workstation: async () => ({ id: 'ws_1', secret: 'workstation/https://tynn.ai' }),
         deviceUrls: () => ['wss://desk.tail/ws'],
         sites: () => 1,
@@ -346,7 +349,7 @@ function sourcesOf(over: Partial<AttachSources> = {}): AttachSources & { calls: 
         act: {
             tynnSignIn: async () => { calls.push('tynnSignIn'); },
             githubSignIn: async () => { calls.push('githubSignIn'); },
-            agentKeys: async () => { calls.push('agentKeys'); return { ok: true, made: 2 }; },
+            agentKey: async (id) => { calls.push(`agentKey ${id}`); return { ok: true, made: true }; },
             workstationRegister: async () => { calls.push('workstationRegister'); return { ok: true, outcome: 'new', workstationId: 'ws_2' }; },
         },
         ...over,
@@ -366,7 +369,7 @@ describe('the host’s record of what it could not restore', () => {
         expect(host.items()).toEqual([]);
         await host.wire(sourcesOf());
         expect(keys(host.view())).toEqual(['tynn', 'agent-keys', 'workstation', 'devices', 'remade', 'machine']);
-        expect(host.view().find((i) => i.id.endsWith('agent-keys'))!.title).toContain('1 agent’s Tynn key is');
+        expect(host.view().find((i) => i.id.endsWith('agent-keys'))!.title).toBe('1 agent needs a new Tynn key');
         expect(host.items().map((i) => i.id)).toEqual(host.view().map((i) => i.id));
         expect(host.items()[0]).toMatchObject({ source: 'genie', at: 1000 });
     });
@@ -374,7 +377,7 @@ describe('the host’s record of what it could not restore', () => {
     it('ON A REBUILT MACHINE it notes, before anything makes them again, the mail passwords that are gone; and the signing key when a new one is made', async () => {
         const chain = fakeKeychain({ 'mail/inbox/in2': SECRET });
         const { host, file } = await open('machine-files-gone', chain);
-        await host.wire(sourcesOf({ tynn: () => ({ onRecord: false, signedIn: false }), githubLogin: () => null, agentKeyIds: async () => [], workstation: async () => ({ id: null, secret: 'workstation/x' }), deviceUrls: () => [] }));
+        await host.wire(sourcesOf({ tynn: () => ({ onRecord: false, signedIn: false }), githubLogin: () => null, agentKeys: async () => [], workstation: async () => ({ id: null, secret: 'workstation/x' }), deviceUrls: () => [] }));
         expect(host.view().find((i) => i.id.endsWith('remade'))!.detail).toContain('2 mail inboxes');
         expect(host.view().find((i) => i.id.endsWith('remade'))!.detail).not.toContain('proof-of-done');
         await host.noteProofKeyMade();
@@ -390,7 +393,7 @@ describe('the host’s record of what it could not restore', () => {
 
     it('CONTROL: on the same machine nothing is noted as made again, whatever the keychain holds', async () => {
         const { host } = await open('same', fakeKeychain());
-        await host.wire(sourcesOf({ tynn: () => ({ onRecord: false, signedIn: false }), githubLogin: () => null, agentKeyIds: async () => [], workstation: async () => ({ id: null, secret: 'workstation/x' }), deviceUrls: () => [] }));
+        await host.wire(sourcesOf({ tynn: () => ({ onRecord: false, signedIn: false }), githubLogin: () => null, agentKeys: async () => [], workstation: async () => ({ id: null, secret: 'workstation/x' }), deviceUrls: () => [] }));
         expect(host.view()).toEqual([]);
         // A first signing key on an ordinary start is not something made AGAIN.
         await host.noteProofKeyMade();
@@ -442,7 +445,8 @@ describe('the host’s record of what it could not restore', () => {
         await expect(host.answer('genie:attach:devices', 'tynn-sign-in')).rejects.toThrow(/no such action/);
         await expect(host.answer('genie:attach:nope', 'dismiss')).rejects.toThrow(/no longer waiting/);
         // Signed out: the two that need Tynn say so and ask Tynn nothing.
-        await expect(host.answer('genie:attach:agent-keys', 'agent-keys')).rejects.toThrow('Sign in to Tynn first: Settings → Integrations.');
+        expect(host.view().find((i) => i.id === 'genie:attach:agent-keys')!.detail).toContain('Sign in to Tynn first: Settings → Integrations.');
+        await expect(host.answer('genie:attach:agent-keys', 'agent-keys')).rejects.toThrow(/no such action/);
         await expect(host.answer('genie:attach:workstation', 'workstation-register')).rejects.toThrow('Sign in to Tynn first: Settings → Integrations.');
         expect(signedOut.calls).toEqual(['tynnSignIn', 'githubSignIn']);
         expect(keys(host.view())).toContain('workstation');
@@ -622,28 +626,15 @@ describe('the agents’ Tynn keys the keychain lost', () => {
         return { file, records, now: () => (JSON.parse(readFileSync(file, 'utf8')) as { records: Record<string, unknown> }).records };
     };
 
-    it('the ids on record are the READY keys’; forgetting takes off record only those the keychain says are MISSING', async () => {
+    it('on record is each agent that has or asked for a key here, for the person asked about, and never one that left', async () => {
         const { tynnAgentIdentities } = await agentIdentities();
         const v = vault();
-        const chain = fakeKeychain({ [`tynn/agent/${B}`]: SECRET });
-        const identities = tynnAgentIdentities({ file: v.file, secrets: chain });
-        expect((await identities.lostKeys.ids()).sort()).toEqual([A, B]);
-        expect(await identities.lostKeys.forget()).toBe(1);
-        // The held key's record and the unconfirmed request are untouched: only the lost key's agent mints again.
-        expect(v.now()).toEqual({ k2: v.records.k2, k3: v.records.k3 });
-        expect(await identities.lostKeys.ids()).toEqual([B]);
-        expect(await identities.lostKeys.forget()).toBe(0);
-        expect(chain.held.get(`tynn/agent/${B}`)).toBe(SECRET);
-    }, 120_000);
-
-    it('A KEYCHAIN THAT DOES NOT ANSWER, or cannot read one entry, loses nothing: no record is taken off', async () => {
-        const { tynnAgentIdentities } = await agentIdentities();
-        const v = vault();
-        const silent = { probe: async () => ({ ok: false as const, reason: 'locked' }), get: async () => ({ kind: 'missing' as const }), set: async () => ({ ok: false as const, reason: 'locked' }) };
-        expect(await tynnAgentIdentities({ file: v.file, secrets: silent }).lostKeys.forget()).toBe(0);
-        expect(v.now()).toEqual(v.records);
-        const unreadable = { probe: async () => ({ ok: true as const }), get: async () => ({ kind: 'unavailable' as const, reason: 'busy' }), set: async () => ({ ok: true as const }) };
-        expect(await tynnAgentIdentities({ file: v.file, secrets: unreadable }).lostKeys.forget()).toBe(0);
-        expect(v.now()).toEqual(v.records);
+        const all = { ...v.records, k4: { ...v.records.k1, genieId: 'g4', state: 'owed' }, k5: { ...v.records.k1, userId: 'u2' }, k6: { ...v.records.k1, userId: 'u2', genieId: 'g6' } };
+        writeFileSync(v.file, JSON.stringify({ version: 1, records: all }), { mode: 0o600 });
+        const identities = tynnAgentIdentities({ file: v.file, secrets: fakeKeychain() });
+        expect(await identities.onRecord('u1')).toEqual([{ agentId: 'g1', projectId: 'p1', publicId: A }, { agentId: 'g2', projectId: 'p1', publicId: B }, { agentId: 'g3', projectId: 'p1', publicId: null }]);
+        expect((await identities.onRecord(null)).map((r) => r.agentId)).toEqual(['g1', 'g2', 'g3', 'g6']);
+        // Reading changes nothing.
+        expect(v.now()).toEqual(all);
     }, 120_000);
 });

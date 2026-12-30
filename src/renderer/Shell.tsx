@@ -286,6 +286,7 @@ export interface ShellProps {
     outsideExchanges?: readonly OutsideExchange[] | undefined;
     onDismissAlert?: ((id: string) => void) | undefined;
     /** An inline answer on a Deck item. The ITEM travels, because which channel it takes is decided by its id. */
+    /** The answer of the host's own work goes back to the button that shows it (`DeckItem.press`). */
     onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => unknown;
     /** A multi-part question's form, filled in place (§4.5): labels and one note per question. */
     onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;

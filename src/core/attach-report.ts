@@ -1,4 +1,5 @@
-import type { DeckItem } from './deck.js';
+import type { DeckItem, DeckLine } from './deck.js';
+import { renewable, revokesUnused, type TynnKeyState } from './tynn-key-state.js';
 
 /**
  * WHAT A HOST COULD NOT RESTORE (the host split, P7.3; Tynn #419).
@@ -29,6 +30,16 @@ export const ATTACH_DECK_PREFIX = 'genie:attach:';
 /** What the person can do from the item itself. */
 export type AttachAction = 'tynn-sign-in' | 'github-sign-in' | 'agent-keys' | 'workstation-register';
 
+/** An agent here that needs a new Tynn key: Tynn takes its key no longer (`why`), or the keychain has lost it (`why` null). */
+export interface AgentKeyNeed { readonly agentId: string; readonly name: string; readonly why: TynnKeyState | null }
+
+/**
+ * Does this agent need a new key (Tynn #1616)? Not one that Tynn has put away or that this account may not change: a press
+ * could do nothing for it. `lost`: its key is not in the keychain.
+ */
+export const needsNewKey = (state: TynnKeyState | null, lost: boolean): boolean =>
+    state !== null && renewable(state) ? true : lost && state !== 'suspended' && state !== 'archived' && state !== 'not-allowed';
+
 export interface AttachFacts {
     readonly attach: AttachKind;
     /** Whether the keychain answers. When it does not, nothing below is judged missing: "we could not look" is not "it is gone". */
@@ -36,8 +47,11 @@ export interface AttachFacts {
     /** Tynn: an account is on record in the root; `held` = its credential is in the keychain. */
     readonly tynn: { readonly onRecord: boolean; readonly held: boolean; readonly signedIn: boolean };
     readonly github: { readonly login: string | null; readonly held: boolean };
-    /** The agents' own Tynn keys on record, and how many of them the keychain no longer holds. */
-    readonly agentKeys: { readonly onRecord: number; readonly missing: number };
+    /**
+     * The agents that need a new Tynn key, for whichever reason, each once; those the last press could not make one for, with
+     * why not; and how far a press is that is at it.
+     */
+    readonly agentKeys: { readonly needs: readonly AgentKeyNeed[]; readonly refused?: readonly { readonly agentId: string; readonly name: string; readonly reason: string }[] | undefined; readonly making?: { readonly done: number; readonly of: number } | undefined };
     /** This machine as a workstation: the id on record, and whether its key is held. */
     readonly workstation: { readonly recordedId: string | null; readonly held: boolean };
     /** The machines this one was paired with, and whether each one's token is held. */
@@ -64,6 +78,14 @@ export interface AttachItem {
      * for this attach, until the person puts it away.
      */
     readonly standing: boolean;
+    /** It stays until it is done: no Dismiss, and none kept from before hides it (Tynn #1616). */
+    readonly stays?: true | undefined;
+    /** Its text is read with its title, never behind Show all. */
+    readonly open?: true | undefined;
+    /** One line for each thing it names. */
+    readonly lines?: readonly DeckLine[] | undefined;
+    /** Its action takes a while: how far it is, once it is at it. */
+    readonly progress?: { readonly words?: string | undefined } | undefined;
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
@@ -71,11 +93,49 @@ const rebuilt = (kind: AttachKind): boolean => kind === 'machine-files-gone' || 
 
 export const ATTACH_WORDS = {
     signInFirst: 'Sign in to Tynn first: Settings → Integrations.',
+    /** Only the button that says so revokes a key, and that is the one on the agent's page (Tynn #1289). */
+    unusedKey: 'Tynn has an unused key for this agent. Whether to revoke it is asked on the agent’s own page.',
     /** The same record, re-keyed (Tynn found this machine by its machine id). */
     workstationSame: 'This machine is registered again as the same workstation. Its permission to drive your other machines is removed until you approve it again in Tynn (it asks for your 2FA code).',
     /** A new record. */
     workstationNew: 'Tynn does not recognise this machine, so it is registered as a new workstation: its share links and paired devices must be made again, and the old entry stays in Tynn’s list until you delete it there.',
 } as const;
+
+/** So many names are said; the others are counted. */
+const NAMED = 6;
+const named = (names: readonly string[]): string => (names.length <= NAMED + 1 ? names.join(', ') : `${names.slice(0, NAMED).join(', ')} and ${names.length - NAMED} more`);
+
+/**
+ * ONE LINE FOR ALL THE AGENTS THAT NEED A NEW TYNN KEY, AND ONE PRESS (Tynn #1616). It stays until each of them has one. Genie
+ * makes none by itself. An agent the press could not help is named with the reason; what is left when no press can help any
+ * more only tells, and is put away.
+ */
+function agentKeysItem(facts: AttachFacts): AttachItem | null {
+    const { needs, refused = [], making } = facts.agentKeys;
+    const id = `${ATTACH_DECK_PREFIX}agent-keys`;
+    const lines: DeckLine[] = [
+        ...refused.filter((r) => !needs.some((n) => n.agentId === r.agentId && n.why !== null && revokesUnused(n.why))).map((r) => ({ label: r.name, text: r.reason })),
+        ...needs.filter((n) => n.why !== null && revokesUnused(n.why)).map((n) => ({ label: n.name, text: ATTACH_WORDS.unusedKey })),
+    ];
+    const said = lines.length > 0 ? { lines } : {};
+    if (needs.length === 0 && making === undefined) {
+        return refused.length === 0 ? null : { id, title: `${plural(refused.length, 'agent', 'agents')} got no new Tynn key`, detail: 'Without one an agent has no Tynn tools.', action: null, standing: true, open: true, ...said };
+    }
+    const lost = needs.filter((n) => n.why === null), dead = needs.filter((n) => n.why !== null);
+    const why = [
+        ...(dead.length > 0 ? [`${dead.length === 1 ? 'Its key on this computer no longer works' : 'Their keys on this computer no longer work'}: ${named(dead.map((n) => n.name))}.`] : []),
+        ...(lost.length > 0 ? [`${lost.length === 1 ? 'Its key is' : 'Their keys are'} not in this computer’s keychain: ${named(lost.map((n) => n.name))}. ${lost.length === 1 ? 'The lost key stays' : 'The lost keys stay'} listed in Tynn until you revoke ${lost.length === 1 ? 'it' : 'them'} there.`] : []),
+        `${needs.length === 1 ? 'This agent has' : 'These agents have'} no Tynn tools until a new key is made.`,
+        ...(facts.tynn.signedIn ? [] : [ATTACH_WORDS.signInFirst]),
+    ].join(' ');
+    // Signed out, or with only those left that their own page asks about, this button could do nothing.
+    const can = making !== undefined || (facts.tynn.signedIn && needs.some((n) => n.why === null || !revokesUnused(n.why)));
+    return {
+        id, title: needs.length === 0 ? 'Making new Tynn keys' : `${plural(needs.length, 'agent needs', 'agents need')} a new Tynn key`, detail: needs.length === 0 ? 'Each agent has its Tynn tools again from its next session.' : why,
+        action: can ? { id: 'agent-keys', label: 'Make new keys' } : null, standing: true, stays: true, open: true, ...said,
+        ...(can ? { progress: making === undefined ? {} : { words: `Making new keys… ${making.done} of ${making.of}` } } : {}),
+    };
+}
 
 /** The items, in the order a person would act on them: Tynn first, since two others wait on it. */
 export function attachItems(facts: AttachFacts): AttachItem[] {
@@ -94,11 +154,8 @@ export function attachItems(facts: AttachFacts): AttachItem[] {
                 `The GitHub sign-in for ${facts.github.login} is not in this computer’s keychain. Until you sign in again, Genie cannot push, pull private repositories or read issues. The code to type is shown in Settings → Integrations.`,
                 { id: 'github-sign-in', label: 'Sign in to GitHub' }, true);
         }
-        if (facts.agentKeys.missing > 0) {
-            item('agent-keys', `${plural(facts.agentKeys.missing, 'agent’s Tynn key is', 'agents’ Tynn keys are')} not in this computer’s keychain`,
-                `${facts.agentKeys.missing === 1 ? 'That agent starts' : 'Those agents start'} without Tynn tools until a new key is made. ${facts.tynn.signedIn ? '' : `${ATTACH_WORDS.signInFirst} `}The lost keys stay listed under each agent in Tynn until you revoke them there.`,
-                { id: 'agent-keys', label: 'Make new keys' }, true);
-        }
+        const keys = agentKeysItem(facts);
+        if (keys !== null) items.push(keys);
         if (facts.workstation.recordedId !== null && !facts.workstation.held) {
             item('workstation', 'Register this machine with Tynn again',
                 `This machine is workstation ${facts.workstation.recordedId}, and its key is not in this computer’s keychain, so it cannot prove itself to Tynn: your other machines and share links cannot reach it. ${facts.tynn.signedIn ? '' : `${ATTACH_WORDS.signInFirst} `}`
@@ -132,7 +189,7 @@ export function attachItems(facts: AttachFacts): AttachItem[] {
     return items;
 }
 
-/** The Deck's item for one of them: its action when it has one, and Dismiss. */
+/** The Deck's item for one of them: its action when it has one, and Dismiss unless it stays until it is done. */
 export function attachDeckItem(item: AttachItem, at: number): DeckItem {
     return {
         id: item.id,
@@ -146,9 +203,11 @@ export function attachDeckItem(item: AttachItem, at: number): DeckItem {
         blocking: false,
         priority: 'normal',
         at,
-        answer: { kind: 'inline', options: [...(item.action ? [{ id: item.action.id, label: item.action.label, tone: 'ok' as const }] : []), { id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }] },
+        answer: { kind: 'inline', options: [...(item.action ? [{ id: item.action.id, label: item.action.label, tone: 'ok' as const }] : []), ...(item.stays ? [] : [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }])] },
         forwardedFrom: null,
-        detail: item.detail,
+        ...(item.open ? { why: item.detail } : { detail: item.detail }),
+        ...(item.lines ? { lines: item.lines } : {}),
+        ...(item.action && item.progress ? { press: { option: item.action.id, ...item.progress } } : {}),
     };
 }
 
