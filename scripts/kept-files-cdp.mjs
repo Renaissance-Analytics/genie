@@ -334,6 +334,8 @@ try {
     // 5b. THE WAY THERE from a workspace's own Storage tab is a button.
     await go(`genie://workspace/${WS.id}?view=storage`);
     check("5b. a workspace's Storage tab has the button", await seen('the button', '[data-action="storage-settings"]') && (await words('[data-action="storage-settings"]')) === 'Open Storage settings', await words('[data-storage]'));
+    const frames = await main.evaluate(() => ['storage-measure', 'storage-settings'].map((n) => { const s = getComputedStyle(document.querySelector(`[data-action="${n}"]`)); return `${s.borderTopWidth} ${s.borderTopColor}`; }));
+    check('5b. it has the frame of the button beside it', frames[0] === frames[1] && !frames[0].startsWith('0px'), frames);
     await both('3-the-workspace-storage-tab');
     await press('[data-action="storage-settings"]');
     check('5b. it opens the page', await seen('the page', '[data-kept-files]'));
