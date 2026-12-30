@@ -181,6 +181,7 @@ import { ShownComputerContext, useAlertFrom, useAtComputer, useReadHere } from '
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
+import { openYours } from '../core/feature-press.js';
 import { useComposerFocusLog } from './composer-focus-log.js';
 import type { AppInboxCardProps, AppInboxCardState } from './components/AppInboxCard.js';
 import type { AppSourceKind } from '../core/app-inbox.js';
@@ -2962,7 +2963,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Live site panels — this machine's only (a remote bridge has none).
             sitePanels={resolvedBridge?.sitePanels}
             // Tynn #1103: a site panel's "Open in your browser" goes to this window's host, like a site row's.
-            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
+            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act(openYours(features.hosting?.sites ?? [], host)).then(
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}
@@ -2997,6 +2998,7 @@ function DesktopApp({ bridge }: AppProps) {
             onResumeAgent={(agent, path) => tellAgent(agent, resumeMessage(path))}
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
+            onLater={showAlert}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
             onTynnRecheck={resolvedBridge?.tynnRecheck ? () => resolvedBridge.tynnRecheck?.() : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}

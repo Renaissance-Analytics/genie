@@ -7,6 +7,7 @@ import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord }
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
 import { createPrivateFile, restrictPrivateFile } from './private-credentials.js';
+import type { AtQuitLists } from './shutdown-record.js';
 
 /**
  * WHAT GENIE REMEMBERS BETWEEN RUNS — workspaces and agent records.
@@ -370,7 +371,7 @@ export class Store {
      * after this cannot take its agent off the record, because the sessions are about to end with the shutdown.
      */
     writeRunningAtQuit(ids: readonly string[]): Promise<void> {
-        return this.#atQuit(async () => { this.#restoring = false; await writeJsonAtomic(this.runningAtQuitFile, ids); });
+        return this.#atQuit(() => this.#record(this.runningAtQuitFile, ids));
     }
 
     /** Which agents were MID-TURN when Genie last shut down — their turns were cancelled; they are resumed at launch. */
@@ -384,7 +385,7 @@ export class Store {
     }
 
     writeInterruptedAtQuit(ids: readonly string[]): Promise<void> {
-        return this.#atQuit(async () => { this.#restoring = false; await writeJsonAtomic(this.interruptedAtQuitFile, ids); });
+        return this.#atQuit(() => this.#record(this.interruptedAtQuitFile, ids));
     }
 
     /**
@@ -427,17 +428,40 @@ export class Store {
         });
     }
 
-    /** The shutdown was called off, and it runs again. */
+    /**
+     * The person started it, and it runs: it is on no list of a restart any more (Tynn #1602). A record that was written since it was
+     * asked for has it for the next start, and stands.
+     */
+    startedByHand(id: string): Promise<void> {
+        const asked = this.#records;
+        return this.#atQuit(async () => { if (this.#records === asked) await this.#offAtQuit(id); });
+    }
+
+    /**
+     * THE RECORD OF A STOP, read and written in one step (Tynn #1602): every change asked for before it is in what it reads, and one asked
+     * for meanwhile comes after what it writes. A record ends any restore in flight here, as `writeRunningAtQuit` does.
+     */
+    atQuitStep<T>(work: (lists: AtQuitLists) => Promise<T>): Promise<T> {
+        const read = async () => { const [running, interrupted] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]); return { running, interrupted }; };
+        return this.#atQuit(() => work({ pending: read, markRunningAtQuit: (ids) => this.#record(this.runningAtQuitFile, ids), markInterruptedAtQuit: (ids) => this.#record(this.interruptedAtQuitFile, ids) }));
+    }
+
+    /** The shutdown was called off and it runs again, or the person stopped it. */
     dropFromAtQuit(id: string): Promise<void> {
-        return this.#atQuit(async () => {
-            const [running, cut] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
-            if (running.includes(id)) await writeJsonAtomic(this.runningAtQuitFile, running.filter((x) => x !== id));
-            if (cut.includes(id)) await writeJsonAtomic(this.interruptedAtQuitFile, cut.filter((x) => x !== id));
-        });
+        return this.#atQuit(() => this.#offAtQuit(id));
+    }
+
+    async #offAtQuit(id: string): Promise<void> {
+        const [running, cut] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
+        if (running.includes(id)) await writeJsonAtomic(this.runningAtQuitFile, running.filter((x) => x !== id));
+        if (cut.includes(id)) await writeJsonAtomic(this.interruptedAtQuitFile, cut.filter((x) => x !== id));
     }
 
     /** A restore is in flight here: begun, and no shutdown record written since. */
     #restoring = false;
+    /** How often a shutdown's record was written here. */
+    #records = 0;
+    #record(file: string, ids: readonly string[]): Promise<void> { this.#restoring = false; this.#records += 1; return writeJsonAtomic(file, ids); }
     /** The two at-quit files' changes, one at a time: a restore's read-modify-write never interleaves with a record. */
     #atQuitChain: Promise<unknown> = Promise.resolve();
     #atQuit<T>(fn: () => Promise<T>): Promise<T> {
