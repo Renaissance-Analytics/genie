@@ -101,30 +101,24 @@ function startedIn(rows: readonly TimedEvent[]): Set<string> {
     return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
 }
 
-/** A command's words, without quotes. */
-const wordsOf = (command: string): string[] => oneLine(command.replace(/["'`]/g, '')).split(' ');
-
 /**
- * The same command written a little differently (Tynn #1627, measured): all the words of the one stand together in the other, and they are
- * more than a program's name. So with a word more, or from another folder first; never with another file, script or option.
+ * THE SAME COMMAND (Tynn #1627): the same words in the same order, with quotes and one full stop, comma or semicolon at the very end put
+ * aside. A helper copies its command out of a sentence, and once left the full stop away. No word may be missing, added or another.
  */
-function alike(a: string | null, b: string | null): boolean {
-    if (a === null || b === null) return false;
-    const x = wordsOf(a), y = wordsOf(b), [fewer, more] = x.length < y.length ? [x, y] : [y, x];
-    return fewer.length > 1 && more.some((_, at) => fewer.every((word, i) => more[at + i] === word));
-}
+const bare = (command: string): string => oneLine(oneLine(command.slice(0, TEXT_KEPT)).replace(/[.,;]$/, '').replace(/["'`]/g, ''));
+const sameCommand = (a: string | null, b: string | null): boolean => a !== null && b !== null && bare(a) === bare(b);
 
 /**
  * Which of it runs again, or did, by this run's rows: a helper under its own id; a command as a new task of the same owner with the same
- * command, or the same words, or a command that is {@link alike}. Where a helper's own command is known by its description only, which the
- * helper words anew, the owner is enough. One for one.
+ * command. Where only the description of what was cut is known, that decides, and for a helper, which words it anew, the owner is enough.
+ * One new command answers for one.
  */
 export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     return broughtBack(cut, rows).back;
 }
 
-/** That, and who started another command, which is none of it. */
-function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly others: ReadonlySet<string | undefined> } {
+/** That, and by owner the commands started that are none of it. */
+function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly others: ReadonlyMap<string | undefined, readonly string[]> } {
     const started = startedIn(rows);
     const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
     const shells = agentShells(rows);
@@ -132,8 +126,8 @@ function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back
     const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a.slice(0, TEXT_KEPT)) === oneLine(b.slice(0, TEXT_KEPT));
     const rules: readonly ((t: CutTask, s: { readonly command: string | null; readonly description: string | null }) => boolean)[] = [
         (t, s) => same(t.command, s.command),
-        (t, s) => same(t.description, s.description),
-        (t, s) => alike(t.command, s.command),
+        (t, s) => sameCommand(t.command, s.command),
+        (t, s) => t.command === null && same(t.description, s.description),
         (t) => t.owner !== undefined && t.command === null,
     ];
     for (const rule of rules) for (const t of cut.tasks) {
@@ -141,7 +135,9 @@ function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back
         const found = [...free].find((s) => s.owner === t.owner && rule(t, s));
         if (found) { free.delete(found); back.add(t.id); }
     }
-    return { back, others: new Set([...free].map((s) => s.owner)) };
+    const others = new Map<string | undefined, string[]>();
+    for (const s of free) others.set(s.owner, [...others.get(s.owner) ?? [], clip(s.command ?? s.description ?? s.key)]);
+    return { back, others };
 }
 
 /** Why the agent did not start one again, in its own words: its lines `- id: why`. */
@@ -157,21 +153,26 @@ export function reasonsIn(ids: readonly string[], rows: readonly TimedEvent[]): 
     return out;
 }
 
-function nameOf(i: CutItem): string {
-    const name = oneLine(i.description ?? ('command' in i ? i.command : null) ?? i.id);
-    return name.length > 80 ? `${name.slice(0, 79)}…` : name;
-}
+const clip = (text: string): string => { const line = oneLine(text); return line.length > 80 ? `${line.slice(0, 79)}…` : line; };
+const nameOf = (i: CutItem): string => clip(i.description ?? ('command' in i ? i.command : null) ?? i.id);
 const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** The one line in the agent's chat: how many came back, and each one that did not, by name, with the reason. */
-export function reportWords(cut: CutWork, back: ReadonlySet<string>, why: (item: CutItem) => string): string {
-    const missing = itemsOf(cut).filter((i) => !back.has(i.id)).map((i) => `${nameOf(i)} (${why(i)})`).join('; ');
-    if (back.size === 0) return `Nothing that ran in the background before the restart was started again: ${missing}.`;
+/**
+ * The one line in the agent's chat: how many came back, and each one that did not, by name, with the reason. `unclear`: what is known of one
+ * that may have been started in another form; it is called neither started nor lost.
+ */
+export function reportWords(cut: CutWork, back: ReadonlySet<string>, why: (item: CutItem) => string, unclear: ReadonlyMap<string, string> = new Map()): string {
+    const list = (all: readonly CutItem[], reason: (i: CutItem) => string): string => all.map((i) => `${nameOf(i)} (${reason(i)})`).join('; ');
+    const open = itemsOf(cut).filter((i) => !back.has(i.id)), lost = open.filter((i) => !unclear.has(i.id)), asked = open.filter((i) => unclear.has(i.id));
+    const missing = list(lost, why), known = list(asked, (i) => unclear.get(i.id)!);
+    if (back.size === 0 && asked.length === 0) return `Nothing that ran in the background before the restart was started again: ${missing}.`;
     const count = (all: readonly CutItem[], one: string): string[] => {
         const n = all.filter((i) => back.has(i.id)).length;
-        return all.length === 0 ? [] : [n === all.length ? many(n, one) : `${n} of ${many(all.length, one)}`];
+        // Nothing is counted where nothing is known.
+        return all.length === 0 || (n === 0 && all.every((i) => unclear.has(i.id))) ? [] : [n === all.length ? many(n, one) : `${n} of ${many(all.length, one)}`];
     };
-    return `Started again after the restart: ${[...count(cut.subagents, 'helper'), ...count(cut.tasks, 'background command')].join(', ')}.${missing === '' ? '' : ` Not started again: ${missing}.`}`;
+    const counts = [...count(cut.subagents, 'helper'), ...count(cut.tasks, 'background command')].join(', ');
+    return [counts === '' ? '' : `Started again after the restart: ${counts}.`, missing === '' ? '' : `Not started again: ${missing}.`, known === '' ? '' : `Not clear: ${known}.`].filter((x) => x !== '').join(' ');
 }
 
 /** What a new conversation leaves behind, for its chat; `null` = nothing. */
@@ -373,10 +374,18 @@ export class BringBack {
         this.#phase = failed ? 'failed' : 'over';
         const unsaid = this.#lastEnd === 'stopped' ? 'the turn was stopped' : failed ? 'the turn failed' : 'the agent did not say why';
         const helpers = new Set(this.#cut.subagents.map((s) => s.id));
+        const unclear = new Map<string, string>();
+        for (const t of this.#cut.tasks) {
+            if (back.has(t.id) || said.has(t.id)) continue;
+            const other = t.owner === undefined ? undefined : others.get(t.owner);
+            // Of two with the same command one came back, and nothing says which.
+            if (this.#cut.tasks.some((o) => o !== t && back.has(o.id) && o.owner === t.owner && sameCommand(o.command, t.command))) unclear.set(t.id, 'one of those with this command was started again');
+            else if (other) unclear.set(t.id, `its helper started another command after the restart: ${other.join('; ')}`);
+        }
         this.#ports.letGo();
         this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
             ?? (i.owner === undefined || helpers.has(i.id) ? unsaid
-                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : others.has(i.owner) ? 'its helper started another command' : 'its helper finished without it')) + (this.#goesOn ? GOES_ON : ''));
+                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it'), unclear) + (this.#goesOn ? GOES_ON : ''));
         if (!failed) this.#ports.keep(null);
     }
 

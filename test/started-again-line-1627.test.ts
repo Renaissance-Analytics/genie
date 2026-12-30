@@ -100,34 +100,52 @@ describe('the line of a restart, and a command that the helper wrote a little di
     });
 
     it.each([
-        ['a word more', 'npm run build', 'npm run build -- --verbose'],
-        ['from another folder first', 'npm run build', 'cd /work/app && npm run build'],
+        ['a full stop at the end', 'npm run build', 'npm run build.'],
         ['quotes', 'tail -f main.log', 'tail -f "main.log"'],
-    ])('%s: the same command', (_what, before, now) => {
+        ['spaces', 'npm run build', 'npm  run build '],
+    ])('%s: the same command, in either order, of the helper or of the agent', (_what, before, now) => {
         expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again')))].sort()).toEqual([H, 'b1'].sort());
         expect([...backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Again')))].sort()).toEqual([H, 'b1'].sort());
         expect([...backIn(cutOf(before, null), rows(...command('b2', now, 'Again', null)))]).toEqual(['b1']);
     });
 
     it.each([
-        ['another file', 'bash steps.sh one', 'bash steps.sh two'],
-        ['another script', 'npm run build', 'npm run test'],
-        ['only a program in common', 'make', 'make clean'],
-        ['part of a word', 'npm run build', 'npm run build-docs'],
-        ['of somebody else', 'npm run build', 'npm run build', 'a_other'],
-    ])('CONTROL: %s is another command', (_what, before, now, owner?: string) => {
-        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again', owner ?? H)))]).toEqual([H]);
-        expect([...backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Again', owner ?? H)))]).toEqual([H]);
+        ['the same program with another script', 'bash build.sh', 'bash test.sh'],
+        ['the same script with another target', 'bash build.sh linux', 'bash build.sh windows'],
+        ['an argument more', 'bash deploy.sh', 'bash deploy.sh staging'],
+        ['another folder first', 'npm run build', 'cd /work/other && npm run build'],
+        ['the same words in another order', 'cp one two', 'cp two one'],
+        ['a word that only begins alike', 'npm run build', 'npm run build-docs'],
+        ['a folder above', 'ls', 'ls ..'],
+        ['the same command of another helper', 'npm run build', 'npm run build', 'a_other'],
+        ['the same command of the agent itself', 'npm run build', 'npm run build', null],
+    ])('CONTROL: %s is another command, also under the same description', (_what, before, now, owner?: string | null) => {
+        const by = owner === undefined ? H : owner;
+        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Run it in background', by)))]).toEqual([H]);
+        expect([...backIn(cutOf(now), rows(helper(), ...command('b2', before, 'Run it in background', by)))]).toEqual([H]);
     });
 
-    it('the same words go first: one that is alike does not take the place of one that is the same', () => {
-        const cut = cutWork(rows(helper(), ...command('b1', 'npm run build', 'one'), ...command('b3', 'npm run build -- --watch', 'three')), 5_000);
-        expect([...backIn(cut, rows(helper(), ...command('n1', 'npm run build -- --watch', 'x')))].sort()).toEqual([H, 'b3'].sort());
+    const two = (a: string, b: string): CutWork => cutWork(rows(helper(), ...command('b1', a, 'The first wait'), ...command('b3', b, 'The second wait')), 5_000);
+
+    it('the very same text goes first, and one that was started answers for one', () => {
+        expect([...backIn(two('npm test .', 'npm test'), rows(helper(), ...command('n1', 'npm test', 'x')))].sort()).toEqual([H, 'b3'].sort());
+        expect([...backIn(two('npm test', 'npm test'), rows(helper(), ...command('n1', 'npm test', 'x')))]).toHaveLength(2);
+        expect([...backIn(two('npm test', 'npm test'), rows(helper(), ...command('n1', 'npm test', 'x'), ...command('n2', 'npm test .', 'y')))]).toHaveLength(3);
     });
 
-    it('a helper that ran something else instead is not said to have finished without it: what is known is said', () => {
+    it('THE SAME COMMAND TWICE, started once: one is back, and nobody says which of them is lost', () => {
+        expect(lines(two('npm test', 'npm test .'), command('n1', 'npm test', 'x'), [over()]))
+            .toEqual(['Started again after the restart: 1 helper, 1 of 2 background commands. Not clear: The second wait (one of those with this command was started again).']);
+    });
+
+    it('a helper that started another command: that is said, and the old one is called neither lost nor started', () => {
         expect(lines(cutOf('bash steps.sh one'), command('b2', 'bash steps.sh two', 'Another'), [over()]))
-            .toEqual(['Started again after the restart: 1 helper, 0 of 1 background command. Not started again: Run it in background (its helper started another command).']);
+            .toEqual(['Started again after the restart: 1 helper. Not clear: Run it in background (its helper started another command after the restart: bash steps.sh two).']);
+    });
+
+    it('beside one that is known to be back', () => {
+        expect(lines(two('bash steps.sh one', 'npm test'), [...command('b2', 'bash steps.sh two', 'Another'), ...command('b4', 'npm test', 'Again')], [over()]))
+            .toEqual(['Started again after the restart: 1 helper, 1 of 2 background commands. Not clear: The first wait (its helper started another command after the restart: bash steps.sh two).']);
     });
 
     it('CONTROL: a helper that ended with nothing started finished without it', () => {
