@@ -10,6 +10,7 @@
  *    errored result;
  *  - an agent turn anywhere else: "got: <what it was sent>", so the row can see the message arrive in THAT folder.
  * `broken`: that folder's `auth status` prints no JSON, so nobody can say who is signed in (Tynn #1160). `auth login` always fails.
+ * `answerDelayMs`: an agent's turn there works that long before it answers (Tynn #1549).
  * `initDelayMs`: the folder's CLI answers `initialize` that much later (a start that can be seen). Every launch and every
  * message received is written to `calls.jsonl` beside this file.
  */
@@ -31,7 +32,7 @@ if (args[0] === 'auth' && args[1] === 'status') {
     const s = status()[dir ?? ''];
     if (!s) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none', ...(dir ? { configDirectory: dir } : {}) })); process.exit(1); }
     if (s.broken === true) { console.log('stand-in: not answering'); process.exit(2); }
-    const { spent: _spent, initDelayMs: _delay, used: _used, ...shown } = s;
+    const { spent: _spent, initDelayMs: _delay, answerDelayMs: _work, used: _used, ...shown } = s;
     console.log(JSON.stringify(shown)); process.exit(0);
 }
 
@@ -57,6 +58,7 @@ async function answer(n, said) {
         send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: WEEKLY, usage: { input_tokens: 0, output_tokens: 0 } });
         return;
     }
+    if (!probe && typeof s.answerDelayMs === 'number') await sleep(s.answerDelayMs);
     const used = typeof s.used === 'number' ? s.used : 0.35;
     const now = Math.floor(Date.now() / 1000);
     send({ type: 'rate_limit_event', session_id: SESSION, rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', resetsAt: now + 3 * 86400, isUsingOverage: false, unifiedWindows: { seven_day: { utilization: used, resetsAt: now + 3 * 86400 } } } });

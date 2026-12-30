@@ -1,4 +1,5 @@
 import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
+import { isCompacted, joinCompactions } from './compaction.js';
 import { confine } from './files-panel.js';
 import type { LiveSession } from './roster.js';
 import type { StreamEvent } from './stream-event.js';
@@ -101,6 +102,7 @@ function pathOf(event: Extract<StreamEvent, { kind: 'tool' }>, root: string): st
  */
 export function turnsOf(rows: readonly TimedEvent[], root: string | null, calls?: CallsNow): TurnsWalk | null {
     if (!rows.some((r) => r.event.kind === 'turn')) return null;
+    rows = joinCompactions(rows);
 
     const ordered: Array<{ kind: 'turn'; turn: Turn } | { kind: 'compacted'; rowId: string; meta: string }> = [];
     let current: Turn | null = null;
@@ -115,6 +117,7 @@ export function turnsOf(rows: readonly TimedEvent[], root: string | null, calls?
             continue;
         }
         if (e.kind === 'divider') {
+            if (!isCompacted(e)) continue;
             const meta = e.before !== null && e.after !== null ? `${thousands(e.before)} → ${thousands(e.after)}` : 'context compacted';
             ordered.push({ kind: 'compacted', rowId: row.id, meta });
             if (current) { current.compacted = true; current.rowIds.add(row.id); }

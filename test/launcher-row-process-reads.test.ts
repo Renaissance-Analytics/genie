@@ -153,7 +153,10 @@ describe("the row's own pids: WHICH process each was when the run first saw it",
         expect(own.gone(6600, () => true), 'the pid was handed out again').toBe(true);
         now = undefined;
         expect(own.gone(6600, () => true), 'which process it is could not be read: not said to have gone').toBe(false);
-        expect(readFileSync('scripts/launcher-updates-row.mjs', 'utf8')).toMatch(/check\(hostPids\.gone\(hostPid\), `14a\. the old host pid \$\{hostPid\} is gone`/);
+        // Asked so, but for a number that host.json gives to the next host by then: that one is a later host's (Tynn #1585).
+        const row = readFileSync('scripts/launcher-updates-row.mjs', 'utf8');
+        expect(row).toContain('check(hostGone(), `14a. the old host pid ${hostPid} is gone`');
+        expect(row).toContain('const hostGone = () => { const now = hostRecord(); return (now?.pid === hostPid && newHostSince(hostRun, now, alive) !== null) || hostPids.gone(hostPid); };');
     });
 
     it("WIRED: version-skew's cleanup passes every pid it learned WITH its identity, and check 14.5 judges one read", () => {

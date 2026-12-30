@@ -27,6 +27,9 @@ export async function openOrError<T extends { ok: boolean }>(read: () => Promise
     }
 }
 
+/** The host's reason says the file is not there any more; any other reason says nothing about it. */
+export const goneFromDisk = (error: string): boolean => error.includes('ENOENT');
+
 /** Any other read (the tree): its value, or the reason it failed. */
 export async function settle<T>(read: () => Promise<T>): Promise<Settled<T>> {
     try {
