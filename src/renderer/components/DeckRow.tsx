@@ -76,6 +76,8 @@ export interface RowProps {
 
 /** The room a title always has in its line; with less left beside the rest, the rest goes to the next line. */
 const TITLE_ROOM = 'min-w-[min(100%,10rem)] flex-1';
+/** Open, Answer and Dismiss stand side by side: one height, one shape. */
+const HEAD_BUTTON = 'shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 
 export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
@@ -182,7 +184,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* Open: the agent it is about — a door, for when the answer needs its context. */}
                 {opens ? (
-                    <Button size="xs" type="button" data-action="deck-open" data-deck-open={item.id} onClick={() => onOpenItem(item)} className="shrink-0 rounded px-1.5 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
+                    <Button size="xs" type="button" data-action="deck-open" data-deck-open={item.id} onClick={() => onOpenItem(item)} className={HEAD_BUTTON}>
                         Open
                     </Button>
                 ) : null}
@@ -192,13 +194,13 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
                 {/* A stale question's form is folded: opened from here, answered all the same. */}
                 {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
-                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
+                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className={HEAD_BUTTON}>
                         Answer
                     </Button>
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
-                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} onClick={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className="shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
+                    <Button size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} onClick={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
                         Dismiss
                     </Button>
                 ) : null}
