@@ -22,8 +22,8 @@ it.each(['moment', 'moment/deep'])('a folder that goes away after it was listed 
 });
 
 it('a file that goes away before it is read is passed over too; one that is there is read', () => {
-    const read = [...filesUnder(dir)].map((f) => { if (f.name === 'a.txt') rmSync(f.path); return unlessGone(() => readFileSync(f.path, 'utf8')); });
-    expect(read.sort()).toEqual(['the key', 'x', null]);
+    const read = [...filesUnder(dir)].map((f) => { if (f.name === 'a.txt') rmSync(f.path); return [f.name, unlessGone(() => readFileSync(f.path, 'utf8'))]; });
+    expect(Object.fromEntries(read)).toEqual({ 'a.txt': null, 'moment/deep/b.txt': 'x', 'z/c.txt': 'the key' });
 });
 
 it('any other error is not passed over: what could not be read was not searched', () => {
