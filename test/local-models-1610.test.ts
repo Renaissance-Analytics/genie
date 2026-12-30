@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { issueCa, issueLeaf } from '../src/main/x509.js';
+import { createServer as createSecure } from 'node:https';
 import { isThisComputer, lmStudioModels, ollamaModels, readLocalAddress } from '../src/core/local-models.js';
 import { findLocalServers, lookForServer } from '../src/main/local-servers.js';
 
@@ -72,11 +74,11 @@ describe('an address a person gives', () => {
         ['[::1]:1234', 'http://[::1]:1234'],
     ])('%s', (typed, address) => { expect(readLocalAddress(typed)).toMatchObject({ ok: true, address }); });
 
-    it.each(['', '   ', 'ftp://192.168.1.20', 'file:///etc/passwd', 'http://', 'http://someone:word@192.168.1.20:1234', 'http://192.168.1.20:1234/other', 'http://192.168.1.20:1234/?a=1', 'not an address'])('refused: %j', (typed) => {
+    it.each(['', '   ', 'ftp://192.168.1.20', 'file:///etc/passwd', 'http://', 'http://birch:marmalade@192.168.1.20:1234', 'http://192.168.1.20:1234/other', 'http://192.168.1.20:1234/?a=1', 'not an address'])('refused: %j', (typed) => {
         const read = readLocalAddress(typed);
         expect(read.ok).toBe(false);
-        // A word typed into the address is not said again.
-        if (!read.ok) expect(read.reason).not.toContain('word');
+        // A name and a word typed into the address are not said again.
+        if (!read.ok) expect(read.reason).not.toMatch(/birch|marmalade/i);
     });
 
     it('without a port, both servers\' own ports are tried', () => {
@@ -167,5 +169,24 @@ describe('looking for a server', () => {
         const b = await serve(lmStudio);
         const found = await findLocalServers({ ports: { ollama: b, lmstudio: b } });
         expect(found.map((f) => f.found.kind)).toEqual(['other', 'running']);
+    });
+});
+
+describe('a server with a certificate (https)', () => {
+    const from = new Date(Date.now() - 86_400_000), until = new Date(Date.now() + 86_400_000), company = issueCa({ commonName: 'A company', organization: 'A company', notBefore: from, notAfter: until });
+    async function secure(): Promise<string> {
+        const leaf = issueLeaf(company, ['localhost'], from, until), s = createSecure({ key: leaf.keyPem, cert: leaf.certPem }, (req, res) => { ollama(req, res); });
+        open.push(s as unknown as (typeof open)[number]);
+        await new Promise<void>((done) => { s.listen(0, '127.0.0.1', done); });
+        return `https://localhost:${(s.address() as AddressInfo).port}`;
+    }
+
+    it('is found when this computer trusts it, as a company\'s own often is', async () => {
+        expect(await lookForServer(await secure(), { roots: () => [company.certPem] })).toMatchObject({ kind: 'running', server: 'ollama' });
+    });
+
+    it('is not asked when this computer does not, and that is said: not "nobody is there"', async () => {
+        const at = await secure();
+        expect(await lookForServer(at, { roots: () => [] })).toEqual({ kind: 'untrusted', address: at });
     });
 });
