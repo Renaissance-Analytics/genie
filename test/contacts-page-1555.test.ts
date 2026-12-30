@@ -1,0 +1,237 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { OwnAgent } from '../src/core/contacts.js';
+import { invitationTokenOf } from '../src/core/contacts-page.js';
+import { CONTACTS_METHODS, capabilityOf, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
+import type { ContactBook, ContactResult } from '../src/main/contact-book.js';
+import { contactsOwnAnswers, contactsPage, NOT_YET } from '../src/main/contacts-page.js';
+import { parseContacts } from '../src/core/contacts.js';
+
+/**
+ * WHAT THE CONTACTS PAGE ASKS OF TYNN (Tynn #1555): inviting, answering an invitation, and what a contact may do, for the machine
+ * this Genie runs on and no other. Tynn's answers have the shape of its ThisWorkstationRelationshipsController; the names are made up.
+ */
+const HOST = 'https://tynn.example', AT = '/api/v1/this-workstation/relationships', TOKEN = 'a1B2'.repeat(16);
+const DESK: OwnAgent = { id: 'agent_1', name: 'front-desk', workspace: 'shop', ids: ['shop'] };
+const WRITER: OwnAgent = { id: 'agent_2', name: 'docs-writer', workspace: 'docs', ids: ['docs', 'prj_docs'] };
+const relationship = (over: object = {}) => ({
+    id: 'rel_1', contact: { role: 'service', name: 'Tobias Renner', email: 'tobias@example.com', workstation_id: 'ws_2', workstation: 'Workshop', agents: [], status: 'online' }, agents: [],
+    rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, asked_each_visit: false, stands: true, paused: null, knocks: [], ...over,
+});
+const invitation = (over: object = {}) => ({ id: 'rel_9', role: 'team', agents: [], rights: { on: 'yours', capability: 'readonly', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], asked_each_visit: false }, expires_at: '2027-01-05T10:00:00Z', created_at: '2026-12-29T10:00:00Z', ...over });
+
+type Said = { status: number; body?: unknown } | 'no-answer';
+function page(answers: Record<string, Said> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
+    const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
+    const list = parseContacts({ relationships: [relationship()] })!;
+    const book = { known: () => over.known ?? true, contacts: () => (over.known === false ? [] : list), refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
+    const show = vi.fn(async (): Promise<ContactResult> => ({ ok: true }));
+    const api = contactsPage({
+        ready: async () => {},
+        account: () => ({ host: () => HOST, signedIn: () => over.signedIn ?? true, tooOld: () => null, request: async (path, init) => {
+            asked.push([`${init.method} ${path}`, init.body]);
+            const said = answers[`${init.method} ${path}`] ?? { status: 404 };
+            if (said === 'no-answer') throw new Error('the network is not there');
+            return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
+        } }),
+        workstation: () => ((over.registered ?? true) ? { registered: true, workstationId: 'ws_1' } : { registered: false, reason: 'its key could not be read' }),
+        machine: () => 'Studio PC',
+        contacts: () => ({ book: book as unknown as ContactBook, show }),
+        agents: () => (over.own === undefined ? [DESK, WRITER] : over.own),
+        onChange: changed,
+    });
+    return { api, asked, refreshed, changed, book, show };
+}
+const INDEX = `GET ${AT}`;
+const list = (...invitations: object[]): Said => ({ status: 200, body: { relationships: [relationship()], invitations } });
+
+describe('what is read', () => {
+    it('the contacts, the invitations that wait, and the agents here', async () => {
+        const { api, refreshed } = page({ [INDEX]: list(invitation()) });
+        const view = await api.read(true);
+        expect(view).toMatchObject({ machine: 'Studio PC', trouble: null });
+        expect(view.contacts!.map((c) => [c.person, c.email, c.workstation, c.role])).toEqual([['Tobias Renner', 'tobias@example.com', 'Workshop', 'service']]);
+        expect(view.invitations).toEqual([{ id: 'rel_9', role: 'team', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], expiresAt: '2027-01-05T10:00:00Z' }]);
+        expect(view.agents).toEqual([{ id: 'agent_1', name: 'front-desk', workspaceIds: ['shop'] }, { id: 'agent_2', name: 'docs-writer', workspaceIds: ['docs', 'prj_docs'] }]);
+        expect(refreshed).toHaveBeenCalledTimes(1);
+    });
+    it('told of a change it asks for no new list, so a read never causes the next one; the invitations are read again', async () => {
+        const { api, asked, refreshed } = page({ [INDEX]: list(invitation()) });
+        await api.read(true);
+        await api.read(false);
+        expect(asked).toHaveLength(1);
+        api.changed();
+        await api.read(false);
+        expect([asked.length, refreshed.mock.calls.length]).toEqual([2, 1]);
+    });
+    it('signed out: the contacts stay, they need nobody signed in, and it says what does', async () => {
+        const { api, asked } = page({}, { signedIn: false });
+        const view = await api.read(true);
+        expect(view.trouble).toEqual({ kind: 'signed-out' });
+        expect(view.contacts).toHaveLength(1);
+        expect(asked).toEqual([]);
+    });
+    it.each<[string, Said, object]>([
+        ['not reached', 'no-answer', { kind: 'offline', why: 'the network is not there' }],
+        ['an answer that is none', { status: 200, body: 'a page' }, { kind: 'offline', why: 'Tynn’s answer could not be read' }],
+        ['a Tynn without contacts', { status: 404, body: { message: 'Not Found' } }, { kind: 'not-yet' }],
+        ['a session that is over', { status: 401 }, { kind: 'signed-out' }],
+    ])('%s: said, and what is known stays', async (_name, said, trouble) => {
+        const view = await page({ [INDEX]: said }).api.read(true);
+        expect(view.trouble).toEqual(trouble);
+        expect(view.contacts).toHaveLength(1);
+    });
+    it('not known is not nobody', async () => {
+        expect((await page({ [INDEX]: 'no-answer' }, { known: false }).api.read(true)).contacts).toBeNull();
+        expect((await page({}, { registered: false, known: false }).api.read(true))).toMatchObject({ contacts: null, trouble: { kind: 'not-registered', why: 'its key could not be read' } });
+    });
+    it('a refusal of one read is gone with the next good one', async () => {
+        const answers: Record<string, Said> = { [INDEX]: 'no-answer' }, { api } = page(answers);
+        await api.read(true);
+        answers[INDEX] = list();
+        expect((await api.read(true)).trouble).toBeNull();
+    });
+});
+
+describe('inviting', () => {
+    const made: Record<string, Said> = { [`POST ${AT}`]: { status: 201, body: { invitation: invitation(), token: TOKEN } }, [INDEX]: list(invitation()) };
+    it('who comes here: what they may use, and the agents of just that', async () => {
+        const { api, asked } = page(made);
+        const answer = await api.invite({ role: 'team', whole: false, workspaces: ['shop'], askEachVisit: true, agents: ['agent_2'] });
+        expect(asked[0]).toEqual([`POST ${AT}`, { role: 'team', workspaces: ['shop'], ask_each_visit: true, agents: [{ id: 'agent_1', name: 'front-desk', workspace: 'shop' }] }]);
+        expect(answer).toMatchObject({ ok: true, url: `${HOST}/contacts/invitation#${TOKEN}` });
+    });
+    it('the whole workstation is said, never left to be understood', async () => {
+        const { api, asked } = page(made);
+        await api.invite({ role: 'service', whole: true, workspaces: [], askEachVisit: false, agents: [] });
+        expect(asked[0]![1]).toMatchObject({ role: 'service', whole: true, ask_each_visit: false, agents: [{ id: 'agent_1' }, { id: 'agent_2' }] });
+        expect(asked[0]![1]).not.toHaveProperty('workspaces');
+    });
+    it('a Client: only the agents that were picked, without the names of the workspaces they are in', async () => {
+        const { api, asked } = page(made);
+        await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_2'] });
+        expect(asked[0]![1]).toEqual({ role: 'client', agents: [{ id: 'agent_2', name: 'docs-writer', workspace: null }] });
+    });
+    it('a Client with no agent picked goes through, and says so', async () => {
+        const { api, asked } = page(made);
+        expect(await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: true });
+        expect(asked[0]![1]).toEqual({ role: 'client', agents: [] });
+    });
+    it('nothing chosen is not asked of Tynn', async () => {
+        const { api, asked } = page(made);
+        expect(await api.invite({ role: 'service', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'Choose what they may use.' });
+        expect(asked).toEqual([]);
+    });
+    it('Tynn’s refusal is said in its words, and no link without one', async () => {
+        const refused = page({ [`POST ${AT}`]: { status: 429, body: { error: 'too_many_invitations', message: 'This workstation has 20 open invitations. Withdraw one first.' } } });
+        expect(await refused.api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' });
+        const half = page({ [`POST ${AT}`]: { status: 201, body: { invitation: invitation() } } });
+        expect(await half.api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
+    });
+    it('is taken back', async () => {
+        const { api, asked, changed } = page({ [`DELETE ${AT}/rel_9`]: { status: 200, body: { cut: true } } });
+        expect(await api.withdraw('rel_9')).toEqual({ ok: true });
+        expect(asked[0]![0]).toBe(`DELETE ${AT}/rel_9`);
+        expect(changed).toHaveBeenCalled();
+    });
+});
+
+describe('an invitation somebody sent', () => {
+    const offer = { from: { name: 'Mara Lindqvist', workstation: 'Harbour PC' }, you_become: 'client', they_become: 'service', rights: { on: 'yours', capability: 'control', whole: true, workspaces: [], asked_each_visit: false }, agents: [{ id: 'agent_x', name: 'stock-keeper', workspace: null }], expires_at: '2027-01-05T10:00:00Z' };
+    it.each([
+        ['the link', `${HOST}/contacts/invitation#${TOKEN}`], ['the link in a sentence', `  Here it is: ${HOST}/contacts/invitation#${TOKEN} \n`], ['its secret alone', TOKEN],
+    ])('is found in %s', (_name, typed) => { expect(invitationTokenOf(typed)).toBe(TOKEN); });
+    it.each(['', 'https://tynn.example/contacts/invitation', `${TOKEN}x`, TOKEN.slice(1), 'a share link https://tynn.example/invites/accept/abc'])('is not found in %j', (typed) => { expect(invitationTokenOf(typed)).toBeNull(); });
+    it('is read whole before it is answered, and the secret goes in the body, never in an address', async () => {
+        const { api, asked } = page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: offer } } });
+        expect(await api.open(`${HOST}/contacts/invitation#${TOKEN}`)).toEqual({ ok: true, offer: { person: 'Mara Lindqvist', workstation: 'Harbour PC', youBecome: 'client', theyBecome: 'service', on: 'yours', control: true, whole: true, workspaces: [], agents: [{ id: 'agent_x', name: 'stock-keeper', workspace: null }], expiresAt: '2027-01-05T10:00:00Z' } });
+        expect(asked).toEqual([[`POST ${AT}/open`, { token: TOKEN }]]);
+    });
+    it('a right this Genie does not know is not passed over: the offer is not shown', async () => {
+        for (const rights of [{ ...offer.rights, capability: 'everything' }, { ...offer.rights, on: 'elsewhere' }, null]) {
+            expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, rights } } } }).api.open(TOKEN)).toMatchObject({ ok: false });
+        }
+        expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, they_become: 'king' } } } }).api.open(TOKEN)).toMatchObject({ ok: false });
+    });
+    it('what is no link is not asked of Tynn', async () => {
+        const { api, asked } = page();
+        expect(await api.open('hello')).toEqual({ ok: false, reason: 'That is not an invitation link. Paste the whole link you were sent.' });
+        expect(asked).toEqual([]);
+    });
+    it('one that does not work says so in Tynn’s words; a Tynn without contacts says that', async () => {
+        const words = 'This invitation does not work. Ask the person who sent it for a new one.';
+        expect(await page({ [`POST ${AT}/open`]: { status: 404, body: { error: 'invitation_not_found', message: words } } }).api.open(TOKEN)).toEqual({ ok: false, reason: words });
+        expect(await page().api.open(TOKEN)).toEqual({ ok: false, reason: NOT_YET });
+    });
+    const accepted: Record<string, Said> = { [`POST ${AT}/accept`]: { status: 201, body: { relationship: relationship() } }, [`POST ${AT}/decline`]: { status: 200, body: { declined: true } } };
+    it('is accepted with what the person gives of their own workstation, and the agents of that', async () => {
+        const { api, asked, refreshed } = page(accepted);
+        expect(await api.accept({ link: TOKEN, on: 'yours', whole: false, workspaces: ['shop'], askEachVisit: false, agents: [] })).toEqual({ ok: true });
+        expect(asked[0]).toEqual([`POST ${AT}/accept`, { token: TOKEN, workspaces: ['shop'], ask_each_visit: false, agents: [{ id: 'agent_1', name: 'front-desk', workspace: 'shop' }] }]);
+        expect(refreshed).toHaveBeenCalled();
+    });
+    it('where they visit the other, they say what they take, and never whether the other is asked', async () => {
+        const { api, asked } = page(accepted);
+        await api.accept({ link: TOKEN, on: 'theirs', whole: true, workspaces: [], askEachVisit: true, agents: ['agent_1'] });
+        expect(asked[0]![1]).toEqual({ token: TOKEN, whole: true, agents: [{ id: 'agent_1', name: 'front-desk', workspace: null }] });
+    });
+    it('nothing chosen is not accepted', async () => {
+        const { api, asked } = page(accepted);
+        expect(await api.accept({ link: TOKEN, on: 'yours', whole: false, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'Choose what they may use.' });
+        expect(asked).toEqual([]);
+    });
+    it('is declined', async () => {
+        const { api, asked } = page(accepted);
+        expect(await api.decline(TOKEN)).toEqual({ ok: true });
+        expect(asked[0]).toEqual([`POST ${AT}/decline`, { token: TOKEN }]);
+    });
+});
+
+describe('one relationship', () => {
+    it('is asked each time or not, and widened or narrowed, by what was pressed and nothing else', async () => {
+        const { api, asked, refreshed } = page({ [`PATCH ${AT}/rel_1`]: { status: 200, body: { relationship: relationship() } } });
+        expect(await api.change('rel_1', { askEachVisit: true })).toEqual({ ok: true });
+        expect(await api.change('rel_1', { control: false })).toEqual({ ok: true });
+        expect(asked.map(([, body]) => body)).toEqual([{ ask_each_visit: true }, { capability: 'readonly' }]);
+        expect(refreshed).toHaveBeenCalledTimes(2);
+    });
+    it('is cut here at once, and says when Tynn has not heard it yet', async () => {
+        const { api, book, asked } = page({}, { signedIn: false });
+        expect(await api.cut('rel_1')).toEqual({ ok: true, told: false });
+        expect(book.cut).toHaveBeenCalledWith('rel_1');
+        expect(asked).toEqual([]);
+    });
+    it('shows the agents that were picked', async () => {
+        const { api, show } = page();
+        await api.show('rel_1', ['agent_2']);
+        expect(show).toHaveBeenCalledWith('rel_1', ['agent_2']);
+    });
+    it('while the agents here cannot be read, nobody is invited or accepted with none by mistake', async () => {
+        const { api, asked } = page({}, { own: null });
+        expect(await api.invite({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_1'] })).toMatchObject({ ok: false });
+        expect(await api.accept({ link: TOKEN, on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toMatchObject({ ok: false });
+        expect(asked).toEqual([]);
+    });
+});
+
+describe('who is answered', () => {
+    const here: CallContext = { connectionId: 'c1', origin: 'local-window', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'here' };
+    const args: Readonly<Record<string, unknown[]>> = { 'contacts.read': [true], 'contacts.invite': [{ role: 'client' }], 'contacts.open': [TOKEN], 'contacts.accept': [{ link: TOKEN, on: 'yours', whole: true }], 'contacts.decline': [TOKEN], 'contacts.withdraw': ['rel_9'], 'contacts.change': ['rel_1', { askEachVisit: true }], 'contacts.show': ['rel_1', []], 'contacts.cut': ['rel_1'] };
+    it('this machine’s own window, and nobody else', async () => {
+        const { api, asked, book } = page(), answers = contactsOwnAnswers(() => api);
+        expect(Object.keys(args).sort()).toEqual([...CONTACTS_METHODS].sort());
+        for (const method of CONTACTS_METHODS) {
+            expect(capabilityOf(method), method).toBe('local');
+            for (const context of [undefined, RESTRICTED_CALL_CONTEXT, { ...here, origin: 'remote' as const }]) await expect(answers[method]!(args[method]!, context as CallContext), method).rejects.toThrow(/own window/);
+        }
+        expect([asked.length, book.cut.mock.calls.length]).toEqual([0, 0]);
+        for (const method of CONTACTS_METHODS) await expect(answers[method]!(args[method]!, here), method).resolves.toBeDefined();
+    });
+    it('what it cannot read is refused, never filled in', async () => {
+        const { api, asked, book, show } = page(), answers = contactsOwnAnswers(() => api);
+        for (const [method, bad] of [['contacts.invite', [{ role: 'king' }]], ['contacts.invite', [null]], ['contacts.accept', [{ link: TOKEN }]], ['contacts.change', ['rel_1', {}]], ['contacts.change', ['rel_1', { askEachVisit: 'yes' }]], ['contacts.show', ['rel_1', [1]]], ['contacts.cut', [null]], ['contacts.withdraw', ['']]] as const) {
+            expect(await answers[method]!([...bad], here), `${method} ${JSON.stringify(bad)}`).toMatchObject({ ok: false });
+        }
+        expect([asked.length, book.cut.mock.calls.length, show.mock.calls.length]).toEqual([0, 0, 0]);
+    });
+    it('before it is ready it says so', async () => { await expect(contactsOwnAnswers(() => null)['contacts.read']!([], here)).rejects.toThrow(/starting/); });
+});
