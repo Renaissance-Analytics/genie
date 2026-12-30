@@ -45,7 +45,7 @@ describe('adding one', () => {
         ['no name', { name: '  ' }, /name/i], ['a name twice', { name: 'studio MACHINE', address: OTHER }, /already/], ['the name of this computer', { name: 'this computer' }, /already/],
         ['an address twice', { name: 'Two' }, /already/], ['this computer itself', { name: 'Two', address: 'http://localhost:11434' }, /This computer/], ['no address', { name: 'Two', address: 'ftp://x' }, /http/],
         ['an address without its port', { name: 'Two', address: '192.168.1.30' }, /port/],
-        ['too little room', { name: 'Two', address: OTHER, context: 100 }, /room/i], ['none at once', { name: 'Two', address: OTHER, atOnce: 0 }, /at once/i], ['a key with a line break', { name: 'Two', address: OTHER, key: 'a\nb' }, /one word/],
+        ['no room', { name: 'Two', address: OTHER, context: 0 }, /room/i], ['half an agent', { name: 'Two', address: OTHER, atOnce: 1.5 }, /at once/i], ['none at once', { name: 'Two', address: OTHER, atOnce: 0 }, /at once/i], ['a key with a line break', { name: 'Two', address: OTHER, key: 'a\nb' }, /one word/],
     ])('refused: %s', async (_what, more, says) => {
         const s = servers(); await added(s);
         const r = await s.add({ ...{ name: 'Studio machine', address: STUDIO }, ...more });
@@ -95,6 +95,8 @@ describe('changing one', () => {
 
     it('its name and options, with the key untouched; the same address written another way is the same', async () => {
         const s = servers(), one = await added(s, { key: KEY });
+        // The person's numbers: Genie advises beside the field and sets no highest or lowest of its own.
+        expect(await s.change(one.id, { name: 'Studio machine', address: STUDIO, context: 9_000, atOnce: 64, stopAfterMs: 60_000 })).toMatchObject({ ok: true, server: { context: 9_000, atOnce: 64, stopAfterMs: 60_000 } });
         expect(await s.change(one.id, { name: 'Attic', address: `${STUDIO}/`, context: 32_768, atOnce: 2, stopAfterMs: 1_800_000 })).toMatchObject({ ok: true, server: { name: 'Attic', address: STUDIO, hasKey: true, context: 32_768, atOnce: 2, stopAfterMs: 1_800_000 } });
         expect(await s.keyFor(one.id)).toMatchObject({ ok: true, key: KEY });
         expect(await s.change('nobody', { name: 'x' })).toMatchObject({ ok: false });
