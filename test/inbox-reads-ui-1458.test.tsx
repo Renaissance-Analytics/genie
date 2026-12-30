@@ -130,11 +130,19 @@ describe('the open thread, when two answers about it come the other way round', 
         expect(asks.at(-1)!.req.fromSeq).toBe(2);
         const jump = asks.length - 1;
         await draw(3);
-        // Nothing is asked of a thread that is being replaced; it is asked when the new one is there.
-        expect(asks).toHaveLength(jump + 1);
-        await answer(jump, thread([mail(2)]));
+        // The thread stays on screen until the found part is there (Tynn #1285), so what is new in it is read and shown meanwhile.
         expect(asks).toHaveLength(jump + 2);
-        await answer(jump + 1, thread([mail(2), mail(3)]));
-        expect(shown()).toEqual([2, 3]);
+        await answer(jump + 1, thread(upTo(3)));
+        expect(shown()).toEqual([1, 2, 3]);
+        await draw(4);
+        expect(asks).toHaveLength(jump + 3);
+        // The found part is from before the last two: it is read once more after it.
+        await answer(jump, thread([mail(2)]));
+        expect([shown(), asks.length, asks.at(-1)!.req.fromSeq]).toEqual([[2], jump + 4, 2]);
+        // The answer about the part that is gone says nothing any more.
+        await answer(jump + 2, thread(upTo(4)));
+        expect(shown()).toEqual([2]);
+        await answer(jump + 3, thread([mail(2), mail(3), mail(4)]));
+        expect(shown()).toEqual([2, 3, 4]);
     });
 });

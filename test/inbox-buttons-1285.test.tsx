@@ -65,6 +65,8 @@ describe('what is read, saved and shown', () => {
     it('Mark all read works until its answer, and says why not', async () => {
         const i = await inbox(); await click(READ); await click(READ); expect([i.read.asked.length, works(READ)]).toEqual([1, ['true', true]]);
         await i.read.yes({ ok: false, reason: 'The mail could not be written.' }); expect([text(REFUSED), works(READ)]).toEqual([expect.stringContaining('The mail could not be written.'), [null, false]]);
+        // It stays until it is closed, at its own button.
+        await click(`${REFUSED} [data-action="refusal-dismiss"]`); expect(find(REFUSED)).toBeNull();
     });
     it('a file works until it is there, takes one press, and is saved by its name', async () => {
         const saved: string[] = []; vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x'); vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(this: HTMLAnchorElement) { saved.push(this.download); });
