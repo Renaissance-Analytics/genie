@@ -124,6 +124,18 @@ describe('saving', () => {
         await p.pick('b.ts'); await type(EDITOR, 'two, mine');
         expect([works(SAVE), find('[data-action-refused]')]).toEqual([[null, false], null]);
     });
+    it('the reason stands in the panel, under the tabs, and in no bubble over what is there; Save says it is its own', async () => {
+        const p = panel(); await dirty(p); await click(SAVE); await p.write.yes({ ok: false, reason: 'The disk is full.' });
+        const why = find<HTMLElement>('[data-action-refused="files.save"]')!;
+        expect([why.closest('[data-file-said]') !== null, why.closest('[data-files-panel]') !== null, document.querySelectorAll('[data-action-refused]').length]).toEqual([true, true, 1]);
+        expect(document.getElementById(find(SAVE)!.getAttribute('aria-describedby')!)?.textContent).toBe('The disk is full.');
+        await click('[data-action="refusal-dismiss"]'); expect([find('[data-action-refused]'), find<HTMLElement>('[data-file-said]')!.childElementCount]).toEqual([null, 0]);
+    });
+    it('why Keep mine did not write stands there too', async () => {
+        const p = panel(); await dirty(p); await click(SAVE); await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'theirs', sha: 'sha:t' } });
+        await click(KEEP); await p.write.yes({ ok: false, reason: 'The disk is full.' }, 1);
+        expect([text('[data-file-said] [data-action-refused="files.save"] span'), document.querySelectorAll('[data-action-refused]').length, find('[data-conflict="a.ts"]') !== null]).toEqual(['The disk is full.', 1, true]);
+    });
     it('a file that holds what was typed already is saved: an answer that was lost is no conflict', async () => {
         const p = panel(); await dirty(p); await click(SAVE); await p.write.no(CLOSED); await click(SAVE);
         await p.write.yes({ ok: false, reason: 'changed on disk', conflict: { path: 'a.ts', onDisk: 'one, mine', sha: 'sha:2' } }, 1);
@@ -208,7 +220,7 @@ describe('what git is asked', () => {
     it('Show diff works until it is there, and says why not', async () => {
         const last = later<[string, string], string | null>(), p = panel({ lastCommitted: last.run } as Partial<Files>); await p.show(); await p.pick('a.ts'); await click(DIFF); await click(DIFF);
         expect([last.asked.length, works(DIFF)]).toEqual([1, ['true', true]]);
-        await last.no('git did not start'); expect([text('[data-action-refused] span'), works(DIFF)]).toEqual(['git did not start', [null, false]]);
+        await last.no('git did not start'); expect([text('[data-file-said] [data-action-refused="files.show-diff"] span'), works(DIFF)]).toEqual(['git did not start', [null, false]]);
         await click(DIFF); await last.yes(null, 1); expect(find('[data-blind-diff-none="a.ts"]')).not.toBeNull();
     });
     it('Retry works until git answered, and the notice stays while it does', async () => {

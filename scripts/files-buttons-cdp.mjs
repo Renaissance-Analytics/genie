@@ -7,7 +7,7 @@
  *   1 a file is read     2 it is saved, and typed in meanwhile     3 why it was not saved
  *   4 "Keep mine" over what another program wrote     5 Show diff     6 a file is made, in its dialog
  *   7 the dialog closed meanwhile: said over the tabs     8 ...and one that was refused, with a long name
- * 1, 7 and 8 also at 1024.
+ * 1, 3, 7 and 8 also at 1024.
  * `### files-buttons <check>=PASS|FAIL`, then `### files-buttons=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -128,10 +128,21 @@ try {
     const WHY = '[data-action-refused="files.save"]';
     check(await opened('bravo.ts') && await write('// mine\n'), '3a-CONTROL-another-file-is-typed-in');
     writeFileSync(join(folder, 'bravo.ts'), Buffer.from([0xff, 0xfe, 0x00, 0xd8]));
-    check(await click(p, SAVE) && await has(p, WHY, 20_000) && await is(p, SAVE, free) !== null && (await typed()).includes('// mine'), '3-why-not-is-said-at-the-button', await text(p, WHY));
-    check((await fits(p, WHY))?.fits, '3b-it-can-be-read', words(await fits(p, WHY)));
-    await p.shot(join(OUT, '3-it-was-not-saved.png'));
-    check(await click(p, `${WHY} [data-action="refusal-dismiss"]`) && await gone(p, WHY), '3c-put-away');
+    const FULL = `${PANEL} [data-action="preview-full"]`, place = () => p.evaluate((s) => { const b = document.querySelector(s)?.getBoundingClientRect(); return b ? [b.left, b.top, b.width, b.height].map(Math.round) : null; }, SAVE);
+    /** Which of these the mouse does not reach, and whether the box stays in its panel. */
+    const reach = (box, ...these) => p.evaluate((panel, b, all) => {
+        const inside = document.querySelector(panel).getBoundingClientRect(), e = document.querySelector(b)?.getBoundingClientRect();
+        return { inPanel: Boolean(e) && e.left >= inside.left && e.right <= inside.right, covered: all.filter((s) => { const t = document.querySelector(s), r = t?.getBoundingClientRect(); return !r || !t.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }) };
+    }, PANEL, box, these);
+    const before = await place();
+    check(await click(p, SAVE) && await has(p, WHY, 20_000) && await is(p, SAVE, free) !== null && (await typed()).includes('// mine'), '3-why-not-is-said-in-the-panel', await text(p, WHY));
+    check(!/try again/.test(await text(p, WHY)), '3b-nobody-is-told-to-try-again-what-cannot-work', await text(p, WHY));
+    check(await has(p, DIFF, 20_000) && await has(p, FULL), '3c-CONTROL-the-two-buttons-under-Save-are-there');
+    const withIt = await place(), notSaved = await atBoth(p, '3-it-was-not-saved', async () => ({ ...await fits(p, WHY), ...await reach(WHY, SAVE, DIFF, FULL) }));
+    check(notSaved.every((s) => s.fits && s.inPanel && s.covered.length === 0), '3d-whole-in-its-panel-and-over-no-button-at-both-widths', words(notSaved));
+    check(await click(p, `${WHY} [data-action="refusal-dismiss"]`) && await gone(p, WHY), '3e-put-away');
+    const after = await place();
+    check(before !== null && words(before) === words(withIt) && words(before) === words(after), '3f-Save-does-not-move', words([before, withIt, after]));
 
     // KEEP MINE.
     check(await opened('echo.ts') && await write('// mine\n'), '4a-CONTROL-a-third-one-is-typed-in');
