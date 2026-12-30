@@ -112,7 +112,7 @@ describe('what may be done between two agents', () => {
 
 describe('the contact store', () => {
     let homes: string[] = [];
-    afterEach(async () => { for (const h of homes) await rmHome(h); homes = []; });
+    afterEach(async () => { for (const h of homes) await rmHome(h, { recursive: true, force: true }); homes = []; });
 
     async function book(opts: { file?: string; answers?: Record<string, TynnAnswer | (() => TynnAnswer | Promise<TynnAnswer>)>; cut?: () => Promise<TynnAnswer> } = {}) {
         let file = opts.file;

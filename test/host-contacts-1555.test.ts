@@ -92,7 +92,7 @@ describe('the contacts of a running host', () => {
     }
     let homes: string[] = [];
     let running: HostContacts[] = [];
-    afterEach(async () => { for (const c of running) c.stop(); running = []; for (const h of homes) await rmHome(h); homes = []; });
+    afterEach(async () => { for (const c of running) c.stop(); running = []; for (const h of homes) await rmHome(h, { recursive: true, force: true }); homes = []; });
 
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
