@@ -194,8 +194,9 @@ try {
     check(await here.evaluate(LINE, ITEM) === null, '14-CONTROL-signed-out-nothing-is-known-of-the-keys');
     await act({ kind: 'integrations.tynnCode', code: g.host.signInCode() });
     check(await until(async () => (await who()) !== null, 30_000) === true, '15-signed-in-again');
-    const again = await lineIs(here, (s) => s.button === 'Make new keys', 60_000);
-    check(again?.text.includes('3 agents need a new Tynn key') === true && tynn.minted === 7, '16-signed-in-again-the-line-is-there-and-nothing-was-made', { again, minted: tynn.minted });
+    // The keys are looked at one by one, so it counts up.
+    const again = await lineIs(here, (s) => s.button === 'Make new keys' && s.text.includes('3 agents need a new Tynn key'), 60_000);
+    check(again !== null && tynn.minted === 7, '16-signed-in-again-the-line-is-there-and-nothing-was-made', { again: again ?? await here.evaluate(LINE, ITEM), minted: tynn.minted });
     await here.shot(join(OUT, 'here-signed-in-again-dark-1440.png'));
     await press(here);
     check(await goes(here) === true && tynn.minted === 10, '17-one-press-and-each-has-its-key', String(tynn.minted));
