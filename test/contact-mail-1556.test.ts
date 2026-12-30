@@ -462,6 +462,16 @@ describe('one agent that cannot take its mail holds up nobody else', () => {
         await later(desk);
         expect([delivers(desk, KEEPER), delivers(desk, PRICES)]).toEqual([1, 0]);
     });
+    it('the same when they ask Tynn about the first one, and get no answer', async () => {
+        harbour.contacts = withBoth('harbour', { knock: 'waiting' });
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'for the keeper');
+        await desk.mail.send(desk.one, TO_PRICES, 'for the prices');
+        harbour.online = true;
+        harbour.reached = false;
+        await later(desk);
+        expect([harbour.reads, delivers(desk, KEEPER), delivers(desk, PRICES)]).toEqual([1, 1, 0]);
+    });
 });
 
 describe('something was written about the agents here', () => {
