@@ -898,7 +898,7 @@ function ShellBody({
     const firstSteps = !starting ? null : (
         <Onboarding
             state={{
-                workspaces: snapshot.workspaces.length,
+                workspaces: snapshot.workspaces?.length ?? 0,
                 agents: snapshot.agents.length,
                 // Providers come from the toolchain scan when one has run; until then NOT a line. One that could not be checked is not missing.
                 providers: features.toolchain ? features.toolchain.tools.filter((t) => (t.tool === 'claude-code' || t.tool === 'codex') && isHere(t)).map((t) => t.tool) : null,

@@ -1,5 +1,5 @@
 import { Avatar, Badge, Button, Card, Checkbox, Icon, Input, Modal, RadioGroup, Skeleton, Switch, Toast, useToast } from '@particle-academy/react-fancy';
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge, type ContactsTrouble, type ContactsView, type InvitedAs, type Offer, type OpenInvitation, type OwnAgentHere } from '../../core/contacts-page.js';
 import type { Contact } from '../../core/contacts.js';
 import { dayWords } from '../../core/who-has-access.js';
@@ -52,12 +52,20 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
         setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, invitations: [], agents: [], ...was, trouble: got } : got));
     }, []);
     const there = api !== undefined;
+    // The window shows another machine now: what was read of the one before is not its.
+    const of = useRef(api);
+    useLayoutEffect(() => {
+        if (of.current === api) return;
+        of.current = api;
+        turn.current += 1;
+        setView(null); setOpened(null); setDialog(null);
+    }, [api]);
     useEffect(() => {
         if (!there) return;
         void read(shown);
         return () => { turn.current += 1; };
-    }, [there, shown, read]);
-    useEffect(() => (there ? ask.current?.subscribe(() => { void read(false); }) : undefined), [there, read]);
+    }, [api, there, shown, read]);
+    useEffect(() => (there ? ask.current?.subscribe(() => { void read(false); }) : undefined), [api, there, read]);
     const mark = useRef(here.mark);
     useEffect(() => { if (mark.current === here.mark) return; mark.current = here.mark; if (there) void read(false); }, [here.mark, there, read]);
     const contact = view?.contacts?.find((c) => c.id === opened) ?? null;
