@@ -672,6 +672,7 @@ function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages:
     if (works) return { words: 'Working', since: lastAt(rows, (e) => e.kind === 'turn') };
     if (s.starting === true) return { words: 'Starting', since: sent === null || (said !== null && said > sent) ? said : sent };
     if (!owed) return null;
+    if (s.waitsForUpdate === true) return { words: 'Waiting until Genie is back', since: null, still: true };
     if (s.bringsBack === true) return { words: 'Starting its background work again', since: sent };
     if (s.waitsForReading === true) return { words: 'Reading the account’s usage', since: sent };
     return s.running ? { words: 'Sending', since: sent } : still;
