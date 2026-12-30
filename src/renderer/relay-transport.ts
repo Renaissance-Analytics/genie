@@ -1,3 +1,4 @@
+import type { NotReachable } from '../core/not-reachable.js';
 import type { ClientTransport } from '../core/remote-protocol.js';
 import type { ShareLink } from '../main/tynn-share-links.js';
 
@@ -22,6 +23,12 @@ export interface TynnWorkstationRow {
     readonly sessionOnly?: boolean | undefined;
     /** Until when that link opens it (Tynn #1319); `null` = until it is cancelled. Absent from an older Tynn: for one visit. */
     readonly accessUntil?: string | null | undefined;
+    /** Why it is not connected (Tynn #1574), for this account's own machine; absent = connected, or not known. */
+    readonly notReachable?: NotReachable | undefined;
+    /** This Genie met it, and it speaks an older version than this one can. */
+    readonly tooOld?: boolean | undefined;
+    /** Its page on Tynn: a cloud machine that is signed out, where nobody can sit down at it. */
+    readonly tynnUrl?: string | undefined;
 }
 
 export type TynnWorkstationList = { readonly ok: true; readonly workstations: readonly TynnWorkstationRow[] } | { readonly ok: false; readonly reason: string };

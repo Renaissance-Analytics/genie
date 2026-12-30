@@ -1,7 +1,7 @@
-import { remoteOffer } from '../core/protocol-version.js';
+import { negotiate, offerOf, remoteOffer } from '../core/protocol-version.js';
 import { parseMessage, type ClientTransport } from '../core/remote-protocol.js';
 import { CAP_CROSS_STATION, type CrossStationMethod } from '../core/cross-station.js';
-import { StationRefused, type StationLink } from './cross-station-host.js';
+import { StationOutdated, StationRefused, type StationLink } from './cross-station-host.js';
 
 /**
  * ONE HOST SPEAKING TO ANOTHER OF THE OWNER'S WORKSTATIONS (P9): over a relay member transport (relay-member.ts, end to
@@ -14,6 +14,7 @@ import { StationRefused, type StationLink } from './cross-station-host.js';
  */
 export async function stationLinkOver(transport: ClientTransport, options: { label: string; timeoutMs?: number; build?: string | null }): Promise<StationLink> {
     const timeoutMs = options.timeoutMs ?? 20_000;
+    const offer = remoteOffer('host', options.build ?? null, [`${CAP_CROSS_STATION}@1`]);
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
     let nextId = 0;
     let closed = false;
@@ -33,7 +34,12 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
         if (m.kind === 'welcome') {
             // `mail` (Tynn #426): the other host took a mail grant, which carries exactly what this link is for.
             if (m.mail !== true && (!m.isOwner || m.readonly === true)) { failed?.(new Error(`${m.host} admitted this workstation, but not as its owner`)); transport.close(); return; }
-            if (m.compatible === false) { failed?.(new Error(m.reason ?? `${m.host} runs a Genie outside this one's support window`)); transport.close(); return; }
+            if (m.compatible === false) {
+                const said = m.reason ?? `${m.host} runs a Genie outside this one's support window`, both = negotiate(offer, offerOf(m));
+                failed?.(!both.ok && both.peerTooOld ? new StationOutdated(said) : new Error(said));
+                transport.close();
+                return;
+            }
             welcomed?.(true);
             return;
         }
@@ -45,7 +51,7 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
             pending.delete(m.id);
             clearTimeout(p.timer);
             if (m.ok) p.resolve(m.value);
-            else if (m.code === 'unsupported') p.reject(new StationRefused('that workstation runs an older Genie that carries no mail between workstations; update it'));
+            else if (m.code === 'unsupported') p.reject(new StationRefused('that workstation runs an older Genie that carries no mail between workstations; update it', true));
             else if (m.code === 'no-address' || m.code === 'scope') p.reject(new StationRefused(m.reason));
             else p.reject(new Error(m.reason));
         }
@@ -55,7 +61,6 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
         const timer = setTimeout(() => { reject(new Error('that workstation did not answer')); transport.close(); }, timeoutMs);
         welcomed = () => { clearTimeout(timer); welcomed = null; failed = null; resolve(); };
         failed = (e) => { clearTimeout(timer); welcomed = null; failed = null; reject(e); };
-        const offer = remoteOffer('host', options.build ?? null, [`${CAP_CROSS_STATION}@1`]);
         transport.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay', label: options.label }, label: options.label, ...(offer.track ? { track: offer.track } : {}), ...(offer.build ? { build: offer.build } : {}), schema: offer.schema, minSchema: offer.minSchema, capabilities: offer.capabilities }));
     }).catch((error: unknown) => { offMessage(); offClose(); throw error; });
     return {

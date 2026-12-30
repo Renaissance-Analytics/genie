@@ -228,6 +228,8 @@ export interface RemoteSection {
     readonly connections: readonly { id: string; label: string; isOwner: boolean; workspaceId: string | null; driving: boolean; /** Absent = its link carries no agent mail (Tynn #1268). */ agentMail?: boolean }[];
     /** The `remote_access` switch (Tynn #820): off = nothing listens, whatever Tailscale says. */
     readonly enabled: boolean;
+    /** A cloud workstation: it is on whatever the switch says, so there is no switch (Tynn #1550); absent = the person's to turn on. */
+    readonly alwaysOn?: boolean | undefined;
     /** Windows: the firewall rule can be added here (Genie 1's allowFirewall). */
     readonly firewall: boolean;
     /** Windows: Genie's firewall rule as main last read it from Windows (Tynn #685); absent/`null` = not read yet. */

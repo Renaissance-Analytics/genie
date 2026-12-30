@@ -238,7 +238,8 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
- * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
+ * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list; `state.mine`: the host's.
+ * `state.ticketRefused`: Tynn's words, while it lets the host on no relay.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -274,7 +275,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
             const auth = String(req.headers.authorization ?? '');
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
-            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.ticketRefused ? reply(503, { message: state.ticketRefused }) : state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
@@ -285,7 +286,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation, ...(person.side === 'host' && state.local !== undefined ? { is_local: state.local } : {}) }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: state.others ?? [] });
-                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: false, access_until: state.until ?? null } : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : [] });
+                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: false, access_until: state.until ?? null } : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : state.mine ?? [] });
             }
             if (person.side !== 'host' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });

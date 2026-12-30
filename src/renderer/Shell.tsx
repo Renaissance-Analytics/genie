@@ -38,6 +38,8 @@ import { composerMeter } from '../core/composer.js';
 import { updateChip } from '../core/update-chip.js';
 import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
+import { ReachCard } from './components/ReachCard.js';
+import { REACH_CARD, type Reach } from './use-reach.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
 import { useToastRoom } from './toast-fold.js';
@@ -421,6 +423,8 @@ export interface ShellProps {
     windowScope?: WindowScope | undefined;
     /** The client side of remote: this window driving another machine (Settings → Workstation). */
     remoteConnect?: RemoteConnectProps | undefined;
+    /** Whether this machine can be reached, and the offer to turn it on (Tynn #1550); absent = another machine's window. */
+    reach?: Reach | null | undefined;
     /** Share this workstation through Tynn (Tynn #587); absent for a guest. */
     onShareWorkstation?: (() => void) | undefined;
     /** The host picker's other ways to another machine, in a dialog (Tynn #640). */
@@ -666,6 +670,7 @@ function ShellBody({
     sharedSites,
     remote,
     remoteConnect,
+    reach: givenReach,
     onShareWorkstation,
     onOpenConnectOther,
     agentOps,
@@ -774,9 +779,10 @@ function ShellBody({
     // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
     // notice, opens its card.
     const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
-    const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
+    const reach = scoped || readOnly ? null : givenReach;
+    const cardIds = [...itemIds, ...(reach?.card ? [REACH_CARD] : []), ...(cardAlerts ?? []).map((t) => t.id).reverse()];
     // "+N more" and "Show fewer" are lines as well.
-    const toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
+    const toastLines = itemIds.length + (reach?.card ? 1 : 0) + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
     const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
     const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
     showCard.current = toastRoom.onOpen;
@@ -1025,6 +1031,7 @@ function ShellBody({
                 controlsInset={controlsInset}
                 workstation={snapshot.workstation}
                 remote={remoteShown}
+                reach={reach?.waiting ? { onShow: reach.show } : undefined}
                 scopedHome={scoped ? workspaceHome(scoped.workspaceId) : undefined}
                 share={onShareWorkstation && !scoped ? { onShare: onShareWorkstation } : undefined}
                 onNavigate={toPage}
@@ -1046,7 +1053,7 @@ function ShellBody({
                 flows={flowsLive.length > 0 || flowsEnded.length > 0 ? { live: flowsLive, ended: flowsEnded, now: Date.now(), workspaceId: scoped ? scoped.workspaceId : null, ...(readOnly ? {} : { onOpen: (flowId: string) => onFeature({ kind: 'flows.openEditor', flowId }), onStop: (flowId: string) => onFeature({ kind: 'flows.stop', flowId }) }) } : undefined}
                 // CONNECT TO ANOTHER MACHINE among the same icons (genie#1278 C1; Genie 1's Hosts button): not in a window that
                 // already shows another machine (Genie 1 hid it in a host window). Every machine has it, whatever its role (Tynn #423).
-                connect={remote || scoped || !remoteConnect ? undefined : { workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, onRecheck: remoteConnect.onRecheck, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
+                connect={remote || scoped || !remoteConnect ? undefined : { here: reach?.row, workstations: remoteConnect.tynnWorkstations ?? null, onOpenWorkstation: remoteConnect.onOpenWorkstation, onOpenLink: remoteConnect.onOpenLink, onRefresh: remoteConnect.onRefresh, onRecheck: remoteConnect.onRecheck, refresh: remoteConnect.refresh, onOpenOther: onOpenConnectOther }}
                 // THE GAPP STORE (GApps D5, Tynn #468): the GApps icon opens it, over the host's book (V7) in a local window.
                 gapps={scoped || readOnly ? undefined : gappStore}
                 // DO NOT DISTURB (Tynn #655): Settings → General's own setting, read from this window's host snapshot and
@@ -1615,6 +1622,7 @@ function ShellBody({
                     }}
                 />
                 </ErrorBoundary>}
+                {reach?.card ? <ReachCard card={reach.card} reach={reach} /> : null}
                 {cardAlerts && onDismissAlert ? <AlertToasts toasts={cardAlerts} onDismiss={onDismissAlert} /> : null}
                 </ToastColumn>
                 </div>

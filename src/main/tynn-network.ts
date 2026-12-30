@@ -1,5 +1,6 @@
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import type { ServerTransport } from '../core/remote-protocol.js';
+import { notReachableOf, type NotReachable } from '../core/not-reachable.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
 import { relayHostLink, type RelayHostLinkDeps } from './relay-host.js';
@@ -43,6 +44,8 @@ export interface TynnWorkstation {
     readonly sessionOnly?: true | undefined;
     /** Until when it may be opened again (Tynn #1319), `null` = until it is cancelled. Absent: a Tynn where a link is good for one visit. */
     readonly accessUntil?: string | null | undefined;
+    /** Why it is not connected, as Tynn knows it (Tynn #1574). Only for `mine`; absent = connected, or Tynn does not know. */
+    readonly notReachable?: NotReachable | undefined;
 }
 
 /** `refusedByTynn`: Tynn refused THIS caller (401/404/419 — it never says why), as against Tynn unreachable or broken. */
@@ -90,6 +93,9 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // that cannot be opened (its owner locked the machine) still lasts, so it stays, without Open.
         const oneVisit = r.session_only === true, link = oneVisit || r.share_origin === 'link';
         if (oneVisit && r.connectable !== true) continue;
+        // Never a link's, whatever the row says: mail between a person's own machines goes by this.
+        const mine = !link && r.source === 'owner' && r.registered_by_you === true;
+        const why = mine ? notReachableOf(r.not_reachable) : null;
         byId.set(r.id, {
             id: r.id,
             name: typeof r.name === 'string' && r.name !== '' ? r.name : r.id,
@@ -97,9 +103,9 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             connectable: r.connectable === true,
             local: r.is_local === true,
             source: typeof r.source === 'string' ? r.source : null,
-            // Never a link's, whatever the row says: mail between a person's own machines goes by this.
-            mine: !link && r.source === 'owner' && r.registered_by_you === true,
+            mine,
             online: typeof r.online === 'boolean' ? r.online : null,
+            ...(why ? { notReachable: why } : {}),
             ...(link ? { sessionOnly: true as const } : {}),
             ...(link && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
         });

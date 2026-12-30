@@ -3491,12 +3491,12 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                     {/* THE SWITCH (Tynn #820; the owner: "Off by default", as Genie 1 had it): off, nothing listens. It is ALSO what
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
-                        <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>
-                        <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
+                        {remote.alwaysOn ? <span className="flex text-[var(--fg-3)]"><Icon name="cloud" size="sm" /></span> : <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>}
+                        <span>{remote.alwaysOn && !tynnTooOld.tooOld ? 'A cloud workstation is always reachable through Tynn.' : remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
-                        {remote.enabled ? <ActButton size="xs" type="button" data-action="remote-restart" className={button} ask={{ kind: 'remote.restart' }} onAction={onAction}>Restart</ActButton> : null}
+                        {remote.enabled && !remote.alwaysOn ? <ActButton size="xs" type="button" data-action="remote-restart" className={button} ask={{ kind: 'remote.restart' }} onAction={onAction}>Restart</ActButton> : null}
                     </div>
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}
                     {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
@@ -3530,7 +3530,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         </div>
                     ) : null}
                     {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
-                    {!remote.enabled || remote.machineLock ? null : remote.url === null ? (
+                    {!remote.enabled || remote.alwaysOn || remote.machineLock ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
                     ) : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).

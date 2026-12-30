@@ -65,7 +65,7 @@ $Rows = @(
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks', 'reach-here',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -558,6 +558,7 @@ function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts
 function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
 function Row-machine-lock { Two-Genies 'machine-lock' 'scripts/machine-lock-cdp.mjs' }
 function Row-lock-this-machine { Two-Genies 'lock-this-machine' 'scripts/lock-this-machine-cdp.mjs' }
+function Row-reach-here { Two-Genies 'reach-here' 'scripts/reach-here-cdp.mjs' }
 function Row-cloud-never-locks { Two-Genies 'cloud-never-locks' 'scripts/cloud-never-locks-cdp.mjs' }
 function Row-move-workspace { Need-Build; Need-TestMachine; $env:MOVE_WS_CDP_PORT = '9475'; $env:MOVE_WS_INSPECT = '9476'; Run 'move-workspace-cdp' { node scripts/move-workspace-cdp.mjs } }
 # QUIT KEEPS THE HOST (Tynn #1036, the host split's promise): three agents stream, the REAL window is closed ("Just close the
@@ -885,6 +886,7 @@ function Ceiling([string]$name) {
         { $_ -in 'shared-listed', 'actions-show' } { return 840 }
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere' } { return 1020 }
+        'reach-here' { return 900 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }

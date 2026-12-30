@@ -83,6 +83,8 @@ export const NOT_DRAWN: readonly string[] = [
     'panel_layout', 'panel_splits', 'workspace_tabs',
     // Drawn as Remote access's own switch, at the top of that section (Tynn #820) — not as a settings row.
     'remote_access',
+    // That it was offered (Tynn #1550): bookkeeping.
+    'remote_access_asked',
     // What the person put away in the Accounts popover (Tynn #1182): bookkeeping.
     'account_settings_left_seen',
 ];

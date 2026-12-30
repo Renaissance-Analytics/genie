@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
 import type { ConnectLinkOutcome } from '../../core/connect-link.js';
+import { notReachableWords, whyNotReachable } from '../../core/not-reachable.js';
+import type { ReachHere } from '../../core/reach-here.js';
 import { dayWords } from '../../core/who-has-access.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 
@@ -112,6 +114,8 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onR
     }
     const row = (w: TynnWorkstationRow) => {
         const state = opening[w.id] ?? { kind: 'idle' as const };
+        // Its owner is told why it is not reachable (Tynn #1574). Only one that is too old still opens: that offers its update.
+        const why = whyNotReachable(w), away = why !== null && why !== 'too_old';
         return (
             <li key={w.id} data-tynn-workstation-row={w.id} className="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--bg-2)]">
                 <div className="flex items-center gap-2">
@@ -122,11 +126,14 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onR
                     <PresenceDot online={w.online} />
                     <span className="flex min-w-0 flex-1 flex-col">
                         <span className="font-semibold break-words">{w.name}</span>
+                        {why !== null ? <span data-not-reachable={why} className="text-[11px] break-words text-[var(--fg-3)]">{notReachableWords(w)}</span> : null}
                         {/* A share link works until this day, however often it is left and opened again (Tynn #1319, #1320). */}
                         {w.accessUntil !== undefined ? <span data-access-until="" className="text-[11px] text-[var(--fg-3)]">{untilWords(w.accessUntil)}</span> : null}
                     </span>
                     {w.mine !== true ? <span title="Shared with you" aria-label="Shared with you" className="flex shrink-0 text-[var(--fg-4)]"><Icon name="link" size="xs" /></span> : null}
-                    {w.connectable && onOpenWorkstation ? (
+                    {away ? (
+                        w.tynnUrl ? <Button size="xs" icon="external-link" href={w.tynnUrl} target="_blank" rel="noreferrer" data-action="workstation-on-tynn" className="shrink-0 whitespace-nowrap">Open on Tynn</Button> : null
+                    ) : w.connectable && onOpenWorkstation ? (
                         // Its step is the button's spinner and "opened" a Flash on it: no line under the row (the owner, 2026-11-16).
                         <Flash note={state.kind === 'done' ? state.note : null}>
                             <Button size="xs" color="blue" type="button" data-action="open-workstation" title={state.kind === 'working' ? state.step : `Open ${w.name} in its own window`} loading={state.kind === 'working'} aria-busy={state.kind === 'working' ? true : undefined} onClick={() => onOpenWorkstation(w)} className={`shrink-0 whitespace-nowrap ${OPEN_BUTTON}`}>Open</Button>
@@ -181,7 +188,33 @@ export function ShareLinkForm({ value, state, onChange, onOpen }: { value: strin
     );
 }
 
+/** This machine, for its own row on top of the list while the others cannot reach it (Tynn #1550). */
+export interface HereRow {
+    readonly host: string;
+    readonly at: ReachHere;
+    readonly onTurnOn: () => void;
+}
+
+function ThisWorkstation({ host, at, onTurnOn }: HereRow) {
+    if (at.kind === 'none' || at.kind === 'reachable') return null;
+    const off = at.kind === 'off' || at.kind === 'offer';
+    return (
+        <div data-this-workstation={at.kind} className="flex items-center gap-2 border-b border-[var(--border-1)] px-2 pt-0.5 pb-2 text-[13px]">
+            <span className="flex shrink-0 text-[var(--fg-3)]"><Icon name="monitor" size="sm" /></span>
+            <span className="flex min-w-0 flex-1 flex-col">
+                <span className="font-semibold break-words">{host}</span>
+                <span className="text-[11px] break-words text-[var(--fg-3)]">
+                    {off ? 'This computer: not reachable from your other workstations' : at.kind === 'starting' ? 'This computer: Connecting to Tynn…' : `This computer: not reachable. ${at.reason}`}
+                </span>
+            </span>
+            {off ? <Button size="xs" color="blue" type="button" data-action="reach-turn-on" onClick={onTurnOn} className={`shrink-0 whitespace-nowrap ${OPEN_BUTTON}`}>Turn on</Button> : null}
+            {at.kind === 'starting' ? <Icon name="loader" size="xs" className="shrink-0 animate-spin text-[var(--fg-3)]" /> : null}
+        </div>
+    );
+}
+
 export interface ConnectMenuProps {
+    readonly here?: HereRow | undefined;
     /** What Tynn listed; `null` = not read yet (said as such, never as an empty list). */
     readonly workstations: TynnWorkstationList | null;
     readonly onOpenWorkstation?: OpenWorkstation | undefined;
@@ -204,11 +237,12 @@ export interface ConnectMenuProps {
  * A machine is a host or a client by what it does (Tynn #893), so a row says no role and offers no role change. The menu is
  * for connecting.
  */
-export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, onOpenLink, refresh = { kind: 'idle' }, onRefresh, onRecheck, fill = false }: ConnectMenuProps) {
+export function ConnectMenu({ here, workstations, onOpenWorkstation, onOpenSurface, onOpenLink, refresh = { kind: 'idle' }, onRefresh, onRecheck, fill = false }: ConnectMenuProps) {
     const [opening, open] = useOpenProgress(onOpenWorkstation);
     const quiet = 'flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]';
     return (
         <div data-connect-menu="" className={`flex ${fill ? 'w-full' : 'w-80'} flex-col gap-2 p-1 text-sm`}>
+            {here ? <ThisWorkstation {...here} /> : null}
             {/* Re-reading on open: the last list stays below while Tynn is asked; a failure keeps it, with Retry. */}
             {workstations !== null && refresh.kind === 'working' ? (
                 <span data-tynn-refresh="working" className="flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />{refresh.step}</span>
@@ -244,7 +278,8 @@ export function ConnectMenu({ workstations, onOpenWorkstation, onOpenSurface, on
  * THE COMMAND WINDOW'S TWO WAYS IN (genie#1278 C1), in a window of their own: "Open a share link…" (paste, Open, its
  * progress) and "Connect to my workstations" (the same menu as the title bar's button).
  */
-export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onWindowOpened, onSwitch, refresh, onRefresh, onRecheck, other }: {
+export function ConnectDialog({ here, mode, onClose, workstations, onOpenWorkstation, onOpenSurface, openLink, onWindowOpened, onSwitch, refresh, onRefresh, onRecheck, other }: {
+    here?: HereRow | undefined;
     refresh?: ConnectProgress | undefined;
     onRefresh?: (() => void) | undefined;
     onRecheck?: (() => void) | undefined;
@@ -294,7 +329,7 @@ export function ConnectDialog({ mode, onClose, workstations, onOpenWorkstation, 
                 ) : mode === 'link' ? (
                     <ShareLinkForm value={value} state={state} onChange={(v) => { setValue(v); if (state.kind !== 'working') setState({ kind: 'idle' }); }} onOpen={open} />
                 ) : (
-                    <ConnectMenu fill workstations={workstations} onOpenWorkstation={onOpenWorkstation} onOpenSurface={onOpenSurface} onOpenLink={() => onSwitch('link')} refresh={refresh} onRefresh={onRefresh} onRecheck={onRecheck} />
+                    <ConnectMenu fill here={here} workstations={workstations} onOpenWorkstation={onOpenWorkstation} onOpenSurface={onOpenSurface} onOpenLink={() => onSwitch('link')} refresh={refresh} onRefresh={onRefresh} onRecheck={onRecheck} />
                 )}
             </Modal.Body>
         </Modal>

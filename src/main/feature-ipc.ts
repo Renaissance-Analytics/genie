@@ -91,7 +91,8 @@ export interface FeaturePorts {
         refresh?(): Promise<unknown>;
     };
     /** The listener following its switch (main/remote-access.ts, Tynn #820); absent = no host side (doctor mode). */
-    readonly remoteAccess?: { apply(): Promise<void>; restart(): Promise<void> };
+    /** `alwaysReachable`: a cloud workstation's host is on the relay whatever the switch says. */
+    readonly remoteAccess?: { apply(): Promise<void>; restart(): Promise<void>; alwaysReachable?(): boolean };
     /** This machine's Tynn workstation registration, as main last read it (main/workstation-identity.ts, Tynn #836). */
     readonly tynnWorkstation?: () => import('../renderer/features.js').TynnWorkstationState | null;
     /**

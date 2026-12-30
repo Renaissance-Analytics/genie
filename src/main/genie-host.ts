@@ -338,6 +338,7 @@ import { RemoteBrowsers } from './remote-browsers.js';
 import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
+import { notReachableWords, type MaybeNotReachable } from '../core/not-reachable.js';
 import { GuestMailHost } from './guest-mail-host.js';
 import { GuestMailVisitor } from './guest-mail-visitor.js';
 import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
@@ -1757,6 +1758,8 @@ async function main(): Promise<void> {
         if (!tynnAccountNow || tynnAccountNow.status().signedIn !== true) return Promise.reject(new Error('this workstation is signed out of Tynn'));
         return tynnAccountNow.request(path, init);
     };
+    /** The person's list and the agents' say the same (Tynn #1574). */
+    const whyOf = (w: MaybeNotReachable): { why?: string } => { const why = notReachableWords(w); return why === null ? {} : { why }; };
     const crossStation = new CrossStationHost({
         inbox: own.inbox,
         roster: () => hostRegistry.listAgents(),
@@ -1773,7 +1776,7 @@ async function main(): Promise<void> {
             const self = (() => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; })();
             const listed = await connectableWorkstations(tynnRequest, new Set());
             // `mine`: this account registered it (the review of #2180, finding 7): the host dials no other.
-            return listed.ok ? listed.workstations.filter((w) => w.id === self || w.mine).map((w) => ({ id: w.id, name: w.name, online: w.online, mine: w.id === self || w.mine })) : null;
+            return listed.ok ? listed.workstations.filter((w) => w.id === self || w.mine).map((w) => ({ id: w.id, name: w.name, online: w.online, mine: w.id === self || w.mine, ...whyOf(w) })) : null;
         },
         link: async (station) => {
             const pop = PopKeypair.generate();
@@ -3473,7 +3476,7 @@ async function main(): Promise<void> {
         ...(process.platform === 'win32' ? { firewall: { rule: () => featureFirewallReader.rule(), refresh: () => featureFirewallReader.refresh(),
             reread: () => featureFirewallReader.reread(), allow: () => ensureFirewallRule(REMOTE_PORT), remove: () => removeFirewallRule() } } : {}),
         genieMcp: { retry: () => { mcp?.retry(); } },
-        remoteAccess: { apply: () => remoteSwitch.apply(), restart: () => remoteSwitch.restart() },
+        remoteAccess: { apply: () => remoteSwitch.apply(), restart: () => remoteSwitch.restart(), alwaysReachable: () => managed !== null },
         tynnWorkstation: () => { const view = relayHostService.status(); return view.workstation?.registered ? { ...view.workstation, relay: view.relay } : view.workstation; },
         appVersion: () => hostAppVersion,
         whatsNew: shown => whatsNewFor(hostAppVersion, String(settings.get('whats_new_seen_version') ?? ''), RELEASE_NOTES, shown),
@@ -3910,6 +3913,7 @@ async function main(): Promise<void> {
                 registered: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
                 stored: async (host) => (await workstationService.identity(host))?.workstationId ?? null,
                 v1Settings: () => (v1DatabasePath ? readV1Settings(v1DatabasePath) : null),
+                tooOld: (id) => crossStation.tooOld(id),
             },
         }),
     });
@@ -4238,6 +4242,7 @@ async function main(): Promise<void> {
     mcp = startHostMcp({
         crossStation: {
             peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller)])).flat(),
+            away: () => crossStation.away(),
             // Another person's agent first (Tynn #1268): null = that address is not one.
             send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
