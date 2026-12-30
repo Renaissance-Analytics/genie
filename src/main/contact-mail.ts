@@ -1,5 +1,5 @@
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
-import { contactStation, contactWord, passage, readContactStation, type Contact, type ContactAgent } from '../core/contacts.js';
+import { contactStation, contactWord, ENDED_BY_GAP, endedByGap, passage, readContactStation, type Contact, type ContactAgent } from '../core/contacts.js';
 import { DefiniteRefusal, parseStationAddress, peerParticipant, readPeer } from '../core/cross-station.js';
 import type { AgentRecord } from '../core/identity.js';
 import { resolveAddress, SYSTEM_WORKSPACE, type Participant } from '../core/inbox.js';
@@ -14,7 +14,8 @@ import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-sto
  * - WHO MAY: `passage` (core/contacts.ts), asked for each message by the side that sends and again, by itself, by the side that
  *   receives. Tynn's grant is for the two workstations; which agents is decided here.
  * - A PAUSE keeps nothing: mail is refused while one is known. What was on its way when it came waits until it is over.
- * - A CUT settles what waits, and its sender is told. A SHORT DROP keeps it and tries again.
+ * - A GAP OF ANY KIND keeps it and tries again. Tynn ends a connection after twelve hours of one; that, like a cut, settles what
+ *   waits, and its sender is told. Back from a gap this host takes nothing before Tynn has said how things are now.
  * - What the other side writes is another person's: marked so in the inbox (`person`), and its refusals are said in this
  *   Genie's own words.
  */
@@ -25,7 +26,7 @@ export interface ContactMailPorts {
     readonly asleep: () => ReadonlySet<string>;
     /** Why this agent cannot take mail right now, in words; null = it can. */
     readonly cannotReceive?: (agentId: string) => string | null;
-    readonly contacts: { known(): boolean; contacts(): readonly Contact[]; refresh(): Promise<void> };
+    readonly contacts: { known(): boolean; /** What it holds is from now, not from before a gap. */ fresh(): boolean; contacts(): readonly Contact[]; refresh(): Promise<void> };
     /** A link to that contact's workstation; throws, in words, when there is none now. */
     readonly link: (contact: Contact) => Promise<StationLink>;
     readonly schedule: (ms: number, fn: () => void) => () => void;
@@ -126,6 +127,7 @@ export class ContactMail {
         const address = `${theirs.name}@${theirs.workspace}@${contactWord(contact, contacts)}`;
         const way = passage(contact, this.#addressOf(caller), theirs);
         if (way === 'paused') return no(`The connection with ${address} is paused.`);
+        if (way === 'closed' && endedByGap(contact, this.#addressOf(caller), theirs)) return no(`${ENDED_BY_GAP} A person here has to Knock again.`);
         if (way === 'closed') return no(`${address} is another person’s agent, and you are not connected with it. A person here has to Knock first.`);
         if (text === '' || text.length > MAX_TEXT) return no('That text is empty or too long.');
         const station = contactStation(contact.id);
@@ -181,7 +183,7 @@ export class ContactMail {
         const cutoff = this.#now() - QUEUE.maxAgeMs;
         for (const m of this.#p.inbox.outboundToContacts(station)) {
             if (Date.parse(m.sentAt) <= cutoff) await this.#refused(m, 'It waited 7 days and that workstation never took it, so Genie stopped trying.');
-            else if (stateOf(m) === 'closed') await this.#refused(m, 'The connection ended before it was taken.');
+            else if (stateOf(m) === 'closed') await this.#refused(m, this.#gapEnded(find(), m) ? ENDED_BY_GAP : 'The connection ended before it was taken.');
         }
         const ready = this.#p.inbox.outboundToContacts(station).filter((m) => stateOf(m) === 'open');
         const contact = find();
@@ -221,6 +223,12 @@ export class ContactMail {
         } finally {
             link?.close();
         }
+    }
+
+    #gapEnded(contact: Contact | null, m: InboxMessage): boolean {
+        const sender = this.#p.roster().find((r) => r.id === m.from);
+        const to = readPeer(m.to);
+        return contact !== null && sender !== undefined && to !== null && endedByGap(contact, this.#addressOf(sender), to);
     }
 
     async #refused(m: InboxMessage, reason: string): Promise<void> {
@@ -283,15 +291,15 @@ export class ContactMail {
             return { contact, agent, way: contact === null || agent === null ? 'closed' as const : passage(contact, this.#addressOf(agent), theirs) };
         };
         let now = look();
-        if (now.way !== 'open' && this.#mayAsk(from.relationship)) {
-            // The yes, or the end of a pause, may not have been heard here yet.
+        if ((now.way !== 'open' || !this.#p.contacts.fresh()) && this.#mayAsk(from.relationship)) {
+            // The yes, the end of a pause, or the end of the connection may not have been heard here yet.
             await this.#p.contacts.refresh();
             now = look();
         }
+        if (!this.#p.contacts.fresh()) throw new Error('this workstation cannot ask Tynn right now how things are');
         if (now.way === 'paused') throw new Error('the connection is paused');
         // The same words whoever it was for: which agents are here is not told this way.
         if (now.way === 'closed' || now.contact === null || now.agent === null) {
-            if (!this.#p.contacts.known()) throw new Error('this workstation does not know its contacts yet');
             throw new DefiniteRefusal('scope', NOT_CONNECTED);
         }
         // Received only by an agent that can receive (the owner, 2026-11-25). Not definite: the sender keeps it.

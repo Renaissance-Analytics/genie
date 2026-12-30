@@ -6,19 +6,12 @@ import { ContactBook, type TynnAnswer } from './contact-book.js';
 import type { HostHttpsFetch } from './host-https-fetch.js';
 import type { SocketLike } from './issue-watch-client.js';
 import type { PopJwk } from './relay-wire.js';
-import { readJson, writeJsonAtomic } from './store.js';
 import { WorkstationChannel } from './workstation-channel.js';
 
 /** One call may take this long. */
 const CALL_TIMEOUT_MS = 20_000;
 /** Read again without a push this often: a network may let calls through and no socket. */
 export const CONTACTS_RECHECK_MS = 5 * 60_000;
-
-/** Longer than this without the other side, or without Tynn here, and a connection is over: it takes a new Knock (Tynn #1556). */
-export const CONTACTS_LASTING_MS = 15 * 60_000;
-const END_AGAIN_MS = 60_000;
-/** How long a quit waits for Tynn to hear that the connections end. */
-const LEAVE_MS = 5_000;
 
 export type WorkstationCall = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
 
@@ -98,20 +91,14 @@ export class HostContacts {
     readonly #call: WorkstationCall;
     #workstation: string | null = null;
     #cancelRecheck: (() => void) | null = null;
-    /** When Tynn last answered, kept on disk: how long this host was away. */
-    #heardAt: number | null = null;
-    /** Since when each contact with a connection is away. */
-    readonly #away = new Map<string, number>();
-    /** When each connection was last asked to end: every answer of Tynn is a read, and a read must not ask at once again. */
-    readonly #ended = new Map<string, number>();
+    /** When Tynn last answered with the list. */
+    #heardAt = -Infinity;
     #looking: Promise<void> = Promise.resolve();
     #stopped = false;
 
     static async open(ports: HostContactsPorts): Promise<HostContacts> {
         const contacts = new HostContacts(ports);
         await contacts.book.load();
-        const { at } = await readJson<{ at?: unknown }>(contacts.#heardFile, {});
-        contacts.#heardAt = typeof at === 'number' ? at : null;
         return contacts;
     }
 
@@ -123,7 +110,7 @@ export class HostContacts {
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => call(method, `/relationships${path}`, body),
             onChange: ports.onChange,
-            onRead: () => { void this.#heard(); },
+            onRead: () => { this.#heardAt = this.#now(); },
         });
         this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
         this.channel.on('relationship.changed', () => { void this.book.refresh(); });
@@ -139,12 +126,9 @@ export class HostContacts {
         return this.book.contacts().reduce((n, c) => n + connectionsOf(c).length, 0);
     }
 
-    /** Genie is quit: every connection ends, and Tynn is told so while there is time. */
-    async leave(): Promise<void> {
-        let cancel: () => void = () => {};
-        const late = new Promise<void>((resolve) => { const t = setTimeout(resolve, LEAVE_MS); cancel = () => clearTimeout(t); });
-        await Promise.race([Promise.all(this.book.contacts().map((c) => this.#end(c))), late]);
-        cancel();
+    /** What it holds is from now. After a sleep or without a network it is not, and nothing is taken by it. */
+    fresh(): boolean {
+        return this.book.known() && this.#now() - this.#heardAt < 2 * CONTACTS_RECHECK_MS;
     }
 
     look(): Promise<void> {
@@ -159,34 +143,8 @@ export class HostContacts {
         this.channel.stop();
     }
 
-    get #heardFile(): string {
-        return join(this.#ports.home, 'contacts-heard.json');
-    }
-
-    /** Tynn answered: whoever was away too long, this host or a contact, has lost their connections. */
-    async #heard(): Promise<void> {
-        const now = (this.#ports.now ?? Date.now)();
-        const weWereAway = this.#heardAt !== null && now - this.#heardAt >= CONTACTS_LASTING_MS;
-        this.#heardAt = now;
-        const over = this.book.contacts().filter((c) => {
-            if (c.status !== 'offline' || connectionsOf(c).length === 0) this.#away.delete(c.id);
-            else if (!this.#away.has(c.id)) this.#away.set(c.id, now);
-            return weWereAway || now - (this.#away.get(c.id) ?? now) >= CONTACTS_LASTING_MS;
-        });
-        await writeJsonAtomic(this.#heardFile, { at: now }).catch((error: unknown) => this.#ports.log?.(`contacts: when Tynn was last heard could not be kept: ${error instanceof Error ? error.message : String(error)}`));
-        const listed = new Set(this.book.contacts().flatMap((c) => connectionsOf(c).map((k) => k.id)));
-        for (const id of [...this.#ended.keys()]) if (!listed.has(id)) this.#ended.delete(id);
-        for (const c of over) await this.#end(c, now);
-    }
-
-    async #end(contact: Contact, at: number | null = null): Promise<void> {
-        for (const k of connectionsOf(contact)) {
-            if (at !== null) {
-                if (at - (this.#ended.get(k.id) ?? -Infinity) < END_AGAIN_MS) continue;
-                this.#ended.set(k.id, at);
-            }
-            await this.book.close(contact.id, k.id);
-        }
+    #now(): number {
+        return (this.#ports.now ?? Date.now)();
     }
 
     async #look(): Promise<void> {

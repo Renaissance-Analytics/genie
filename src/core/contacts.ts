@@ -17,8 +17,8 @@ export type PausedBy = 'you' | 'them' | 'both';
 
 export interface ContactKnock {
     readonly id: string;
-    /** `connected`: it was answered with yes, and has not ended. `missed`: it ran out without an answer. */
-    readonly state: 'waiting' | 'refused' | 'connected' | 'missed';
+    /** `connected`: it was answered with yes, and has not ended. `missed`: it ran out without an answer. `unreachable`: a connection that ended, as the two were not both there for 12 hours. */
+    readonly state: 'waiting' | 'refused' | 'connected' | 'missed' | 'unreachable';
     /** This side knocked. */
     readonly sent: boolean;
     readonly ours: ContactAgent;
@@ -58,7 +58,7 @@ export interface Contact {
 
 /** What one row says, and the one thing the person can do there. `answer` is Accept or Reject. `not-answered` is theirs to miss, `missed` is ours. */
 export interface Door {
-    readonly says: ContactStatus | 'waiting' | 'knocked' | 'refused' | 'not-answered' | 'missed' | 'connected' | 'paused-by-you' | 'paused-by-them' | 'paused-by-both';
+    readonly says: ContactStatus | 'waiting' | 'knocked' | 'refused' | 'not-answered' | 'missed' | 'unreachable' | 'connected' | 'paused-by-you' | 'paused-by-them' | 'paused-by-both';
     readonly offers: 'knock' | 'withdraw' | 'answer' | 'pause' | 'resume' | 'resume-all' | null;
     readonly knock?: string;
     readonly message?: string;
@@ -68,7 +68,7 @@ type Raw = Record<string, unknown>;
 const raw = (v: unknown): Raw | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : null);
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 const ROLES: readonly string[] = ['owner', 'team', 'service', 'client'];
-const STATES: readonly string[] = ['waiting', 'refused', 'connected', 'missed'];
+const STATES: readonly string[] = ['waiting', 'refused', 'connected', 'missed', 'unreachable'];
 
 function agentOf(v: unknown): ContactAgent | null {
     const a = raw(v);
@@ -143,6 +143,10 @@ export function passage(contact: Contact, ours: ContactAgent, theirs: ContactAge
     return contact.paused === null && knock.paused === null ? 'open' : 'paused';
 }
 
+/** Said on both sides, and to an agent whose mail still waited. */
+export const ENDED_BY_GAP = 'Connection ended, not reachable for 12 hours.';
+export const endedByGap = (contact: Contact, ours: ContactAgent, theirs: ContactAgent): boolean => between(contact, ours, theirs)?.state === 'unreachable';
+
 export const mayWrite = (contact: Contact, ours: ContactAgent, theirs: ContactAgent): boolean => passage(contact, ours, theirs) === 'open';
 
 /** A contact in the inbox: by its relationship, so a new one after a cut is somebody new. Never a workstation's or a guest's id. */
@@ -167,6 +171,8 @@ export function doorOf(contact: Contact, ours: ContactAgent, theirs: ContactAgen
     if (knock.state === 'waiting') return { says: knock.sent ? 'waiting' : 'knocked', offers: knock.sent ? 'withdraw' : 'answer', knock: knock.id };
     if (knock.state === 'refused') return { says: 'refused', offers: canKnock, knock: knock.id, ...(knock.message === null ? {} : { message: knock.message }) };
     if (knock.state === 'missed') return { says: knock.sent ? 'not-answered' : 'missed', offers: canKnock, knock: knock.id };
-    if (knock.paused === null) return { says: 'connected', offers: 'pause', knock: knock.id };
+    if (knock.state === 'unreachable') return { says: 'unreachable', offers: canKnock, knock: knock.id };
+    // Kept over a gap, but never called connected in it.
+    if (knock.paused === null) return { says: contact.status === 'offline' ? 'offline' : 'connected', offers: 'pause', knock: knock.id };
     return { says: `paused-by-${knock.paused}`, offers: knock.paused === 'them' ? 'pause' : 'resume', knock: knock.id };
 }

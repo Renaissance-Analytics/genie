@@ -1449,7 +1449,7 @@ async function main(): Promise<void> {
         startHelper: (launch) => { startOwnDetached('updater', helperLaunch(launch), updaterHelperEnv(process.env, home), 'genie-updater.log', true, () => { spawnUpdaterProcess(helperLaunch(launch), { logsDir: join(home, 'logs'), env: updaterHelperEnv(process.env, home) }); }); },
         defaultLaunch: updaterDefaultLaunch(process.env, process.execPath),
         windowConnected: () => engineRef?.windowConnected() ?? false,
-        exit: () => shutdown('an update is installing', true),
+        exit: () => shutdown('an update is installing'),
         log: (line) => { say(line); lifecycleLog(line); },
         // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
         // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
@@ -1795,7 +1795,7 @@ async function main(): Promise<void> {
     // own key asks for the pass, so it goes on with no window open and nobody signed in.
     const contactMail = new ContactMail({
         ...guestMailPorts,
-        contacts: { known: () => hostContactsNow?.book.known() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => { await hostContactsNow?.book.refresh(); } },
+        contacts: { known: () => hostContactsNow?.book.known() ?? false, fresh: () => hostContactsNow?.fresh() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => { await hostContactsNow?.book.refresh(); } },
         link: async (contact) => {
             if (!hostContactsNow) throw new Error('the contacts are not open yet');
             const pop = PopKeypair.generate();
@@ -4500,7 +4500,7 @@ async function main(): Promise<void> {
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
-    async function shutdown(why: string, forUpdate = false): Promise<void> {
+    async function shutdown(why: string): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
         try {
@@ -4542,8 +4542,6 @@ async function main(): Promise<void> {
             files?.close();
             issueWatch.stop();
             contactMail.stop();
-            // A quit ends the connections with contacts; an update does not (Tynn #1556).
-            if (!forUpdate) await hostContactsNow?.leave();
             hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');
