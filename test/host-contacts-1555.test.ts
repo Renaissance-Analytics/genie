@@ -8,6 +8,9 @@ import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { TynnTooOldLatch } from '../src/core/tynn-too-old.js';
 import { generateHostKeypair } from '../src/main/workstation-identity.js';
 import { WorkstationService } from '../src/main/workstation-service.js';
+import type { OwnAgent } from '../src/core/contacts.js';
+import type { AgentRecord } from '../src/core/identity.js';
+import { HostRegistry } from '../src/main/host-registry.js';
 import { rmHome } from './helpers/mail.js';
 
 /**
@@ -97,8 +100,10 @@ describe('the contacts of a running host', () => {
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
         homes.push(home);
-        const world = { now: 1_000_000, id: first as string | null, broken: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
+        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
         const asked: string[] = [];
+        const told: Array<{ path: string; agents: unknown }> = [];
+        const here = { agents: null as OwnAgent[] | null };
         const sockets: Socket[] = [];
         const timers: Array<{ fn: () => void; ms: number; off: boolean }> = [];
         let changes = 0;
@@ -113,12 +118,14 @@ describe('the contacts of a running host', () => {
                 if (path.endsWith('/broadcasting-config')) return answer(200, '{"broadcaster":"reverb","key":"k","host":"ws.example"}');
                 if (path.endsWith('/broadcasting-auth')) return answer(200, '{"auth":"signed"}');
                 if (init.method === 'DELETE') return answer(200, '{"cut":true}');
+                if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body!) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
                 const list = world.lists[path.split('/')[0]!] ?? [];
                 if (world.hold !== null) await world.hold;
                 return answer(200, JSON.stringify({ relationships: list }));
             },
             tooOld: new TynnTooOldLatch(),
             now: () => world.now,
+            agents: () => here.agents,
             socket: () => { const s = new Socket(); sockets.push(s); return s; },
             schedule: (fn, ms) => { const t = { fn, ms, off: false }; timers.push(t); return () => { t.off = true; }; },
             onChange: () => { changes += 1; },
@@ -134,7 +141,7 @@ describe('the contacts of a running host', () => {
         };
         const reads = () => asked.filter((a) => a.startsWith('GET') && a.endsWith('/relationships')).length;
         const ids = () => contacts.book.contacts().map((c) => c.id);
-        return { contacts, world, asked, sockets, timers, live, reads, ids, changes: () => changes };
+        return { contacts, world, asked, told, here, sockets, timers, live, reads, ids, changes: () => changes };
     }
 
     it('reads them at once, and again when it is live and at each push', async () => {
@@ -236,6 +243,79 @@ describe('the contacts of a running host', () => {
         expect(h.asked).toContain('DELETE ws-1/relationships/r1');
     });
 
+    // WHICH AGENTS HERE A CONTACT SEES (Tynn #1555): Tynn ends the connection of one that leaves the list, so nothing leaves it by a guess.
+    const mine = (name: string, workspace: string, ids: string[] = [workspace]): OwnAgent => ({ name, workspace, ids });
+    const plain = (...of: Array<[string, string]>) => of.map(([name, workspace]) => ({ name, workspace }));
+    const rights = (whole: boolean, ...ids: string[]) => ({ on: 'yours', capability: 'control', whole, workspaces: ids.map((id) => ({ id, name: id })) });
+
+    it('tells Tynn the agents of the workspaces it gave, by either id of a workspace, and only when that changed', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop', ['w1', 'tynn-shop']), mine('writer', 'atlas', ['w2'])];
+        h.world.lists['ws-1'] = [{ ...row('r1'), rights: rights(false, 'tynn-shop') }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', 'shop']) }]);
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop']), rights: rights(false, 'tynn-shop') }];
+        await h.contacts.book.refresh();
+        await settle();
+        expect(h.told).toHaveLength(1);
+        h.here.agents = [...h.here.agents, mine('till', 'shop', ['w1', 'tynn-shop'])];
+        h.contacts.agentsChanged();
+        await settle();
+        expect(h.told.at(-1)).toEqual({ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', 'shop'], ['till', 'shop']) });
+    });
+
+    it('gives all of them with the whole workstation, but none whose name Tynn would refuse the list for', async () => {
+        const h = await host();
+        h.here.agents = [mine('writer', 'atlas'), mine('front-desk', 'shop'), mine('<b>', 'shop'), mine('-x', 'shop')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), rights: rights(true) }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told.map((t) => t.agents)).toEqual([plain(['writer', 'atlas'], ['front-desk', 'shop'])]);
+    });
+
+    it('shows no agent by itself where nothing here was given, and takes away one that is gone', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop'), mine('writer', 'atlas')];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop'], ['gone', 'shop']) }, { ...row('r3'), agents: [] }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told).toEqual([{ path: 'ws-1/relationships/r1/agents', agents: plain(['front-desk', 'shop']) }]);
+    });
+
+    it('takes nothing away while the list of agents here cannot be read whole', async () => {
+        const h = await host();
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop']), rights: rights(true) }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told).toEqual([]);
+    });
+
+    it('keeps one whose folder is away: what its workspace is called cannot be read now', async () => {
+        const h = await host();
+        h.here.agents = [{ name: 'front-desk', workspace: null, ids: ['w1'] }];
+        h.world.lists['ws-1'] = [{ ...row('r1'), agents: plain(['front-desk', 'shop']), rights: rights(false, 'w1') }];
+        await h.contacts.look();
+        await settle();
+        expect(h.told).toEqual([]);
+    });
+
+    it('a list Tynn did not take is said again later, not at once and over again', async () => {
+        const h = await host();
+        h.here.agents = [mine('front-desk', 'shop')];
+        h.world.refuses = true;
+        h.world.lists['ws-1'] = [{ ...row('r1'), rights: rights(true) }];
+        await h.contacts.look();
+        await settle();
+        await h.contacts.book.refresh();
+        await settle();
+        expect(h.told).toHaveLength(1);
+        h.world.now += CONTACTS_RECHECK_MS;
+        await h.contacts.book.refresh();
+        await settle();
+        expect(h.told).toHaveLength(2);
+    });
+
     it('does nothing after it was stopped', async () => {
         const h = await host();
         await h.contacts.look();
@@ -247,5 +327,38 @@ describe('the contacts of a running host', () => {
         await settle();
         expect(h.asked).toHaveLength(n);
         expect(h.sockets.every((s) => s.closed)).toBe(true);
+    });
+});
+
+describe('the agents of this workstation by their addresses, as contacts are shown them', () => {
+    const agent = (name: string, workspaceId: string, more: object = {}) => ({ id: `${workspaceId}-${name}`, name, workspaceId, ...more }) as unknown as AgentRecord;
+    const registry = async (agents: AgentRecord[], more: object = {}) => {
+        const home = await mkdtemp(join(tmpdir(), 'own-agents-'));
+        const r = new HostRegistry({
+            readWorkspaces: async () => [{ id: 'w1', path: home }, { id: 'w2', path: home, asleep: true, hibernatedName: 'Atlas docs' }, { id: 'w3', path: join(home, 'away') }],
+            readAgents: async () => agents, ...more,
+        } as unknown as ConstructorParameters<typeof HostRegistry>[0]);
+        r.setNames(new Map([['w1', 'Shop front']]));
+        return { r, home };
+    };
+
+    it('has those of a sleeping workspace too, leaves out one nobody may write to, and does not guess a name of a folder that is away', async () => {
+        const { r, home } = await registry([agent('front-desk', 'w1'), agent('writer', 'w2'), agent('quiet', 'w1', { accessScope: 'none' }), agent('till', 'w3')]);
+        // Not read yet: not the same as having none.
+        expect(r.ownAgents()).toBeNull();
+        await r.refresh();
+        expect(r.ownAgents()).toEqual([
+            { name: 'front-desk', workspace: 'shop-front', ids: ['w1'] },
+            { name: 'writer', workspace: 'atlas-docs', ids: ['w2'] },
+            { name: 'till', workspace: null, ids: ['w3'] },
+        ]);
+        await rmHome(home, { recursive: true, force: true });
+    });
+
+    it('says nothing while an entry of the list cannot be read', async () => {
+        const { r, home } = await registry([agent('front-desk', 'w1')], { damagedAgents: [{ id: 'x', fault: 'broken' }] });
+        await r.refresh();
+        expect(r.ownAgents()).toBeNull();
+        await rmHome(home, { recursive: true, force: true });
     });
 });
