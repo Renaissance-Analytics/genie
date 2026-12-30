@@ -63,7 +63,8 @@ describe("the host's own stop", () => {
         const at = stop.indexOf('await recordBeforeStop(atStop,');
         expect(at).toBeGreaterThan(stop.indexOf('shuttingDown = true;'));
         for (const ends of ['mcpRecovery.dispose()', 'marketplaceHost.close()', 'host.stopAll()']) expect(stop.indexOf(ends)).toBeGreaterThan(at);
-        expect(host).toMatch(/hostDrainAgents\(\{\s*agents: atStop\.agents,\s*probe: atStop\.probe,/);
+        expect(host).toMatch(/const atStop: Required<ShutdownRecordPorts> = \{\s*agents: \(\) => hostRegistry\.listAgents\(\),/);
+        expect(host).toMatch(/hostDrainAgents\(\{\s*agents: \(\) => hostRegistry\.listAgents\(\),\s*probe: atStop\.probe,/);
         expect(host).toMatch(/readPending: atStop\.pending,\s*writeRunningAtQuit: atStop\.markRunningAtQuit,\s*writeInterruptedAtQuit: atStop\.markInterruptedAtQuit,/);
     });
 });
