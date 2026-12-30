@@ -826,6 +826,8 @@ for (const c of asked) {
         picture('stopped');
     }
     for (const s of people.splice(0)) await closeWindow(s);
+    // When each host of this case began and when it served: the next case starts with nothing there.
+    writeFileSync(join(run.out, `lifecycle-${c}.log`), readOr(join(GHOME, 'runtime', 'lifecycle.log')));
     results[c] = run.failures.length === before ? 'PASS' : 'FAIL';
     if (results[c] === 'FAIL') {
         const copy = join(run.out, `installer-said-${c}.log`);

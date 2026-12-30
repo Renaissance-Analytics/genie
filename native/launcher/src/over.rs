@@ -44,7 +44,8 @@ pub const NOT_HERE: u8 = 10;
 /// How long the installer may take over its packages, and over its own files.
 const PACKAGES_WAIT: Duration = Duration::from_secs(15 * 60);
 const FOLDER_WAIT: Duration = Duration::from_secs(2 * 60);
-/// The launcher's own hand-over is bounded at 30 s; one that waits for a host's update under way waits up to 10 minutes.
+/// The launcher's own hand-over is bounded at 30 s; one that waits for a host's update under way, or for a host that is still
+/// starting, waits up to 10 minutes. The time in which that start goes on does not count to the first of the two.
 const LAUNCHER_WAIT: Duration = Duration::from_secs(90);
 const LAUNCHER_WAIT_FOR_HOST: Duration = Duration::from_secs(12 * 60);
 /// The whole of the rest: the host's drain waits for its agents, and a host that does not come up goes back.
@@ -201,7 +202,7 @@ pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<
     let before = state::read(&roots.state_file()).map_err(Failed::NotChanged)?;
     let mut launcher_is_new = false;
     let result = match turn {
-        Turn::Running(build) => by_the_running_launcher(roots, &new, keys, &build, &mut launcher_is_new, say),
+        Turn::Running { build, started } => by_the_running_launcher(roots, &new, keys, &build, started, &mut launcher_is_new, say),
         Turn::Ours(_place) => at_rest(roots, &new, folder, &mut launcher_is_new, say),
     };
     result.map_err(|stop| {
@@ -219,7 +220,8 @@ pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<
 
 /// Who changes Genie: the launcher that runs, by its build, or this program, with the launcher's place held until it is done.
 enum Turn {
-    Running(String),
+    /// `started`: since this installer first looked.
+    Running { build: String, started: bool },
     Ours(Place),
 }
 
@@ -243,11 +245,12 @@ fn ready(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path
     let unpacked = unpack_all(roots, from, keys, say);
     match turn(roots, folder)? {
         // A launcher clears, as it starts, what was not whole yet: that is unpacked again. It has started, so it clears no more.
-        Turn::Running(build) if running.is_none() => Ok((Turn::Running(build), unpack_all(roots, from, keys, say)?)),
+        Turn::Running { build, .. } if running.is_none() => Ok((Turn::Running { build, started: true }, unpack_all(roots, from, keys, say)?)),
         // One may have run until just now. As it starts it clears what is not whole, and after an update whole builds too that
         // state.json does not name; that update may have been to a newer Genie. While the place is held none does either, so all
-        // is looked at now, and what fails is wrong with the files.
-        Turn::Ours(place) => Ok((Turn::Ours(place), unpack_and_check(roots, from, keys, say)?)),
+        // is looked at now. One of before Tynn #1584 clears what is not whole before it finds the place taken: so a second time.
+        // What fails then is wrong with the files.
+        Turn::Ours(place) => Ok((Turn::Ours(place), unpack_and_check(roots, from, keys, say).or_else(|_| unpack_and_check(roots, from, keys, say))?)),
         turn => Ok((turn, unpacked?)),
     }
 }
@@ -265,14 +268,14 @@ fn turn(roots: &Roots, folder: Option<&Path>) -> Result<Turn, String> {
     let t = Instant::now();
     loop {
         if let Ok(Some(build)) = answering(roots) {
-            return Ok(Turn::Running(build));
+            return Ok(Turn::Running { build, started: false });
         }
         if let Some(place) = take_place(roots)? {
             if !host_runs(roots) {
                 return Ok(Turn::Ours(place));
             }
             drop(place);
-            return started_again(roots, folder).map(Turn::Running);
+            return started_again(roots, folder).map(|build| Turn::Running { build, started: false });
         }
         if t.elapsed() >= START_WAIT {
             return Err("Genie was started meanwhile and did not answer. Nothing was changed.".to_string());
@@ -337,8 +340,9 @@ fn failed_since(before: &Value, now: &Value, track: Track) -> Option<String> {
 }
 
 /// WHAT RUNS NOW, by its own word (Tynn #1584): the launcher and the host that answer are the new ones. A host that ran while
-/// Genie was updated (`ran`) has to be there again. One that never did was stopped by the person, and stays so.
-fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool) -> Result<(), String> {
+/// Genie was updated (`ran`) has to be there again. One that never did was stopped by the person, and stays so. One the person
+/// stopped after `since`, when the update began, is no host that failed.
+fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool, since: u64) -> Result<(), String> {
     let t = Instant::now();
     loop {
         let (l, h) = (answering(roots).ok().flatten(), host::answering(roots));
@@ -350,6 +354,9 @@ fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool) -
             return Ok(());
         }
         if t.elapsed() >= START_WAIT {
+            if launcher_is && h.is_none() && host::stopped_since(roots, since) {
+                return Err("Genie's host is not running. Open Genie to start it.".to_string());
+            }
             let what = match (launcher_is, l, h) {
                 (false, Some(build), _) => format!("the launcher that runs is still {build}."),
                 (false, None, _) => "Genie's launcher does not answer.".to_string(),
@@ -362,15 +369,19 @@ fn what_runs(roots: &Roots, launcher: &str, host: Option<&str>, mut ran: bool) -
     }
 }
 
-fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], running: &str, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
+fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], running: &str, started: bool, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
+    let since = host::unix_ms();
     let of = |t: Track| new.iter().find(|(track, _)| *track == t).map(|(_, b)| b.as_str());
     let to = of(Track::Launcher).ok_or_else(|| known("this installer brings no launcher"))?;
-    let mut ran = host_runs(roots);
+    // A Genie started just now starts its host too, which may not be seen yet.
+    let mut ran = started || host_runs(roots);
     if compare_track_builds(to, running) == Ordering::Greater {
         say(Step::Launcher);
+        let mut start = host::StartSeen::new(roots);
         let answer = call_running(roots, "launcher.apply", json!([{"track": "launcher"}]))?.ok_or_else(|| "Genie's launcher closed before it could update.".to_string())?;
+        // A launcher changes itself once the host it is starting is there.
         let bound = if answer["waitsForHost"] == true { LAUNCHER_WAIT_FOR_HOST } else { LAUNCHER_WAIT };
-        let t = Instant::now();
+        let (t, mut moved) = (Instant::now(), Instant::now());
         loop {
             std::thread::sleep(Duration::from_millis(500));
             // Between the two launchers nobody answers, or one refuses while it leaves.
@@ -384,7 +395,10 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[Verif
                 }
                 _ => {}
             }
-            if t.elapsed() >= bound {
+            if start.moved(roots) {
+                moved = Instant::now();
+            }
+            if moved.elapsed() >= bound || t.elapsed() >= LAUNCHER_WAIT_FOR_HOST {
                 return Err(format!("Genie's launcher did not change to {to} in time.").into());
             }
         }
@@ -395,7 +409,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[Verif
     let st = state::read(&roots.state_file())?;
     let due: Vec<(Track, &str)> = new.iter().filter(|(t, b)| *t != Track::Launcher && st.installed(t.as_str()).as_deref() != Some(b.as_str())).map(|(t, b)| (*t, b.as_str())).collect();
     if due.is_empty() {
-        return Ok(what_runs(roots, to, of(Track::Host), ran)?);
+        return Ok(what_runs(roots, to, of(Track::Host), ran, since)?);
     }
     let asked = ask_for_the_rest(roots, of(Track::Host))?;
     let t = Instant::now();
@@ -429,7 +443,7 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], keys: &[Verif
         let left: Vec<&(Track, &str)> = due.iter().filter(|(t, b)| st.installed(t.as_str()).as_deref() != Some(*b)).collect();
         // The host is pointed at before it has come up, and goes back when it does not.
         if left.is_empty() && view.is_object() && !under_way {
-            return Ok(what_runs(roots, to, of(Track::Host), ran)?);
+            return Ok(what_runs(roots, to, of(Track::Host), ran, since)?);
         }
         if !at_rest_now || under_way {
             busy = Instant::now();

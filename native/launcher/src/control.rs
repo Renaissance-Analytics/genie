@@ -1003,7 +1003,6 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
         Some(_) => retry(bound, || single_instance(&roots))?,
         None => single_instance(&roots)?,
     };
-    crate::folder::sweep(&roots);
     let endpoint = endpoint(&roots)?;
     let listener = match handover {
         Some(_) => retry(bound, || LocalListener::bind_handed_over(&endpoint).map_err(|e| format!("the launcher's endpoint {endpoint} was not let go: {e}")))?,
@@ -1011,6 +1010,8 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
             if e.kind() == std::io::ErrorKind::AlreadyExists { already_running(&roots) } else { format!("the launcher's endpoint {endpoint} could not be made: {e}") }
         })?,
     };
+    // Only now is the place this launcher's on Windows too: until then an installer may have it, and be unpacking (Tynn #1584).
+    crate::folder::sweep(&roots);
     let token = new_token()?;
     let mut context = Context::new(roots, token);
     context.endpoint = endpoint;
