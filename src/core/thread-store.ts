@@ -990,7 +990,9 @@ export function historyRow(m: { position: number; message: unknown; recordedAt: 
     } else if (options.before !== undefined && Number.isFinite(at) && at >= options.before) return null;
     if (typeof message.kind !== 'string' || message.unserialisable === true) return null;
     // An OLD ledger is read bounded, never rewritten: an oversized tool row is cut to its preview here (Tynn story #386).
-    const { event } = boundToolEvent(message as unknown as StreamEvent, { sidecar: false });
+    const { event: bounded } = boundToolEvent(message as unknown as StreamEvent, { sidecar: false });
+    const joined = (bounded.kind === 'notice' && bounded.chat === true) || (bounded.kind === 'message' && bounded.behind !== undefined);
+    const event = joined && typeof writtenBy === 'string' ? { ...bounded, ofRun: writtenBy } : bounded;
     return { event, at: !Number.isFinite(at) ? null : typeof began === 'number' && began <= at ? began : at, position: m.position };
 }
 

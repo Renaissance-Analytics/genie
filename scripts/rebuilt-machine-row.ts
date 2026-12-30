@@ -301,7 +301,7 @@ async function main(): Promise<void> {
     const deckAfter = await attachDeck(w2.own, expected);
     check(JSON.stringify(keysOf(deckAfter)) === JSON.stringify(expected), '14-every-missing-secret-is-said', keysOf(deckAfter).join(', '));
     check(JSON.stringify(labelsOf(deckAfter, 'tynn')) === JSON.stringify(['Open Tynn in your browser', 'Dismiss']) && JSON.stringify(labelsOf(deckAfter, 'github')) === JSON.stringify(['Sign in to GitHub', 'Dismiss'])
-        && JSON.stringify(labelsOf(deckAfter, 'agent-keys')) === JSON.stringify(['Make new keys', 'Dismiss']) && JSON.stringify(labelsOf(deckAfter, 'workstation')) === JSON.stringify(['Register this machine again', 'Dismiss'])
+        && JSON.stringify(labelsOf(deckAfter, 'agent-keys')) === JSON.stringify([]) && JSON.stringify(labelsOf(deckAfter, 'workstation')) === JSON.stringify(['Register this machine again', 'Dismiss'])
         && JSON.stringify(labelsOf(deckAfter, 'devices')) === JSON.stringify(['Dismiss']), '15-each-with-its-action');
     check(deckAfter.find((i) => i.id === 'genie:attach:tynn')?.title === 'Sign in to Tynn again' && (deckAfter.find((i) => i.id === 'genie:attach:agent-keys')?.title ?? '').startsWith('2 agents'), '16-in-words');
     check(!/rpk_|test-word|PRIVATE KEY/.test(JSON.stringify(deckAfter)), '17-no-secret-is-said');

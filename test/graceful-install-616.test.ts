@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
 import { relaunchPlan } from '../src/core/upgrade-drain.js';
+import { recordShutdown } from '../src/main/shutdown-record.js';
 import { hostDrainAgents } from '../src/main/updates-host.js';
 import { UpdateHost, type DrainAgentsPort } from '../src/main/updater.js';
 
@@ -17,7 +18,7 @@ async function rig() {
     const agents = () => [{ id: 'a', name: 'atlas' }];
     const drain = new AgentShutdownDrain({ agents: () => agents().map((a) => ({ ...a, ...probe() })), notify: () => order.push('notify'), hold: () => { held = true; }, release: () => { held = false; } });
     const port: DrainAgentsPort = {
-        ...hostDrainAgents({ agents, probe, writeRunningAtQuit: async (ids) => { order.push('record running'); running.push([...ids]); }, writeInterruptedAtQuit: async (ids) => { order.push('record interrupted'); interrupted.push([...ids]); }, stopAll: async () => { order.push('stop agents'); } }),
+        ...hostDrainAgents({ agents, probe, record: () => recordShutdown({ agents, probe, markRunningAtQuit: async (ids) => { order.push('record running'); running.push([...ids]); }, markInterruptedAtQuit: async (ids) => { order.push('record interrupted'); interrupted.push([...ids]); } }), stopAll: async () => { order.push('stop agents'); } }),
         waitForSafe: (reason, progress) => drain.begin(reason, progress), force: () => drain.force(), release: () => drain.release(),
     };
     const host = new UpdateHost({

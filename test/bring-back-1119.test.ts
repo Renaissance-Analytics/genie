@@ -123,11 +123,11 @@ describe('a very long list', () => {
         expect(words.length).toBeLessThan(2_000);
         expect(words).toContain('[cut]');
     });
-    it('what is kept with the chat is bounded too, and the long one is still known when it runs again', () => {
+    it('what is kept with the chat is bounded too; of the long one only the beginning is known then, which proves nothing (Tynn #1627)', () => {
         const kept = keptCut(forty);
         expect(JSON.stringify(kept).length).toBeLessThan(10_000);
         const again = rows(...ran('n7', 'Bash', { command: heredoc, run_in_background: true, description: 'again' }), shell('n7', 'again'));
-        expect([...backIn(kept, again)]).toEqual(['b7']);
+        expect([...backIn(kept, again)]).toEqual([]);
         expect([...backIn(forty, again)]).toEqual(['b7']);
     });
 });
