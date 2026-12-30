@@ -37,11 +37,13 @@ function why(error: unknown): LocalAnswer {
 }
 
 /** Asks and reads the whole answer, bounded in time and size. Never throws. */
-export function askLocal(url: string, { body, timeoutMs, maxBytes = 8 * 1_048_576, ...request }: LocalRequest & { readonly body?: string; readonly timeoutMs: number; readonly maxBytes?: number }): Promise<LocalAnswer> {
+export function askLocal(url: string, { body, timeoutMs, maxBytes = 8 * 1_048_576, signal, ...request }: LocalRequest & { readonly body?: string; readonly timeoutMs: number; readonly maxBytes?: number; /** Called off: no answer. */ readonly signal?: AbortSignal }): Promise<LocalAnswer> {
     return new Promise((done) => {
         let asked: ClientRequest | null = null, connected = false;
-        const end = (said: LocalAnswer): void => { clearTimeout(limit); done(said); asked?.destroy(); };
-        const limit = setTimeout(() => { end({ kind: 'silent', connected }); }, timeoutMs);
+        const off = (): void => { end({ kind: 'silent', connected }); }, end = (said: LocalAnswer): void => { clearTimeout(limit); signal?.removeEventListener('abort', off); done(said); asked?.destroy(); };
+        const limit = setTimeout(off, timeoutMs);
+        if (signal?.aborted) { off(); return; }
+        signal?.addEventListener('abort', off);
         try {
             asked = openLocal(url, { ...request, headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }), ...request.headers } }, (answer) => {
                 const parts: Buffer[] = [];
