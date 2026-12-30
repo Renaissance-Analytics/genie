@@ -1419,10 +1419,7 @@ async function main(): Promise<void> {
     const atStop: Required<ShutdownRecordPorts> = {
         agents: () => hostRegistry.listAgents(),
         probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-        pending: async () => {
-            const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
-            return { running, interrupted };
-        },
+        pending: () => registryStore.readAtQuit(),
         markRunningAtQuit: (ids) => registryStore.writeRunningAtQuit(ids),
         markInterruptedAtQuit: (ids) => registryStore.writeInterruptedAtQuit(ids),
     };

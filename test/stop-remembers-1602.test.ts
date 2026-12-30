@@ -22,11 +22,11 @@ function genie() {
     const ports: Required<ShutdownRecordPorts> = {
         agents: () => [idle, working, stopped].map((id) => ({ id })),
         probe: (id) => { const s = sessions.get(id); return s ? { running: true, turnState: s.inTurn ? 'working' : 'idle', inTurn: s.inTurn } : null; },
-        pending: async () => ({ running: await store.readRunningAtQuit(), interrupted: await store.readInterruptedAtQuit() }),
+        pending: () => store.readAtQuit(),
         markRunningAtQuit: (ids) => store.writeRunningAtQuit(ids),
         markInterruptedAtQuit: (ids) => store.writeInterruptedAtQuit(ids),
     };
-    return { sessions, ports };
+    return { store, sessions, ports };
 }
 const onDisk = async () => { const next = new Store(dir); return { running: await next.readRunningAtQuit(), interrupted: await next.readInterruptedAtQuit() }; };
 const none = (error: unknown): void => { throw error; };
@@ -55,6 +55,25 @@ describe("the host's own stop", () => {
         expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
     });
 
+    it('an agent stopped just before because it was ready comes back, also when its place on the lists is still being written', async () => {
+        const { store, ports, sessions } = genie();
+        const listed = store.addToAtQuit(working, true);
+        sessions.delete(working);
+        await recordBeforeStop(ports, none);
+        await listed;
+        expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
+    });
+
+    it('an agent the person stopped just before stays stopped, also when it is still being taken off the lists', async () => {
+        const { store, ports, sessions } = genie();
+        await store.addToAtQuit(working, true);
+        sessions.delete(working);
+        const off = store.dropFromAtQuit(working);
+        await recordBeforeStop(ports, none);
+        await off;
+        expect(await onDisk()).toEqual({ running: [idle], interrupted: [] });
+    });
+
     it('a record that fails is said, and Genie stops', async () => {
         const said: string[] = [];
         await recordBeforeStop({ ...genie().ports, markRunningAtQuit: () => Promise.reject(new Error('the disk is full')) }, (error) => { said.push(String(error)); });
@@ -76,6 +95,7 @@ describe("the host's own stop", () => {
         expect(at).toBeGreaterThan(stop.indexOf('shuttingDown = true;'));
         for (const ends of ['mcpRecovery.dispose()', 'marketplaceHost.close()', 'host.stopAll()']) expect(stop.indexOf(ends)).toBeGreaterThan(at);
         expect(host).toMatch(/const atStop: Required<ShutdownRecordPorts> = \{\s*agents: \(\) => hostRegistry\.listAgents\(\),/);
+        expect(host).toMatch(/pending: \(\) => registryStore\.readAtQuit\(\),/);
         expect(host).toMatch(/hostDrainAgents\(\{\s*agents: \(\) => hostRegistry\.listAgents\(\),\s*probe: atStop\.probe,/);
         expect(host).toMatch(/readPending: atStop\.pending,\s*writeRunningAtQuit: atStop\.markRunningAtQuit,\s*writeInterruptedAtQuit: atStop\.markInterruptedAtQuit,/);
     });
