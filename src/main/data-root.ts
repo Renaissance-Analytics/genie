@@ -122,6 +122,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
+    state('runtime/local-copies.json', false, 'the names Genie added to the model servers on this machine: only these are ever taken away again'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/plugin-guard.json', false, 'the accounts whose Claude Code follows an administrator’s settings on this machine'),
