@@ -137,9 +137,19 @@ try {
     await whileStill('5a-asked-and-left', async () => await click(p, MISSING) && await click(p, thread(WREN)), () => gone(p, MISSING, 5_000));
     check(await has(p, TOAST, 20_000), '5b-it-is-said-in-the-window', await text(p, TOAST));
     await new Promise((r) => setTimeout(r, 10_000));
-    const no = await atBoth(p, '5-said-after-the-thread-was-left', () => fits(p, TOAST));
-    check(no.every((s) => s?.fits && s.says.includes('was not saved')), '5c-whole-and-still-there-after-10-seconds-at-both-widths', words(no));
-    check(await click(p, '[data-alert-toast-dismiss]') && await gone(p, TOAST), '5d-gone-with-its-close-button');
+    // In a narrow window a card that waits for the person stands open and this is a line (Tynn #1435), until it is pressed.
+    const LINE = '[data-toast-fold="line"]:has([data-alert-toast]) [data-toast-line]', lines = [];
+    const no = await atBoth(p, '5-said-after-the-thread-was-left', async () => {
+        if (await has(p, LINE, 1_000)) {
+            const cut = await p.evaluate((s) => { const e = document.querySelector(s), t = e.querySelector('span.truncate') ?? e, b = t.getBoundingClientRect(), r = document.createRange(); r.setStart(t.firstChild, 0); r.setEnd(t.firstChild, 'Not saved:'.length); return { says: t.textContent, seen: r.getBoundingClientRect().right <= b.right }; }, LINE);
+            await p.shot(join(OUT, '5-as-a-line-1024.png'));
+            lines.push({ ...cut, opened: await click(p, LINE) && await gone(p, LINE) });
+        }
+        return fits(p, TOAST);
+    });
+    check(lines.length === 1 && lines[0].seen && lines[0].opened && lines[0].says.startsWith('Not saved: '), '5c-its-line-in-a-narrow-window-says-what-went-wrong-and-opens', words(lines));
+    check(no.every((s) => s?.fits && s.says.includes('Not saved: ')), '5d-whole-and-still-there-after-10-seconds-at-both-widths', words(no));
+    check(await click(p, '[data-alert-toast-dismiss]') && await gone(p, TOAST), '5e-gone-with-its-close-button');
 
     // A THREAD IS DELETED. What was typed in it before is there again.
     check(await click(p, thread(ATLAS)) && await has(p, BOX) && await until(async () => await value(BOX) === 'And then stop.', 5_000), '6a-CONTROL-its-own-words-are-there', words(await value(BOX)));

@@ -207,7 +207,9 @@ try {
     const alone = await atBoth(own, '8-why-not-in-the-sites-own-window', () => fits(own, LINE));
     check(alone.every((s) => s?.fits && s.above), '8b-whole-and-over-the-page-at-both-widths', words(alone));
     check(!(await has(browser, LINE, 500)), '8c-and-only-there');
-    check(await click(own, POP) && await until(async () => (await frameOf(true)()) === null, 20_000) === true, '8d-back-to-the-panel');
+    // The press closes the window it is made in, which then answers nothing any more: that it is gone is what counts.
+    void click(own, POP).catch(() => {});
+    check(await until(async () => (await frameOf(true)()) === null, 20_000) === true, '8d-back-to-the-panel');
     own.close(); browser.close();
 
     // ASKED IN ONE OF GENIE'S WINDOWS, SEEN IN THE OTHER: with a front door the host asks for the password first, and works until it has it.
