@@ -196,7 +196,7 @@ describe('a Stop during the wait', () => {
         expect(old.host.endedForShutdown(atlas.id)).toBe(false);
         expect(old.drain.ended()).toEqual([]);
         await expect.poll(() => old.store.readRunningAtQuit()).toEqual([]);
-        await expect.poll(() => messages(old).find((m) => m.text === 'rename the folder')?.undelivered).toBe(true);
+        await expect.poll(() => messages(old).find((m) => m.text === 'rename the folder')).toMatchObject({ delivered: false, queued: false });
         await old.ends();
         const g = await next();
         expect(g.runs).toEqual([]);
@@ -336,7 +336,7 @@ describe('an update that is called off', () => {
         await g.waiting();
         await g.host.promptWith(atlas.id, 'rename the folder', []);
         g.drain.release();
-        await expect.poll(() => messages(g).find((m) => m.text === 'rename the folder')?.undelivered).toBe(true);
+        await expect.poll(() => messages(g).find((m) => m.text === 'rename the folder')).toMatchObject({ delivered: false, queued: false });
         expect(g.said.join('\n')).toContain('no active account');
         expect(await g.host.promptWith(atlas.id, 'the newer one', [])).toEqual({ ok: false, reason: null });
         g.host.start(atlas, dir);
