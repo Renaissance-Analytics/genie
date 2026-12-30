@@ -202,6 +202,57 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
     });
 });
 
+/** Its message goes again once the provider has room, and its process has gone: also ended to be started again. */
+const LOADED: (typeof WAYS)[string] = {
+    cut: true,
+    go: (g) => { const others = new Set(g.timers); g.first().events.onTurnEnd?.(BUSY as never); g.first().exit(); for (const fire of g.timers.filter((t) => !others.has(t))) fire(); },
+};
+
+// THE PERSON'S STOP BETWEEN THE TWO RUNS (Tynn #1542, found with #1541): the old process still ends, nothing runs yet, no update waits.
+describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOADED }))('a Stop between its two runs: %s', { timeout: 30_000 }, (_name, way) => {
+    const between = async (): Promise<Genie> => {
+        const g = genie({ slow: true });
+        g.begins();
+        g.host.prompt(atlas.id, 'the older one', 'you');
+        void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        return g;
+    };
+    const over = async (g: Genie) => { g.letItEnd(); await g.host.ended(atlas.id); await wait(1_200); };
+
+    it('CONTROL: without a Stop it is started again', async () => {
+        const g = await between();
+        await over(g);
+        expect(g.of(atlas.id)).toHaveLength(2);
+    });
+
+    it('it is not started again', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        await over(g);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.startedIds()).not.toContain(atlas.id);
+    });
+
+    it('the Stop is answered, and the agent is shown as stopped', async () => {
+        const g = await between();
+        expect(g.host.stop(atlas.id)).toBe(true);
+        const now = g.host.probe(atlas.id);
+        expect({ running: now?.running === true, starting: now?.starting === true, restarting: now?.account?.restarting === true }).toEqual({ running: false, starting: false, restarting: false });
+    });
+
+    it('what waited says that it was not sent', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        await over(g);
+        // One the old run was given is that run's.
+        if (g.first().prompts.join('').includes('the older one')) return;
+        const messages = () => chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: g.host.ledgerFor(atlas.id) } as never);
+        await expect.poll(() => messages().find((m) => m.text === 'the older one'), { timeout: 5_000 }).toMatchObject({ delivered: false, queued: false });
+        expect(g.all()).not.toContain('the older one');
+    });
+});
+
 describe('an update between its two runs, the rest', { timeout: 60_000 }, () => {
     it.each(['goes on', 'is called off'] as const)('the provider was busy and the agent gone: its message is sent again after an update that %s, once', async (how) => {
         const g = genie({ slow: true });
