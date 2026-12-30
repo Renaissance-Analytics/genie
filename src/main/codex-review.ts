@@ -31,7 +31,7 @@ export interface CodexReviewLaunch {
     readonly allowEnv: readonly string[];
 }
 
-/** Variables that are for the files that say whom to trust. What is in such a file is not looked at. */
+/** Variables that are for the files that say whom to trust. */
 const CERTIFICATES = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
 /**
  * ALL THAT CODEX ITSELF IS GIVEN of Genie's environment. PATH: its npm program starts with `node`. HOME and CODEX_HOME: its sign-in and
