@@ -97,6 +97,24 @@ describe('2. Open never brings forward another account’s window, or a dropped 
         expect(windowsLeftByAccountChange(windows, null)).toEqual(['relay:ws_b', 'relay:ws_c']);
     });
 
+    it('signed out: a window whose connection is over for good stays, for it says why; one that is connected goes, and nobody else gets either (Tynn #1587)', () => {
+        const windows = [
+            { key: 'relay:says-why', relay: true, openedBy: 'tynn.ai#62', over: true },
+            { key: 'relay:connected', relay: true, openedBy: 'tynn.ai#62', over: false },
+        ];
+        expect(windowsLeftByAccountChange(windows, null)).toEqual(['relay:connected']);
+        expect(windowsLeftByAccountChange(windows, 'tynn.ai#62')).toEqual([]);
+        expect(windowsLeftByAccountChange(windows, 'tynn.ai#63')).toEqual(['relay:says-why', 'relay:connected']);
+    });
+
+    it('wired: the window tells main that its connection is over for good, and takes it back only when it is connected again', () => {
+        // Not while it dials once more: Tynn's no to that very dial is what signs this Genie out.
+        expect(app).toMatch(/const over = state\?\.connected === true \? false : relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\) \? true : null;\s*useEffect\(\(\) => \{ if \(over !== null\) window\.genie\?\.remoteWindows\?\.connectionOver\?\.\(over\); \}, \[over\]\);/);
+        expect(preload).toMatch(/connectionOver: \(over\) => \{ ipcRenderer\.send\('genie:remote-connection-over', over\); \}/);
+        expect(main).toMatch(/ipcMain\.on\('genie:remote-connection-over', \(event, over: unknown\) => \{\s*const win = BrowserWindow\.fromWebContents\(event\.sender\);\s*if \(win\) remoteWindowOver\.set\(win, over === true\);\s*if \(over !== true\) closeRelayWindowsOfOtherAccounts\(\);\s*\}\);/);
+        expect(main).toMatch(/openedBy: remoteWindowAccount\.get\(w\) \?\? null, over: remoteWindowOver\.get\(w\) === true \}\)/);
+    });
+
     it('the account is the Tynn host and the user, never only one of them', () => {
         expect(accountKeyOf({ signedIn: true, host: 'https://tynn.ai', user: { name: 'M0 Owner', email: 'm0-owner@example.com' } })).toBe('https://tynn.ai#m0-owner@example.com');
         expect(accountKeyOf({ signedIn: false })).toBeNull();
