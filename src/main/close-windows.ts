@@ -86,6 +86,7 @@ export function closePorts(input: {
     readonly show: MessageBox;
     readonly notSaved: (words: string) => void;
     readonly goneWithout: (paths: readonly string[]) => void;
+    readonly givenUp?: () => void;
     readonly log: (line: string) => void;
 }): ClosePorts {
     const { windows, shelf } = input;
@@ -97,6 +98,7 @@ export function closePorts(input: {
         save: (edit, ms) => saveThrough(windows, shelf, edit, ms),
         notSaved: input.notSaved,
         goneWithout: input.goneWithout,
+        ...(input.givenUp ? { givenUp: input.givenUp } : {}),
         log: input.log,
     };
 }

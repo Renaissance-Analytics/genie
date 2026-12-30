@@ -66,6 +66,8 @@ import { useTabPastChat } from './tab-past-chat.js';
 import { TitleBar } from './components/TitleBar.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { HostUpdatePrompt, type HostUpdateControl } from './components/HostUpdatePrompt.js';
+import { UnsavedThereModal, type UpdateAnswer } from './components/UnsavedThere.js';
+import { unsavedOf, type InstallAsk } from '../core/update-unsaved.js';
 import { hostBehind, type HostUpdateStep } from '../core/host-update-offer.js';
 import { shownBuild } from '../core/host-version.js';
 import { UpdateWindow } from './components/UpdateWindow.js';
@@ -493,7 +495,7 @@ export type ShellRemote = {
     /** The host's menu on the badge (Tynn #1108): its OWNER only. */
     update?: HostUpdateControl;
     /** The prompt under the title bar when the host is behind (Tynn #1108); absent/`null` = not shown. */
-    updatePrompt?: { hostBuild: string | null; clientBuild: string | null; step: HostUpdateStep | null; onUpdate: () => void; onDismiss: () => void } | null;
+    updatePrompt?: { hostBuild: string | null; clientBuild: string | null; step: HostUpdateStep | null; onUpdate: (answer?: UpdateAnswer) => void; onDismiss: () => void } | null;
 } | null;
 
 /** The dock's panels, as the notice names them (§4.4). */
@@ -828,9 +830,12 @@ function ShellBody({
         })
         : NO_DECK_ITEMS;
     const [installAsked, setInstallAsked] = useState(false);
-    const askInstall = (): Promise<unknown> => {
+    /** Held back, for so many files there are only in memory (Tynn #1360). */
+    const [unsavedThere, setUnsavedThere] = useState(0);
+    const askInstall = (ask?: InstallAsk): Promise<unknown> => {
         setInstallAsked(true);
-        return updates.install().then((r) => { if (!r) setInstallAsked(false); }, (error: unknown) => { setInstallAsked(false); throw error; });
+        setUnsavedThere(0);
+        return updates.install(ask).then((r) => { const held = unsavedOf(r); setUnsavedThere(held); if (!r || held > 0) setInstallAsked(false); }, (error: unknown) => { setInstallAsked(false); throw error; });
     };
     /** The step an update's button names. */
     const updateStep = (action: SignalAction): unknown => (action === 'update-download' ? updates.download() : action === 'update-check' ? updates.check() : action === 'launcher-updates' ? updates.openLauncher?.() : action === 'update-install' ? askInstall() : undefined);
@@ -840,7 +845,7 @@ function ShellBody({
         state: updateState,
         check: () => updates.check(),
         download: () => updates.download(),
-        install: askInstall,
+        install: () => askInstall(),
         openLauncher: () => updates.openLauncher?.(),
     };
     // The update window (what is in the update): open from the header's update button until closed.
@@ -860,7 +865,7 @@ function ShellBody({
             state: updateState,
             check: () => updates.check(),
             download: () => updates.download(),
-            install: askInstall,
+            install: () => askInstall(),
             openLauncher: () => updates.openLauncher?.(),
         },
     };
@@ -1077,6 +1082,7 @@ function ShellBody({
                     onAction={updateStep}
                 />
             ) : null}
+            {unsavedThere > 0 ? <UnsavedThereModal files={unsavedThere} onAnswer={(answer) => (answer === 'anyway' ? askInstall({ anyway: true }) : setUnsavedThere(0))} /> : null}
             {restartScreen && !scoped ? <InstallScreen screen={restartScreen} onForce={() => updates.forceDrain?.()} /> : null}
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
             {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (

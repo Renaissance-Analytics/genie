@@ -326,7 +326,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             state: () => read((bridge) => bridge.updates.state()),
             check: () => read((bridge) => bridge.updates.check()),
             download: () => read((bridge) => bridge.updates.download()),
-            install: () => read((bridge) => bridge.updates.install()),
+            install: (ask) => read((bridge) => bridge.updates.install(ask)),
             forceDrain: () => read((bridge) => bridge.updates.forceDrain?.() ?? Promise.resolve(false)),
             notes: () => read((bridge) => bridge.updates.notes!()),
             openLauncher: () => read((bridge) => bridge.updates.openLauncher?.() ?? Promise.resolve(false)),

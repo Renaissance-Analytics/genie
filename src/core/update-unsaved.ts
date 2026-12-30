@@ -11,7 +11,13 @@ export interface InstallAsk {
 }
 export interface InstallHeld { readonly unsaved: number }
 
-export function readInstallAsk(_raw: unknown): InstallAsk { return {}; }
+export function readInstallAsk(raw: unknown): InstallAsk {
+    const { canAsk, anyway } = (typeof raw === 'object' && raw !== null ? raw : {}) as { canAsk?: unknown; anyway?: unknown };
+    return { ...(canAsk === true ? { canAsk } : {}), ...(anyway === true ? { anyway } : {}) };
+}
 /** The files an answer names as not saved, or 0 where the update was not held back. */
-export function unsavedOf(_answer: unknown): number { return 0; }
-export function unsavedThereWords(_files: number): string { return ''; }
+export function unsavedOf(answer: unknown): number {
+    const { unsaved } = (typeof answer === 'object' && answer !== null ? answer : {}) as { unsaved?: unknown };
+    return typeof unsaved === 'number' && unsaved > 0 ? unsaved : 0;
+}
+export const unsavedThereWords = (files: number): string => `${files} ${files === 1 ? 'file on that computer has' : 'files on that computer have'} edits that are not saved.`;

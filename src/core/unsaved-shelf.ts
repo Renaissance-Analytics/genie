@@ -89,6 +89,8 @@ export interface ShelfOptions {
     readonly totalChars?: number;
     /** Other pages write to the same disk: what is taken gets a name of its own, so two of them never write over each other. */
     readonly shared?: boolean;
+    /** What is held, or not handed over, may be another now. */
+    readonly changed?: () => void;
 }
 
 export const sizeOf = (f: UnsavedFile): number => f.text.length + f.read.text.length;
@@ -135,6 +137,7 @@ export class UnsavedShelf {
 
     /** What changed in a panel: these are unsaved as they are now, and those are not any more. */
     put(at: UnsavedPlace, panel: string, files: readonly UnsavedFile[], gone: readonly string[]): ShelfAnswer {
+        this.#options.changed?.();
         for (const file of files) this.#keep(at, panel, file);
         for (const held of this.#in(at)) if (this.#isOf(held, panel) && gone.includes(held.edit.path)) this.#remove(held);
         return this.#answer(at, panel);
@@ -147,6 +150,7 @@ export class UnsavedShelf {
         // A renamed file has its new name on disk before the old one goes.
         if (writes.some((w) => w !== null)) await Promise.all(writes);
         for (const { held, edit } of going) if (held.edit === edit) this.#remove(held);
+        this.#options.changed?.();
         return this.#answer(at, panel);
     }
 
@@ -156,6 +160,7 @@ export class UnsavedShelf {
         const now = Object.entries(files).map(([path, why]) => before.find((b) => b.path === path && b.why === why && b.machine === at.machine && b.workspaceId === at.workspaceId)
             ?? { machine: at.machine, workspaceId: at.workspaceId, path, why, panel, at: this.#now(), edit: null });
         if (now.length === 0) this.#notHanded.delete(panel); else this.#notHanded.set(panel, now);
+        this.#options.changed?.();
     }
 
     /** What goes when Genie goes now. Write what can be written first (`flush`), or that is among it. */
@@ -171,6 +176,7 @@ export class UnsavedShelf {
     saved(edit: UnsavedEdit): void {
         const held = this.#held.get(edit.id);
         if (held?.edit === edit) this.#remove(held);
+        this.#options.changed?.();
     }
 
     /** A panel goes: this is all it had unsaved, and it holds nothing any more. A window that closes may say it twice. */
@@ -185,6 +191,7 @@ export class UnsavedShelf {
     release(gone: (panel: string) => boolean): void {
         this.#free(gone);
         for (const said of [this.#letGo, this.#notHanded]) for (const panel of [...said.keys()]) if (gone(panel)) said.delete(panel);
+        this.#options.changed?.();
     }
 
     /** The files with unsaved edits on a machine, or in one workspace of it. */
@@ -202,6 +209,7 @@ export class UnsavedShelf {
             }
             this.#remove(held);
         }
+        this.#options.changed?.();
     }
 
     /**

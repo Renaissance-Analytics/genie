@@ -135,6 +135,7 @@ import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/hos
 import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
+import type { UpdateAnswer } from './components/UnsavedThere.js';
 import { openedHere } from './opened-here.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
@@ -620,12 +621,14 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     // UPGRADE THE CONNECTED HOST (Tynn #822; Genie 1's remote.upgradeHost): its own updater over the link; the drop while
     // it restarts is expected, and the window reconnects until it answers (core/host-upgrade.ts).
     const [upgrade, setUpgrade] = useState<HostUpgradeStep | null>(null);
-    const startUpgrade = (): void => {
+    const startUpgrade = (answer?: UpdateAnswer): void => {
         const c = client;
         const target = last.current;
+        if (answer === 'cancel') { setUpgrade(null); return; }
         if (!c || !target) return;
         void runHostUpgrade({
-            updates: { check: () => c.bridge.updates.check(), download: () => c.bridge.updates.download(), install: () => c.bridge.updates.install() },
+            updates: { check: () => c.bridge.updates.check(), download: () => c.bridge.updates.download(), install: (ask) => c.bridge.updates.install(ask) },
+            ...(answer === 'anyway' ? { anyway: true as const } : {}),
             reconnect: () => connectTo(target.url, target.label),
             sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
             now: () => Date.now(),
@@ -645,8 +648,9 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     const [updateDismissed, setUpdateDismissed] = useState<string[]>([]);
     const clientNow = useRef<RemoteClient | null>(null);
     useEffect(() => { clientNow.current = client; }, [client]);
-    const startHostUpdate = (): void => {
+    const startHostUpdate = (answer?: UpdateAnswer): void => {
         const c = client;
+        if (answer === 'cancel') { hostStepNow.current = null; setHostStep(null); return; }
         if (!c || hostUpdateRunning(hostStepNow.current)) return;
         const step = (next: HostUpdateStep): void => { hostStepNow.current = next; setHostStep(next); };
         /*
@@ -658,7 +662,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         const updateOnly = c.state().compatible === false;
         let dialing: Promise<unknown> | null = null;
         void runHostUpdate({
-            request: () => c.requestHostUpdate(),
+            request: () => c.requestHostUpdate(answer === 'anyway' ? true : undefined),
             read: async () => {
                 const now = clientNow.current;
                 if (now) {
@@ -816,7 +820,7 @@ interface RemoteHostUpdate {
     /** The prompt is shown: offered to the owner on connection, or an update is running or has a result. */
     readonly offered: boolean;
     readonly host: string | null;
-    readonly start: () => void;
+    readonly start: (answer?: UpdateAnswer) => void;
     readonly dismiss: () => void;
 }
 

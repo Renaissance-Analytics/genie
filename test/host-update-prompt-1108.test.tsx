@@ -77,7 +77,7 @@ describe('the window asks the host (wiring)', () => {
     const shell = readFileSync('src/renderer/Shell.tsx', 'utf8');
 
     it('App asks `host.update` and reads `host.version` through the remote client, and hands the update to the Shell', () => {
-        expect(app).toMatch(/\.requestHostUpdate\(\)/);
+        expect(app).toContain("c.requestHostUpdate(answer === 'anyway' ? true : undefined)");
         expect(app).toMatch(/\.checkHost\(\)/);
         expect(app).toMatch(/runHostUpdate\(/);
         expect(app).toMatch(/hostUpdateOffered\(/);

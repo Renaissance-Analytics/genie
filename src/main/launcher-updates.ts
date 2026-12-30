@@ -1,4 +1,5 @@
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
+import { unsavedThereWords } from '../core/update-unsaved.js';
 import type { UpdateScope } from '../core/update-kind.js';
 import type { LauncherAnswer } from './launcher-control.js';
 import type { NotesTrack } from '../core/update-notes.js';
@@ -162,15 +163,18 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
 
 export interface UpdatesCalls {
     call(method: string, args: readonly unknown[], caller: { window: boolean; launcher?: boolean; launcherFirst?: boolean }): Promise<unknown>;
+    /** The files that the update would take from the windows there (updates-host.ts). */
+    unsavedThere?(): number;
 }
 
 /**
  * `host.update` from a paired owner (Tynn #894; the stub's place): the launcher's check, then this host's install through
  * its own drain, which ends in the launcher's swap. Answered as soon as the install has started; the drain takes a while.
+ * Not over edits that are only in memory there, until the person says so (Tynn #1360).
  */
-export function launcherHostUpdate(service: UpdatesCalls, hostName: string): (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer> {
+export function launcherHostUpdate(service: UpdatesCalls, hostName: string): (who: { label: string; connectionId: string; anyway?: boolean }) => Promise<HostUpdateAnswer> {
     const caller = { window: false, launcher: true } as const;
-    return async () => {
+    return async ({ anyway }) => {
         let state: { phase?: unknown; version?: unknown } | null;
         try {
             state = (await service.call('check', [], caller)) as typeof state;
@@ -181,6 +185,8 @@ export function launcherHostUpdate(service: UpdatesCalls, hostName: string): (wh
         if ((state?.phase !== 'available' && state?.phase !== 'downloaded') || version === null) {
             return { started: false, reason: `${hostName} is up to date: there is no host update to install.` };
         }
+        const unsaved = anyway === true ? 0 : service.unsavedThere?.() ?? 0;
+        if (unsaved > 0) return { started: false, reason: unsavedThereWords(unsaved), unsaved };
         // Asked by a person elsewhere, not by the launcher: its own update comes first (Tynn #1234).
         void service.call('install', [], { ...caller, launcherFirst: true }).catch(() => undefined);
         return { started: true, reason: `${hostName} is updating to ${version}: its agents pause at a safe moment and come back after.` };

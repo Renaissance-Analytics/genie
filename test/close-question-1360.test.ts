@@ -371,7 +371,7 @@ describe('main asks at each way out', () => {
         expect(part('replica.onInstalling(', '\n        });')).toContain('closing?.mayClose(WHEN_AN_UPDATE_CLOSES)');
         expect(part("ipcMain.handle('genie:unsaved-files-may-install'", '\n    });')).toContain('closing?.mayClose(WHEN_THE_PERSON_CLOSES)');
         const bridge = readFileSync('src/renderer/bridge.ts', 'utf8');
-        expect(bridge).toContain('install: () => installAsked(preload.unsavedFiles, () => local.updates.install())');
+        expect(bridge).toContain('install: (ask) => installAsked(preload.unsavedFiles, () => local.updates.install(ask))');
     });
 
     it('an update that leaves Genie open is said to the question, each way it can end', () => {

@@ -6,6 +6,7 @@ import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../c
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
 export type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
 import { installAsked } from '../core/install-asked.js';
+import type { InstallAsk, InstallHeld } from '../core/update-unsaved.js';
 import { localSession, type LocalProtocolControl, type WorkspaceProtocolKey } from './local-session.js';
 import type { BoardActionInput, BoardLiveSignal, BoardScope, TynnBoardHost } from '../core/tynn-board.js';
 import type { TynnPage, TynnPageActionInput, TynnPageQuery, TynnTabHost } from '../core/tynn-pages.js';
@@ -727,7 +728,8 @@ export interface GenieBridge {
         subscribe(onChange: (state: UpdateState) => void): () => void;
         check(): Promise<UpdateState>;
         download(): Promise<boolean>;
-        install(): Promise<{ report: string } | null>;
+        /** `unsaved`: not started, for so many files on that computer have edits only in memory; asked again with `anyway`, it is. */
+        install(ask?: InstallAsk): Promise<{ report: string } | InstallHeld | null>;
         forceDrain?(): Promise<boolean>;
         /** Read the release notes again when what is held is empty, unavailable or partial (UpdateHost.refreshNotes). */
         notes?(): Promise<UpdateState | null>;
@@ -918,7 +920,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: { ...local.updates, install: () => installAsked(preload.unsavedFiles, () => local.updates.install()) }, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: { ...local.updates, install: (ask) => installAsked(preload.unsavedFiles, () => local.updates.install(ask)) }, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

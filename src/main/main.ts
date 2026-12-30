@@ -102,6 +102,7 @@ import { registerUnsavedFiles } from './unsaved-files-ipc.js';
 import { AskWindows, closePorts, windowOf } from './close-windows.js';
 import { CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_LAUNCHER_CLOSES, WHEN_THE_PERSON_CLOSES } from '../core/close-question.js';
 import type { LostEdit } from '../core/unsaved-shelf.js';
+import { UnsavedCount } from './unsaved-count.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { FormDraftStore } from './form-draft-store.js';
 import { readFormWords } from '../core/form-drafts.js';
@@ -350,6 +351,8 @@ let mainClosedByPerson = false;
 
 /** The question about what is typed in files and goes with Genie (Tynn #1360, core/close-question.ts); `null` until boot has the shelf. */
 let closing: CloseQuestion | null = null;
+/** How many files are only in memory here, for genie-host. Set with it. */
+let unsavedCount: UnsavedCount | null = null;
 /** The files whose edits were lost at the last close, until the person closes that line. Set with it. */
 let lostEdits: LostEdits | null = null;
 /** It was answered, and this is the quit that follows. */
@@ -1383,7 +1386,7 @@ async function boot(): Promise<void> {
                     // How the host starts its updater helper (P5b): this executable, in a dev run this app's path, and the switches this
                     // window was started with that an Electron needs to start at all here (the sandbox, the display, the password store).
                     // This window says it is one (Tynn #898): genie-host's install, whoever asks it, spares it and waits for it to go.
-                    void client.updates().announce().catch(() => {});
+                    void client.updates().announce().catch(() => {}).then(() => { unsavedCount?.linked(); });
                     void client.updates().publishLaunch({ file: process.execPath, args: [...(app.isPackaged ? [] : [app.getAppPath()]), '--updater', ...windowLaunchFlags(process.argv)] }).catch(() => {});
                     void client.browserCall('whoami', []).then((id) => { browserConnection = String(id); }, () => {});
                     cookieBridge?.relinked();
@@ -1683,7 +1686,7 @@ async function boot(): Promise<void> {
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
     // WHAT IS TYPED IN A FILE AND NOT SAVED, on this device (Tynn #1360), by the machine and workspace it is on. A panel is known by its
     // window too: one that is gone without a word holds nothing any more.
-    const unsavedFiles = openUnsavedFiles(app.getPath('userData'));
+    const unsavedFiles = openUnsavedFiles(app.getPath('userData'), { changed: () => { unsavedCount?.changed(); } });
     process.on('exit', () => unsavedFiles.flush());
     app.on('will-quit', () => unsavedFiles.flush());
     const unsavedWindows: AskWindows = new AskWindows(() => windowsWithFiles());
@@ -1702,12 +1705,22 @@ async function boot(): Promise<void> {
         windows: unsavedWindows, shelf: unsavedFiles, show: message,
         notSaved: (words) => { void message({ type: 'warning', title: 'Not saved', message: words, buttons: ['OK'], noLink: true }); },
         goneWithout: (paths) => { lost.goneWithout(paths); },
+        givenUp: () => { unsavedCount?.changed(); },
         log: (line) => { rendererErrorLog?.(line); },
     }));
+    unsavedCount = new UnsavedCount({
+        count: () => closing?.inMemory(unsavedFiles.lost(), Date.now()) ?? { files: 0, later: false },
+        tell: (files) => agentEngineLink?.client.updates().unsaved(files) ?? Promise.resolve(),
+    });
+    unsavedCount.linked();
     // An update that closes Genie, asked about before it starts: its agents are stopped by the time Genie closes. One that lets the window stay asks nothing.
-    ipcMain.handle('genie:unsaved-files-may-install', () => {
+    // The host is told what the person gave up, or it would hold this update back for it.
+    ipcMain.handle('genie:unsaved-files-may-install', async () => {
         const update = updates?.state();
-        return update?.phase !== 'downloaded' || installQuit(update.scope, launcherLink(process.env) !== null) === 'stay' ? true : closing?.mayClose(WHEN_THE_PERSON_CLOSES) ?? true;
+        if (update?.phase !== 'downloaded' || installQuit(update.scope, launcherLink(process.env) !== null) === 'stay') return true;
+        if (await (closing?.mayClose(WHEN_THE_PERSON_CLOSES) ?? true) === false) return false;
+        await unsavedCount?.now();
+        return true;
     });
     // The install was refused before it began. One that goes on says itself how it ends (`updating`).
     ipcMain.on('genie:unsaved-files-not-installed', () => { if (updates?.state().phase !== 'installing') closing?.stays(); });

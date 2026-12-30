@@ -23,6 +23,7 @@ import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
+import type { InstallHeld } from '../core/update-unsaved.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
@@ -123,7 +124,7 @@ export interface RemoteClient {
      * Ask the host to update (Tynn #894; the owner, 2026-11-18: the client triggers host updates). Works outside the support
      * window too. Never takes the baton: in conference mode it is any owner device's to ask.
      */
-    requestHostUpdate(): Promise<{ ok: true; value: HostUpdateAnswer } | { ok: false; reason: string }>;
+    requestHostUpdate(anyway?: true): Promise<{ ok: true; value: HostUpdateAnswer } | { ok: false; reason: string }>;
     /** Read the host's version and window again, at any time while linked; `hostUpdate` in the state follows. */
     checkHost(): Promise<HostUpdateView>;
     /** The person has read the last refusal. */
@@ -959,7 +960,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             subscribe: (onChange) => on(local ? LOCAL_EVENTS.updates : 'updates', (p) => onChange(p as UpdateState)),
             check: () => read<UpdateState>('updates.check'),
             download: () => read<boolean>('updates.download'),
-            install: () => read<{ report: string } | null>('updates.install'),
+            install: (ask) => read<{ report: string } | InstallHeld | null>('updates.install', { canAsk: true, ...ask }),
             forceDrain: () => read<boolean>('updates.forceDrain'),
             ...(local ? { notes: () => read<UpdateState | null>('updates.notes'), openLauncher: () => read<boolean>('updates.openLauncher') } : {}),
         },
@@ -1265,8 +1266,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         onState: (l) => { stateListeners.add(l); return () => { stateListeners.delete(l); }; },
         takeBaton: (opts) => (opts?.force === true ? control('baton.take', { force: true }) : control('baton.take')),
         releaseBaton: async () => { await control('baton.release'); },
-        requestHostUpdate: async () => {
-            const r = await call('host.update');
+        requestHostUpdate: async (anyway) => {
+            const r = await (anyway === true ? call('host.update', { anyway }) : call('host.update'));
             return r.ok ? { ok: true as const, value: r.value as HostUpdateAnswer } : { ok: false as const, reason: r.reason };
         },
         checkHost: async () => {

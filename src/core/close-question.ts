@@ -24,6 +24,9 @@ export const WHEN_THE_LAUNCHER_CLOSES: CloseTimes = { handOverMs: 1_500, answerM
 /** The launcher takes a window as staying after 20 seconds (WINDOWS_LEAVE), and the updater gives the install up after 30. */
 export const WHEN_AN_UPDATE_CLOSES: CloseTimes = { handOverMs: 1_500, answerMs: 12_000, saveMs: 4_000 };
 
+/** A page hands over what is typed within a second or so; after this it has not. */
+const LATE_MS = 5_000;
+
 export interface CloseQuestionWords { readonly title: string; readonly message: string; readonly detail: string; readonly buttons: readonly string[] }
 
 const ANSWERS: readonly CloseAnswer[] = ['save', 'close', 'cancel'];
@@ -62,6 +65,8 @@ export interface ClosePorts {
     notSaved(words: string): void;
     /** Edits in these files go with Genie and nobody chose that: said at the next start. None: Genie stays after all. */
     goneWithout(paths: readonly string[]): void;
+    /** What the person gave up is another now. */
+    givenUp?(): void;
     log(line: string): void;
 }
 
@@ -100,7 +105,7 @@ export class CloseQuestion {
                 const lost = this.#lost(which).filter((l) => !given.has(keyOf(l)));
                 if (lost.length === 0) {
                     // One window that goes is not the end of Genie: what comes after it asks for itself.
-                    if (which === ALL) this.#givenUp = given;
+                    if (which === ALL) this.#gives(given);
                     return true;
                 }
                 const answer = await this.#answer(lost, times.answerMs, out.signal);
@@ -116,7 +121,15 @@ export class CloseQuestion {
     }
 
     /** Genie did not go after all: what was given up counts again. */
-    stays(): void { this.#givenUp = new Set(); this.#ports.goneWithout([]); }
+    stays(): void { this.#gives(new Set()); this.#ports.goneWithout([]); }
+
+    /** Of what the shelf says goes with Genie: how many the person has not given up, for a question asked elsewhere. What a page is about to hand over is none. */
+    inMemory(lost: readonly LostEdit[], now: number): { readonly files: number; readonly later: boolean } {
+        const left = this.#ports.windows().length === 0 ? [] : lost.filter((l) => !this.#givenUp.has(keyOf(l)));
+        const files = left.filter((l) => l.why !== 'late' || now - l.at >= LATE_MS).length;
+        return { files, later: files < left.length };
+    }
+    #gives(up: ReadonlySet<string>): void { this.#givenUp = up; this.#ports.givenUp?.(); }
 
     /** How the update stands, each time it says so: one that is over with Genie still here did not close it. */
     updating(on: boolean): void {
