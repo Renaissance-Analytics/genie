@@ -61,6 +61,8 @@ const mount = (opts: { trayId?: string; open?: ((workspaceId: string) => Promise
         />,
     ));
 };
+/** What is said at the button that was pressed (Tynn #1285). */
+const refusal = () => document.querySelector('[data-action-refused="terminal.open"]')?.textContent ?? null;
 const door = (name: string) => host.querySelector<HTMLButtonElement>(`[data-row-tray] [data-door="${name}"]`);
 
 describe('the expanded row’s Terminal → (Tynn #857)', () => {
@@ -85,14 +87,12 @@ describe('the expanded row’s Terminal → (Tynn #857)', () => {
         mount({ open: async (workspaceId) => { shells.push(workspaceId); return answer; } });
         click(door('terminal'));
         await flush();
-        const failed = door('terminal')!;
-        expect(failed.hasAttribute('data-terminal-failed')).toBe(true);
-        expect(failed.getAttribute('title')).toContain('the workspace folder is gone');
+        expect(refusal()).toContain('the workspace folder is gone');
         expect(navigations).toEqual([]);
         answer = { ok: true };
         click(door('terminal'));
         await flush();
-        expect(door('terminal')!.hasAttribute('data-terminal-failed')).toBe(false);
+        expect(refusal()).toBeNull();
         expect(shells).toEqual(['fancy', 'fancy']);
     });
 
@@ -100,7 +100,7 @@ describe('the expanded row’s Terminal → (Tynn #857)', () => {
         mount({ open: async () => { throw new Error('Terminals are not ready yet.'); } });
         click(door('terminal'));
         await flush();
-        expect(door('terminal')!.getAttribute('title')).toContain('Terminals are not ready yet.');
+        expect(refusal()).toContain('Terminals are not ready yet.');
     });
 
     it('a window that cannot open a shell has the door disabled — it does not fall back to the workspace page', async () => {

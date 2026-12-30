@@ -23,8 +23,8 @@ const some = (n: N, test: (x: N) => boolean): boolean => test(n) || kids(n).some
 
 /** The bridge, by the names it goes by, and the window's one way to ask (use-features.ts, Tynn #1459); a call on anything of it asks the host. */
 const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 'shownHost', 'updates']);
-/** Reads and moves inside this window: pressing them starts nothing on the host. */
-const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds|onCancelDelete|onCancelUnmount|onOpenSettings)$/;
+/** Reads and moves inside this window, and `see` and `openAgent`, which tell the host what is looked at: pressing them starts nothing there. */
+const HARMLESS = /^(?:onNavigate|navigate|see|openAgent|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds|onCancelDelete|onCancelUnmount|onOpenSettings)$/;
 
 const SETS = /^set[A-Z]/;
 
@@ -88,8 +88,8 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
     let moved = true;
     const found = new Map<string, Asking>();
     const add = (c: Component, open: N, attrs: ReadonlyMap<string, N | null>, kind: Asking['kind'], asked: string, how: Asking['how']) => {
-        const text = files.get(c.file)!, said = attrs.get('data-action') ?? attrs.get('action') ?? attrs.get('aria-label') ?? attrs.get('data-form') ?? attrs.get('label');
-        found.set(`${c.file}:${open.start}`, { file: c.file, line: text.slice(0, open.start).split('\n').length, asks: asked, label: said ? text.slice(said.start, said.end).slice(0, 60) : '', kind, how });
+        const text = files.get(c.file)!, said = attrs.get('data-action') ?? attrs.get('action') ?? attrs.get('aria-label') ?? attrs.get('data-form') ?? attrs.get('label'), marked = said ? undefined : [...attrs.keys()].find((k) => k.startsWith('data-'));
+        found.set(`${c.file}:${open.start}`, { file: c.file, line: text.slice(0, open.start).split('\n').length, asks: asked, label: said ? text.slice(said.start, said.end).slice(0, 60) : marked ?? '', kind, how });
     };
     const pass = (last: boolean) => {
         for (const c of components.values()) {

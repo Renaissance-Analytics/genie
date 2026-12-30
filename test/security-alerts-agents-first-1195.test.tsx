@@ -360,7 +360,7 @@ describe('the notice on the phone', () => {
         expect(opened).toHaveLength(1);
         // The window asks it first, before anything goes to the host.
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
-        const answer = app.slice(app.indexOf('onAnswerDeckItem={(item, optionId, note) => {'), app.indexOf('onCloseChat={'));
+        const answer = app.slice(app.indexOf('onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {'), app.indexOf('onCloseChat={'));
         const asks = answer.indexOf("if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;");
         expect(asks).toBeGreaterThan(-1);
         expect(asks).toBeLessThan(answer.indexOf('deckAnswerRoute('));
