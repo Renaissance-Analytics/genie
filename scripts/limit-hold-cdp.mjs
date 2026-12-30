@@ -14,7 +14,8 @@
  *   L3 "Switch to Roomy" (the normal switch): atlas moves to Roomy on its thread; the message waits through the move and is
  *      never "Not delivered" at any moment (shot 03), and is delivered in Roomy's folder (shot 04)
  *   L4 Roomy runs out too: "No Claude account has room: Roomy is out until <reset>. What you send waits and goes then.", no
- *      Switch; two messages wait (shot 05). atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
+ *      Switch; two messages wait (shot 05). No line in the title bar: its pill is red, and one click on it says why (Tynn #1643; shots 05b).
+ *      atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
  *      room again (Check usage now); Send all now restarts atlas once and sends both: "Sending 1 of 2…" (shot 07), then each
  *      message's result at the bar, waiting while held (shot 08); Resume now, and both are Sent (shot 09)
  *   L5 Settings → Providers: "When the active account runs out", Ask me / Switch to the account with the most room (shot 10)
@@ -205,6 +206,27 @@ try {
     const queued = await maybe('two waiting', () => page.evaluate(`document.querySelectorAll(${q(`${CHAT} [data-chat-queued]`)}).length === 2 || null`), 15_000);
     check('L4b', Boolean(queued), 'both wait while it is held');
     await shot('05-no-room-messages-wait');
+    // Nothing to decide, so no line in the title bar: the pill is red, and one click on it gives the reason (Tynn #1643).
+    const PILL = '[data-title-bar] [data-account-chip="claude"]', PANEL = '[data-account-popover="claude"]', there = (sel) => page.evaluate(`Boolean(document.querySelector(${q(sel)}))`);
+    const looks = async (look) => { await page.evaluate(`document.documentElement.classList.toggle('dark', ${look === 'dark'}); document.documentElement.setAttribute('data-theme', ${q(look)}); true`); await sleep(700); };
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        const pill = await page.evaluate(`(() => {
+            const el = document.querySelector(${q(PILL)}), used = el.querySelector('[data-account-chip-used]') ?? el.querySelector('[data-account-chip-label]'), probe = document.createElement('span');
+            probe.style.color = 'var(--danger)'; document.body.append(probe); const red = getComputedStyle(probe).color; probe.remove();
+            const r = el.getBoundingClientRect(), s = used.getBoundingClientRect();
+            return { level: el.getAttribute('data-level'), text: used.textContent, color: getComputedStyle(used).color, red, ring: getComputedStyle(el).boxShadow.includes(red), seen: r.left >= 0 && r.right <= innerWidth && s.width > 0 && s.right <= r.right + 1 };
+        })()`);
+        check(`L4k-${width}`, !(await there('[data-accounts-active-out]')) && pill.level === 'danger' && pill.color === pill.red && pill.seen, 'no line in the title bar; its pill is there, and red', pill);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-title-bar-${width}-${look}`); }
+        await press(PILL); await maybe('its panel', () => there(PANEL), 10_000); await sleep(600);
+        const why = await page.evaluate(`(() => { const el = document.querySelector(${q(`${PANEL} [data-accounts-news]`)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; })()`);
+        check(`L4l-${width}`, /^No Claude account has room: Roomy is out until .+[.] What you send waits and goes then[.]/.test(why?.words ?? '') && why.whole, 'one click on it says why, whole', why);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-panel-${width}-${look}`); }
+        await press(PILL); await maybe('its panel closed', async () => !(await there(PANEL)), 10_000);
+        await looks('light');
+    }
+    await page.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_000);
     await page.evaluate(`window.genieTest.stopAgent(${q(atlas.id)}); true`);
     const kept = await maybe('two not delivered', async () => /2 not delivered/.test((await text(`${CHAT} [data-chat-queue="undelivered"]`)) ?? '') || null, 30_000);
     check('L4c', Boolean(kept), 'stopped: both kept "Not delivered", one Send all now', await text(`${CHAT} [data-chat-queue]`));
