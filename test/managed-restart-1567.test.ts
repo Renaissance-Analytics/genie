@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,8 +31,11 @@ function rig(write?: (file: string, text: string) => Promise<void>) {
 
 describe('how the machine is, for the program that keeps it', () => {
     it('in a file of its own: the mark of which machine this is is not written over, or every restart would be taken for a move', () => {
-        expect('runtime/workstation-status.json').not.toBe(MACHINE_MARK_FILE);
-        expect(classifyDataPath('runtime/workstation-status.json')?.kind).toBe('machine');
+        // The name the host really gives it.
+        const name = readFileSync('src/main/genie-host.ts', 'utf8').split('startMachineStatus({')[1]?.match(/file: join[(]runtime, '([^']+)'[)]/)?.[1];
+        expect(name).toBe('workstation-status.json');
+        expect(`runtime/${name}`).not.toBe(MACHINE_MARK_FILE);
+        expect(classifyDataPath(`runtime/${name}`)?.kind).toBe('machine');
     });
 
     it('written at once and again and again, with the time, so that one that hangs is seen to', async () => {
