@@ -4,6 +4,7 @@ import { amountWords, FIRST_RULE, KEEP_DAYS, laterWords, LIMIT_GB, setWords, uns
 import { formatBytes } from '../../core/workspace-storage.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
 import { useOnlyLook } from '../only-look.js';
+import { HostChoice, SAID } from './HostChoice.js';
 
 /**
  * SETTINGS > SYSTEM > STORAGE (Tynn #1526): what Claude Code keeps beside the agents' chats, and how much of it Genie leaves there. As
@@ -101,8 +102,8 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
             <section className={SECTION}>
                 <h2 id="kept-how-much" className="text-sm font-semibold">How much to keep</h2>
                 <div role="radiogroup" aria-labelledby="kept-how-much" className="flex flex-col gap-2">
-                    <Choice name="everything" on={rule === null} off={stopped || view.removing} title="Keep everything" text="Genie removes nothing." onPick={() => { void act({ kind: 'kept.everything' }); }} />
-                    <Choice name="limit" on={rule !== null} off={stopped || unsure !== null} title="A limit for each agent" text="Over it, the oldest go first. An agent’s own chat is never removed or shortened." onPick={() => { void ask(FIRST_RULE); }}>
+                    <Choice name="everything" on={rule === null} off={stopped || view.removing} title="Keep everything" text="Genie removes nothing." onPick={async () => (await act({ kind: 'kept.everything' }) ? undefined : SAID)} />
+                    <Choice name="limit" on={rule !== null} off={stopped || unsure !== null} title="A limit for each agent" text="Over it, the oldest go first. An agent’s own chat is never removed or shortened." onPick={() => { void ask(FIRST_RULE); return SAID; }}>
                         {rule !== null ? <Fields rule={rule} off={stopped || unsure !== null || view.measuring || view.removing} onChange={(next) => { void ask(next); }} /> : null}
                     </Choice>
                 </div>
@@ -133,17 +134,22 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
     );
 }
 
-/** One of the two: the whole card is pressed, and the dot says which one holds without the frame. */
-function Choice({ name, on, off, title, text, onPick, children }: { name: string; on: boolean; off: boolean; title: string; text: string; onPick: () => void; children?: ReactNode }) {
+/**
+ * One of the two: the whole card is pressed, and the dot says which one holds without the frame. `onPick` answers SAID where the
+ * question, which opens at once and says that it counts, or the page itself says the rest.
+ */
+function Choice({ name, on, off, title, text, onPick, children }: { name: string; on: boolean; off: boolean; title: string; text: string; onPick: () => unknown; children?: ReactNode }) {
     return (
         <div data-kept-choice={name} data-on={on ? '' : undefined} className={`rounded-lg border px-3 py-2.5 ${on ? 'border-[var(--primary)] bg-[var(--bg-1)]' : 'border-[var(--border-1)]'}`}>
-            <label className={`flex items-start gap-2.5 ${off ? '' : 'cursor-pointer'}`}>
-                <input type="radio" name="kept-how-much" value={name} checked={on} disabled={off} onChange={() => { if (!on) onPick(); }} className="mt-1 shrink-0 accent-[var(--primary)] dark:[color-scheme:dark]" />
-                <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{title}</span>
-                    <span className="block text-xs text-[var(--fg-3)]">{text}</span>
-                </span>
-            </label>
+            <HostChoice action="kept.limit" of={name} value={on} run={() => onPick()} className="w-full">{({ change, busy }) => (
+                <label className={`flex min-w-0 flex-1 items-start gap-2.5 ${off || busy ? '' : 'cursor-pointer'}`}>
+                    <input type="radio" name="kept-how-much" value={name} checked={on} disabled={off || busy} onChange={() => { if (!on) change(true); }} className="mt-1 shrink-0 accent-[var(--primary)] dark:[color-scheme:dark]" />
+                    <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium">{title}</span>
+                        <span className="block text-xs text-[var(--fg-3)]">{text}</span>
+                    </span>
+                </label>
+            )}</HostChoice>
             {children}
         </div>
     );
@@ -153,8 +159,8 @@ function Choice({ name, on, off, title, text, onPick, children }: { name: string
 function Fields({ rule, off, onChange }: { rule: KeepRule; off: boolean; onChange: (rule: KeepRule) => void }) {
     return (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 pl-6 text-sm text-[var(--fg-2)]">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:w-28 [&>*]:shrink-0">At most <Select size="sm" aria-label="At most for each agent" disabled={off} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined && gb !== rule.gb) onChange({ ...rule, gb }); }} /></span>
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:w-28 [&>*]:shrink-0">Always keep the last <Select size="sm" aria-label="Always keep the last" disabled={off} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined && days !== rule.days) onChange({ ...rule, days }); }} /></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:w-28 [&>*]:shrink-0">At most <HostChoice action="kept.limit" of="gb" value={rule.gb} run={(gb) => { onChange({ ...rule, gb }); return SAID; }} className="[&>*]:w-full">{({ change, busy }) => <Select size="sm" aria-label="At most for each agent" disabled={off || busy} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined) change(gb); }} />}</HostChoice></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:w-28 [&>*]:shrink-0">Always keep the last <HostChoice action="kept.limit" of="days" value={rule.days} run={(days) => { onChange({ ...rule, days }); return SAID; }} className="[&>*]:w-full">{({ change, busy }) => <Select size="sm" aria-label="Always keep the last" disabled={off || busy} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined) change(days); }} />}</HostChoice></span>
         </div>
     );
 }

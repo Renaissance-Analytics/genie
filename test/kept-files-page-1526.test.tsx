@@ -66,6 +66,10 @@ describe('the page', () => {
         expect(at('[data-kept-waits]')?.textContent).toContain('4.1 GB is still kept because 1 agent is open');
         await press('[data-kept-choice="everything"] input');
         expect(sent).toEqual([{ kind: 'kept.everything' }]);
+        // Until the host shows it, the press is said to be under way, and the dot stands where it held.
+        expect([at('[data-kept-choice="everything"] [data-choice-saving]') !== null, (at('[data-kept-choice="limit"] input') as HTMLInputElement).checked]).toEqual([true, true]);
+        await show({ rule: null });
+        expect([at('[data-choice-saving]'), (at('[data-kept-choice="everything"] input') as HTMLInputElement).checked]).toEqual([null, true]);
     });
     it.each([['says', 'Your organisation says how long chats are kept'], ['unread', 'that Genie cannot read']] as const)('where an organisation decides (%s) nothing can be chosen, and which one holds is still to be seen', async (organisation, words) => {
         await show({ organisation });
