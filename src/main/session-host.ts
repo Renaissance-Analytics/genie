@@ -1641,8 +1641,9 @@ export class SessionHost {
     /** Of those, the ones the person stopped in the wait: they stay stopped, unless they are started again. `kept`: what waited for each. */
     readonly #stoppedInWait = new Map<AgentId, { readonly accepts: PromptAccepts; readonly kept: Set<string> }>();
     /** Whether one of them comes back changed, by a Stop or a start of the person's. */
-    #returns: ((agentId: AgentId, comes: boolean) => void) | null = null;
-    setReturns(changed: (agentId: AgentId, comes: boolean) => void): void { this.#returns = changed; }
+    #returns: ((agentId: AgentId, comes: boolean, cut?: boolean) => void) | null = null;
+    /** `cut`: a turn of it was cut, which the next Genie is to know. */
+    setReturns(changed: (agentId: AgentId, comes: boolean, cut?: boolean) => void): void { this.#returns = changed; }
 
     /** Let current turns finish; keep queued/new work for the next run, without cancelling a tool. */
     holdForShutdown(): void {
@@ -1651,6 +1652,13 @@ export class SessionHost {
         this.#shutdownPending = true;
         // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
         for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
+        // Between the two runs of a move (Tynn #1542): its new run is not started in the update, and it comes back after it like the ones that were ready.
+        for (const id of this.#moving) {
+            const provider = this.#running.has(id) ? undefined : (this.#cutByMove.get(id)?.of.provider ?? this.#currentRecord?.(id)?.provider);
+            if (provider === undefined) continue;
+            this.#endedReady.set(id, { accepts: promptAcceptsFor(provider), writing: 0 });
+            this.#returns?.(id, true, this.#cutByMove.get(id)?.of.turnCut === true);
+        }
     }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
@@ -1658,7 +1666,12 @@ export class SessionHost {
         this.#shutdownAgents.clear();
         // The ones that were stopped stay in `#endedReady` until each was handed what was kept (`deliverOwed`), or did not start (`notComingBack`).
         this.#stoppedInWait.clear();
-        for (const [id, entry] of this.#running) { this.#releaseWork(entry); this.#emit(id); }
+        for (const [id, entry] of this.#running) {
+            this.#releaseWork(entry);
+            // A move does not begin in the update: whether it may now is looked at again (Tynn #1542).
+            if (this.#elsewhere(entry) !== null) this.#scheduleMove(id);
+            this.#emit(id);
+        }
         // Up again since an update before this one, and not handed what was kept: that one's hand-over found this one waiting.
         for (const id of this.#endedReady.keys()) if (this.#running.has(id)) void this.deliverKept(id).catch(() => undefined);
     }
@@ -2483,6 +2496,7 @@ export class SessionHost {
      */
     moveNow(provider: string, agentId?: AgentId, options: { readonly fresh?: boolean } = {}): number {
         let count = 0;
+        if (this.#shutdownPending) return count;
         for (const [id, entry] of this.#running) {
             if (entry.provider !== provider || (agentId !== undefined && id !== agentId) || !this.#movesTo(entry)) continue;
             // One that does not move by itself is restarted only FRESH, on a new chat, and only when the person said so.
@@ -2495,6 +2509,9 @@ export class SessionHost {
         }
         return count;
     }
+
+    /** Why nobody can be moved now, in words; `null` = they can. */
+    moveRefused(): string | null { return this.#shutdownPending ? 'Genie is about to stop, so nothing was moved. Try again once it is back.' : null; }
 
     /** Whether nothing runs in that account's folder: what is in the way of its link may be set aside (Tynn #1244). */
     #nothingIn(account: AccountRecord): boolean {
