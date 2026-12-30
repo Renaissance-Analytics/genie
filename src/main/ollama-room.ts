@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterLook, type OwnName } from '../core/local-own-names.js';
 import { isThisComputer } from '../core/local-models.js';
 import { AskedList } from './asked-list.js';
+import { askLocal } from './local-http.js';
 
 /**
  * ROOM FOR AN AGENT IN A MODEL OF OLLAMA (Tynn #1610). Ollama loads a model with its own default context, or with what the last
@@ -178,12 +179,10 @@ export class OllamaRoom {
     }
 
     async #ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ readonly status: number; readonly body: unknown } | null> {
-        try {
-            const answer = await fetch(this.o.address + path, { method, redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs), ...(body === null ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }), said = await answer.text();
-            let read: unknown = null;
-            try { read = JSON.parse(said); } catch { /* DELETE says nothing */ }
-            return { status: answer.status, body: read };
-        } catch { return null; }
+        const said = await askLocal(this.o.address + path, { method, timeoutMs, ...(body === null ? {} : { body: JSON.stringify(body) }) });
+        if (said.kind !== 'answer') return null;
+        // DELETE says nothing.
+        try { return { status: said.status, body: JSON.parse(said.body.toString('utf8')) }; } catch { return { status: said.status, body: null }; }
     }
 
     /** One at a time: a look between another's look and its deed would judge what is no longer so. */
