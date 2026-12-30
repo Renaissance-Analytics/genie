@@ -74,6 +74,8 @@ export interface RowProps {
     stacked?: boolean | undefined;
 }
 
+/** The room a title always has in its line; with less left beside the rest, the rest goes to the next line. */
+const TITLE_ROOM = 'min-w-[min(100%,10rem)] flex-1';
 
 export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, busy, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
@@ -128,7 +130,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             data-priority={item.priority}
             className={`${stacked ? 'flex min-h-0 flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
-            <div className="flex shrink-0 items-center gap-2 text-[13px]">
+            {/* What has no room beside the title goes on in the next line (Tynn #1536): never cut off, and the title is never squeezed away. */}
+            <div data-deck-head="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
                 {/* Blocking is the most important bit on the item, so it is the first thing on the row. An agent has
                     STOPPED — unless it no longer waits, and then the row says that instead. */}
                 {item.blocking && !stale ? <span data-blocking-dot className="size-2 shrink-0 rounded-full bg-[var(--warning)]" /> : null}
@@ -137,7 +140,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {item.provider ? <span data-deck-provider={item.provider} className="shrink-0 text-[var(--fg-3)]"><ProviderLogo provider={item.provider} size="sm" /></span> : null}
 
                 {item.agentName ? (
-                    <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} className="shrink-0 font-medium">
+                    <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} title={item.agentName} className="max-w-full shrink-0 truncate font-medium">
                         {item.agentName}
                     </Button>
                 ) : null}
@@ -145,15 +148,15 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* An agent's question is titled by its header — short, plain — and set like a title. */}
                 {/* Anything else (a to-do, a message) is its own text: it wraps, read whole — the row is where it is read. */}
                 {onCard ? <span className="flex-1" /> : questions ? (
-                    <span data-deck-title={item.id} className="min-w-0 flex-1 truncate font-semibold text-[var(--fg-1)]">{title}</span>
+                    <span data-deck-title={item.id} className={`${TITLE_ROOM} truncate font-semibold text-[var(--fg-1)]`}>{title}</span>
                 ) : (() => {
                     // A short bold title (Tynn #602): the item's first line, and all the closed row shows.
                     // The folded detail (Tynn #693) is something to open too, even under a title that fits.
                     const { preview, more: longer } = deckPreview(title);
                     const more = longer || Boolean(item.detail);
-                    if (!more) return <span data-deck-title={item.id} className="min-w-0 flex-1 break-words font-semibold text-[var(--fg-1)]">{preview}</span>;
+                    if (!more) return <span data-deck-title={item.id} className={`${TITLE_ROOM} break-words font-semibold text-[var(--fg-1)]`}>{preview}</span>;
                     return (
-                        <span data-deck-title={item.id} className="flex min-w-0 flex-1 items-baseline gap-2">
+                        <span data-deck-title={item.id} className={`flex ${TITLE_ROOM} items-baseline gap-2`}>
                             {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : stacked ? (
                                 // A pop-up is narrow: its title goes on in a second line (Tynn #1363). It is plain words: beside the
                                 // pop-up's own buttons a title in a button's frame was one more of them (Tynn #1435).
@@ -326,7 +329,7 @@ function linked(text: string): ReactNode[] {
 function InlineOptions({ options, answering, busy = null, onAnswer, inRow = false }: { options: readonly { id: string; label: string }[]; answering: string | null; busy?: string | null; onAnswer: (optionId: string) => void; inRow?: boolean }) {
     if (useOnlyLook() !== null) return null;
     return (
-        <div {...(busy ? { 'data-deck-busy': busy } : {})} className={inRow ? 'flex shrink-0 gap-1' : 'mt-2 flex flex-wrap gap-2'}>
+        <div {...(busy ? { 'data-deck-busy': busy } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap gap-1' : 'mt-2 flex flex-wrap gap-2'}>
             {options.map((option) => (
                 <Button size="xs"
                     key={option.id}
