@@ -163,6 +163,17 @@ describe('an update while helpers hold the move', { timeout: 60_000 }, () => {
         expect(g.host.moveRefused()).toBeNull();
     });
 
+    it('every agent says from the start of the wait that Genie waits, and at its end that it does not', async () => {
+        const g = genie(A);
+        await g.held();
+        const told: (true | undefined)[] = [];
+        g.host.subscribe((id) => { if (id === atlas.id) told.push(g.host.probe(id)?.waitsForUpdate); });
+        g.host.holdForShutdown();
+        expect(told.at(-1)).toBe(true);
+        g.host.releaseAfterShutdown();
+        expect(told.at(-1)).toBeUndefined();
+    });
+
     it('the update goes on: the next Genie starts it on the new account, its helper first and then what was sent, each once', async () => {
         const g = genie(A);
         await g.held();

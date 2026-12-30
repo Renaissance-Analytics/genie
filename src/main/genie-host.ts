@@ -52,7 +52,7 @@ import { doctorHoldNow } from './genie-running-file.js';
 import { genieRunningFile } from '../core/genie-running.js';
 import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
-import { trustRestart as trustRestartOf } from './trust-restart.js';
+import { stopToStartAgain, trustRestart as trustRestartOf } from './trust-restart.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
@@ -3394,11 +3394,7 @@ async function main(): Promise<void> {
                 cliDrains.delete(scoped);
             }
         },
-        stop: async (id) => {
-            host.stop(id as AgentId);
-            const verdict = await host.ended(id as AgentId);
-            return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-        },
+        stop: stopToStartAgain(host),
         start: async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
@@ -3702,11 +3698,7 @@ async function main(): Promise<void> {
                     cliDrains.delete(scoped);
                 }
             },
-            stop: async (id) => {
-                host.stop(id as AgentId);
-                const verdict = await host.ended(id as AgentId);
-                return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-            },
+            stop: stopToStartAgain(host),
             start: async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };

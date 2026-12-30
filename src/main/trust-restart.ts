@@ -13,6 +13,13 @@ export interface TrustRestartPorts {
     readonly start: (record: AgentRecord, how: { why: StartWhy }) => Promise<RestartAnswer>;
 }
 
+/** Ends a run that whoever asks starts again (a new version of its CLI, a workspace that moved); `ok: false` when a process of it is left. */
+export const stopToStartAgain = (host: Pick<SessionHost, 'stop' | 'ended'>) => async (id: string): Promise<{ ok: true } | { ok: false; reason: string }> => {
+    host.stop(id as AgentId);
+    const verdict = await host.ended(id as AgentId);
+    return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
+};
+
 /** A RESTART GENIE DOES BY ITSELF, the graceful one: stop, the old run ended, the same conversation started, what it was owed. */
 export const trustRestart = (ports: TrustRestartPorts) => async (id: AgentId, why: 'signed-in' | 'mcp-recovery' | 'trust'): Promise<RestartAnswer> => {
     const { host } = ports;
