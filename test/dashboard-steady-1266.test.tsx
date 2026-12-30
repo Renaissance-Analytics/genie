@@ -36,7 +36,7 @@ const mail = () => $('[data-signal="mail"]');
 describe('the chosen tab is whole in view where the tabs are wider than their bar (Tynn #1555)', () => {
     /** The bar shows 100 px; `at` is where the chosen tab starts and ends in it before any scroll. */
     const laidOut = (at: readonly [number, number]) => {
-        const bar = $('[data-dashboard-tabs]')!.parentElement!, box = (left: number, right: number) => ({ left, right }) as DOMRect;
+        const bar = $('[data-dashboard-tabs]')!, box = (left: number, right: number) => ({ left, right }) as DOMRect;
         bar.getBoundingClientRect = () => box(0, 100);
         $('[data-dashboard-tab="activity"]')!.getBoundingClientRect = () => box(at[0] - bar.scrollLeft, at[1] - bar.scrollLeft);
         return bar;

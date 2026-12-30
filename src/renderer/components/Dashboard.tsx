@@ -756,7 +756,7 @@ function showChosenTab(bar: Element): void {
  */
 function useChosenTabInView(top: HTMLElement | null, tab: DashboardTab): void {
     useEffect(() => {
-        const list = top?.querySelector('[data-dashboard-tabs]'), bar = list?.parentElement;
+        const bar = top?.querySelector('[data-dashboard-tabs]'), list = bar?.firstElementChild;
         if (!list || !bar) return;
         const show = () => showChosenTab(bar);
         const elsewhere = (e: Event) => { if (!(e.target instanceof Node && bar.contains(e.target))) show(); };
@@ -1012,8 +1012,9 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              */}
             <div ref={setTabsRow} data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
             {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
-            <Tabs className="-mb-px min-w-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
-                <Tabs.List data-dashboard-tabs="" className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
+            <div data-dashboard-tabs="" className="-mb-px min-w-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]">
+            <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
+                <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
                         <Icon name="users" size="sm" className="hidden @2xl:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
                     </Tabs.Tab>
@@ -1034,6 +1035,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>
+            </div>
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
             {tab === 'agents' && strip.length > 0 ? (
                 <div data-signal-strip="" className="ml-auto flex min-w-12 shrink-[99] items-center gap-2 self-center overflow-x-auto p-0.5 pl-3 [scrollbar-width:none]">

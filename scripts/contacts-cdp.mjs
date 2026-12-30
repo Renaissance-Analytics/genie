@@ -351,12 +351,12 @@ try {
     await pictures(p, '5d-four-tabs-contacts');
     // A BAR TOO NARROW FOR THEM: it scrolls, and the chosen tab is whole in it, whatever was scrolled by hand before.
     await p.size(1100, 900);
-    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').parentElement.style.maxWidth = '200px'; return true; });
+    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').style.maxWidth = '200px'; return true; });
     const chosen = () => p.evaluate(() => {
-        const strip = document.querySelector('[data-dashboard-tabs]').parentElement, box = strip.getBoundingClientRect(), e = strip.querySelector('[data-selected="true"]'), b = e.getBoundingClientRect();
+        const strip = document.querySelector('[data-dashboard-tabs]'), box = strip.getBoundingClientRect(), e = strip.querySelector('[data-selected="true"]'), b = e.getBoundingClientRect();
         return { tab: e.dataset.dashboardTab, whole: b.left >= box.left - 1 && b.right <= box.right + 1, scrolls: strip.scrollWidth > strip.clientWidth + 20, at: Math.round(strip.scrollLeft), max: strip.scrollWidth - strip.clientWidth };
     });
-    const byHand = (end) => p.evaluate((x) => { const strip = document.querySelector('[data-dashboard-tabs]').parentElement; strip.scrollLeft = x ? strip.scrollWidth : 0; return true; }, end);
+    const byHand = (end) => p.evaluate((x) => { const strip = document.querySelector('[data-dashboard-tabs]'); strip.scrollLeft = x ? strip.scrollWidth : 0; return true; }, end);
     for (const name of ['agents', 'contacts', 'pinned', 'activity', 'contacts']) {
         await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).click(); return true; }, name);
         const ok = await until(async () => { const c = await chosen(); return c.tab === name && c.whole; }, 5_000);
@@ -371,7 +371,7 @@ try {
     await byHand(false);
     await go(p, 'genie://dashboard?item=question%3Anone');
     check(await until(async () => (await chosen()).whole, 5_000) && (await chosen()).tab === 'contacts', '5d7-and-so-does-a-jump-to-a-notice', JSON.stringify(await chosen()));
-    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').parentElement.style.maxWidth = ''; return true; });
+    await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').style.maxWidth = ''; return true; });
     await go(p, 'genie://dashboard');
     await wide(p);
     await click(p, '[data-dashboard-tab="contacts"]');
