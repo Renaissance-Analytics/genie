@@ -91,7 +91,7 @@ describe('"Load and check"', () => {
     });
 
     it('where the agent works on a system without measured words, the check says what a model may do there', async () => {
-        const one = await add('ollama');
+        const one = await saved(await new Fake('ollama').start());
         expect(await check(rooms('darwin'), one.id)).toMatchObject({ ok: true, changesUntried: expect.stringContaining('when it did not') as string });
         expect(await check(rooms('linux'), one.id)).not.toHaveProperty('changesUntried');
     });
@@ -148,10 +148,13 @@ describe('before a turn', () => {
     });
 });
 
+/** A turn that is over. */
+const turn = async (r: ServerRooms, id: string): Promise<void> => { const there = await r.beforeTurn(id, MODEL); if (!there.ok) throw new Error('no room'); there.end(); };
+
 describe('changing and removing a server', () => {
     it('Genie\'s names go with it, and nothing of it is left here', async () => {
         const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms();
-        await r.beforeTurn(one.id, MODEL);
+        await turn(r, one.id);
         expect(await r.remove(one.id)).toEqual({ ok: true, left: 0 });
         expect([...fake.names.keys()]).toEqual([MODEL]);
         expect(servers.all).toEqual([]);
@@ -170,14 +173,14 @@ describe('changing and removing a server', () => {
 
     it('it is not reached: it is removed all the same, and how many names stay there is said', async () => {
         const fake = await new Fake('ollama').start(), one = await saved(fake), r = rooms();
-        await r.beforeTurn(one.id, MODEL); await fake.stop();
+        await turn(r, one.id); await fake.stop();
         expect(await r.remove(one.id)).toEqual({ ok: true, left: 1 });
         expect(servers.all).toEqual([]);
     });
 
     it('its key cannot be taken away: the server stays, with its names', async () => {
         const fake = await new Fake('ollama').start(), one = await saved(fake, { key: KEY }), r = rooms();
-        await r.beforeTurn(one.id, MODEL); locked = true;
+        await turn(r, one.id); locked = true;
         const refuse = keychain.delete; keychain.delete = () => Promise.resolve({ ok: false, reason: 'locked' });
         try { expect(await r.remove(one.id)).toMatchObject({ ok: false }); } finally { keychain.delete = refuse; }
         expect(servers.all).toEqual([one]);
@@ -186,7 +189,7 @@ describe('changing and removing a server', () => {
 
     it('another address: the names at the one of before go, and the next turn makes one at the new', async () => {
         const a = await new Fake('ollama').start(), b = await new Fake('ollama').start(), one = await saved(a), r = rooms();
-        await r.beforeTurn(one.id, MODEL);
+        await turn(r, one.id);
         expect((await r.change(one.id, { address: b.address })).ok).toBe(true);
         expect([...a.names.keys()]).toEqual([MODEL]);
         expect(await r.beforeTurn(one.id, MODEL)).toMatchObject({ ok: true });

@@ -240,8 +240,8 @@ describe('the forwarder', () => {
     });
 
     it('LM Studio: a call in a last line without an end gets its group too', async () => {
-        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"type":"function_call","name":"mcp__genie__plan"}'); });
-        expect((await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) })).body.toString('utf8')).toBe('data: {"type":"function_call","name":"plan","namespace":"mcp__genie"}');
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"type":"response.output_item.done","item":{"type":"function_call","name":"mcp__genie__plan"}}'); });
+        expect((await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) })).body.toString('utf8')).toBe('data: {"type":"response.output_item.done","item":{"type":"function_call","name":"plan","namespace":"mcp__genie"}}');
     });
 
     // The forwarder lives in Genie's own process: what is thrown there would end Genie, and here the test run.

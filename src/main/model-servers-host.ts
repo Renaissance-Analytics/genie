@@ -91,7 +91,7 @@ export class ModelServersHost {
             if (done.ok) { this.#seen.delete(server.id); this.#told(); }
             return done;
         }
-        if (action.kind === 'look') { if (seen.look === null) void this.#look(server, seen); return { ok: true }; }
+        if (action.kind !== 'check') { if (seen.look === null) void this.#look(server, seen); return { ok: true }; }
         if (seen.check) return no(`${server.name} is loading ${seen.check.model} now. One at a time.`);
         void this.#check(server.id, action.model, action.second, seen);
         return { ok: true };
