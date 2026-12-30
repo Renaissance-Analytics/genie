@@ -17,6 +17,8 @@ export interface HostTynnOptions {
     /** The Genie this host is (genie-build-version.ts). */
     readonly genieVersion?: string | null;
     readonly log?: (line: string) => void;
+    /** A machine that signs in by itself (Tynn #1567). */
+    readonly machine?: true;
     /** Tests of the account's logic; the real one speaks TLS. */
     readonly fetch?: SessionFetch;
     readonly schedule?: TynnAccountPorts['schedule'];
@@ -34,6 +36,7 @@ export function hostTynnPorts(options: HostTynnOptions): TynnAccountPorts {
         file: options.file,
         host: options.host,
         secrets: options.secrets,
+        ...(options.machine ? { machine: true } : {}),
         ...(options.schedule ? { schedule: options.schedule } : {}),
         // Held to Tynn's min_genie (PM GC-1); with none to say, the API date alone decides.
         ...(options.genieVersion ? { genieVersion: options.genieVersion } : {}),

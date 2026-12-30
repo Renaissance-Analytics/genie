@@ -22,7 +22,7 @@ const NO_BODY = new Set([101, 103, 204, 205, 304]);
 export function relayFetchOver(send: HostHttpsFetch, timeoutMs: number = RELAY_FETCH_TIMEOUT_MS, tooOld: TynnTooOldLatch = HOST_TYNN_TOO_OLD): (url: string, init?: RequestInit) => Promise<Response> {
     return async (url, init) => {
         const method = (init?.method ?? 'GET').toUpperCase();
-        if (method !== 'GET' && method !== 'POST') throw new Error(`The relay calls Tynn with GET or POST only, not ${method}.`);
+        if (method !== 'GET' && method !== 'POST' && method !== 'PUT') throw new Error(`The relay calls Tynn with GET, POST or PUT only, not ${method}.`);
         if (init?.body !== undefined && init.body !== null && typeof init.body !== 'string') throw new Error('The relay sends Tynn text bodies only.');
         const headers: Record<string, string> = {};
         new Headers(init?.headers).forEach((value, name) => { headers[name] = value; });
