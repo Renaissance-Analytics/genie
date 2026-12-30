@@ -49,6 +49,7 @@ describe('where this machine stands', () => {
         expect(gone({})).toEqual({ kind: 'failed', reason: 'why', retries: true });
         expect(gone({ removed: true })).toEqual({ kind: 'failed', reason: 'why', retries: false });
         expect(gone({ last: true })).toEqual({ kind: 'failed', reason: 'why', retries: false });
+        expect(gone({ last: true, signIn: true })).toEqual({ kind: 'failed', reason: 'why', retries: false, signIn: true });
         // Lost for a moment is not said; for longer it is.
         const lost = { relay: { state: 'reconnecting', since: 1_000, reason: 'the relay closed the link' } };
         expect(at(lost, 1_000 + LOST_QUIET_MS - 1)).toEqual({ kind: 'starting' });
@@ -88,17 +89,18 @@ const card = () => q('[data-reach-card]')?.getAttribute('data-reach-card') ?? nu
 const words = () => q('[data-reach-card]')?.textContent ?? '';
 
 let reach: Reach | null = null;
-function Rig(p: { remote: RemoteSection | null; asked: boolean; dnd?: boolean; run: ((a: FeatureAction) => Promise<ActOutcome>) | null }) {
+function Rig(p: { remote: RemoteSection | null; asked: boolean; dnd?: boolean; run: ((a: FeatureAction) => Promise<ActOutcome>) | null; onSignIn?: (() => void) | undefined }) {
     reach = useReach(p.remote, { remote_access_asked: p.asked, do_not_disturb: p.dnd === true }, p.run);
-    return reach?.card ? <ReachCard card={reach.card} reach={reach} /> : null;
+    return reach?.card ? <ReachCard card={reach.card} reach={reach} onSignIn={p.onSignIn} /> : null;
 }
 function rig(first: { remote?: RemoteSection | null; asked?: boolean; dnd?: boolean; answer?: ActOutcome; own?: boolean } = {}) {
     const asked: FeatureAction[] = [];
+    let went = 0;
     let at = { remote: first.remote === undefined ? machine() : first.remote, asked: first.asked ?? false, dnd: first.dnd ?? false };
     const run = async (a: FeatureAction): Promise<ActOutcome> => { asked.push(a); return first.answer ?? { ok: true }; };
-    const draw = () => act(() => { root.render(<Rig {...at} run={first.own === false ? null : run} />); });
+    const draw = () => act(() => { root.render(<Rig {...at} run={first.own === false ? null : run} onSignIn={() => { went += 1; }} />); });
     draw();
-    return { asked, now: (next: Partial<typeof at>) => { at = { ...at, ...next }; draw(); } };
+    return { asked, went: () => went, now: (next: Partial<typeof at>) => { at = { ...at, ...next }; draw(); } };
 }
 const ON = { kind: 'settings.set', key: 'remote_access', value: true }, ASKED = { kind: 'settings.set', key: 'remote_access_asked', value: true };
 
@@ -221,6 +223,30 @@ describe('Turn on', () => {
         expect(reach?.mark).toBe(true);
         act(() => reach!.show());
         expect(words()).toContain('the relay closed the link');
+    });
+    it('the sign-in to Tynn ended by itself: the header says it, and the reason has the way to sign in; then it is on its way, and reachable', async () => {
+        const r = rig({ remote: machine({ enabled: true, tynnWorkstation: { registered: false, reason: 'Signed out of Tynn.', last: true, signIn: true } }), asked: true });
+        expect(card()).toBeNull();
+        expect(reach?.mark).toBe(true);
+        act(() => reach!.show());
+        expect(words()).toContain('Signed out of Tynn.');
+        expect(q('[data-reach-next]')).toBeNull();
+        expect(q('[data-action="reach-turn-on"]')).toBeNull();
+        await press('[data-action="reach-sign-in"]');
+        expect(r.asked).toEqual([{ kind: 'integrations.tynnSignIn' }]);
+        expect(r.went()).toBe(1);
+        expect(card()).toBe('failed');
+        r.now({ remote: on({ state: 'connecting' }) });
+        expect(card()).toBe('working');
+        expect(reach?.mark).toBe(false);
+        r.now({ remote: on({ state: 'reachable', relay: FROM }) });
+        expect(card()).toBe('reachable');
+    });
+    it('CONTROL: another reason offers no sign-in', () => {
+        rig({ remote: on({ state: 'unavailable', reason: 'busy' }), asked: true });
+        act(() => reach!.show());
+        expect(card()).toBe('failed');
+        expect(q('[data-action="reach-sign-in"]')).toBeNull();
     });
     it('says what happens next: Genie tries again by itself, only when it does', async () => {
         const next = () => q('[data-reach-next]')?.textContent ?? null;

@@ -10,8 +10,8 @@ export const REACH_CARD = 'reach-here';
 export type ReachCardState =
     | { readonly kind: 'offer'; readonly refusal: string | null; readonly busy: boolean }
     | { readonly kind: 'working' } | { readonly kind: 'reachable' }
-    /** `again`: it is still off, so Turn on is offered once more. `retries`: Genie itself goes on trying. */
-    | { readonly kind: 'failed'; readonly reason: string; readonly again: boolean; readonly retries: boolean };
+    /** `again`: it is still off, so Turn on is offered once more. `retries`: Genie itself goes on trying. `signIn`: signing in to Tynn is offered. */
+    | { readonly kind: 'failed'; readonly reason: string; readonly again: boolean; readonly retries: boolean; readonly signIn?: true };
 
 export interface Reach {
     readonly host: string;
@@ -23,6 +23,7 @@ export interface Reach {
     show(): void;
     turnOn(): void;
     notNow(): void;
+    signIn(): void;
     /** Put the card away; an offer stays unanswered. */
     close(): void;
 }
@@ -38,7 +39,7 @@ export function useReach(remote: RemoteSection | null, values: Readonly<Record<s
     const quiet = values?.do_not_disturb === true;
     // `turned`: Turn on was pressed and its end is not said yet. `shut`: the offer was put away; `asked`: it was asked for in the header.
     const [turned, setTurned] = useState(false);
-    const [failure, setFailure] = useState<{ readonly reason: string; readonly retries: boolean } | null>(null);
+    const [failure, setFailure] = useState<{ readonly reason: string; readonly retries: boolean; readonly signIn?: true } | null>(null);
     const [seen, setSeen] = useState<'shut' | 'asked' | null>(null);
     const [answering, setAnswering] = useState(false);
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -53,8 +54,8 @@ export function useReach(remote: RemoteSection | null, values: Readonly<Record<s
     }, [since]);
 
     const lost = remote?.tynnWorkstation?.registered === false ? remote.tynnWorkstation.reason : null;
-    const why = here.kind === 'failed' ? here.reason : lost, retries = here.kind === 'failed' && here.retries;
-    useEffect(() => { if (turned && why !== null) setFailure({ reason: why, retries }); }, [turned, why, retries]);
+    const why = here.kind === 'failed' ? here.reason : lost, retries = here.kind === 'failed' && here.retries, ended = here.kind === 'failed' && here.signIn === true;
+    useEffect(() => { if (turned && why !== null) setFailure({ reason: why, retries, ...(ended ? { signIn: true as const } : {}) }); }, [turned, why, retries, ended]);
     const reachable = here.kind === 'reachable';
     useEffect(() => {
         if (!turned || !reachable) return;
@@ -75,12 +76,16 @@ export function useReach(remote: RemoteSection | null, values: Readonly<Record<s
         void run({ kind: 'settings.set', key: 'remote_access_asked', value: true }).then((r) => { setAnswering(false); if (!r.ok) setRefusal(r.reason); });
     };
     // The reason, from the header: from here on it goes as after Turn on, so that it says when it is reachable.
-    const show = (): void => { if (here.kind === 'failed') { setFailure({ reason: here.reason, retries: here.retries }); setTurned(true); } else setSeen('asked'); };
+    const show = (): void => { if (here.kind === 'failed') { setFailure({ reason: here.reason, retries: here.retries, ...(here.signIn ? { signIn: true as const } : {}) }); setTurned(true); } else setSeen('asked'); };
+    // Its code comes back from the browser by itself, or is pasted in Settings, where a refusal is said too.
+    const signIn = (): void => { void run({ kind: 'integrations.tynnSignIn' }); };
     const close = (): void => { setTurned(false); setFailure(null); setRefusal(null); setSeen('shut'); };
     const host = remote?.host ?? '';
+    // Signed in again: that reason is over, and it is on its way.
+    const said = failure?.signIn && here.kind === 'starting' ? null : failure;
     const card: ReachCardState | null = turned
-        ? reachable ? { kind: 'reachable' } : failure !== null ? { kind: 'failed', ...failure, again: remote?.enabled !== true && lost === null } : { kind: 'working' }
+        ? reachable ? { kind: 'reachable' } : said !== null ? { kind: 'failed', ...said, again: remote?.enabled !== true && lost === null } : { kind: 'working' }
         : here.kind === 'offer' && (seen === 'asked' || (seen === null && !quiet)) ? { kind: 'offer', refusal, busy: answering } : null;
-    const mark = turned ? !reachable && failure !== null && here.kind !== 'off' : here.kind === 'offer' || here.kind === 'failed';
-    return { host, here, card, mark, row: here.kind === 'none' ? undefined : { host, at: here, onTurnOn: turnOn }, show, turnOn, notNow, close };
+    const mark = turned ? !reachable && said !== null && here.kind !== 'off' : here.kind === 'offer' || here.kind === 'failed';
+    return { host, here, card, mark, row: here.kind === 'none' ? undefined : { host, at: here, onTurnOn: turnOn }, show, turnOn, notNow, signIn, close };
 }

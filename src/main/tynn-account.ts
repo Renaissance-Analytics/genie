@@ -92,6 +92,13 @@ export interface TynnUser {
 
 /** Signed out, or signed in; `tooOld` while Tynn refuses this Genie (426, Tynn #1106): the sign-in is kept, nothing is asked. */
 export type TynnStatus = { readonly signedIn: false; readonly tooOld?: TynnTooOld } | { readonly signedIn: true; readonly host: string; readonly user: TynnUser };
+/**
+ * WHY A SIGN-IN THE PERSON HAS DOES NOT COUNT NOW (Tynn #1574), in words. `signIn`: only signing in again helps; else Genie asks
+ * again by itself. Somebody who never signed in, or signed out here, has none of this.
+ */
+export interface TynnSignInLost { readonly reason: string; readonly signIn: boolean }
+/** Refused again this long after the first time, it has ended: a single 404 may be a deploy of Tynn's. */
+export const TYNN_ENDED_AFTER_MS = 20_000;
 export type SignInResult = { readonly ok: true; readonly user: TynnUser } | { readonly ok: false; readonly reason: string };
 export type SignOutResult = { readonly ok: true; readonly revoked: true } | { readonly ok: true; readonly revoked: false; readonly reason: string };
 export type TynnResponse = { ok: boolean; status: number; json(): Promise<unknown> };
@@ -117,6 +124,8 @@ interface Me {
     readonly user: TynnUser;
 }
 
+/** Tynn answered /me, and did not confirm this sign-in. */
+class NotConfirmed extends Error { constructor() { super(UNREACHABLE); } }
 const trimHost = (h: string) => h.trim().replace(/\/+$/, '');
 const UNREACHABLE = 'Tynn could not be reached. Check your connection and try again.';
 /** No keyring: refused BEFORE the code is exchanged, so the code is not spent (the owner, 2026-11-01). */
@@ -211,6 +220,10 @@ export class TynnAccount implements TynnAccountPort {
     /** Whose the record on disk says it is, whether or not the keychain has answered: a locked keychain is not signed out. */
     #savedUser: string | null = null;
     #through: string | null = null;
+    /** Why the kept sign-in does not count: Tynn took it back, this computer's keychain does not give it, or Tynn was not reached. */
+    #lost: 'ended' | 'unread' | 'unreachable' | null = null;
+    /** Since when /me has not confirmed it. */
+    #refusedAt: number | null = null;
     /** "This Genie needs a matching Tynn …" while Tynn does not serve the API date Genie speaks (PM GC-1); null when it does. */
     #mismatch: TynnMismatch | null = null;
     #metaAt = Number.NEGATIVE_INFINITY;
@@ -272,7 +285,7 @@ export class TynnAccount implements TynnAccountPort {
         await account.#restore();
         restored?.(account);
         if (account.#credential) {
-            try { await account.#whoami(); } catch { account.#afterFailedCheck(); }
+            try { await account.#whoami(); } catch (error) { account.#afterFailedCheck(error); }
         }
         return account;
     }
@@ -290,20 +303,23 @@ export class TynnAccount implements TynnAccountPort {
             const data = JSON.parse(text) as Record<string, unknown>;
             if (data.version !== 1 || data.host !== this.host()) return;
             if (Array.isArray(data.usedCodes)) this.#usedCodes = data.usedCodes.filter((s): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)).slice(-8);
+            if (data.state === 'signed-out' && data.ended === true) this.#lost = 'ended';
             const scopes = data.scopes;
             if (data.state !== 'signed-in' || typeof data.userId !== 'string' || !Array.isArray(scopes) || !this.#enough(scopes)) return;
             this.#savedUser = data.userId;
             const read = await this.#ports.secrets.get(PAIRING);
+            this.#lost = read.kind === 'value' ? null : read.kind === 'missing' ? 'ended' : 'unread';
             if (read.kind === 'value' && tokenValid(read.value)) this.#credential = { token: read.value, host: this.host(), userId: data.userId, scopes: scopes.filter((s): s is string => typeof s === 'string') };
         } catch { /* Missing, corrupt or locked credentials require pairing; never fall back to cookies. */ }
     }
 
-    #persist(credential: Credential | null): Promise<void> {
+    /** `ended`: not signed out by the person, which the next start still says. */
+    #persist(credential: Credential | null, ended = false): Promise<void> {
         const run = async () => {
             if (this.#ports.legacyFile) await bringLegacyAcross(this.#store, this.#ports.legacyFile, this.#ports.file);
             const data = credential ? {
                 version: 1, state: 'signed-in', host: credential.host, userId: credential.userId, scopes: credential.scopes, usedCodes: this.#usedCodes,
-            } : { version: 1, state: 'signed-out', host: this.host(), usedCodes: this.#usedCodes };
+            } : { version: 1, state: 'signed-out', ...(ended ? { ended: true } : {}), host: this.host(), usedCodes: this.#usedCodes };
             if (credential) {
                 const held = await this.#ports.secrets.set(PAIRING, credential.token);
                 if (!held.ok) throw new Error(held.reason);
@@ -324,9 +340,36 @@ export class TynnAccount implements TynnAccountPort {
     }
 
     /** A check that failed: the backoff, unless Genie is too old, when the fixed timer asks again (Tynn #1106). */
-    #afterFailedCheck(): void {
-        if (this.#tooOldLatch.current()) this.#askAgainLater();
-        else this.#retryAfter(0);
+    #afterFailedCheck(error: unknown): void {
+        if (this.#tooOldLatch.current()) { this.#askAgainLater(); return; }
+        this.#noteUnreached(error);
+        this.#retryAfter(0);
+    }
+
+    /** No answer from Tynn, and it has not confirmed this sign-in since Genie started. */
+    #noteUnreached(error: unknown): void {
+        if (error instanceof NotConfirmed || !this.#credential || this.status().signedIn) return;
+        this.#refusedAt = null;
+        if (this.#lost !== 'ended') this.#lose('unreachable');
+    }
+
+    #lose(lost: 'ended' | 'unread' | 'unreachable' | null): void {
+        if (this.#lost === lost) return;
+        this.#lost = lost;
+        for (const l of this.#listeners) l();
+    }
+
+    /** Why the sign-in the person has does not count now; null when it does, or when they have none. */
+    signInLost(): TynnSignInLost | null {
+        const status = this.status();
+        if (status.signedIn || status.tooOld) return null;
+        if (this.#credential && this.#mismatch) return { reason: this.#mismatch.reason, signIn: false };
+        switch (this.#lost) {
+            case 'ended': return { reason: 'Signed out of Tynn.', signIn: true };
+            case 'unread': return { reason: 'Genie could not read its Tynn sign-in from this computer’s keychain.', signIn: true };
+            case 'unreachable': return { reason: this.#through ? `Tynn could not be reached through the proxy ${this.#through}.` : 'Tynn could not be reached.', signIn: false };
+            default: return null;
+        }
     }
 
     #retryAfter(step: number): void {
@@ -335,7 +378,11 @@ export class TynnAccount implements TynnAccountPort {
         if (!this.#credential || !this.#ports.schedule || ms === undefined) return;
         const cancel = this.#ports.schedule(ms, () => {
             this.#retry = null;
-            void this.#whoami().catch(() => this.#retryAfter(step + 1));
+            // Tynn answering "not this sign-in" is asked four times; a Tynn that cannot be reached, until it can.
+            void this.#whoami().catch((error: unknown) => {
+                this.#noteUnreached(error);
+                this.#retryAfter(error instanceof NotConfirmed ? step + 1 : Math.min(step + 1, TYNN_RETRY_MS.length - 1));
+            });
         });
         this.#retry = { step, cancel };
     }
@@ -370,7 +417,8 @@ export class TynnAccount implements TynnAccountPort {
     async #forget(credential: Credential): Promise<void> {
         if (this.#credential !== credential) return;
         this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#set(null);
-        await this.#persist(null);
+        this.#lose('ended');
+        await this.#persist(null, true);
     }
 
     /*
@@ -384,7 +432,13 @@ export class TynnAccount implements TynnAccountPort {
      * 401/419 (Tynn never sends them; an explicit auth refusal if anything ever does) still forget at once: the account
      * stays signed out until it is paired again, which is what a revocation means.
      */
-    #unconfirmed(): void { this.#set(null); }
+    #unconfirmed(): void {
+        const now = (this.#ports.now ?? Date.now)(), since = this.#refusedAt;
+        this.#refusedAt ??= now;
+        this.#set(null);
+        if (since !== null && now - since >= TYNN_ENDED_AFTER_MS) this.#lose('ended');
+        else if (this.#lost === 'unreachable') this.#lose(null);
+    }
 
     async #whoami(signal?: AbortSignal): Promise<void> {
         const credential = this.#credential;
@@ -392,7 +446,7 @@ export class TynnAccount implements TynnAccountPort {
         const res = await this.#fetch('/api/v1/me', { method: 'GET', ...(signal ? { signal } : {}) }, credential);
         if (this.#credential !== credential) return;
         if (res.status === 401 || res.status === 419) { await this.#forget(credential); return; }
-        if (res.status === 404) { this.#unconfirmed(); throw new Error(UNREACHABLE); }
+        if (res.status === 404) { this.#unconfirmed(); throw new NotConfirmed(); }
         // Too old: the state, and NO throw, so nothing schedules a retry (Tynn #1106).
         if (await this.#noteTooOld(res)) { this.#retry?.cancel(); this.#retry = null; this.#askAgainLater(); return; }
         // A 400 version is the dated contract's refusal (PM GC-1); a 426 is the too-old latch above (Tynn #1106).
@@ -403,6 +457,7 @@ export class TynnAccount implements TynnAccountPort {
         if (!me || me.id !== credential.userId) { await this.#forget(credential); return; }
         // Tynn serves this Genie again (it was updated, or Tynn rolled back).
         this.#tooOldLatch.clear();
+        this.#lost = null; this.#refusedAt = null;
         this.#set(me, credential.host);
         await this.#checkMeta(signal);
     }
@@ -449,7 +504,7 @@ export class TynnAccount implements TynnAccountPort {
         return this.#serial(async () => {
             if (this.#credential) return;
             await this.#restore();
-            if (this.#credential) { try { await this.#whoami(); } catch { this.#afterFailedCheck(); } }
+            if (this.#credential) { try { await this.#whoami(); } catch (error) { this.#afterFailedCheck(error); } }
         });
     }
 
@@ -463,7 +518,7 @@ export class TynnAccount implements TynnAccountPort {
 
     async recheck(): Promise<TynnStatus> {
         this.#retry?.cancel(); this.#retry = null;
-        try { await this.#whoami(); } catch { this.#afterFailedCheck(); }
+        try { await this.#whoami(); } catch (error) { this.#afterFailedCheck(error); }
         return this.status();
     }
 
@@ -520,7 +575,7 @@ export class TynnAccount implements TynnAccountPort {
             await this.#ports.cookies.clear(host);
             this.#usedCodes = [...this.#usedCodes, hash].slice(-8);
             await this.#persist(issued);
-            this.#credential = issued; this.#savedUser = issued.userId; this.#set(me, host); accepted = true;
+            this.#credential = issued; this.#savedUser = issued.userId; this.#lost = null; this.#refusedAt = null; this.#set(me, host); accepted = true;
             await this.#checkMeta();
             return { ok: true, user: me!.user };
         } catch (error) { return { ok: false, reason: whyNot(error) }; }
@@ -537,7 +592,8 @@ export class TynnAccount implements TynnAccountPort {
 
     signOut(): Promise<SignOutResult> { if (this.#ports.machine) return Promise.resolve({ ok: true, revoked: false, reason: SIGNED_OUT_IN_TYNN }); return this.#serial<SignOutResult>(async () => {
         const credential = this.#credential;
-        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#set(null);
+        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#refusedAt = null; this.#set(null);
+        this.#lose(null);
         await this.#persist(null);
         await this.#ports.cookies.clear(this.host());
         if (!credential) return { ok: true, revoked: true };

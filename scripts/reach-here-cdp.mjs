@@ -4,7 +4,7 @@
  * A real Genie over the relay, on a TEST MACHINE only.   node scripts/reach-here-cdp.mjs <out>
  * Remote access is off, as Genie starts: the offer and the header's word, put away and opened again, "Not now", this machine's own
  * row, Turn on while Tynn refuses it the relay (the reason stays), and then with nothing pressed again the relay has it. After a
- * restart of the host nothing is offered.
+ * restart of the host nothing is offered. Last, Tynn has ended the host's sign-in: the header says it, with the way to sign in.
  *
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; `state.mine` is what it lists for this account's own workstations.
  * `### reach-here <check>=PASS|FAIL`, then `### reach-here=`.
@@ -32,7 +32,7 @@ const over = async () => {
     console.log(`### reach-here=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
     process.exit(failures.length ? 1 : 0);
 };
-setTimeout(() => { check(false, 'the-13-min-cap'); void over(); }, 13 * 60_000).unref();
+setTimeout(() => { check(false, 'the-17-min-cap'); void over(); }, 17 * 60_000).unref();
 
 const CARD = '[data-reach-card]', HEAD = '[data-action="reach-show"]', MENU = '[data-system-icon="Connect"]', OWN = '[data-this-workstation]';
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => `refused: ${e.message ?? e}`), action);
@@ -133,6 +133,22 @@ try {
     await closeWhatsNew((e) => p.evaluate(e));
     await sleep(5_000);
     check((await card(p)) === null && await gone(p, HEAD, 1_000), '7b-and-nothing-is-offered');
+
+    // ── TYNN HAS ENDED ITS SIGN-IN ── refused twice, half a minute apart, before it is said.
+    g.state.signInEnded = true;
+    p = await g.host.restart();
+    await uncover(g.host);
+    await closeWhatsNew((e) => p.evaluate(e));
+    check(await until(async () => (await text(p, HEAD)) === 'Not reachable', 90_000, 500) && !g.relay.hosts.has(HOST_WORKSTATION), '8-signed-out-by-tynn-the-header-says-not-reachable-and-that-is-so');
+    await click(p, HEAD);
+    check(await cardIs(p, 'failed') && /Signed out of Tynn\./.test(await text(p, CARD) ?? '') && await has(p, '[data-action="reach-sign-in"]'), '8b-why-and-the-way-to-sign-in', await text(p, CARD));
+    bad = await pictures(p, '06-signed-out', CARD);
+    check(bad.length === 0, '8c-whole-in-every-width-and-theme', bad.join(' '));
+    await click(p, '[data-action="reach-sign-in"]');
+    check(await has(p, '[data-tynn-sign-in] [data-form="tynn-code"]', 15_000), '8d-the-button-goes-to-the-sign-in');
+    await p.shot(join(OUT, '07-sign-in-1440-dark.png'));
+    g.state.signInEnded = false;
+    check(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 200_000) && await gone(p, HEAD, 10_000), '8e-signed-in-again-it-is-reachable-and-the-word-goes');
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
 }

@@ -3,7 +3,7 @@ import { ToastFold } from '../toast-fold.js';
 import { REACH_CARD, type Reach, type ReachCardState } from '../use-reach.js';
 
 /** The offer to turn remote access on, and how that goes (Tynn #1550; use-reach.ts decides), among the bottom-left cards. */
-export function ReachCard({ card, reach }: { card: ReachCardState; reach: Reach }) {
+export function ReachCard({ card, reach, onSignIn }: { card: ReachCardState; reach: Reach; /** Where the sign-in to Tynn is. */ onSignIn?: (() => void) | undefined }) {
     const { host } = reach;
     const title = card.kind === 'offer' ? 'Remote access is off' : card.kind === 'working' ? 'Turning on remote access' : card.kind === 'reachable' ? `${host} is reachable` : `${host} is not reachable`;
     const bad = card.kind === 'offer' || card.kind === 'failed';
@@ -36,6 +36,7 @@ export function ReachCard({ card, reach }: { card: ReachCardState; reach: Reach 
                         <>
                             <p data-reach-reason="" className="break-words text-[var(--fg-2)]">{card.reason}</p>
                             {card.retries ? <p data-reach-next="" className="break-words text-[var(--fg-3)]">Genie tries again by itself.</p> : null}
+                            {card.signIn ? <div className="mt-1"><Button size="xs" color="blue" type="button" data-action="reach-sign-in" onClick={() => { reach.signIn(); onSignIn?.(); }}>Sign in to Tynn</Button></div> : null}
                             {card.again ? <div className="mt-1">{turnOn}</div> : null}
                         </>
                     )}

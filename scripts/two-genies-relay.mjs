@@ -239,7 +239,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
  * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list; `state.mine`: the host's.
- * `state.ticketRefused`: Tynn's words, while it lets the host on no relay.
+ * `state.ticketRefused`: Tynn's words, while it lets the host on no relay. `state.signInEnded`: it knows the host's sign-in no more.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -277,6 +277,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
             if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.ticketRefused ? reply(503, { message: state.ticketRefused }) : state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
+            // The host's sign-in ended at Tynn, which answers 404 to that.
+            if (person?.side === 'host' && state.signInEnded) return reply(404, { message: 'Not Found' });
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
             if (path === '/api/v1/projects') return reply(200, { data: [] });

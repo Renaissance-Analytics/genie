@@ -347,6 +347,81 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(account.savedUserId()).toBe('7');
     });
 
+    /* WHY A KEPT SIGN-IN DOES NOT COUNT (Tynn #1574): said when it ended by itself or Tynn was not reached, never of a person who signed out. */
+    const ENDED = { reason: 'Signed out of Tynn.', signIn: true }, AWAY = { reason: 'Tynn could not be reached.', signIn: false };
+    it('ended elsewhere: said once Tynn has refused it twice, not for one 404 that may be a deploy; also after a restart; over once signed in', async () => {
+        const t = fakeTynn({ authFail: 404 }), s = retries();
+        let clock = 1_000_000;
+        const ports = { ...t.ports, schedule: s.schedule, now: () => clock };
+        const account = await TynnAccount.open(ports);
+        expect(account.signInLost(), 'never signed in').toBeNull();
+        await account.signIn(CODE);
+        expect(account.signInLost()).toBeNull();
+        t.endSession();
+        await account.request('/api/v1/projects', { method: 'GET' });
+        await account.recheck();
+        expect(account.signInLost(), 'twice at once is once').toBeNull();
+        const told: unknown[] = [];
+        account.onChange(() => told.push(account.signInLost()));
+        clock += 30_000;
+        await s.fire();
+        expect(account.signInLost()).toEqual(ENDED);
+        expect(told, 'and its listeners hear it').toEqual([ENDED]);
+        const later = await TynnAccount.open(ports);
+        clock += 30_000;
+        await later.recheck();
+        expect(later.signInLost()).toEqual(ENDED);
+        t.reviveSession();
+        await later.recheck();
+        expect(later.signInLost()).toBeNull();
+        expect(later.status().signedIn).toBe(true);
+    });
+    it('taken back in so many words (401), or gone from the keychain: said, and still at the next start', async () => {
+        const t = fakeTynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(CODE);
+        t.endSession();
+        await account.recheck();
+        expect(account.signInLost()).toEqual(ENDED);
+        expect((await TynnAccount.open(t.ports)).signInLost()).toEqual(ENDED);
+        const u = fakeTynn();
+        await (await TynnAccount.open(u.ports)).signIn(CODE);
+        const without = (kind: 'missing' | 'unavailable') => ({ ...u.ports, secrets: { ...u.ports.secrets, get: async () => (kind === 'missing' ? { kind } : { kind, reason: 'locked' }) } }) as TynnAccountPorts;
+        expect((await TynnAccount.open(without('missing'))).signInLost()).toEqual(ENDED);
+        expect((await TynnAccount.open(without('unavailable'))).signInLost()).toMatchObject({ reason: expect.stringContaining('keychain'), signIn: true });
+    });
+    it('signed out by the person: nothing is said, now or at the next start, also when it had ended before', async () => {
+        const t = fakeTynn(), account = await TynnAccount.open(t.ports);
+        await account.signIn(CODE);
+        await account.signOut();
+        expect(account.signInLost()).toBeNull();
+        expect((await TynnAccount.open(t.ports)).signInLost()).toBeNull();
+        const u = fakeTynn(), other = await TynnAccount.open(u.ports);
+        await other.signIn(CODE);
+        u.endSession();
+        await other.recheck();
+        await other.signOut();
+        expect(other.signInLost()).toBeNull();
+        expect((await TynnAccount.open(u.ports)).signInLost()).toBeNull();
+    });
+    it('Tynn not reached since the start: said as that, and asked until it is; a network that goes later is not', async () => {
+        const t = fakeTynn(), s = retries();
+        const account = await TynnAccount.open({ ...t.ports, schedule: s.schedule });
+        await account.signIn(CODE);
+        t.state.reachable = false;
+        await account.recheck();
+        expect(account.status().signedIn, 'CONTROL: it was confirmed before').toBe(true);
+        expect(account.signInLost()).toBeNull();
+        const r = retries(), next = await TynnAccount.open({ ...t.ports, schedule: r.schedule });
+        expect(next.signInLost()).toEqual(AWAY);
+        for (let i = 0; i < 6; i++) expect(await r.fire()).toBe(true);
+        expect(r.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000, 1_800_000, 1_800_000, 1_800_000]);
+        t.state.reachable = true;
+        await r.fire();
+        expect(next.status().signedIn).toBe(true);
+        expect(next.signInLost()).toBeNull();
+    });
+
     it('CONTROL: a 200 path leaves the account alone — signed in, no /me, nothing scheduled', async () => {
         const t = fakeTynn({ authFail: 404 }); const s = retries();
         const account = await TynnAccount.open({ ...t.ports, schedule: s.schedule });

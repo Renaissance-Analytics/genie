@@ -795,7 +795,7 @@ row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent
 row_mail-closed() { two_genies 900 mail-closed scripts/mail-closed-cdp.mjs; }
 row_machine-lock() { two_genies 1260 machine-lock scripts/machine-lock-cdp.mjs; }
 row_lock-this-machine() { two_genies 1020 lock-this-machine scripts/lock-this-machine-cdp.mjs; }
-row_reach-here() { two_genies 840 reach-here scripts/reach-here-cdp.mjs; }
+row_reach-here() { two_genies 1080 reach-here scripts/reach-here-cdp.mjs; }
 row_cloud-never-locks() { two_genies 1020 cloud-never-locks scripts/cloud-never-locks-cdp.mjs; }
 # A PHONE ON THE MACHINE'S OWN PAGE, over a slow line (scripts/mobile-proof): in a home of its own, on the build that is there. Node is
 # resolved under the real home first, as need_app does (mise refuses under another one).
@@ -1063,7 +1063,7 @@ ceiling() {
         who-has-access|browser-workstation|browser-windows|mail-closed|feature-actions) echo 960 ;;
         remote-long-chat|inbox-answers|actions-everywhere) echo 1020 ;;
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key) echo 1080 ;;
-        reach-here) echo 900 ;;
+        reach-here) echo 1140 ;;
         full-control|only-look|long-install) echo 1200 ;;
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;

@@ -69,6 +69,17 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(silent.service.status().role).toBe('drone');
     });
 
+    it('a sign-in that ended by itself, or that Tynn could not be asked about, is not said as signed out by the person (Tynn #1574)', async () => {
+        const said = async (lost: { reason: string; signIn: boolean } | null) => {
+            const r = rig({ account: () => ({ host: () => TYNN, status: () => ({ signedIn: false }), signInLost: () => lost, request: (async () => { throw new Error('no'); }) as never }) }, { signedIn: false });
+            await r.service.register();
+            return r.service.status().workstation;
+        };
+        expect(await said({ reason: 'Signed out of Tynn.', signIn: true })).toEqual({ registered: false, reason: 'Signed out of Tynn.', last: true, signIn: true, role: null });
+        expect(await said({ reason: 'Tynn could not be reached.', signIn: false })).toEqual({ registered: false, reason: 'Tynn could not be reached.', role: null });
+        expect(await said(null)).toMatchObject({ signedOut: true });
+    });
+
     it('one registration at a time; a refused one is said and starts nothing', async () => {
         const r = rig();
         await Promise.all([r.service.register(), r.service.register()]);
