@@ -440,6 +440,78 @@ try {
     await wide(p);
     await click(p, act('invite-close'));
 
+    // ── A WORKSTATION AS FULL AS A REAL ONE: many contacts with long names, invitations nobody answered, a connection that ended and a Knock never answered. ──
+    const kept = { relations: tynn.relations, invitations: tynn.invitations };
+    const people = [
+        ['Maximiliana Oyelaran-Featherstonehaugh', 'maximiliana.oyelaran-featherstonehaugh@accounts.northern-lights-bookkeeping.example.com', 'Northern Lights bookkeeping, second floor', 'service', 6],
+        ['Bo Li', 'bo@example.com', 'Desk', 'client', 1],
+        ['Aleksandra Wojciechowska-Brzezinska', 'aleksandra.wojciechowska@example.com', 'Translation office, window side', 'team', 3],
+        ['Christopher Montgomery-Fitzgerald', 'christopher.montgomery-fitzgerald@example.com', 'Harbour bookings workstation', 'client', 2],
+        ['Yuki Tanabe', 'yuki.tanabe@example.com', 'Studio PC', 'team', 0],
+        ['Rosalind Achterberg van der Meulen', 'rosalind.achterberg@museum-of-everyday-things.example.com', 'Museum of everyday things, archive', 'client', 4],
+        ['Dee Okoro', 'dee@example.com', 'Dee laptop', 'service', 2],
+        ['Konstantinos Papadimitriou', 'konstantinos@example.com', 'Olive press office', 'client', 1],
+        ['Ingeborg Strandskoven', 'ingeborg@example.com', 'Bakery back room', 'team', 1],
+        ['Valentina Castellanos Etxeberria', 'valentina.castellanos@example.com', 'Tile workshop', 'client', 5],
+        ['Sam Ferro', 'sam@example.com', 'Sam desktop', 'team', 1],
+        ['Zuzana Kovacikova', 'zuzana@example.com', 'Print shop, the last desk before the door', 'client', 2],
+    ];
+    const jobs = ['answers-the-questions-of-new-customers-in-three-languages', 'stock-keeper', 'checks-every-invoice-before-it-is-sent-to-anybody', 'proof-reader', 'photo-archive-and-captions', 'weekly-report'];
+    const knock = (state, sent, theirs) => ({ id: `knock_${state}`, state, sent, agent: agent(DESK, 'front-desk'), their_agent: theirs, note: null, message: null, paused: null, at: at(-1) });
+    const crowd = people.map(([name, email, workstation, role, n], i) => {
+        const theirs = Array.from({ length: n }, (_, k) => agent(`agent_full${i}_${k}`, jobs[(i + k) % jobs.length], role === 'client' && k % 2 === 1 ? 'Workshop website and shop' : null));
+        const rights = role === 'client' ? { on: 'theirs' } : role === 'team' ? { capability: 'readonly', whole: false, workspaces: [{ id: DOCS, name: 'Atlas docs' }] } : {};
+        const one = relation(`full${i}`, role, name, email, workstation, theirs, rights, [agent(DESK, 'front-desk')]);
+        if (i === 1) one.knocks = [knock('unreachable', true, theirs[0])];
+        if (i === 3) one.knocks = [knock('missed', true, theirs[0])];
+        return one;
+    });
+    const open = (id, role, days, spaces) => ({ id, role, agents: [], rights: { on: role === 'client' ? 'theirs' : 'yours', capability: role === 'team' ? 'readonly' : 'control', whole: false, workspaces: spaces, asked_each_visit: false }, expires_at: at(days) });
+    tynn.relations = [...kept.relations, ...crowd];
+    tynn.invitations = [open('inv_a', 'service', 6, [SHOP, { id: 'bookings', name: 'Harbour bookings and invoices' }, { id: 'photos', name: 'Lantern street photo archive' }]), open('inv_b', 'client', 0.2, [])];
+    await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
+    const LAST = `full${people.length - 1}`, everybody = kept.relations.length + people.length;
+    check(await has(p, PERSON(LAST), 30_000) && await until(async () => await text(p, '[data-contacts-count]') === String(everybody), 10_000), '5i-everybody-is-listed', await text(p, '[data-contacts-count]'));
+    await pictures(p, '1c-many-contacts');
+    /** What is cut short says itself whole when the mouse is on it. */
+    const mute = () => p.evaluate(() => [...document.querySelectorAll('[data-contacts] li *, [data-contacts] li')].filter((e) => getComputedStyle(e).textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1).map((e) => ({ text: e.textContent.slice(0, 40), whole: (e.closest('[title]')?.getAttribute('title') ?? '').includes(e.textContent) })));
+    for (const width of [1440, 480]) {
+        await p.size(width, 900); await sleep(400);
+        const cut = await mute();
+        if (width === 480) check(cut.length > 3, '5j-CONTROL-something-is-cut-short-at-480', cut.length);
+        check(cut.every((c) => c.whole), `5j-what-is-cut-short-can-be-read-whole-at-${width}`, JSON.stringify(cut.filter((c) => !c.whole).slice(0, 6)));
+        const inView = (s) => p.evaluate((q) => { const e = document.querySelector(q), b = e?.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight && e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); }, s);
+        check(await inView(act('invite')) && await inView(act('answer')), `5k-inviting-is-in-view-at-the-top-at-${width}`);
+        // FAR DOWN, INTO ONE AND BACK: the person is where they were.
+        const door = `${PERSON(LAST)} ${act('open')}`;
+        await p.evaluate((q) => { document.querySelector(q).scrollIntoView({ block: 'center' }); return true; }, door);
+        await sleep(300);
+        check(await inView(act('invite')) && await inView('[data-dashboard-tab="contacts"]'), `5l-inviting-and-the-tabs-stay-in-view-far-down-at-${width}`);
+        for (const theme of ['dark', 'light']) {
+            await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), theme);
+            await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, theme === 'dark'), 10_000);
+            await sleep(300);
+            await p.shot(join(OUT, `1c-many-contacts-far-down-${width}-${theme}.png`));
+        }
+        await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), 'dark');
+        await click(p, door);
+        check(await has(p, ONE(LAST), 10_000) && await inView(act('back')), `5m-the-last-one-opens-at-its-top-at-${width}`);
+        await click(p, act('back'));
+        await has(p, PERSON(LAST));
+        await sleep(400);
+        check(await inView(door), `5n-back-is-where-the-person-was-at-${width}`);
+        await p.evaluate(() => { document.querySelector('main').scrollTop = 0; return true; });
+    }
+    await wide(p);
+    await click(p, `${PERSON('full0')} ${act('open')}`);
+    await has(p, ONE('full0'));
+    await pictures(p, '3d-relationship-long-names');
+    await click(p, act('back'));
+    await has(p, PERSON('mara'));
+    Object.assign(tynn, kept);
+    await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
+    check(await gone(p, PERSON(LAST), 30_000), '5o-and-those-that-are-gone-leave-the-list');
+
     // ── A COUNT THAT COMES, GOES OR GROWS MOVES NO TAB (Tynn #1555): none, 9, 10, 99 and 100 of each, on the Dashboard as it opens. ──
     const stood = [];
     for (const n of [0, 9, 10, 99, 100]) {
