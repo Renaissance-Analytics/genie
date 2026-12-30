@@ -70,12 +70,18 @@ function genie(options: { slow?: boolean } = {}) {
             const pid = process.pid + 7_000_000 + runs.length + 1;
             // As the real one does: Genie knows how this run was launched, and so what a new setting changes.
             shellLines?.launch();
-            let running = false;
-            const run = { id: record.id, prompts: [] as string[], events, exit: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
+            let running = false, inTurn = false;
+            const heard: DriverEvents = { ...events, onTurnEnd: (end) => { inTurn = false; events.onTurnEnd?.(end); } };
+            const run = { id: record.id, prompts: [] as string[], events: heard, exit: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
             runs.push(run);
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' }); },
-                prompt: (content) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, cancel: () => Promise.resolve(),
+                prompt: (content) => {
+                    // As the real one: Codex takes no second message in a turn.
+                    if (inTurn && record.provider === 'codex') throw new Error('a turn is in progress');
+                    inTurn = true;
+                    run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content));
+                }, cancel: () => Promise.resolve(),
                 kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
                 // It cannot take a new tool setting, and ends over it.
                 setShellLines: () => { run.exit(); return Promise.reject(Object.assign(new Error('refused'), { code: 'shell_lines_refused' })); },
