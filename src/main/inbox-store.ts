@@ -1,5 +1,6 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { readContactStation } from '../core/contacts.js';
 import { InvolvingCache, cursorOf, hasWrittenIn, mailAfter, receiptsOf, unreadOf } from '../core/inbox-read.js';
 import { constants as fsConstants } from 'node:fs';
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -570,7 +571,12 @@ export class InboxStore {
 
     /** What is on its way to another person's agents (Tynn #1268): theirs goes once, over a connection that is there. */
     outboundToPeople(): InboxMessage[] {
-        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && m.outbound.person === true);
+        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && m.outbound.person === true && readContactStation(m.outbound.station) === null);
+    }
+
+    /** What waits for the agents of a contact (Tynn #1556), oldest first; every contact's when none is named. */
+    outboundToContacts(station?: string): InboxMessage[] {
+        return this.#mail.messages.filter((m) => m.outbound?.state === 'queued' && m.outbound.person === true && (station === undefined ? readContactStation(m.outbound.station) !== null : m.outbound.station === station));
     }
 
     /** One more try that did not reach the station: counted, with why. The mail stays queued. */

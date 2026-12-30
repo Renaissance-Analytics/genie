@@ -137,9 +137,26 @@ export function missedKnocks(contacts: readonly Contact[]): Array<{ readonly con
 }
 
 /** THE ONE ANSWER to "may these two agents write to each other now?" on this side. Tynn's pass is asked for besides. */
-export function mayWrite(contact: Contact, ours: ContactAgent, theirs: ContactAgent): boolean {
+export function passage(contact: Contact, ours: ContactAgent, theirs: ContactAgent): 'open' | 'paused' | 'closed' {
     const knock = between(contact, ours, theirs);
-    return contact.stands && contact.paused === null && knock !== null && knock.state === 'connected' && knock.paused === null;
+    if (!contact.stands || knock === null || knock.state !== 'connected') return 'closed';
+    return contact.paused === null && knock.paused === null ? 'open' : 'paused';
+}
+
+export const mayWrite = (contact: Contact, ours: ContactAgent, theirs: ContactAgent): boolean => passage(contact, ours, theirs) === 'open';
+
+/** A contact in the inbox: by its relationship, so a new one after a cut is somebody new. Never a workstation's or a guest's id. */
+const STATION = /^contact-([A-Za-z0-9._-]+)$/;
+export const contactStation = (relationship: string): string => `contact-${relationship}`;
+export const readContactStation = (station: string): string | null => STATION.exec(station)?.[1] ?? null;
+
+const slug = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+
+/** How a contact is said in an address: `person.workstation`, or its id where that names nobody or two. */
+export function contactWord(contact: Contact, all: readonly Contact[]): string {
+    const word = (c: Contact): string => `${slug(c.person)}.${slug(c.workstation)}`;
+    const mine = word(contact);
+    return mine.startsWith('.') || mine.endsWith('.') || all.filter((c) => word(c) === mine).length !== 1 ? contactStation(contact.id) : mine;
 }
 
 export function doorOf(contact: Contact, ours: ContactAgent, theirs: ContactAgent): Door {

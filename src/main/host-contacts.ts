@@ -4,6 +4,7 @@ import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../co
 import { ContactBook, type TynnAnswer } from './contact-book.js';
 import type { HostHttpsFetch } from './host-https-fetch.js';
 import type { SocketLike } from './issue-watch-client.js';
+import type { PopJwk } from './relay-wire.js';
 import { WorkstationChannel } from './workstation-channel.js';
 
 /** One call may take this long. */
@@ -52,6 +53,18 @@ export function workstationCalls(ports: WorkstationCallPorts): WorkstationCall {
     };
 }
 
+export interface ContactGrant { readonly token: string; readonly workstationId: string; readonly relayEndpoint: string; readonly hostPublicKey: string | null }
+
+/** Tynn's pass to bring agent mail to a contact's workstation (Tynn #1556), made only while agents of the two are connected. Throws in words. */
+export async function mintContactGrant(call: WorkstationCall, relationship: string, popJwk: PopJwk): Promise<ContactGrant> {
+    const { status, body } = await call('POST', `/relationships/${encodeURIComponent(relationship)}/mail-grant`, { pop_jwk: popJwk });
+    const b = (body !== null && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const { token, workstation_id: workstationId, relay_endpoint: relayEndpoint, host_public_key: key, message } = b;
+    if (status < 200 || status >= 300) throw new Error(typeof message === 'string' && message !== '' ? message : `Tynn gave no way to that contact (HTTP ${status})`);
+    if (typeof token !== 'string' || typeof workstationId !== 'string' || typeof relayEndpoint !== 'string' || relayEndpoint === '') throw new Error('Tynn answered without a grant and a relay');
+    return { token, workstationId, relayEndpoint, hostPublicKey: typeof key === 'string' && key !== '' ? key : null };
+}
+
 export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstation'> {
     readonly home: string;
     /** This machine's identity at Tynn. A key that cannot be read rejects: that is not having none. */
@@ -71,6 +84,7 @@ export class HostContacts {
     readonly book: ContactBook;
     readonly channel: WorkstationChannel;
     readonly #ports: HostContactsPorts;
+    readonly #call: WorkstationCall;
     #workstation: string | null = null;
     #cancelRecheck: (() => void) | null = null;
     #looking: Promise<void> = Promise.resolve();
@@ -85,7 +99,7 @@ export class HostContacts {
     private constructor(ports: HostContactsPorts) {
         this.#ports = ports;
         const workstation = (): string | null => this.#workstation;
-        const call = workstationCalls({ ...ports, workstation });
+        const call = this.#call = workstationCalls({ ...ports, workstation });
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => call(method, `/relationships${path}`, body),
@@ -94,6 +108,10 @@ export class HostContacts {
         this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
         this.channel.on('relationship.changed', () => { void this.book.refresh(); });
         this.channel.onLive(() => { void this.book.refresh(); });
+    }
+
+    mailGrant(relationship: string, popJwk: PopJwk): Promise<ContactGrant> {
+        return mintContactGrant(this.#call, relationship, popJwk);
     }
 
     look(): Promise<void> {

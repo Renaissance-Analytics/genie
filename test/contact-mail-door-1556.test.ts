@@ -1,5 +1,13 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { CROSS_STATION_METHODS } from '../src/core/cross-station.js';
+import { Baton, PairingPins } from '../src/core/remote.js';
+import { inMemoryPair, parseMessage, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { DeviceStore } from '../src/main/remote-devices.js';
+import { RemoteHost, type ContactMailPort, type HostApi } from '../src/main/remote-host.js';
 import { principalOf, verifyMemberGrant, type HostGrant, type TynnJwk } from '../src/main/relay-grant.js';
 import { mintContactGrant } from '../src/main/host-contacts.js';
 
@@ -35,6 +43,40 @@ describe('a mail grant on behalf of a relationship', () => {
     it('is no grant without its relationship, nor is an owner’s with one', () => {
         for (const rel of [undefined, '', 7]) expect(check({ rel })).toEqual({ ok: false, reason: 'invalid grant claims' });
         expect(check({ behalf: 'owner', src: 'owner' })).toEqual({ ok: false, reason: 'invalid grant claims' });
+    });
+});
+
+describe('the host behind that door', () => {
+    async function calls(contactMail: ContactMailPort | null) {
+        const dir = await mkdtemp(join(tmpdir(), 'genie-contact-door-'));
+        const own: string[] = [];
+        let accept: (c: ServerConnection) => void = () => {};
+        const api = { invoke: vi.fn(), onEvent: () => () => {}, workspaceOfAgent: () => 'ws' } as unknown as HostApi;
+        const confirm = { ask: () => { throw new Error('nobody is asked'); } } as unknown as ConstructorParameters<typeof RemoteHost>[0]['confirm'];
+        new RemoteHost({ api, hostName: 'laptop', baton: new Baton(), devices: await DeviceStore.open(dir, { now: Date.now, random: () => 'x' }), pins: new PairingPins({ now: Date.now }), confirm, transport: { onConnection: (l) => { accept = l; return () => {}; } },
+            crossStation: { handle: async (method) => { own.push(method); return {}; } }, ...(contactMail ? { contactMail } : {}) });
+        const who = principalOf(grant(), null, knows);
+        if (!who.ok) throw new Error(who.reason);
+        const pair = inMemoryPair();
+        const heard: WireMessage[] = [];
+        pair.client.onMessage((t) => { const r = parseMessage(t); if (r.ok) heard.push(r.message); });
+        accept({ ...pair.server, preAuth: who.principal } as ServerConnection);
+        pair.client.send(JSON.stringify({ kind: 'hello', auth: { kind: 'relay' } }));
+        [...CROSS_STATION_METHODS, 'snapshot'].forEach((method, id) => pair.client.send(JSON.stringify({ kind: 'call', id: id + 1, method, args: [{ from: { station: 'ws-desk' } }] })));
+        await vi.waitFor(() => expect(heard.filter((m) => m.kind === 'result')).toHaveLength(CROSS_STATION_METHODS.length + 1));
+        await rm(dir, { recursive: true, force: true });
+        return { own, results: heard.flatMap((m) => (m.kind === 'result' ? [m.ok] : [])) };
+    }
+
+    it('hands a contact’s mail to the contacts’ half, with what the grant proved, and never to the owner’s', async () => {
+        const got: unknown[] = [];
+        const { own, results } = await calls({ handle: async (method, _arg, from) => { got.push([method, from]); return {}; } });
+        expect(got).toEqual(CROSS_STATION_METHODS.map((m) => [m, { station: 'ws-harbour', relationship: 'rel1' }]));
+        expect(own).toEqual([]);
+        expect(results).toEqual([true, true, true, false]);
+    });
+    it('takes none while there is no such half', async () => {
+        expect(await calls(null)).toEqual({ own: [], results: [false, false, false, false] });
     });
 });
 

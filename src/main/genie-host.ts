@@ -339,6 +339,7 @@ import { RemoteBrowsers } from './remote-browsers.js';
 import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
+import { ContactMail } from './contact-mail.js';
 import { GuestMailHost } from './guest-mail-host.js';
 import { GuestMailVisitor } from './guest-mail-visitor.js';
 import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
@@ -1645,6 +1646,8 @@ async function main(): Promise<void> {
     let applyCloud: () => void = () => {};
     /** Who this workstation is in contact with (Tynn #1555), heard on its own channel; set below, once this machine's identity can be read. */
     let hostContactsNow: HostContacts | null = null;
+    /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
+    let contactMailNow: ContactMail | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1667,6 +1670,8 @@ async function main(): Promise<void> {
             attach: (transport) => remoteHub.add(transport),
             onStatus,
             onRemoved: () => { void relayHostService.removed(workstationId); },
+            // Mail of a contact's workstation (Tynn #1556): only by a relationship this one has now.
+            knowsContact: (relationship, station) => hostContactsNow?.book.contacts().some((c) => c.id === relationship && c.workstationId === station && c.stands) ?? false,
             // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
             restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
@@ -1722,7 +1727,7 @@ async function main(): Promise<void> {
         tooOld: HOST_TYNN_TOO_OLD,
         socket: (url) => dialTynnSocket(url, TYNN_HOST),
         schedule: tynnTimer,
-        onChange: () => featureChanged(),
+        onChange: () => { featureChanged(); contactMailNow?.changed(); },
         log: say,
     }).then((contacts) => { hostContactsNow = contacts; return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
@@ -1786,6 +1791,25 @@ async function main(): Promise<void> {
     };
     const guestMail = new GuestMailHost({ ...guestMailPorts, hostName: hostname() });
     const visitMail = new GuestMailVisitor(guestMailPorts);
+    // MAIL WITH THE AGENTS OF OTHER PEOPLE'S WORKSTATIONS (Tynn #1556), both ways, by the relationships Tynn lists: this host's
+    // own key asks for the pass, so it goes on with no window open and nobody signed in.
+    const contactMail = new ContactMail({
+        ...guestMailPorts,
+        contacts: { known: () => hostContactsNow?.book.known() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => { await hostContactsNow?.book.refresh(); } },
+        link: async (contact) => {
+            if (!hostContactsNow) throw new Error('the contacts are not open yet');
+            const pop = PopKeypair.generate();
+            let grant: Awaited<ReturnType<HostContacts['mailGrant']>>;
+            try { grant = await hostContactsNow.mailGrant(contact.id, pop.publicJwk); } catch (error) { pop.discard(); throw error; }
+            if (grant.workstationId !== contact.workstationId) { pop.discard(); throw new Error('Tynn named another workstation than the contact’s'); }
+            const opened = await openRelayMember({ socket: (url) => deviceSocket(url), relayUrl: grant.relayEndpoint, workstationId: grant.workstationId, grant: grant.token, hostPublicKey: grant.hostPublicKey, pop });
+            if (!opened.ok) throw new Error(opened.reason);
+            // The workstation's own name stays here: they know it by the name it has in Tynn.
+            return stationLinkOver(opened.transport, { label: 'contact', build });
+        },
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+    });
+    contactMailNow = contactMail;
     bootStep('marketplace and gapps', stepAt);
     // THE SETTINGS, AS MAIN'S OWN CLIENT WATCHES THEM (Tynn #998, 2g-4b1): the whole data, then each change, on settings.watch.
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
@@ -1831,6 +1855,7 @@ async function main(): Promise<void> {
         hostName: hostname(),
         // Mail between the owner's workstations: here from the first call (the review of #2180, finding 1).
         crossStation,
+        contactMail,
         guestMail,
         transport: remoteHub,
         build,
@@ -4224,11 +4249,12 @@ async function main(): Promise<void> {
     crossStation.start();
     guestMail.start();
     visitMail.start();
+    contactMail.start();
     mcp = startHostMcp({
         crossStation: {
-            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller)])).flat(),
+            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller), contactMail.peers(caller)])).flat(),
             // Another person's agent first (Tynn #1268): null = that address is not one.
-            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
+            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? (await contactMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
         toolCalls,
         stores: stores.stores,
@@ -4515,6 +4541,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            contactMail.stop();
             hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');

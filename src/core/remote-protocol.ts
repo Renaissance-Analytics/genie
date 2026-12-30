@@ -675,6 +675,8 @@ export interface PreAuth {
     readonly station?: string;
     /** A mail grant (Tynn #426): the connection carries agent mail from `station` and nothing else, whatever its hello says. Never with `isOwner`. */
     readonly mail?: true;
+    /** Only with `mail`: the relationship with another person it was made for (Tynn #1556). Absent = the owner's own workstations. */
+    readonly relationship?: string;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
