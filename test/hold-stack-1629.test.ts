@@ -12,7 +12,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** Runs `body` in a program whose loop is watched, and answers what stands in its log. */
-function held(body: string): string[] {
+function held(body: string, { options = '', end = 'clearInterval(beats); watch.stop();' }: { options?: string; end?: string } = {}): string[] {
     const dir = mkdtempSync(join(tmpdir(), 'hold-stack-')); dirs.push(dir);
     const watcher = join(dir, 'hold-stack.mjs'), log = join(dir, 'lifecycle.log'), program = join(dir, 'program.mjs');
     writeFileSync(watcher, transformSync(readFileSync(resolve('src/main/hold-stack.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code);
@@ -20,15 +20,16 @@ function held(body: string): string[] {
     writeFileSync(program, `
         import { execFileSync } from 'node:child_process';
         import { watchHolds } from ${JSON.stringify(pathToFileURL(watcher).href)};
-        const watch = watchHolds({ file: ${JSON.stringify(log)}, heldMs: 1_000, tickMs: 100 });
+        const watch = watchHolds({ file: ${JSON.stringify(log)}, heldMs: 1_000, tickMs: 100, ${options} });
         const beats = setInterval(() => watch.beat(), 50);
         const rest = (ms) => new Promise((done) => setTimeout(done, ms));
         function secretWork(ms, secret) { const until = Date.now() + ms; let n = 0; while (Date.now() < until) n += secret.length; return n; }
         function theLook(ms) { return secretWork(ms, 'MESSAGE-SECRET') + 1; }
+        const by = { ['send({"text":"KEY-SECRET"})'](ms) { return secretWork(ms, 'MESSAGE-SECRET'); } };
         await rest(1_500);
         ${body}
         await rest(600);
-        clearInterval(beats); watch.stop();
+        ${end}
     `);
     const run = spawnSync(process.execPath, [program], { encoding: 'utf8', timeout: 40_000, windowsHide: true });
     expect({ code: run.status, err: run.stderr }).toEqual({ code: 0, err: '' });
@@ -66,6 +67,30 @@ describe('what held the loop', () => {
     });
     it('CONTROL: a shorter one, and a loop that rests, leave nothing', { timeout: 60_000 }, () => {
         expect(held('theLook(500); await rest(2_500); theLook(500);')).toEqual([]);
+    });
+});
+
+describe('what it may cost', () => {
+    it('writes so many lines an hour and no more, and says in the next how many it did not read', { timeout: 60_000 }, () => {
+        const lines = held('for (let i = 0; i < 4; i += 1) { theLook(1_300); await rest(300); } await rest(5_000); theLook(1_300);', { options: 'most: 2, hourMs: 9_000' });
+        expect(lines.filter((l) => l.includes(' top='))).toHaveLength(3);
+        expect(lines[2]).toMatch(/ host stall main stack: 2 more in the hour before were not read, 2 an hour are$/);
+        expect(lines[3]).toContain('theLook');
+    });
+    it('a value in the name of a function is not written as it stands', { timeout: 60_000 }, () => {
+        const lines = held(`by['send({"text":"KEY-SECRET"})'](1_700);`);
+        expect(lines[0]).toContain('secretWork');
+        expect(lines[0]).not.toMatch(/KEY-SECRET|MESSAGE-SECRET/);
+    });
+});
+
+describe('it never keeps the program', () => {
+    const left = (end: string, body = ''): number => { const at = performance.now(); held(body, { end }); return performance.now() - at; };
+    it('one that has nothing left to do ends, though nobody stopped the thread', { timeout: 60_000 }, () => { expect(left('clearInterval(beats);')).toBeLessThan(15_000); });
+    it('one that says it ends is gone, though nobody stopped the thread', { timeout: 60_000 }, () => { expect(left('process.exit(0);')).toBeLessThan(15_000); });
+    it('one that ends straight out of a hold is gone: while it is asked, and after', { timeout: 60_000 }, () => {
+        expect(left('', 'theLook(1_050); process.exit(0);')).toBeLessThan(15_000);
+        expect(left('', "execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 2500)']); process.exit(0);")).toBeLessThan(15_000);
     });
 });
 
