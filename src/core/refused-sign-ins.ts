@@ -26,6 +26,8 @@ export interface RefusedSignInsPorts {
     readonly save?: (ids: readonly string[]) => void;
     /** Somebody is signed in to it again: what its last read said of that is over. */
     readonly again?: (id: string) => void;
+    /** Somebody else is signed in there: that is why now, in the place of what its last read said. */
+    readonly elsewhere?: (id: string) => void;
     /** What windows show, and what may be switched to, changed. */
     readonly changed: () => void;
 }
@@ -84,7 +86,19 @@ export class RefusedSignIns {
         if (!signedIn && now.by === 'refused') { this.#out.set(id, { by: 'said', at: now.at }); this.#save(); }
     }
 
-    /** Somebody else's sign-in took its place, seen by a look begun at `since`. */
+    /**
+     * Somebody else's sign-in took its place, seen by a look begun at `since`. The look knows why the account cannot be read, so the card
+     * says that in the same step: its badge changed and its line went away, and nothing said why (Tynn #1579).
+     */
+    elsewhere(id: string, since: number): void {
+        const now = this.#out.get(id);
+        if (!now || now.by === 'other' || since < now.at) return;
+        this.#out.set(id, { by: 'other', at: this.mark() });
+        this.#p.elsewhere?.(id);
+        this.#tell(now.by === 'refused');
+    }
+
+    /** The same for one nobody has named yet, which may be theirs: what its last read said is over, and no more is known. */
     replaced(id: string, since: number): void {
         const now = this.#out.get(id);
         if (now && now.by !== 'other' && since >= now.at) { this.#p.again?.(id); this.#drop(id); }

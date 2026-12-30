@@ -75,7 +75,7 @@ fn state_json_is_changed_only_through_the_one_function_that_holds_its_lock() {
             }
         }
     }
-    assert_eq!(changes, 9, "the places that change state.json, found by this scan");
+    assert_eq!(changes, 10, "the places that change state.json, found by this scan");
 }
 
 /// The text of a call, from its name to its closing bracket.

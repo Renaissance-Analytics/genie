@@ -347,10 +347,14 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
                     {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
                 </div>
             </div>
-            {onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" className="self-start" run={onSignIn}>{signInWords(account)}</HostButton> : null}
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
-                <UsageState account={account} onCheck={onCheck} {...key} />
+                {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). */}
+                <div className="flex min-w-0 flex-wrap items-start gap-2">
+                    <UsageState account={account} onCheck={onCheck} {...key} />
+                    {onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}
+                </div>
                 {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
+                <UsageSays account={account} asks={onCheck !== undefined} />
             </div>
         </section>
     );
@@ -373,6 +377,7 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }
                 : <Acts><div className="flex justify-end">{action.kind === 'switch'
                 ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={action.run}>Switch</HostButton>
                 : <HostButton action="accounts.sign-in" of={account.id} type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} run={action.run}>{signInWords(account)}</HostButton>}</div></Acts>}
+            <UsageSays account={account} asks={onCheck !== undefined} />
         </section>
     );
 }
@@ -393,8 +398,22 @@ function UsageState({ account, onCheck, onKeepKey, onCheckKey }: KeyCalls & { ac
     const ask = paid && account.live?.signedIn === false ? undefined : onCheck;
     if (account.method === 'key') return <AccountKeyTry account={account} replacing={replacing} onReplacing={setReplacing} onKeepKey={onKeepKey} onTest={ask} onCheck={onCheckKey} />;
     if (account.cloud) return <CloudAccountTry account={account} onTest={ask} />;
+    return <>
+        {paid ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={ask} />
+            : ask ? <div data-usage-ask="" className="flex"><HostButton action="accounts.read-usage" of={account.id} underWay={reading} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" run={ask}>Check usage now</HostButton></div> : null}
+    </>;
+}
+
+/**
+ * What is said of that read, under everything the card can be asked (Tynn #1579): it comes and goes by itself, and a button that moved with
+ * it was no longer where the mouse was pressed. Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when
+ * the account was never read.
+ */
+function UsageSays({ account, asks }: { account: AccountView; asks: boolean }) {
+    const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
+    if (account.method === 'key' || account.cloud) return null;
     // The button draws the work; the line does only where there is no button.
-    // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
+    const ask = asks && !(paid && account.live?.signedIn === false);
     return (
         <>
             {reading
@@ -405,8 +424,6 @@ function UsageState({ account, onCheck, onKeepKey, onCheckKey }: KeyCalls & { ac
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}
-            {paid ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={reading} onCheck={ask} />
-                : ask ? <div data-usage-ask="" className="flex"><HostButton action="accounts.read-usage" of={account.id} underWay={reading} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="check-usage" run={ask}>Check usage now</HostButton></div> : null}
         </>
     );
 }

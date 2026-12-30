@@ -98,7 +98,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
                     running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
                 },
                 prompt: (content) => { if (run.busy) throw new Error('a turn is running'); run.busy = options.oneAtATime === true; run.prompts.push(content); }, cancel: () => Promise.resolve(),
-                kill: () => { run.killed = true; if (!options.keepsRunning) { running = false; processes = processes.filter((p) => p.pid !== pid); } },
+                // Its exit is told right after, as a real one's is: the next run's rows wait for it (Tynn #1575).
+                kill: () => { run.killed = true; if (!options.keepsRunning && running) { running = false; processes = processes.filter((p) => p.pid !== pid); setImmediate(() => { events.onExit?.(null, 'SIGTERM'); }); } },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
                 ...(provider === 'codex' ? { runCommand: (name: string) => { run.commands.push(name); return Promise.resolve(); } } : {}),
             };

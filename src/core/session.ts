@@ -5,6 +5,7 @@ import { keptCut, type CutWork } from './cut-work.js';
 import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
+import { afterRunBefore, atMost } from './chat-writes.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
@@ -468,6 +469,8 @@ export interface AgentSessionOptions {
      */
     limitNudge?: boolean;
     store: SessionStore;
+    /** A test makes it short: how long its first row waits for the last one of the run before (core/chat-writes.ts). */
+    runBeforeMs?: number;
     driverFactory: SessionDriverFactory;
     /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
     cliMissing?: () => InstallableCli | null;
@@ -793,6 +796,7 @@ export class AgentSession {
     #verdict: StopVerdict | null = null;
     /** Whoever waits for the provider's exit (a graceful stop's grace). */
     #exitWaiters: Array<() => void> = [];
+    #behind = false;
     /**
      * Our own record of whether the provider is alive: true from `start`, false on exit or
      * stop. Used when the driver does not expose `running` — see {@link SessionDriver.running}.
@@ -889,6 +893,11 @@ export class AgentSession {
         this.#options = options;
         this.agentId = options.agentId;
         this.#unsaved = unsavedRowsOf(options.store, options.agentId);
+        const before = afterRunBefore(options.store, options.agentId, this, options.runBeforeMs);
+        if (before !== null) {
+            this.#behind = true;
+            this.#writes = before.then(() => { this.#behind = false; this.#changed(); });
+        }
         this.#unsaved.listen((state, lost) => { this.#sayNotSaved(state, lost); });
         this.#carryOver = options.carryOver ?? null;
         this.#redockAt = options.redockAt ?? null;
@@ -1122,6 +1131,11 @@ export class AgentSession {
         return this.#starting;
     }
 
+    /** The run before still has rows to write, so this one's wait, and so does what Genie reads in the chat's file (core/chat-writes.ts). */
+    get behindRunBefore(): boolean {
+        return this.#behind;
+    }
+
     /**
      * Whether the session can take a NEW turn now — Genie's own reading, the same for every provider: alive, started (the
      * driver's declared `ready`, when it declares one), no turn in flight (Genie's own record, `#inTurn` — never inferred
@@ -1213,12 +1227,31 @@ export class AgentSession {
      * Never rejects: a failed write is counted (`unpersistedEvents`), not thrown, which is what the chain already does.
      */
     async settled(): Promise<void> {
+        await this.#written();
+        if (this.#unsaved.waiting) await this.#unsaved.flush();
+    }
+
+    async #written(): Promise<void> {
         let tail: Promise<void>;
         do {
             tail = this.#writes;
             await tail;
         } while (tail !== this.#writes);
-        if (this.#unsaved.waiting) await this.#unsaved.flush();
+    }
+
+    /**
+     * WHEN THIS RUN HAS WRITTEN ITS LAST ROW, which the next run waits for (core/chat-writes.ts). A run that was stopped may still have a
+     * reply to close, and its provider's EXIT is what queues it. That comes with the end of the process or right after it, so once the stop
+     * has looked it is waited for a moment longer ({@link EXIT_AFTER_END_MS}); only where the stop saw the provider still running is it
+     * waited for up to {@link EXIT_ROWS_MS}.
+     */
+    async lastRow(): Promise<void> {
+        if (this.#ended && !this.#exited && this.#driver !== null) {
+            const exit = new Promise<void>((told) => { this.#exitWaiters.push(told); });
+            const gone = Promise.resolve(this.#stopping).then(async (v) => { await (v?.verified === false && v.commandsOnly !== true && v.survivors.length > 0 ? exit : atMost(EXIT_AFTER_END_MS, exit)); }, () => {});
+            await atMost(EXIT_ROWS_MS, Promise.race([exit, gone]));
+        }
+        await this.#written();
     }
 
     /** Turns this session has completed. The Budget panel's count comes from here. */
@@ -3848,6 +3881,9 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
  * off mid-way is reclaimed by the second attempt. Bounded, so a store that never frees costs a row ~20 s, not forever.
  */
 const WRITE_RETRY_MS: readonly number[] = [250, 1000, 2000];
+/** How long the next run waits for the exit of a stopped provider that is still seen running, and of one that is not. */
+const EXIT_ROWS_MS = 5_000;
+const EXIT_AFTER_END_MS = 250;
 /** A row on its way to the thread, with what is kept beside it and when it was said. */
 type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly began: number | undefined; readonly at: string };
 /** The most rows, and about the most bytes, one thread write takes at once (Tynn #550). */
