@@ -1,4 +1,4 @@
-import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
+import type { FilesWaiting } from '../core/unsaved-files.js';
 
 /**
  * THE POPPED-OUT PANELS' WINDOWS (§4.3), tracked in main. One per workspace: popping out a panel
@@ -7,8 +7,8 @@ import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
  * change is pushed to the renderers as the whole list, so a dock can draw the bar or the panel from
  * one fact and never guess.
  *
- * What was typed and not saved (Tynn #1312): text a panel leaves waits here, in memory, for the next panel on that workspace.
- * A document that cannot go along keeps its window open until the person saves or discards it.
+ * What was typed and not saved: text is on the shelf (unsaved-file-store.ts). A plugin's document that cannot be there keeps its
+ * window open until the person saves or discards it (Tynn #1312).
  */
 
 export interface FilesWindowsDeps {
@@ -20,7 +20,6 @@ export class FilesWindows {
     readonly #deps: FilesWindowsDeps;
     readonly #open = new Set<string>();
     readonly #listeners = new Set<(list: readonly string[]) => void>();
-    readonly #left = new Map<string, readonly UnsavedFile[]>();
     readonly #held = new Map<string, readonly string[]>();
     readonly #asked = new Set<string>();
     readonly #waitingListeners = new Set<(list: readonly FilesWaiting[]) => void>();
@@ -60,20 +59,6 @@ export class FilesWindows {
     onChange(listener: (list: readonly string[]) => void): () => void {
         this.#listeners.add(listener);
         return () => { this.#listeners.delete(listener); };
-    }
-
-    /** A panel goes, and leaves this. The same file left twice is as it was left last. */
-    leave(workspaceId: string, files: readonly UnsavedFile[]): void {
-        if (files.length === 0) return;
-        const kept = (this.#left.get(workspaceId) ?? []).filter((was) => !files.some((f) => f.path === was.path));
-        this.#left.set(workspaceId, [...kept, ...files]);
-    }
-
-    /** A panel is there, and has it from now on. */
-    take(workspaceId: string): readonly UnsavedFile[] {
-        const files = this.#left.get(workspaceId) ?? [];
-        this.#left.delete(workspaceId);
-        return files;
     }
 
     /** The documents in that workspace's window that would be lost with it. */

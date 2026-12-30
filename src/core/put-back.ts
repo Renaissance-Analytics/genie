@@ -1,6 +1,7 @@
 import type { JsonObject } from '@particle-academy/prism-harness';
 import { maskKeys } from './account-key.js';
 import { breather } from './breath.js';
+import { isCompacted } from './compaction.js';
 import { threadKeyFor, type AgentId } from './identity.js';
 import { readSaid, type ProviderWithChats, type Said } from './provider-chat.js';
 import type { StreamEvent } from './stream-event.js';
@@ -38,7 +39,7 @@ const plain = (words: string): string => words.replace(/\s+/g, ' ').trim();
 
 /** What an event says, to be compared: whose words, and the words. `null` = nothing that is compared. */
 const wordsOf = (event: StreamEvent): { readonly who: string; readonly words: string } | null =>
-    event.kind === 'message' ? { who: event.speaker === 'agent' ? 'agent' : 'prompt', words: plain(event.text) } : event.kind === 'divider' ? { who: 'divider', words: '' } : null;
+    event.kind === 'message' ? { who: event.speaker === 'agent' ? 'agent' : 'prompt', words: plain(event.text) } : event.kind === 'divider' && isCompacted(event) ? { who: 'divider', words: '' } : null;
 
 export interface Gap { readonly after: number; readonly from: number; readonly to: number }
 interface Recorded { readonly gaps: readonly Gap[]; readonly told: ReadonlyArray<{ readonly at: number; readonly event: StreamEvent }> }

@@ -29,6 +29,7 @@ export const WINDOW_CAPABILITIES = [
     'site-panel', // the site panels, webviews in the window by design (one login per site)
     'feature-effect', // what a feature does to this window: its browser pane
     'gapp-window', // a GApp's own BrowserWindow; asked by the host through windowOps
+    'unsaved-file', // what is typed in a file and not saved, kept on this device (Tynn #1360)
     'unsent-answer', // what the person has written in a question and not sent, kept on this device (Tynn #1250)
     'unsent-form', // what is typed in a form and not saved, kept on this device the same way (Tynn #1287)
     'host-wait', // the windows shown while genie-host does not answer or there is none (the wait, the host directory): they cannot be on the protocol
@@ -105,9 +106,13 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     // A channel to another machine is the window's own protocol session's since 2f-2 (Tynn #941): deviceLink.*, genie-host's.
     ['genie:files-bringback', 'window:pop-out'],
     ['genie:files-windows', 'window:pop-out'],
-    // What was typed in a file panel and not saved, from the window that goes to the one that comes (Tynn #1312).
-    ['genie:files-unsaved-leave', 'window:pop-out'],
-    ['genie:files-unsaved-take', 'window:pop-out'],
+    // What is typed in a file and not saved (Tynn #1360): kept here, taken by the next panel that shows it.
+    ['genie:unsaved-files-take', 'window:unsaved-file'],
+    ['genie:unsaved-files-leave', 'window:unsaved-file'],
+    ['genie:unsaved-files-put', 'window:unsaved-file'],
+    ['genie:unsaved-files-list', 'window:unsaved-file'],
+    ['genie:unsaved-files-let-go', 'window:unsaved-file'],
+    // A plugin's document in the files window that is not saved (Tynn #1312).
     ['genie:files-unsaved-hold', 'window:pop-out'],
     ['genie:files-unsaved-stay', 'window:pop-out'],
     ['genie:files-unsaved-waiting', 'window:pop-out'],

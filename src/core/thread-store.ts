@@ -748,6 +748,8 @@ export type AttachmentReply = { ok: true; mimeType: string; data: string; bytes:
 let slowLog: ((line: string) => void) | null = null;
 /** Where every store's slow steps are logged (genie-host: its lifecycle log). */
 export function setThreadStoreSlowLog(log: ((line: string) => void) | null): void { slowLog = log; }
+/** One line in that log, about a chat's file. */
+export function threadStoreLog(line: string): void { try { slowLog?.(line); } catch { /* a log that throws costs nothing */ } }
 
 /** What the index keeps of a segment, so a reader never opens it unless a page needs its rows (Tynn #557). */
 export type SegmentSummary = {

@@ -5,6 +5,7 @@ import { keptCut, type CutWork } from './cut-work.js';
 import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
+import { afterRunBefore, atMost } from './chat-writes.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
@@ -468,6 +469,8 @@ export interface AgentSessionOptions {
      */
     limitNudge?: boolean;
     store: SessionStore;
+    /** A test makes it short: how long its first row waits for the last one of the run before (core/chat-writes.ts). */
+    runBeforeMs?: number;
     driverFactory: SessionDriverFactory;
     /** The provider's CLI when it is not on this machine, looked for now; `null` when it is there. Asked when the CLI could not be started. */
     cliMissing?: () => InstallableCli | null;
@@ -646,6 +649,8 @@ export class AgentSession {
     #guardEnded = false;
     /** The Cooling wait (COOLING_MS) after a turn that ended cleanly, while it runs; `null` = not cooling. One per session. */
     #coolingCancel: (() => void) | null = null;
+    /** The compaction that runs (Tynn #1549). Its turn's end, and the end of the run, end it too. */
+    #compacting: { readonly id: string | undefined; readonly since: number } | null = null;
     #idleSince: number | null = null;
     #sleepingCancel: (() => void) | null = null;
     #turnState: TurnState = 'idle';
@@ -793,6 +798,7 @@ export class AgentSession {
     #verdict: StopVerdict | null = null;
     /** Whoever waits for the provider's exit (a graceful stop's grace). */
     #exitWaiters: Array<() => void> = [];
+    #behind = false;
     /**
      * Our own record of whether the provider is alive: true from `start`, false on exit or
      * stop. Used when the driver does not expose `running` — see {@link SessionDriver.running}.
@@ -889,6 +895,11 @@ export class AgentSession {
         this.#options = options;
         this.agentId = options.agentId;
         this.#unsaved = unsavedRowsOf(options.store, options.agentId);
+        const before = afterRunBefore(options.store, options.agentId, this, options.runBeforeMs);
+        if (before !== null) {
+            this.#behind = true;
+            this.#writes = before.then(() => { this.#behind = false; this.#changed(); });
+        }
         this.#unsaved.listen((state, lost) => { this.#sayNotSaved(state, lost); });
         this.#carryOver = options.carryOver ?? null;
         this.#redockAt = options.redockAt ?? null;
@@ -1066,6 +1077,15 @@ export class AgentSession {
         return this.#coolingCancel !== null && this.#turnState === 'idle';
     }
 
+    /** SINCE WHEN ITS PROVIDER COMPACTS THE CONVERSATION (Tynn #1549), for display only; `null` = it does not. */
+    get compactingSince(): number | null { return this.running ? this.#compacting?.since ?? null : null; }
+
+    /** Said again while it runs it keeps its first time; any end of it, a word this Genie does not know included, is its end. */
+    #noteCompaction(event: Extract<StreamEvent, { kind: 'divider' }>): void {
+        if (event.phase !== 'running') this.#compacting = null;
+        else if (this.#compacting === null || this.#compacting.id !== event.id) this.#compacting = { id: event.id, since: this.#now() };
+    }
+
     /** A clock for display only; prompts and mail never wait on Sleeping. */
     get idleSince(): number | null { return this.#turnState === 'idle' && !this.cooling ? this.#idleSince : null; }
 
@@ -1120,6 +1140,11 @@ export class AgentSession {
      */
     get starting(): boolean {
         return this.#starting;
+    }
+
+    /** The run before still has rows to write, so this one's wait, and so does what Genie reads in the chat's file (core/chat-writes.ts). */
+    get behindRunBefore(): boolean {
+        return this.#behind;
     }
 
     /**
@@ -1213,12 +1238,31 @@ export class AgentSession {
      * Never rejects: a failed write is counted (`unpersistedEvents`), not thrown, which is what the chain already does.
      */
     async settled(): Promise<void> {
+        await this.#written();
+        if (this.#unsaved.waiting) await this.#unsaved.flush();
+    }
+
+    async #written(): Promise<void> {
         let tail: Promise<void>;
         do {
             tail = this.#writes;
             await tail;
         } while (tail !== this.#writes);
-        if (this.#unsaved.waiting) await this.#unsaved.flush();
+    }
+
+    /**
+     * WHEN THIS RUN HAS WRITTEN ITS LAST ROW, which the next run waits for (core/chat-writes.ts). A run that was stopped may still have a
+     * reply to close, and its provider's EXIT is what queues it. That comes with the end of the process or right after it, so once the stop
+     * has looked it is waited for a moment longer ({@link EXIT_AFTER_END_MS}); only where the stop saw the provider still running is it
+     * waited for up to {@link EXIT_ROWS_MS}.
+     */
+    async lastRow(): Promise<void> {
+        if (this.#ended && !this.#exited && this.#driver !== null) {
+            const exit = new Promise<void>((told) => { this.#exitWaiters.push(told); });
+            const gone = Promise.resolve(this.#stopping).then(async (v) => { await (v?.verified === false && v.commandsOnly !== true && v.survivors.length > 0 ? exit : atMost(EXIT_AFTER_END_MS, exit)); }, () => {});
+            await atMost(EXIT_ROWS_MS, Promise.race([exit, gone]));
+        }
+        await this.#written();
     }
 
     /** Turns this session has completed. The Budget panel's count comes from here. */
@@ -3003,6 +3047,7 @@ export class AgentSession {
         this.#closeMessage();
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#compacting = null;
         this.#lastTurnEnd = 'stopped';
         this.#stoppedByYou = by === 'you' && intent === 'stop';
         if (!this.#carryQueue) void this.#emitRow({ kind: 'stopped', n: Math.max(this.#marked, this.#turns), by });
@@ -3289,6 +3334,7 @@ export class AgentSession {
 
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#compacting = null;
         this.#lastTurnBegun = this.#inTurn && this.#begun;
         this.#inTurn = false;
         // Arm before queued mail is flushed. This never sends input or starts a turn by itself.
@@ -3548,6 +3594,7 @@ export class AgentSession {
             if (account) event = { ...event, account };
         }
         if (event.kind === 'tool' && event.toolCallId) this.#trackCall(event);
+        if (event.kind === 'divider') this.#noteCompaction(event);
 
         /*
          * A MESSAGE joins the one being streamed, when it is the same speaker.
@@ -3824,7 +3871,8 @@ function replayOf(update: Record<string, unknown>): { summary: string | null } |
 
 /** The small row that a provider command ran (Tynn #702): a notice, not a message of yours. */
 function commandRow(text: string): GenieRow {
-    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
+    const ran = /^[/]([a-z0-9:_-]+)/i.exec(text.trim())?.[1];
+    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}`, ...(ran === undefined ? {} : { ran }) };
 }
 
 /** What a row says of a message that is in no other row, so that it can be sent again. */
@@ -3845,6 +3893,9 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
  * off mid-way is reclaimed by the second attempt. Bounded, so a store that never frees costs a row ~20 s, not forever.
  */
 const WRITE_RETRY_MS: readonly number[] = [250, 1000, 2000];
+/** How long the next run waits for the exit of a stopped provider that is still seen running, and of one that is not. */
+const EXIT_ROWS_MS = 5_000;
+const EXIT_AFTER_END_MS = 250;
 /** A row on its way to the thread, with what is kept beside it and when it was said. */
 type PendingRow = { readonly event: StreamEvent; readonly whole: string | null; readonly images: readonly KeptImage[]; readonly began: number | undefined; readonly at: string };
 /** The most rows, and about the most bytes, one thread write takes at once (Tynn #550). */

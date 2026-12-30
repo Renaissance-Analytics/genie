@@ -9,6 +9,7 @@ import type { FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEditorBody.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
+import { keepFilesWith } from '../src/renderer/kept-files.js';
 import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
@@ -32,12 +33,12 @@ let disk: Record<string, { text: string; sha: string }>;
 let write: ReturnType<typeof vi.fn>;
 let mounted: { root: Root; box: HTMLElement }[];
 beforeEach(() => {
-    rig = filesWindowsRig(); mounted = []; drawn.panels = []; drawn.bodies.clear(); window.localStorage.clear();
+    rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.bodies.clear(); window.localStorage.clear();
     disk = { 'a.txt': { text: 'one', sha: 's1' }, 'b.txt': { text: 'two', sha: 's1' }, 'note.md': { text: '# Note', sha: 's1' } };
     write = vi.fn(async (_ws: string, path: string, text: string, sha: string | null) => (disk[path]!.sha === sha ? { ok: true, sha: 's9' } : { ok: false, reason: 'changed', conflict: { path, onDisk: disk[path]!.text, sha: disk[path]!.sha } }));
     vi.spyOn(rig.port.unsaved, 'hold');
 });
-afterEach(async () => { for (const m of mounted) await act(async () => m.root.unmount()); document.body.innerHTML = ''; });
+afterEach(async () => { vi.useRealTimers(); for (const m of mounted) await act(async () => m.root.unmount()); document.body.innerHTML = ''; keepFilesWith(null); });
 
 const files = (): GenieBridge['files'] => ({ ...NO_FILES, open: async (_w, path) => ({ ok: true, path, ...disk[path]! }), write: write as unknown as GenieBridge['files']['write'], windows: rig.port });
 interface Panel { now(): FilesPanelProps; go(): Promise<void>; closed: ReturnType<typeof vi.fn>; out: ReturnType<typeof vi.fn> }
@@ -73,7 +74,7 @@ describe('text goes along', () => {
     it('Dock it back asks nothing about text, and leaves it itself: a page that closes its own window is told nothing', async () => {
         const out = await panel(true);
         await open(out, 'a.txt'); await type(out, 'one and more');
-        const left: number[] = []; out.closed.mockImplementation(() => { left.push(rig.main.take(WS).length); });
+        const left: number[] = []; out.closed.mockImplementation(() => { left.push(rig.shelf.take({ machine: '', workspaceId: WS }, 'the next one').files.length); });
         await act(async () => { out.now().onClose(); });
         expect(out.closed).toHaveBeenCalledTimes(1);
         expect(button('discard')).toBeNull();
@@ -99,18 +100,17 @@ describe('text goes along', () => {
         const out = await panel(true);
         expect(textOf(out)).not.toBe('typed first');
         await docked.go();
-        await act(async () => { rig.tellLeft(WS); });
+        await act(async () => { rig.tellFree({ machine: '', workspaceId: WS }); });
         expect(textOf(out)).toBe('typed first');
     });
 
-    it('a file that changed meanwhile is a conflict, not overwritten', async () => {
+    it('a file that changed meanwhile is a conflict at once, and not overwritten', async () => {
         const out = await panel(true);
         await open(out, 'a.txt'); await type(out, 'mine');
         await out.go();
         disk['a.txt'] = { text: 'theirs', sha: 's2' };
         const docked = await panel(false);
-        await act(async () => { docked.now().edit!.onSave(); });
-        expect(write).toHaveBeenCalledWith(WS, 'a.txt', 'mine', 's1');
+        expect(write).not.toHaveBeenCalled();
         expect(docked.now().edit!.conflict).toMatchObject({ onDisk: 'theirs', baseline: 'one' });
         expect(textOf(docked)).toBe('mine');
     });
@@ -329,8 +329,9 @@ describe('main', () => {
     it('every call a window waits in is answered', () => {
         const preload = readFileSync('src/main/preload.ts', 'utf8');
         const sync = [...preload.matchAll(/sendSync\('([^']+)'/g)].map((m) => m[1]!);
-        expect(sync.sort()).toEqual(['genie:files-unsaved-hold', 'genie:files-unsaved-leave', 'genie:files-unsaved-take']);
-        for (const channel of sync) {
+        expect(sync.sort()).toEqual(['genie:files-unsaved-hold', 'genie:unsaved-files-leave', 'genie:unsaved-files-take']);
+        // The other two are answered in test/unsaved-file-store-1360.test.ts.
+        for (const channel of ['genie:files-unsaved-hold']) {
             const from = main.indexOf(`ipcMain.on('${channel}'`);
             expect(from, channel).toBeGreaterThan(0);
             expect(main.slice(from, main.indexOf('ipcMain.', from + 10)), channel).toContain('event.returnValue =');
