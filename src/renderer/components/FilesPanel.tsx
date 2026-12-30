@@ -39,11 +39,21 @@ const SEAMLESS_MEDIA = { imageProps: { frame: false, className: 'h-full w-full r
 
 export type OpenFile = { ok: true; path: string; text: string; sha: string; /** A media tab's bytes as a data: URL (core/files-media.ts); absent for text. */ src?: string; git?: 'committed' | 'modified' | 'untracked' | null | undefined } | { ok: false; path: string; error: string };
 
+/** A file that is not on disk as the edits expect. `sha: null`: it is gone. */
+export interface FileConflict {
+    readonly path: string;
+    readonly onDisk: string;
+    readonly sha: string | null;
+    /** The text as it was OPENED (the container's), so the banner can say which lines each side changed. */
+    readonly baseline?: string | undefined;
+    /** The agent Genie TOLD about it (and holds paused): the banner says so only then. */
+    readonly told?: string | null | undefined;
+}
+
 /** Editing (§4.3): the buffer's state and the choices when a save is refused. Absent = read-only viewer. */
 export interface FilesEdit {
     readonly dirty: boolean;
-    /** `baseline` = the text as it was OPENED (the container's), so the banner can say which lines each side changed. */
-    readonly conflict: { path: string; onDisk: string; sha: string; baseline?: string | undefined } | null;
+    readonly conflict: FileConflict | null;
     readonly onChange: (text: string) => void;
     readonly onSave: () => void;
     readonly onKeepMine: () => void;
@@ -132,6 +142,8 @@ export interface FilesPanelProps {
      * way, and a failure also said on screen — a menu item has no button of its own to say it. Absent = none yet.
      */
     readonly copied?: CopyState | undefined;
+    /** What the person should know of the edits in front: not kept if Genie closes, or another version waits (Tynn #1360). */
+    readonly keptNote?: string | null | undefined;
 }
 
 /** A plugin tab as the panel draws it: the editor body the container built, and its save. */
@@ -268,7 +280,7 @@ const BOTH_FIT = 560;
  */
 const onceMore = (asked: number): { cursorColumn?: number } => (asked % 2 === 1 ? { cursorColumn: 1 } : {});
 
-export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, lineAsked = 0, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
+export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, lineAsked = 0, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied, keptNote = null }: FilesPanelProps) {
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
@@ -474,22 +486,25 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     {edit?.saveError && !edit.conflict ? (
                         <p data-save-error="" className="m-3 rounded-lg border border-[var(--danger)] p-2 text-xs">Not saved: {edit.saveError}</p>
                     ) : null}
+                    {keptNote ? <p data-kept-note="" role="status" className="shrink-0 border-b border-[var(--border-1)] px-4 py-1.5 text-xs text-[var(--fg-2)]">{keptNote}</p> : null}
                     {edit?.conflict ? (
                         <div data-conflict={edit.conflict.path} data-tone="bad" className="m-3 rounded-lg border border-[var(--danger)] p-3 text-sm">
                           <div className="flex items-start gap-2">
                             <span data-conflict-icon="git-merge" className="mt-0.5 text-[var(--danger)]"><Icon name="git-merge" size="sm" /></span>
                             <div className="min-w-0 flex-1">
                             {/* THE BOARD'S WORDS: which lines they changed and which you did, from a real diff against the text as opened; the author only when an agent is writing this file. */}
-                            {edit.conflict.baseline !== undefined && open?.ok && canCompare(edit.conflict.baseline, open.text) && canCompare(edit.conflict.baseline, edit.conflict.onDisk) ? (
+                            {edit.conflict.sha === null ? (
+                                <p data-conflict-gone="" className="font-medium">{edit.conflict.path} is not on disk any more.</p>
+                            ) : edit.conflict.baseline !== undefined && open?.ok && canCompare(edit.conflict.baseline, open.text) && canCompare(edit.conflict.baseline, edit.conflict.onDisk) ? (
                                 <p data-conflict-words="" className="font-medium">{conflictWords(edit.conflict.baseline, open.text, edit.conflict.onDisk, state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</p>
                             ) : (
                                 <p className="font-medium">{edit.conflict.path} changed on disk while you were editing it.</p>
                             )}
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
-                                <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>
+                                {edit.conflict.sha === null ? null : <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>}
                                 <Button size="xs" type="button" data-action="keep-mine" onClick={edit.onKeepMine} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</Button>
-                                <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
+                                <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{edit.conflict.sha === null ? 'Discard mine' : takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>
                             </div>
                           </div>

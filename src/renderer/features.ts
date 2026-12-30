@@ -463,7 +463,17 @@ export function forgetHost(current: FeatureData): FeatureData {
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
-export type ActOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type ActOutcome = { readonly ok: true; /** The form it was sent from is still open: the host has something to say about it. */ readonly stays?: boolean } | { readonly ok: false; readonly reason: string };
+
+/** A form the host did not take as it was: it comes back open, with its problems, or with a question. */
+export function formStaysOpen(action: FeatureAction, answer: FeatureData): boolean {
+    switch (action.kind) {
+        case 'hosting.createSite': return Boolean(answer.hosting?.adding);
+        case 'hosting.updateSite': return Boolean(answer.hosting?.editing);
+        case 'services.create': return Boolean(answer.services?.adding);
+        default: return false;
+    }
+}
 
 /** A workspace not trusted yet: what would run, for the person to say yes to. */
 export interface TrustStepView {

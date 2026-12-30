@@ -30,8 +30,8 @@ const ENDS_A_PAGE = new Set(['turn', 'run', 'stopped']);
 const JOINS = new Set(['think', 'divider']);
 
 /** What a stored notice the chat shows has in its line: only a reason to parse it, {@link shownInChat} decides (Tynn #1427). */
-const NOTICE_SIGNS = ['"carried"', '"helper"', '"chat":true'];
-const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined || event.chat === true));
+const NOTICE_SIGNS = ['"carried"', '"helper"', '"chat":true', '"ran":'];
+const shownInChat = (event: StreamEvent): boolean => SHOWN.has(event.kind) || (event.kind === 'notice' && (event.carried !== undefined || event.helper !== undefined || event.chat === true || event.ran !== undefined));
 
 /** `{"position":<n>,"message":{"kind":"<kind>"`: how the store writes an entry. */
 const HEAD = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/;
