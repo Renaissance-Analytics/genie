@@ -49,19 +49,21 @@ export function SingleSiteBar(p: SingleSiteBarProps) {
     // In a window of the browser the page lies over anything drawn there: that window says why not in a line of its own.
     const quietly = inPanel ? undefined : true;
     return (
-        <div data-site-bar={p.where} className="flex h-7 shrink-0 items-center gap-1 border-b border-[var(--border-1)] px-2 text-[11px]">
-            <Button size="xs" labelClassName="contents" type="button" data-site-action="back" aria-label="Back" title="Back" disabled={!p.state.canGoBack} className={button} onClick={p.onBack}>
-                <Icon name="chevron-left" size="xs" />
-            </Button>
-            <Button size="xs" labelClassName="contents" type="button" data-site-action="forward" aria-label="Forward" title="Forward" disabled={!p.state.canGoForward} className={button} onClick={p.onForward}>
-                <Icon name="chevron-right" size="xs" />
-            </Button>
-            <Button size="xs" labelClassName="contents" type="button" data-site-action="reload" aria-label={`Reload ${p.host}`} title="Reload" className={button} onClick={p.onReload}>
-                <Icon name="rotate-cw" size="xs" />
-            </Button>
-            {p.state.loading ? <span data-site-loading="" className="contents"><Icon name="loader" size="xs" className="animate-spin text-[var(--fg-3)]" /></span> : <Icon name="lock" size="xs" className="text-[var(--success)]" />}
-            <span className="truncate font-mono text-[var(--fg-2)]">{p.host}</span>
-            <span className="ml-auto flex items-center gap-1">
+        <div data-site-bar={p.where} className="flex min-h-7 shrink-0 flex-wrap items-center gap-1 border-b border-[var(--border-1)] px-2 text-[11px]">
+            <div className="flex min-w-0 flex-1 basis-48 items-center gap-1">
+                <Button size="xs" labelClassName="contents" type="button" data-site-action="back" aria-label="Back" title="Back" disabled={!p.state.canGoBack} className={button} onClick={p.onBack}>
+                    <Icon name="chevron-left" size="xs" />
+                </Button>
+                <Button size="xs" labelClassName="contents" type="button" data-site-action="forward" aria-label="Forward" title="Forward" disabled={!p.state.canGoForward} className={button} onClick={p.onForward}>
+                    <Icon name="chevron-right" size="xs" />
+                </Button>
+                <Button size="xs" labelClassName="contents" type="button" data-site-action="reload" aria-label={`Reload ${p.host}`} title="Reload" className={button} onClick={p.onReload}>
+                    <Icon name="rotate-cw" size="xs" />
+                </Button>
+                {p.state.loading ? <span data-site-loading="" className="contents"><Icon name="loader" size="xs" className="animate-spin text-[var(--fg-3)]" /></span> : <Icon name="lock" size="xs" className="text-[var(--success)]" />}
+                <span title={p.host} className="truncate font-mono text-[var(--fg-2)]">{p.host}</span>
+            </div>
+            <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
                 {p.onOpenInYourBrowser && /\.gen$/i.test(p.host) ? <YourBrowserButton host={p.host} open={p.onOpenInYourBrowser} work={p.yours} underWay={p.openingYours === true} quietly={quietly} data-site-action="open-in-your-browser" className={button} /> : null}
                 <HostButton action={inPanel ? 'site.pop-out' : 'site.pop-back'} of={p.panelKey ?? p.host} quietly={quietly} size="xs" labelClassName="contents" type="button" data-site-action="pop" title={`${label}: the page reloads there`} className={button} run={() => p.onPop()}>
                     <Icon name="external-link" size="xs" />

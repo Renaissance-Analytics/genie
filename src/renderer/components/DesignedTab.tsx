@@ -65,9 +65,9 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
         };
         return (
         <div data-designed-tab={tab.id} className="flex min-h-0 flex-1 flex-col">
-            <div data-designer-bar="" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-[12px]">
-                {looking ? <span className="font-medium">{tab.name}</span> : naming === null ? (
-                    <Button variant="ghost" size="xs" iconTrailing="pencil" type="button" data-action="rename-tab" title="Rename this tab" disabled={busy} onClick={() => { refused.current = null; setNaming(tab.name); }} className="font-medium">{tab.name}</Button>
+            <div data-designer-bar="" className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-1 text-[12px]">
+                {looking ? <span title={tab.name} className="min-w-0 truncate font-medium">{tab.name}</span> : naming === null ? (
+                    <Button variant="ghost" size="xs" iconTrailing="pencil" type="button" data-action="rename-tab" title="Rename this tab" disabled={busy} onClick={() => { refused.current = null; setNaming(tab.name); }} labelClassName="min-w-0 truncate" className="min-w-0 max-w-full font-medium">{tab.name}</Button>
                 ) : (
                     <input
                         autoFocus
@@ -77,7 +77,7 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
                         onKeyDown={(e) => { if (e.key === 'Enter') rename(naming); if (e.key === 'Escape') setNaming(null); }}
                         aria-busy={busy || undefined}
                         onBlur={() => { if (naming !== refused.current) rename(naming); }}
-                        className="rounded border border-[var(--border-1)] bg-transparent px-1.5 py-0.5"
+                        className="min-w-0 max-w-full rounded border border-[var(--border-1)] bg-transparent px-1.5 py-0.5"
                     />
                 )}
                 {looking ? null : <><span className="text-[var(--fg-4)]">·</span>

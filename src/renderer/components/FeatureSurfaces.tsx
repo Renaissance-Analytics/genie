@@ -720,7 +720,12 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
                 </div>
             );
         }
-        return <p data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">{frontDoor.reason}</p>;
+        return (
+            <div data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">
+                {frontDoor.reason}
+                {frontDoor.detail ? <details className="text-xs"><summary className="cursor-pointer">Details</summary><p className="break-all font-mono">{frontDoor.detail}</p></details> : null}
+            </div>
+        );
     }
     const hosts = frontDoor.hosts;
     // ONE notice for opening sites in the person's own browser (Tynn #1103): Set up (runReachSetup) trusts the certificate
