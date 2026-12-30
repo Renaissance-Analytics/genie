@@ -137,6 +137,7 @@ async function attachDeck(own: OwnProtocolClient, expected: readonly string[]): 
 
 const AGENT_KEY_A = '01ARZ3NDEKTSV4RRFFQ69G5FAA';
 const AGENT_KEY_B = '01ARZ3NDEKTSV4RRFFQ69G5FAB';
+const AGENT_KEY_C = '01ARZ3NDEKTSV4RRFFQ69G5FAC';
 const PAIRED = 'wss://other-machine.example/ws';
 const THREADS = { 'thread-one.jsonl': '{"turn":1,"text":"first agent, mid-conversation"}\n{"turn":2,"text":"and on"}\n', 'thread-two.jsonl': '{"turn":1,"text":"second agent, mid-conversation"}\n' };
 
@@ -148,6 +149,7 @@ let keyFile: string;
 const knownThreads = (): string[] => [...Object.keys(THREADS), basename(threadLogFile('', agents[0]!.id))].sort();
 let origin: string;
 let workspace: string;
+let asleepAt: string;
 let before: Awaited<ReturnType<typeof workOf>>;
 let stateList: Array<{ path: string; travels: boolean }>;
 let machineList: string[];
@@ -156,6 +158,8 @@ const agents = [
     { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'first' }), threadId: 'thread-one' },
     { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'codex', name: 'second' }), threadId: 'thread-two' },
 ];
+/** In a workspace beside theirs that is hibernated: its key is on record and lost like theirs, and it is not counted until it wakes (Tynn #1616). */
+const sleeper = agentRecord({ id: mintAgentId(), workspaceId: 'ws-asleep', provider: 'codex', name: 'third' });
 
 beforeAll(async () => {
     keyFile = join(temp('genie-p7-rebuild-key-'), 'secret.key');
@@ -164,6 +168,7 @@ beforeAll(async () => {
     await restrictPrivateFile(keyFile);
     origin = temp('genie-p7-rebuild-origin-');
     workspace = temp('genie-p7-rebuild-ws-');
+    asleepAt = temp('genie-p7-rebuild-ws-asleep-');
 
     // WHAT THE ROOT POINTS AT, as the host's own stores write it; and the secrets, where this host keeps them.
     put(origin, 'credentials/tynn.json', JSON.stringify({ version: 1, state: 'signed-in', host: TYNN_HOST, userId: 'user_seed', scopes: PAIRING_SCOPES, usedCodes: [] }));
@@ -173,12 +178,13 @@ beforeAll(async () => {
     put(origin, 'agent-credentials/agents.json', JSON.stringify({ version: 1, records: {
         [JSON.stringify(['user_seed', 'proj', agents[0]!.id])]: { userId: 'user_seed', projectId: 'proj', genieId: agents[0]!.id, remoteAgentId: 'r1', state: 'ready', publicId: AGENT_KEY_A },
         [JSON.stringify(['user_seed', 'proj', agents[1]!.id])]: { userId: 'user_seed', projectId: 'proj', genieId: agents[1]!.id, remoteAgentId: 'r2', state: 'ready', publicId: AGENT_KEY_B },
+        [JSON.stringify(['user_seed', 'proj', sleeper.id])]: { userId: 'user_seed', projectId: 'proj', genieId: sleeper.id, remoteAgentId: 'r3', state: 'ready', publicId: AGENT_KEY_C },
     } }));
     for (const [name, text] of Object.entries(THREADS)) put(origin, `runtime/sessions/${name}`, text);
     const secrets = await openSecretKeychain({ GENIE_SECRET_BACKEND: 'file', GENIE_SECRET_KEY_FILE: keyFile }, origin);
     if (secrets.kind !== 'file') throw new Error(`the file secret store did not open: ${JSON.stringify(secrets)}`);
     for (const [name, value] of [
-        [`tynn/agent/${AGENT_KEY_A}`, `rpk_${AGENT_KEY_A}.${'a'.repeat(64)}`], [`tynn/agent/${AGENT_KEY_B}`, `rpk_${AGENT_KEY_B}.${'b'.repeat(64)}`],
+        [`tynn/agent/${AGENT_KEY_A}`, `rpk_${AGENT_KEY_A}.${'a'.repeat(64)}`], [`tynn/agent/${AGENT_KEY_B}`, `rpk_${AGENT_KEY_B}.${'b'.repeat(64)}`], [`tynn/agent/${AGENT_KEY_C}`, `rpk_${AGENT_KEY_C}.${'c'.repeat(64)}`],
         [`workstation/${TYNN_HOST}`, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()],
         [`device/${PAIRED}`, 'device-token-seed'],
     ] as const) expect(await secrets.keychain.set(name, value)).toEqual({ ok: true });
@@ -186,11 +192,12 @@ beforeAll(async () => {
     // THE HOST LIVES ON IT: the registry, mail and a flow, written by the host itself over its protocol.
     const host = await startHost(origin, keyFile);
     const w = await windowOn(host);
-    expect(await ask(w.own, 'registry.write', ['changeWorkspaces', [{ add: [{ id: 'ws', path: workspace }] }]])).toMatchObject({ ok: true });
-    expect(await ask(w.own, 'registry.write', ['changeAgents', [{ add: agents }]])).toMatchObject({ ok: true });
+    expect(await ask(w.own, 'registry.write', ['changeWorkspaces', [{ add: [{ id: 'ws', path: workspace }, { id: 'ws-asleep', path: asleepAt }] }]])).toMatchObject({ ok: true });
+    expect(await ask(w.own, 'registry.write', ['changeAgents', [{ add: [...agents, sleeper] }]])).toMatchObject({ ok: true });
     expect(await ask(w.own, 'features.act', [{ kind: 'inbox.send', to: 'first', text: 'mail that waited through the rebuild' }])).toMatchObject({ ok: true });
     // The form's own default flow (hourly, one log step), not armed: an empty graph is refused by the flow door (the RED run said so).
     expect(await ask(w.own, 'features.act', [{ kind: 'flows.create', form: { ...flowFormDefaults({ workspaceId: 'ws' }), name: 'the flow that came back' } }])).toMatchObject({ ok: true });
+    expect(valueOf(await ask(w.own, 'workspaces.hibernate', ['ws-asleep']))).toMatchObject({ ok: true });
     before = await workOf(w.own);
     w.close();
     const manifest = JSON.parse(readFileSync(join(origin, 'data-root.json'), 'utf8')) as { state: Array<{ path: string; travels: boolean }>; machine: string[] };
@@ -329,8 +336,12 @@ describe.each([
         expect(by('github')?.title).toBe('Sign in to GitHub again');
         expect(by('github')?.detail).toContain('octo-seed');
         if (!secrets) {
-            expect(by('agent-keys')?.title).toBe('2 agents’ Tynn keys are not in this computer’s keychain');
-            expect(options('agent-keys')).toEqual(['Make new keys', 'Dismiss']);
+            // Signed out no key can be made, so it says to sign in first and has no button (Tynn #1616).
+            expect(by('agent-keys')?.title).toBe('2 agents need a new Tynn key');
+            expect(by('agent-keys')?.why).toContain('first, second');
+            expect(by('agent-keys')?.why).not.toContain('third');
+            expect(by('agent-keys')?.why).toContain('Sign in to Tynn first');
+            expect(options('agent-keys')).toEqual([]);
             expect(by('workstation')?.detail).toContain('This machine is workstation ws_seed');
             expect(options('workstation')).toEqual(['Register this machine again', 'Dismiss']);
             expect(by('devices')?.detail).toContain(PAIRED);
@@ -361,5 +372,19 @@ describe.each([
         expect((await attachDeck(own, expected)).map((i) => i.id.slice('genie:attach:'.length)).sort()).toEqual(expected);
         // Nothing was sent anywhere: the record still names the old workstation.
         expect(JSON.parse(readFileSync(join(home, 'workstation.json'), 'utf8'))).toEqual({ [TYNN_HOST]: { workstationId: 'ws_seed' } });
+    }, 120_000);
+
+    it.runIf(!secrets)('THE AGENT OF THE HIBERNATED WORKSPACE is left out of the count, and is in it as soon as its workspace wakes', async () => {
+        let line: DeckItem | undefined;
+        const stop = own.watchDeck((items) => { line = items.find((i) => i.id === 'genie:attach:agent-keys'); });
+        const says = async (title: string): Promise<void> => { for (const end = Date.now() + 20_000; line?.title !== title && Date.now() < end;) await sleep(100); };
+        try {
+            await says('2 agents need a new Tynn key');
+            expect(line?.title).toBe('2 agents need a new Tynn key');
+            expect(valueOf(await ask(own, 'workspaces.wake', ['ws-asleep']))).toMatchObject({ ok: true });
+            await says('3 agents need a new Tynn key');
+            expect(line?.title).toBe('3 agents need a new Tynn key');
+            expect(line?.why).toContain('third');
+        } finally { stop(); }
     }, 120_000);
 });

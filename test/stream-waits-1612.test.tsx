@@ -98,6 +98,18 @@ describe('what it waits for is said where it is known', () => {
         expect(drawn([...kept, said('sent')], on({ ...TO, restarting: true }))).toEqual([WAITS, SENT]);
     });
 
+    it('KEPT, SENT AND KEPT AGAIN: only the row of the message that waits now names the switch, not the one of before', () => {
+        const twice = [...kept, said('sent'), run(), said('carried')], now = on({ id: 'a', label: 'Account 1', movesTo: TO });
+        expect(drawn(twice, now)).toEqual([WAITS, SENT, SWITCH]);
+        expect(drawn([...twice, run(true), said('carried')], on({ ...TO, restarting: true }))).toEqual([WAITS, SENT, SWITCH]);
+        // Another message that waits has a row of its own, and names it too.
+        expect(drawn([...twice, mine('p2'), said('carried', 'p2')], now)).toEqual([WAITS, SENT, SWITCH, SWITCH]);
+        // The fold says which row it is, as the whole does, also when the newest row came again.
+        const prep = new StreamPrep();
+        for (let i = 1; i <= twice.length; i += 1) for (const list of [twice.slice(0, i), [...twice.slice(0, i - 1), { ...twice[i - 1]! }]]) expect(prep.update(list).deliveries).toEqual(prepareStream(list).deliveries);
+        expect([...prep.update(twice).deliveries]).toEqual([['p1', twice.at(-1)!.id]]);
+    });
+
     it('WHILE IT RESTARTS a message the old run left is on its way to the new one; without a restart it is a draft', () => {
         const left = [mine(), said('undelivered')];
         expect(drawn(left, { running: true, starting: true })).toEqual([WAITS]);
