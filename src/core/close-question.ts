@@ -24,6 +24,9 @@ export const WHEN_THE_LAUNCHER_CLOSES: CloseTimes = { handOverMs: 1_500, answerM
 /** The launcher takes a window as staying after 20 seconds (WINDOWS_LEAVE), and the updater gives the install up after 30. */
 export const WHEN_AN_UPDATE_CLOSES: CloseTimes = { handOverMs: 1_500, answerMs: 12_000, saveMs: 4_000 };
 
+/** For the question to appear, with a minimised window under it first, before its limit runs: the seconds it says are seconds it can be read. */
+export const APPEARS_MS = 1_000;
+
 /** A page hands over what is typed within a second or so; after this it has not. */
 const LATE_MS = 5_000;
 
@@ -58,8 +61,8 @@ export interface ClosePorts {
     handOver(window: number, ms: number): Promise<unknown>;
     /** Whatever can be written is written, and this is the rest. */
     lost(): readonly LostEdit[];
-    /** `gone`: the question is not wanted any more. `null`: it was put away without an answer. */
-    ask(words: CloseQuestionWords, gone: AbortSignal): Promise<CloseAnswer | null>;
+    /** `gone`: the question is not wanted any more. `lost`: what it is about. `null`: it was put away without an answer. */
+    ask(words: CloseQuestionWords, gone: AbortSignal, lost: readonly LostEdit[]): Promise<CloseAnswer | null>;
     /** `null` once it is in its file, or why not. Settles within `ms`. */
     save(edit: LostEdit, ms: number): Promise<string | null>;
     notSaved(words: string): void;
@@ -87,7 +90,7 @@ export class CloseQuestion {
     /** Whether there may be something to ask about: known at once, for a close that cannot wait to find out. */
     needed(which: Which = ALL): boolean { return this.#lost(which).length > 0; }
 
-    /** True once Genie, or that window, may go. */
+    /** True once Genie, or that window, may go. False: it stays, or a later close that has a limit asks in its place. */
     async mayClose(times: CloseTimes, which: Which = ALL): Promise<boolean> {
         const hurried = times.answerMs !== null;
         if (this.#out !== null) {
@@ -152,13 +155,17 @@ export class CloseQuestion {
     async #answer(lost: readonly LostEdit[], answerMs: number | null, gone: AbortSignal): Promise<CloseAnswer | null> {
         const shown = new AbortController();
         let limit: ReturnType<typeof setTimeout> | undefined;
+        let end = () => {};
         const over = new Promise<null>((resolve) => {
             // Said before the question is taken away, which answers it too.
-            const end = () => { resolve(null); shown.abort(); };
+            end = () => { resolve(null); shown.abort(); };
             gone.addEventListener('abort', end, { once: true });
-            if (answerMs !== null) limit = setTimeout(end, answerMs);
         });
-        try { return await Promise.race([over, this.#ports.ask(closeQuestion(lost, answerMs), shown.signal)]); }
-        finally { clearTimeout(limit); }
+        try {
+            const asked = this.#ports.ask(closeQuestion(lost, answerMs), shown.signal, lost);
+            // Only now: bringing up the window under it takes a while.
+            if (answerMs !== null) limit = setTimeout(end, APPEARS_MS + answerMs);
+            return await Promise.race([over, asked]);
+        } finally { clearTimeout(limit); }
     }
 }

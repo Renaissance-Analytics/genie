@@ -69,15 +69,15 @@ export async function saveThrough(windows: AskWindows, shelf: Pick<UnsavedShelf,
     return silent ? NO_ANSWER : edit.machine === '' ? 'no window has it open any more.' : 'its computer is not connected.';
 }
 
-/** Electron's own dialog, so that it is there also when a window hangs. */
+/** Electron's own dialog, so that it is there also when a window hangs. `front`: it goes by itself, so it has to be seen (question-in-front.ts), over one of the windows `holding` the edits. */
 export interface MessageBox {
-    (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }): Promise<{ readonly response: number }>;
+    (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }, front: boolean, holding: readonly number[]): Promise<{ readonly response: number }>;
 }
 
 /** Enter and Esc keep Genie open where that is a choice. Where it is not, Esc and the X are no answer (`null`), never the button that gives the edits up. */
-export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal): Promise<CloseAnswer | null> {
+export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal, holding: readonly number[]): Promise<CloseAnswer | null> {
     const cancel = 2, stays = words.buttons.length > cancel;
-    const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal });
+    const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal }, !stays, holding);
     return stays || response === 0 || response === 1 ? answerOf(response) : null;
 }
 
@@ -95,7 +95,7 @@ export function closePorts(input: {
         windows: () => windows.ids(),
         handOver: (window, ms) => windows.ask(window, { what: 'hand-over' }, ms),
         lost: () => { shelf.flush(); return shelf.lost(); },
-        ask: (words, gone) => askInDialog(input.show, words, gone),
+        ask: (words, gone, lost) => askInDialog(input.show, words, gone, [...new Set(lost.map(windowOf).filter((w) => w !== null))]),
         save: (edit, ms) => saveThrough(windows, shelf, edit, ms),
         notSaved: input.notSaved,
         goneWithout: input.goneWithout,
