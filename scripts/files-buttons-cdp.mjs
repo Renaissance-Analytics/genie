@@ -183,7 +183,7 @@ try {
     check(await has(p, PROBLEM, 20_000), '8b-why-is-said-in-the-panel', await text(p, PROBLEM));
     await new Promise((r) => setTimeout(r, 10_000));
     const no = await atBoth(p, '8-closed-and-refused', () => fits(p, PROBLEM));
-    check(no.every((s) => s?.fits && s.says.includes('was not created') && s.says.includes('already exists')), '8c-whole-and-still-there-after-10-seconds-at-both-widths', words(no));
+    check(no.every((s) => s?.fits && s.says.includes(`${LONG} was not created: a file of that name is there already`)), '8c-whole-and-still-there-after-10-seconds-at-both-widths', words(no));
     check(await click(p, '[data-action="file-problem-dismiss"]') && await gone(p, PROBLEM), '8d-gone-with-its-close-button');
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);

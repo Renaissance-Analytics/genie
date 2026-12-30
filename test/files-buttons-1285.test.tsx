@@ -245,15 +245,15 @@ describe('the tree’s file dialog', () => {
         await p.op.yes({ ok: true, path: 'c.ts' }); expect([find(FORM), find('[data-file-tab="c.ts"]') !== null, find(DOING)]).toEqual([null, true, null]);
     });
     it('a no is said in it, and its name can be changed', async () => {
-        const p = panel(); await p.show(); await menu(null, 'New file'); await type(NAME, 'c.ts'); await click(GO); await p.op.yes({ ok: false, reason: 'c.ts already exists' });
-        expect([text(WHY), works(GO), find<HTMLInputElement>(NAME)!.readOnly, find(PROBLEM), text(LEAVE)]).toEqual(['c.ts already exists', [null, false], false, null, 'Cancel']);
+        const p = panel(); await p.show(); await menu(null, 'New file'); await type(NAME, 'c.ts'); await click(GO); await p.op.yes({ ok: false, reason: 'a file of that name is there already' });
+        expect([text(WHY), works(GO), find<HTMLInputElement>(NAME)!.readOnly, find(PROBLEM), text(LEAVE)]).toEqual(['a file of that name is there already', [null, false], false, null, 'Cancel']);
     });
     it('no answer for 30 seconds says to look first, and it can be pressed again', async () => {
         const p = panel(); vi.useFakeTimers(); await p.show(); await menu(null, 'New folder'); await type(NAME, 'docs'); await click(GO); await pass(NO_ANSWER_MS);
         expect([text('[data-file-op-late]'), works(GO)]).toEqual(['No answer yet. Look in the tree before you try again.', [null, false]]);
         await click(GO); expect(p.op.asked.length).toBe(2);
         // The first had made it: the second one's no is nothing to say.
-        await p.op.yes({ ok: true, path: 'docs' }); await p.op.yes({ ok: false, reason: 'docs already exists' }, 1);
+        await p.op.yes({ ok: true, path: 'docs' }); await p.op.yes({ ok: false, reason: 'a folder of that name is there already' }, 1);
         expect([find(FORM), find(PROBLEM)]).toEqual([null, null]);
     });
     it('closed while it goes on: the panel says so, nothing opens, and another dialog stays', async () => {
