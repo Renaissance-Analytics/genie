@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createServer, request as ask, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createSecure } from 'node:https';
-import { connect, type AddressInfo } from 'node:net';
+import { connect, createServer as createSocket, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { carryRequest, giveBack } from '../src/core/local-request.js';
@@ -40,6 +40,11 @@ describe('the instructions of a request', () => {
         expect(got).toContain(out);
         expect(got.slice(0, body.indexOf('['))).toBe(body.slice(0, body.indexOf('[')));
         expect(got.endsWith(body.slice(body.indexOf(' "tools"')))).toBe(true);
+    });
+
+    it('an instruction is known by its role, also when it does not say that it is a message', () => {
+        const got = JSON.parse(carried(JSON.stringify({ input: [{ role: 'user', content: 'a' }, { role: 'developer', content: 'x' }, { role: 'system', content: 'y' }] })).body) as { input: unknown[] };
+        expect(got.input).toEqual([say('system', 'x\n\ny'), { role: 'user', content: 'a' }]);
     });
 
     it('without instructions the request is not touched', () => {
@@ -224,6 +229,47 @@ describe('the forwarder', () => {
         expect((await send(await forward(at))).cut).toBe(true);
     });
 
+    it('LM Studio: broken off in the middle of a line that is held, it is broken off too, and the piece is not sent', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\ndata: {"type":"function_call","na'); setTimeout(() => { res.destroy(); }, 30); });
+        const got = await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) });
+        expect(got.cut).toBe(true);
+        expect(got.body.toString('utf8')).toBe('data: {}\n\n');
+    });
+
+    it('LM Studio: a call in a last line without an end gets its group too', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"type":"function_call","name":"mcp__genie__plan"}'); });
+        expect((await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) })).body.toString('utf8')).toBe('data: {"type":"function_call","name":"plan","namespace":"mcp__genie"}');
+    });
+
+    // The forwarder lives in Genie's own process: what is thrown there would end Genie, and here the test run.
+    it('an answer nested without measure breaks this answer off, and the next request goes on', async () => {
+        const deep = `data: {"type":"function_call","x":${'['.repeat(200_000)}${']'.repeat(200_000)}}\n\n`;
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(deep); }), f = await forward(at, 'lmstudio');
+        expect((await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) })).cut).toBe(true);
+        expect((await send(f)).status).toBe(200);
+    });
+
+    it('a status that is none is an error, and not the end of Genie', async () => {
+        const bad = createSocket((socket) => { socket.once('data', () => { socket.end('HTTP/1.1 099 No\r\nContent-Length: 0\r\n\r\n'); }); });
+        await new Promise<void>((done) => { bad.listen(0, '127.0.0.1', done); });
+        const f = await forward(`http://127.0.0.1:${(bad.address() as AddressInfo).port}`), said = await send(f).then((g) => g.status, () => 'cut');
+        await new Promise((done) => { bad.close(done); });
+        expect([502, 'cut']).toContain(said);
+    });
+
+    it('a line that never ends is not kept in memory without measure', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); const more = (): void => { while (!res.destroyed && res.write('x'.repeat(1_000))); if (!res.destroyed) res.once('drain', more); }; more(); });
+        const f = await startForwarder({ to: at, server: 'lmstudio', limits: { line: 100_000 } }); forwarders.push(f);
+        expect((await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) })).cut).toBe(true);
+    });
+
+    it('a request that is too large is told so, and does not see a broken connection', async () => {
+        const { at, seen } = await local(), f = await startForwarder({ to: at, server: 'ollama', limits: { request: 1_000_000 } }); forwarders.push(f);
+        const got = await send(f, { body: JSON.stringify({ input: [say('user', 'x'.repeat(20_000_000))] }) });
+        expect(got.status).toBe(413);
+        expect(seen).toEqual([]);
+    });
+
     it('a server with a certificate is reached when this computer trusts it, and not otherwise', async () => {
         const from = new Date(Date.now() - 86_400_000), until = new Date(Date.now() + 86_400_000), company = issueCa({ commonName: 'A company', organization: 'A company', notBefore: from, notAfter: until }), leaf = issueLeaf(company, ['localhost'], from, until);
         let came = 0;
@@ -236,6 +282,18 @@ describe('the forwarder', () => {
 
     it('a Stop ends the work of the server', async () => {
         const ended = new Promise<void>((done) => { void local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\n'); res.on('close', done); }).then(async ({ at }) => { const f = await forward(at), r = ask({ host: '127.0.0.1', port: Number(new URL(f.address).port), method: 'POST', path: '/v1/responses', headers: { authorization: `Bearer ${f.key}` } }, () => { r.destroy(); }); r.on('error', () => undefined); r.end('{"input":[]}'); }); });
+        await ended;
+    });
+
+    it('a Stop before the first word, as while a model reads, ends the work of the server too', async () => {
+        let asked: () => void = () => undefined, over: () => void = () => undefined;
+        const came = new Promise<void>((done) => { asked = done; }), ended = new Promise<void>((done) => { over = done; });
+        const { at } = await local((_q, res) => { res.on('close', over); asked(); }), f = await forward(at);
+        const r = ask({ host: '127.0.0.1', port: Number(new URL(f.address).port), method: 'POST', path: '/v1/responses', headers: { authorization: `Bearer ${f.key}` } });
+        r.on('error', () => undefined);
+        r.end(JSON.stringify({ input: [] }));
+        await came;
+        r.destroy();
         await ended;
     });
 
