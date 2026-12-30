@@ -17,7 +17,7 @@ use common::feed::Feed;
 use common::live::*;
 use common::*;
 use genie_launcher::install::{install_from, InstallOptions, Profile};
-use genie_launcher::layout::{launcher_executable_name, Roots};
+use genie_launcher::layout::{launcher_executable_name, Roots, Track};
 use genie_launcher::spawn::pid_alive;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -1193,6 +1193,98 @@ fn a_host_that_gives_up_after_its_drain_is_said_on_the_host_row_and_can_be_asked
     assert!(host["applyFailed"]["at"].as_u64().unwrap_or(0) > 0, "each failure is stamped: {v}");
     assert_eq!(current(&r, "host"), OLD);
     assert_eq!(host_pid(&r), Some(old), "the old host is still running, nothing was stopped");
+}
+
+// --- Tynn #1532: a host build that is here and that the feed does not answer for ---------------------------------------------
+
+/// `host_update_ready`, its host taking 4 s to drain: a check asked in that time is the one the host asks for itself.
+fn asked_of_a_slow_host(name: &str) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire, u32) {
+    let all = host_update_ready(name, &[], None);
+    std::fs::write(all.1.data.join(format!("fake-host-mode-{OLD}.txt")), "slow-drain").unwrap();
+    all
+}
+
+fn drains(w: &mut Wire) {
+    wait_for("the host drains", 20, || ok(&w.call("launcher.updates", json!([{"tools": false}])))["hostUpdate"]["phase"] == "draining");
+}
+
+fn brings_new(w: &mut Wire) {
+    ok(&w.call("launcher.apply", json!([{"all": true, "brought": NEW}])));
+    drains(w);
+}
+
+#[test]
+fn with_the_feed_out_of_reach_a_host_update_that_is_here_goes_on() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, feed, _l, mut w, _old) = asked_of_a_slow_host("u-host-no-feed");
+    feed.stop_answering();
+    assert_ne!(w.call("launcher.check", json!([{"tools": false}]))["ok"], true, "nobody asked for it: the feed's failure is said");
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    drains(&mut w);
+    let v = ok(&w.call("launcher.check", json!([{"tools": false}]))).clone();
+    assert_eq!((row(&v, "host")["state"].as_str(), row(&v, "host")["offer"]["build"].as_str()), (Some("ready"), Some(NEW)), "{v}");
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+}
+
+#[test]
+fn a_host_build_the_feed_has_withdrawn_is_refused_when_asked_for_from_inside_genie() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, feed, _l, mut w, old) = asked_of_a_slow_host("u-host-withdrawn");
+    feed.withdraw();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    drains(&mut w);
+    let v = ok(&w.call("launcher.check", json!([{"tools": false}]))).clone();
+    assert_eq!(v["hostUpdate"]["phase"], "draining", "CONTROL: asked while the host is at it: {v}");
+    assert_eq!(row(&v, "host")["state"], "up-to-date", "{v}");
+    wait_for("the host finds it no longer ready", 20, || verbs(&r).iter().any(|v| v == "not-ready"));
+    assert_eq!((current(&r, "host"), host_pid(&r)), (json!(OLD), Some(old)), "nothing was stopped");
+}
+
+#[test]
+fn a_host_build_an_installer_brought_goes_on_though_the_feed_does_not_name_it() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, feed, _l, mut w, _old) = asked_of_a_slow_host("u-host-brought");
+    feed.withdraw();
+    brings_new(&mut w);
+    let v = ok(&w.call("launcher.check", json!([{"tools": false}]))).clone();
+    assert_eq!((row(&v, "host")["state"].as_str(), row(&v, "host")["offer"]["build"].as_str()), (Some("ready"), Some(NEW)), "{v}");
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    assert_eq!(current(&r, "host"), NEW);
+}
+
+#[test]
+fn a_file_of_that_build_changed_during_the_drain_is_found_before_the_swap_and_the_host_of_before_comes_back() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, feed, _l, mut w, _old) = asked_of_a_slow_host("u-host-changed");
+    feed.withdraw();
+    brings_new(&mut w);
+    ok(&w.call("launcher.check", json!([{"tools": false}])));
+    // Of the client it brings, no program, and as long as it was: only every file's hash finds it.
+    let dir = r.build_dir(Track::Client, NEW).unwrap();
+    let file = "resources/build.txt";
+    let mut bytes = std::fs::read(dir.join(file)).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(dir.join(file), bytes).unwrap();
+    wait_for("the swap was asked for", 20, || verbs(&r).iter().any(|v| v == "apply-asked"));
+    wait_for("it is said", 40, || ok(&w.call("launcher.updates", json!([{"tools": false}])))["hostUpdate"]["phase"] == "failed");
+    let v = ok(&w.call("launcher.updates", json!([{"tools": false}]))).clone();
+    assert!(v["hostUpdate"]["said"].as_str().unwrap().contains(file), "{v}");
+    wait_for("the host of before runs again", 60, || host_build(&r).as_deref() == Some(OLD) && host_pid(&r).map_or(false, pid_alive));
+    assert_eq!(current(&r, "host"), OLD);
+}
+
+#[test]
+fn the_host_that_is_swapped_in_is_the_one_that_was_asked_for_and_not_a_newer_one_that_came_meanwhile() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w, _old) = asked_of_a_slow_host("u-host-exactly");
+    feed.withdraw();
+    brings_new(&mut w);
+    ok(&w.call("launcher.check", json!([{"tools": false}])));
+    write_package(&feed.dir, &key, &fake_host_package(NEWER));
+    genie_launcher::install::stage_from(&r, &feed.dir, Track::Host, "stable", genie_launcher::LAUNCHER_BUILD, &[key.verifying_key()]).unwrap();
+    assert!(!verbs(&r).iter().any(|v| v == "apply-asked"), "CONTROL: it came before the swap");
+    wait_for("a new host runs", 60, || host_build(&r).map_or(false, |b| b != OLD));
+    assert_eq!((host_build(&r).as_deref(), current(&r, "host")), (Some(NEW), json!(NEW)));
 }
 
 #[test]

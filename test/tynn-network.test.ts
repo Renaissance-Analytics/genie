@@ -56,6 +56,14 @@ describe('connectableWorkstations — what this person may reach through Tynn', 
         expect(result.ok && result.workstations.map((w) => w.id)).toEqual(['ws_mine_off', 'ws_live_link']);
     });
 
+    it('a field this Genie does not know changes nothing in the list', async () => {
+        const row = { id: 'ws_cloud', name: 'cloud box', status: 'active', is_local: false, connectable: true, source: 'owner', registered_by_you: true };
+        const read = async (more: object) => connectableWorkstations(async () => json(200, { workstations: [{ ...row, ...more }] }), new Set());
+        const plain = await read({});
+        expect(plain.ok && plain.workstations).toHaveLength(1);
+        for (const not_reachable of ['signed_out', 'remote_access_off', 'not_running', null, { a: 1 }]) expect(await read({ not_reachable, later: true })).toEqual(plain);
+    });
+
     it('signed out (404 since tynn.ai#303, or 401): says so', async () => {
         for (const status of [401, 404]) {
             expect(await connectableWorkstations(async () => json(status, {}), new Set())).toEqual({ ok: false, reason: 'sign in to Tynn to see your workstations', refusedByTynn: true });
