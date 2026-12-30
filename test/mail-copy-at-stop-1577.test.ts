@@ -60,6 +60,7 @@ describe('a clean stop', () => {
         expect(await took(() => store.close(20_000, 500))).toBeLessThan(5_000);
         expect(copied()).toEqual(['before']);
         expect(said.join()).toContain('stood still for 500 ms');
+        expect(said.join()).not.toContain('another program');
     }, 30_000);
 
     it('has a longest time in all, also for one that goes on', async () => {
@@ -76,11 +77,14 @@ describe('a clean stop', () => {
         expect(copied()).toEqual(['in the copy']);
     }, 30_000);
 
-    it('it is held all the time: no longer than for one that stands still, and it says why', async () => {
+    it('it is held all the time: tried for the longest time in all, and the log says that it was held, once', async () => {
         const store = await open(heldFor(3_600_000)); await send(store, 'in the copy');
-        expect(await took(() => store.close(20_000, 3_000))).toBeLessThan(8_000);
+        const ms = await took(() => store.close(5_000, 1_000));
+        expect(ms).toBeGreaterThan(4_500);
+        expect(ms).toBeLessThan(8_000);
         expect(existsSync(at('mail.json'))).toBe(false);
-        expect(said.join()).toContain('EPERM');
+        expect(said.filter((l) => l.includes('another program held the file') && l.includes('EPERM'))).toHaveLength(1);
+        expect(said.join()).not.toMatch(/not ready|stood still/);
     }, 30_000);
 
     it('CONTROL: a failure that waiting does not mend is not tried again', async () => {
