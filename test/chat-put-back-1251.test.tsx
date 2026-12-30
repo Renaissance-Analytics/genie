@@ -28,7 +28,7 @@ import type { TimedEvent } from '../src/core/stream-view.js';
 import { readMessagesBefore } from '../src/core/thread-pages.js';
 import { readHistory, readWholeHistory, RECOVERED_FIELD, ThreadStore } from '../src/core/thread-store.js';
 import { recordLate, unsavedRowsOf } from '../src/core/unsaved-chat.js';
-import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
+import { RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART, RESUME_AFTER_SUDDEN_END } from '../src/core/upgrade-drain.js';
 import { resumeAfterMove } from '../src/core/workspace-move.js';
 import { providerChatFile } from '../src/main/provider-chat-file.js';
 import { classifyDataPath } from '../src/main/data-root.js';
@@ -389,7 +389,7 @@ describe('whose words a line of the provider\'s file is', () => {
     const OLDER_DESIGN_LOGIN = 'Claude Design login was run on this machine. Retry what needed it (the call that asked for /design-login). If it is refused again, say so: Genie will offer the login again.';
     it('what Genie said is Genie\'s, never the person\'s: every message it sends by itself, and all it puts above theirs', () => {
         const cut = cutWorkWords({ subagents: [], tasks: [], jobs: [] } as never, { from: 'A', to: 'B', turnCut: true })!;
-        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_USER_RESTART, ...Object.values(RESUME_AFTER_GENIE_RESTART), SIGNED_IN_AGAIN, OLDER_DESIGN_LOGIN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
+        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_SUDDEN_END, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_USER_RESTART, ...Object.values(RESUME_AFTER_GENIE_RESTART), SIGNED_IN_AGAIN, OLDER_DESIGN_LOGIN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
         expect(words(user(T, reminderText(2)))).toBeNull();
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;

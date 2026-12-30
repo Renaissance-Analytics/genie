@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ALIVE_FILE, CRASH_LOOP_MS } from '../src/core/safe-mode.js';
+import { bannerWords } from '../src/core/safe-mode-start.js';
+import { RESUME_AFTER_SUDDEN_END } from '../src/core/upgrade-drain.js';
+import { MachineReport } from '../src/main/managed-machine.js';
 import { startBeat } from '../src/main/safe-mode-beat.js';
 import { SafeMode } from '../src/main/safe-mode-host.js';
 import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
@@ -170,11 +173,97 @@ describe('who comes back', () => {
     });
 });
 
+describe('an agent the person stopped', () => {
+    it('is off the sign of life at the press, before its process has ended: a kill in between does not bring it back', () => {
+        const dir = folder();
+        const mode = open(dir, T0), running = new Set(['a', 'b']);
+        let tell = () => {};
+        const stop = startBeat({ started: () => [...running], midTurn: () => [...running], onChange: (l) => { tell = l; return () => {}; }, beat: (ids, midTurn) => { mode.beat(ids, midTurn); }, every: () => () => {} });
+        running.delete('a'); tell();
+        stop();
+        expect(open(dir, T0 + MIN).comingBack()).toEqual({ running: ['b'], midTurn: ['b'] });
+    });
+});
+
+describe('what Tynn is told (Tynn #1650)', () => {
+    const settle = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
+    it('each sudden end and safe mode on and off, each with a later order; a start after a clean end is no news', () => {
+        const dir = folder();
+        const first = killed(dir, T0, ['a'], []).suddenEnds()!;
+        expect(first).toEqual({ order: T0, safeMode: false, ends: [] });
+        const second = killed(dir, T0 + 5 * MIN, ['a'], []).suddenEnds()!;
+        expect(second).toEqual({ order: T0 + 5 * MIN, safeMode: false, ends: [T0] });
+        const held = open(dir, T0 + 6 * MIN), on = held.suddenEnds()!;
+        expect(on).toEqual({ order: T0 + 6 * MIN, safeMode: true, ends: [T0, T0 + 5 * MIN] });
+        held.writeCleanExit('SIGTERM');
+        const again = open(dir, T0 + 20 * MIN);
+        expect(again.suddenEnds()).toEqual(on);
+        again.leave();
+        expect(again.suddenEnds()).toEqual({ order: T0 + 20 * MIN, safeMode: false, ends: [T0, T0 + 5 * MIN] });
+    });
+    it('two changes in one moment, or with the clock put back a little, still have their order; one from a clock that was far ahead is not followed', () => {
+        const dir = folder();
+        killed(dir, T0, ['a'], []); killed(dir, T0, ['a'], []);
+        const held = open(dir, T0 - MIN);
+        expect(held.suddenEnds()).toMatchObject({ order: T0 + 2, safeMode: true });
+        held.leave();
+        expect(held.suddenEnds()).toMatchObject({ order: T0 + 3, safeMode: false });
+        held.writeCleanExit('SIGTERM');
+        const file = join(dir, 'safe-mode.json');
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), changedAt: T0 + 24 * 60 * MIN }));
+        killed(dir, T0 + MIN, ['a'], []);
+        expect(open(dir, T0 + 2 * MIN).suddenEnds()!.order).toBe(T0 + 2 * MIN);
+    });
+    it('a person’s own computer tells nothing, and its record is as before', () => {
+        const dir = folder();
+        const mode = killed(dir, T0, ['a'], [], false);
+        expect(mode.suddenEnds()).toBeNull();
+        expect(JSON.parse(readFileSync(join(dir, 'safe-mode.json'), 'utf8'))).toEqual({ uncleanEnds: [], kept: false });
+    });
+    it('while Tynn cannot be reached it is said again, and what is said is what is true by then', async () => {
+        const dir = folder();
+        killed(dir, T0, ['a'], []); killed(dir, T0 + MIN, ['a'], []);
+        const held = open(dir, T0 + 2 * MIN), said: unknown[] = [], waits: Array<() => void> = [];
+        let up = false;
+        const report = new MachineReport({ workstationId: () => 'w', what: () => held.suddenEnds()!, say: async (_id, ends) => { if (up) said.push(ends); return up; }, schedule: (_ms, fn) => { waits.push(fn); return () => { waits.splice(waits.indexOf(fn), 1); }; } });
+        held.onChange(() => { report.check(); });
+        report.check(); await settle();
+        expect([said, waits.length]).toEqual([[], 1]);
+        held.leave(); await settle();
+        up = true; waits.shift()!(); await settle();
+        expect(said).toEqual([{ order: T0 + 2 * MIN + 1, safeMode: false, ends: [T0, T0 + MIN] }]);
+        expect(waits).toEqual([]);
+    });
+});
+
+describe('the words', () => {
+    it('the banner names the machine, and an agent is told what may have cut it off', () => {
+        const dir = folder();
+        killed(dir, T0, ['a'], []); killed(dir, T0 + MIN, ['a'], []);
+        expect(bannerWords(open(dir, T0 + 2 * MIN).view(), () => '12:01 PM', 'render-box')).toBe('render-box stopped twice within 10 minutes, last at 12:01 PM. Nothing was started.');
+        expect(RESUME_AFTER_SUDDEN_END).toMatch(/stopped suddenly.*out of memory.*Continue.*careful with the step/);
+        expect(RESUME_AFTER_SUDDEN_END).not.toMatch(/quit|upgraded/);
+    });
+});
+
 describe('wired in genie-host', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('only a cloud workstation is unattended, and only it says who is mid-turn', () => {
         expect(host).toMatch(/SafeMode\.open\(runtime, \{[^\n]*unattended: managed !== null/);
         expect(host).toMatch(/startBeat\(\{[^\n]*\.\.\.\(managed \? \{ midTurn: \(\) => host\.startedIds\(\)\.filter\(\(id\) => host\.inTurn\(id\)\) \} : \{\}\)/);
+    });
+    it('one that was mid-turn is told of the sudden end, also when its start did not go through', () => {
+        const at = host.indexOf('const goOn = safeMode.comingBack()?.midTurn.includes(record.id) === true ? RESUME_AFTER_SUDDEN_END : RESUME_AFTER_RESTART;');
+        expect(at).toBeGreaterThan(-1);
+        const start = host.slice(at, at + 1600);
+        expect(start).toContain("host.recordOwed(record.id, goOn, 'genie')");
+        expect(start).toContain("resume ? { text: goOn, by: 'genie' } : undefined");
+    });
+    it('Tynn is told by a cloud workstation only, at its start and at each change', () => {
+        expect(host).toMatch(/if \(managed\) \{\n\s+const endsReport = new MachineReport\([^\n]*safeMode\.suddenEnds\(\)[^\n]*\.suddenEnds\(ends\)[^\n]*\n\s+safeMode\.onChange\(\(\) => \{ endsReport\.check\(\); \}\);\n\s+endsReport\.check\(\);/);
+    });
+    it('the window tells the banner which machine it is on', () => {
+        expect(readFileSync('src/renderer/Shell.tsx', 'utf8')).toMatch(/<SafeModeBanner\n\s+view=\{snapshot\.safeMode\}\n\s+machine=\{remote\?\.host\}/);
     });
     it('who comes back is written down before the list is read for the windows and for the starts', () => {
         const at = host.indexOf('await comeBackAfterSuddenEnd(registryStore, safeMode.comingBack())');
