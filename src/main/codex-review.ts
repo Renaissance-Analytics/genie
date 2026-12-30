@@ -95,19 +95,20 @@ const off = (server: Table): Table => ({ ...(typeof server['command'] === 'strin
 const table = (value: unknown): Table => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Table : {});
 
 /** Runs Codex so and lets `use` have it; it is ended, with all it started, before this settles. */
-async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void>; /** The end of what it wrote beside its answers. */ readonly err: () => string }) => Promise<T>): Promise<T> {
+async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void>; /** The end of what it wrote beside its answers, once it has ended by itself. */ readonly lastWords: () => string }) => Promise<T>): Promise<T> {
     const run = launchProvider(launch.binary ?? 'codex', [...launch.binaryArgs, ...args], { cwd, env: { ...launch.parentEnv } });
     const io = run.io ?? run.child;
     io.stdin?.on('error', () => undefined);
-    let err = '';
+    let err = '', stopped = false, left = false;
     io.stderr?.on('data', (chunk: Buffer) => { err = (err + chunk.toString('utf8')).slice(-4_000); });
     const ended = run.started.then(() => run.closed ?? new Promise<void>((done) => { run.child.once('close', () => done()); }));
-    ended.catch(() => undefined);
+    ended.then(() => { left = !stopped; }, () => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, failed) => { timer = setTimeout(() => failed(new Error('no answer in time')), ms); });
     try {
-        return await Promise.race([late, use({ out: (listener) => { io.stdout?.on('data', listener); }, write: (line) => { io.stdin?.write(line); }, ended, err: () => err })]);
+        return await Promise.race([late, use({ out: (listener) => { io.stdout?.on('data', listener); }, write: (line) => { io.stdin?.write(line); }, ended, lastWords: () => (left ? err : '') })]);
     } finally {
+        stopped = true;
         clearTimeout(timer);
         await run.stop({ graceMs: 0 }).catch(() => undefined);
     }
@@ -157,9 +158,9 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
     if (version === null) throw new Error(CODEX_REVIEW.unknown);
     if (compareVersions(version, CODEX_REVIEW.from) < 0) throw new CodexTooOld(CODEX_REVIEW.old(version));
     const profile = codexReviewProfile(id);
-    let errors = (): string => '';
-    const seen = await runOnce(launch, cwd, ['app-server', '--listen', 'stdio://'], ms, async ({ out, write, ended, err }) => {
-        errors = err;
+    let lastWords = (): string => '';
+    const seen = await runOnce(launch, cwd, ['app-server', '--listen', 'stdio://'], ms, async ({ out, write, ended, lastWords: words }) => {
+        lastWords = words;
         const framer = new NdjsonFramer(), peer = new JsonRpcPeer({ send: (message) => { write(encodeLine(message)); } });
         out((chunk) => { for (const frame of framer.push(chunk)) if (frame.ok) void peer.receive(frame.value); });
         ended.then(() => { peer.fail(new Error('it ended')); }, (error: Error) => { peer.fail(error); });
@@ -168,6 +169,9 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         const config = table(table(await peer.request('config/read', { cwd, includeLayers: false }))['config']);
         const servers = table(config['mcp_servers']);
         if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
+        // What a company puts over everything holds over the launch too.
+        const features = table(config['features']);
+        if (Object.keys(TOOLS_OFF).some((name) => { const on = features[name.replace('features.', '')]; return on === true || table(on)['enabled'] === true; })) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
         const variable = variableMissing(config, launch);
         if (variable !== null) return { why: CODEX_REVIEW.needs(variable), servers, limits: [] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.
@@ -190,7 +194,7 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         return { why: wider.length > 0 ? CODEX_REVIEW.replaced : null, servers, limits: wider };
     }).catch((error: unknown) => {
         // Codex ends at a setting it does not know: a later one may have another name for a tool that is off here.
-        const unknown = /unknown (?:configuration field|feature)/i.test(errors());
+        const unknown = /unknown (?:configuration field|feature)/i.test(lastWords());
         failed(unknown ? new Error('it does not know a setting of the review') : error);
         return { why: unknown ? CODEX_REVIEW.notYet(version) : CODEX_REVIEW.notHeld, servers: {}, limits: [] };
     });
