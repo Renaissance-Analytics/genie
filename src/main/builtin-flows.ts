@@ -1,5 +1,6 @@
 import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow, type FlowNeeds } from '../core/builtin-flows.js';
 import type { AnsweredBy } from '../core/compliance/profile.js';
+import { CodexTooOld } from '../core/compliance/review-rules.js';
 import type { FoundPlace, LookUp } from '../core/compliance/review-steps.js';
 import { reviewOf, type RunEnd } from '../core/compliance/runs.js';
 import { checkSaid, filledInSecret, stillHolds, withoutSecrets, type SecretCheck } from '../core/compliance/report-check.js';
@@ -205,7 +206,7 @@ export class BuiltinFlows {
         // The stop ends the session itself, also while it is still starting.
         try { await review.open(workspaceId, agent.id, signal); } catch (error) {
             const { message } = error as Error;
-            return signal.aborted ? STOPPED : { ...noReport(message), told: `It did not start, so there is no report: ${message}` };
+            return signal.aborted ? STOPPED : { end: { kind: 'no_report', reason: message, ...(error instanceof CodexTooOld ? { fix: 'toolchain' as const } : {}) }, told: `It did not start, so there is no report: ${message}` };
         }
         // Its session goes with the run, however that ends; the report is written after.
         const ran = await this.#deps.run(record, null, {
