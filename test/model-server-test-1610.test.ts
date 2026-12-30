@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createSocket, type AddressInfo, type Server as SocketServer } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { tryServer } from '../src/main/model-server-test.js';
+import { tryServer, whyNot } from '../src/main/model-server-test.js';
 
 /* Tynn #1610: the button "Test" of a model server. It says what is there, or why nothing is, with the cure. It loads nothing. */
 
@@ -63,7 +63,18 @@ describe('not reached: why, and what to do', () => {
 
     it('no computer of that name', async () => { expect(await told('http://no-such-computer.invalid:11434')).toMatch(/no computer with the name no-such-computer[.]invalid/i); });
 
-    it('it takes the connection and says nothing', async () => { expect(await told(await listen(createSocket(() => undefined)))).toMatch(/does not answer/); });
+    it('it takes the connection and says nothing: busy, and no word of a firewall', async () => {
+        const said = await told(await listen(createSocket(() => undefined)));
+        expect(said).toMatch(/takes the connection.*does not answer.*busy/s);
+        expect(said).not.toMatch(/firewall|OLLAMA_HOST/);
+    });
+
+    // A firewall that drops what comes ends in no answer too, but nobody took the connection. For real: scripts/model-server-live.ts.
+    it('nobody takes the connection: a firewall or a wrong address, and no word of a busy server', () => {
+        const r = whyNot('http://192.168.1.20:11434', { kind: 'silent', connected: false }, false), said = r.ok ? '' : `${r.what} ${r.cure}`;
+        expect(said).toMatch(/no connection.*192[.]168[.]1[.]20.*firewall.*11434.*address.*OLLAMA_HOST/s);
+        expect(said).not.toMatch(/busy/);
+    });
 
     it('something else answers there', async () => { expect(await told(await serve((_q, res) => { res.end('<html>'); }))).toMatch(/neither Ollama nor LM Studio.*11434.*1234/s); });
 
