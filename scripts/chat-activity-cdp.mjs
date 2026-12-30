@@ -197,7 +197,7 @@ try {
     await pictures('1c-answered', [1440]);
 
     // 2. Claude, stopped: a message starts it.
-    await p.evaluate((id) => window.genieTest.agents.stop(id).then(() => true, (e) => String(e)), atlas.id);
+    await p.evaluate((id) => window.genieTest.stopAgent(id).then(() => true, (e) => String(e)), atlas.id);
     await sleep(3_000);
     await watch(atlas.id, 'And what is next', 'got: And what is next');
     await send(atlas.id, 'And what is next');
