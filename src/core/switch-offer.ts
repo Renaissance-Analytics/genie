@@ -15,6 +15,8 @@ export type SwitchOfferWindows = '5h' | 'weekly' | 'both';
 export const SWITCH_OFFER_WINDOWS_SETTING = 'switch_offer_windows' as const;
 /** "Near": this share of a window left, or less (decision 2, approved 2026-11-07). */
 export const SWITCH_OFFER_LEFT_PCT = LIMIT_DANGER_LEFT_PCT;
+/** An offer made goes when a reading has more left than this: readings around one border would show it and take it away in turn (Tynn #1591). */
+export const SWITCH_OFFER_GONE_PCT = SWITCH_OFFER_LEFT_PCT + 5;
 
 const CHOICES: ReadonlySet<string> = new Set(['5h', 'weekly', 'both']);
 
@@ -192,8 +194,11 @@ export interface SwitchOfferServiceOptions {
     readonly save?: (state: SavedSwitchOffers) => void;
 }
 
-/** What survives a restart (Tynn #485): what has been offered (so a window is not offered twice) and the offers still standing. */
-export interface SavedSwitchOffers { readonly offered: OfferedState; readonly pending: readonly SwitchOffer[] }
+/**
+ * What survives a restart (Tynn #485): what has been offered (so a window is not offered twice) and the offers still standing. `away`: those
+ * of them that are not shown, as their account has room again (Tynn #1591).
+ */
+export interface SavedSwitchOffers { readonly offered: OfferedState; readonly pending: readonly SwitchOffer[]; readonly away?: readonly string[] }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -212,13 +217,14 @@ export function parseSavedSwitchOffers(raw: unknown): SavedSwitchOffers {
     const offered: OfferedState = {};
     if (isObj(raw['offered'])) for (const [k, at] of Object.entries(raw['offered'])) if (isNum(at)) offered[k] = at;
     const pending = Array.isArray(raw['pending']) ? raw['pending'].map(savedOffer).filter((o): o is SwitchOffer => o !== null) : [];
-    return { offered, pending };
+    const away = Array.isArray(raw['away']) ? raw['away'].filter((id) => pending.some((o) => o.id === id)) as string[] : [];
+    return { offered, pending, ...(away.length > 0 ? { away } : {}) };
 }
 
 /**
  * THE HOST'S HALF: checked at each shown reading (a comparison when nothing is near), it keeps the offers still standing for
- * a window to show. It is shown while its account is near that limit (Tynn #1591): a reading with more room takes it away, and it is there
- * again when the same window is near once more. An offer stands until the person says Not now, its account stops being the active one, its window
+ * a window to show. A reading with clearly more room (SWITCH_OFFER_GONE_PCT) takes it away, and it is there again when the same window is
+ * near once more (Tynn #1591). An offer stands until the person says Not now, its account stops being the active one, its window
  * resets, or the window choice stops watching it. Its suggestions are read again each time it is listed, so they follow
  * the board.
  */
@@ -226,6 +232,8 @@ export class SwitchOfferService {
     readonly #o: SwitchOfferServiceOptions;
     readonly #watcher: SwitchOfferWatcher;
     #pending: SwitchOffer[] = [];
+    /** Of those, the ids of the ones not shown: there is room again. */
+    #away: ReadonlySet<string>;
     #saved = '';
 
     constructor(options: SwitchOfferServiceOptions) {
@@ -233,10 +241,26 @@ export class SwitchOfferService {
         const saved = parseSavedSwitchOffers(((): unknown => { try { return options.load?.(); } catch { return undefined; } })());
         this.#watcher = new SwitchOfferWatcher(saved.offered);
         this.#pending = [...saved.pending];
+        this.#away = new Set(saved.away);
         this.#saved = JSON.stringify(this.#state());
     }
 
-    #state(): SavedSwitchOffers { return { offered: this.#watcher.snapshot(), pending: this.#pending.map((p) => ({ ...p, targets: [] })) }; }
+    #state(): SavedSwitchOffers { return { offered: this.#watcher.snapshot(), pending: this.#pending.map((p) => ({ ...p, targets: [] })), ...(this.#away.size > 0 ? { away: [...this.#away] } : {}) }; }
+
+    /** The window an offer is about, as read last; one with another reset is another window. */
+    #windowOf(p: SwitchOffer): WindowReading | undefined {
+        const w = this.#o.readings().find((r) => r.provider === p.provider && r.accountId === p.accountId)?.windows.find((x) => x.window === p.window);
+        return w && !w.refreshed && Math.abs(w.resetsAtMs - p.resetsAtMs) >= SAME_WINDOW_MS ? undefined : w;
+    }
+
+    /** Which are away now. Between near and clearly more room, each stays as it is. */
+    #settle(): void {
+        this.#away = new Set(this.#pending.filter((p) => {
+            const w = this.#windowOf(p);
+            if (!w || w.refreshed) return this.#away.has(p.id);
+            return !nearLimit(w) && (w.leftPct > SWITCH_OFFER_GONE_PCT || this.#away.has(p.id));
+        }).map((p) => p.id));
+    }
 
     /** Saved only when something changed: a reading that changes nothing writes nothing. */
     #persist(): void {
@@ -249,6 +273,7 @@ export class SwitchOfferService {
     check(): void {
         const made = this.#watcher.check({ choice: parseSwitchOfferWindows(this.#o.choice()), active: this.#o.active(), readings: this.#o.readings(), known: this.#o.known() });
         if (made.length > 0) this.#pending = [...this.#pending.filter((p) => !made.some((m) => m.id === p.id)), ...made];
+        this.#settle();
         this.#persist();
     }
 
@@ -257,18 +282,17 @@ export class SwitchOfferService {
         const choice = parseSwitchOfferWindows(this.#o.choice());
         const active = this.#o.active();
         this.#pending = this.#pending.filter((p) => p.resetsAtMs > now);
+        this.#settle();
         this.#persist();
         const readings = this.#o.readings();
         const known = this.#o.known();
         // THE OFFER SAYS WHAT THE BAR SAYS (Tynn #1070): its account's figure for that window is read again at each list, not
         // kept from when it was made. A window read Refreshed since has its room back: the offer goes.
         const current = (p: SwitchOffer): SwitchOffer | null => {
-            const w = readings.find((r) => r.provider === p.provider && r.accountId === p.accountId)?.windows.find((x) => x.window === p.window);
+            if (this.#away.has(p.id)) return null;
+            const w = this.#windowOf(p);
             if (!w) return p;
             if (w.refreshed) return null;
-            if (Math.abs(w.resetsAtMs - p.resetsAtMs) >= SAME_WINDOW_MS) return p;
-            // Read with more room since (a limit raised, a reading put right): nothing to offer now.
-            if (!nearLimit(w)) return null;
             return { ...p, leftPct: w.leftPct, over: w.over };
         };
         return this.#pending

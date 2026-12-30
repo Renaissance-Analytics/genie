@@ -1,6 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
@@ -90,10 +90,20 @@ function useKeptOrder(open: boolean, activeId: string | undefined): (ranked: rea
     };
 }
 
+/**
+ * WHAT COMES AND GOES BY ITSELF stands under the signed-in account, and one that comes stands under those that are there: nothing a person is
+ * about to press moves for it (Tynn #1591).
+ */
+function asTheyCame(there: { current: readonly string[] }, notices: Readonly<Record<string, ReactNode>>): ReactNode {
+    const names = Object.keys(notices).filter((n) => notices[n]);
+    there.current = [...there.current.filter((n) => names.includes(n)), ...names.filter((n) => !there.current.includes(n))];
+    return there.current.map((n) => <Fragment key={n}>{notices[n]}</Fragment>);
+}
+
 export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, clouds, awsSetUp, keys, onKeepKey: keep, onOpenSettings }: AccountsChipProps) {
     // Only the owner of a host that keeps keys is told so (Tynn #1452).
     const onKeepKey = keys ? keep : undefined;
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(false), noticesThere = useRef<readonly string[]>([]);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
     // ADD ACCOUNT (Tynn #1181): its form is in the left pane, in place of the active account.
@@ -178,6 +188,46 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     /** Its answer is the button's to show. */
     const checkKey = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'check-key', id: a.id }) : undefined);
     const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} />;
+    const notices = asTheyCame(noticesThere, {
+        wayBack: wayBack ? (
+            // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
+            <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+        ) : null,
+        stillOn: stillOn.length > 0 ? (
+            /*
+             * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves does so by itself, within moments (Tynn #1248):
+             * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
+             * on the active account, a new chat, asked first.
+             */
+            <Callout color={stillOn.every((s) => s.withWork && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
+                {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
+                {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
+                {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
+                    </div>
+                ) : null}
+                {askFresh && onAccountsAct ? (
+                    <div className="mt-1.5">
+                        <MoveFreshConfirm of={provider} to={active.label} onConfirm={() => onAccountsAct({ kind: 'move-now', provider, fresh: true }).then(() => setAskFresh(false))} onCancel={() => setAskFresh(false)} />
+                    </div>
+                ) : null}
+            </Callout>
+        ) : null,
+        offer: offer ? (
+            <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
+                <p>{offerWords(offer)}</p>
+                {offer.targets.length > 0
+                    ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
+                    : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
+                <Acts><div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {firstTarget ? <HostButton action="accounts.switch" of={firstTarget.accountId} type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" run={switchToOffer}>Switch</HostButton> : null}
+                    <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
+                </div></Acts>
+            </Callout>
+        ) : null,
+    });
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -231,46 +281,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {view.follow?.left && onAccountsAct ? (
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={onAccountsAct} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
-                    {wayBack ? (
-                        // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
-                        <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
-                    ) : null}
-                    {stillOn.length > 0 ? (
-                        /*
-                         * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves does so by itself, within moments (Tynn #1248):
-                         * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
-                         * on the active account, a new chat, asked first.
-                         */
-                        <Callout color={stillOn.every((s) => s.withWork && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
-                            {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
-                            {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
-                            {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
-                                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
-                                </div>
-                            ) : null}
-                            {askFresh && onAccountsAct ? (
-                                <div className="mt-1.5">
-                                    <MoveFreshConfirm of={provider} to={active.label} onConfirm={() => onAccountsAct({ kind: 'move-now', provider, fresh: true }).then(() => setAskFresh(false))} onCancel={() => setAskFresh(false)} />
-                                </div>
-                            ) : null}
-                        </Callout>
-                    ) : null}
                     <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
-                    {/* Under the account it is about, last in the pane: it comes and goes with a reading, and nothing to press moves for it (Tynn #1591). */}
-                    {offer ? (
-                        <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
-                            <p>{offerWords(offer)}</p>
-                            {offer.targets.length > 0
-                                ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
-                                : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
-                            <Acts><div className="mt-1.5 flex flex-wrap gap-1.5">
-                                {firstTarget ? <HostButton action="accounts.switch" of={firstTarget.accountId} type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" run={switchToOffer}>Switch</HostButton> : null}
-                                <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
-                            </div></Acts>
-                        </Callout>
-                    ) : null}
+                    {notices}
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
