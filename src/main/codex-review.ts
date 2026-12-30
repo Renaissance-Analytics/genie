@@ -39,8 +39,11 @@ const CERTIFICATES = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
  * needed.
  */
 const FOR_CODEX = ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', ...CERTIFICATES];
-/** The tools a review does not need, said at the launch and to the conversation. */
-export const TOOLS_OFF = { 'features.multi_agent': false, 'features.multi_agent_v2': false, 'features.goals': false } as const;
+/**
+ * The tools a review does not need, and what says that each is off. ONE LIST: it is said at the launch and to the conversation, and looked at
+ * before a review starts.
+ */
+export const TOOLS_OFF = { 'features.apps': false, 'features.multi_agent': false, 'features.multi_agent_v2': false, 'features.goals': false, web_search: 'disabled' } as const;
 /** What of that a command in the review may have too. PATH is not Genie's there: see `COMMAND_PATH`. */
 const FOR_ITS_COMMANDS = new Set(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE']);
 /** The one variable its commands are given: where the system's programs are, git and the shell among them. They need no home. */
@@ -81,7 +84,7 @@ export function codexReviewLaunch(id: string, account?: Pick<AccountRecord, 'con
     const files = [`":root"="deny"`, `":minimal"="read"`, `":workspace_roots"={"."="read"}`, ...homes.map((home) => `${toml(home)}="deny"`), ...(program === null || program === undefined ? [] : [`${toml(codexProgramRead(program))}="read"`])];
     const settings = [
         `default_permissions=${toml(profile)}`, `permissions.${profile}.filesystem={${files.join(',')}}`, `permissions.${profile}.network.enabled=false`,
-        'shell_environment_policy.inherit="none"', `shell_environment_policy.set={PATH=${toml(COMMAND_PATH)}}`, ...Object.entries(TOOLS_OFF).map(([name, on]) => `${name}=${on}`),
+        'shell_environment_policy.inherit="none"', `shell_environment_policy.set={PATH=${toml(COMMAND_PATH)}}`, ...Object.entries(TOOLS_OFF).map(([name, value]) => `${name}=${JSON.stringify(value)}`),
     ];
     return {
         ...(launch.binary === undefined ? {} : { binary: launch.binary }), binaryArgs: [...(launch.binaryArgs ?? []), ...settings.flatMap((s) => ['-c', s])],
@@ -93,6 +96,13 @@ type Table = Readonly<Record<string, unknown>>;
 /** One server of the settings, off. Codex wants to hear again what it is. */
 const off = (server: Table): Table => ({ ...(typeof server['command'] === 'string' ? { command: server['command'], ...(Array.isArray(server['args']) ? { args: server['args'] } : {}) } : { url: server['url'] }), enabled: false });
 const table = (value: unknown): Table => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Table : {});
+
+/** Whether Codex's own settings, as it reads them, have a tool on that is off in a review. One with a word of its own is off by that word alone. */
+const toolOn = (config: Table): boolean => Object.entries(TOOLS_OFF).some(([name, value]) => {
+    if (!name.startsWith('features.')) return config[name] !== value;
+    const now = table(config['features'])[name.slice('features.'.length)];
+    return now === true || table(now)['enabled'] === true;
+});
 
 /** Runs Codex so and lets `use` have it; it is ended, with all it started, before this settles. */
 async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void>; /** The end of what it wrote beside its answers, once it has ended by itself. */ readonly lastWords: () => string }) => Promise<T>): Promise<T> {
@@ -170,8 +180,7 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         const servers = table(config['mcp_servers']);
         if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
         // What a company puts over everything holds over the launch too.
-        const features = table(config['features']);
-        if (Object.keys(TOOLS_OFF).some((name) => { const on = features[name.replace('features.', '')]; return on === true || table(on)['enabled'] === true; })) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
+        if (toolOn(config)) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
         const variable = variableMissing(config, launch);
         if (variable !== null) return { why: CODEX_REVIEW.needs(variable), servers, limits: [] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.

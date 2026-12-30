@@ -65,7 +65,7 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
         cwd, ...model, ...codexReviewLaunch(id, extras.account),
         approvalPolicy: 'never', disabledMcpServers: [...new Set(extras.serversOff ?? [])],
         // The project's own words for agents: its AGENTS.md, its skills, and the instructions its config can hold.
-        config: { ...codexTrustOptions({} as never).config, developer_instructions: reviewPrompt('codex', 'Each message is one.'), web_search: 'disabled', 'features.apps': false, ...TOOLS_OFF, notify: [] },
+        config: { ...codexTrustOptions({} as never).config, developer_instructions: reviewPrompt('codex', 'Each message is one.'), ...TOOLS_OFF, notify: [] },
     }, driverEvents(events));
 }
 
