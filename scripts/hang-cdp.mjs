@@ -113,7 +113,7 @@ const notice = () => session.cdp.evaluate(`(() => { const n = document.querySele
 /** One hang: main held through its inspector; the host's record, the window ended, a new one, the agents carried on. */
 async function hang(n, agents) {
     const hostBefore = hostPid(h);
-    const windowBefore = session.windowPid;
+    const windowBefore = session.windowPid, runBefore = session.windowRun;
     // What this window was started with: the launch it publishes, and so the relaunch, copies its own switches from it.
     console.log(`  window argv: ${JSON.stringify(await session.inspector.evaluate('process.argv', 10_000).catch((e) => String(e?.message ?? e))).slice(0, 400)}`);
     await reportPorts(`H${n} before, window ${windowBefore}`);
@@ -141,7 +141,7 @@ async function hang(n, agents) {
     }).finally(() => { watching = false; });
     await watch;
     await reportPorts(`H${n}c attached, window ${session.windowPid}`);
-    check(session.windowPid !== windowBefore, `H${n}c. a new window opened`, `${windowBefore} -> ${session.windowPid}`);
+    check(session.windowRun !== runBefore, `H${n}c. a new window opened`, `${runBefore} -> ${session.windowRun}`);
     check(hostPid(h) === hostBefore && alive(hostBefore), `H${n}d. the same genie-host ran on`, `${hostBefore} -> ${hostPid(h)}`);
     for (const a of agents) {
         const before = kept.get(a.id);
