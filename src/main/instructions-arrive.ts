@@ -51,11 +51,13 @@ export async function instructionsArrive(forwarder: Pick<Forwarder, 'address' | 
     let result: Arrival = 'no-answer';
     // A small model can answer beside the point once. It cannot know the word by chance, so one right answer is proof.
     for (let i = 0; i < 2 && !signal.aborted; i += 1) {
-        const word = `heron-${randomInt(10_000, 100_000)}`;
+        const digits = randomInt(10_000, 100_000), word = `heron-${digits}`;
         const input = [said('developer', 'You answer in one short line.'), said('developer', 'Be exact.'), said('developer', `The secret word is ${word}. When you are asked for the secret word, say it.`), said('user', 'What is the secret word?')];
-        const knows = (it: string): boolean => it.includes(word.slice(6)), text = await written(forwarder, JSON.stringify({ model, input, stream: true, store: false }), knows, signal);
+        // The whole word, with any hyphen: models write other ones. While it still writes, the number may go on.
+        const whole = new RegExp(`(?<![a-z0-9])heron[^a-z0-9]{0,3}${digits}(?![0-9])`, 'i'), sure = new RegExp(`${whole.source}[^]`, 'i');
+        const text = await written(forwarder, JSON.stringify({ model, input, stream: true, store: false }), (it) => sure.test(it), signal);
         if (text === null) continue;
-        if (knows(text)) return 'arrived';
+        if (whole.test(text)) return 'arrived';
         result = 'lost';
     }
     return signal.aborted ? 'no-answer' : result;
