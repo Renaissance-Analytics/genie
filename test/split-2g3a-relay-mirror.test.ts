@@ -38,7 +38,7 @@ describe('genie-host says them, as its relay host and its Tynn account change', 
         // ...and, since Tynn #959 (2g-3b), whether its keychain can keep secrets and GitHub's block (split-2g3b-adopt-legacy.test.ts).
         expect(host).toMatch(/read: \(\) => hostSummaryOf\(terminalHost\.list\(\), hostFlows\.list\(\), hostBook\.kept\(\), \{ workstationRole: relayHostService\.role\(\), tynnAccountKey: tynnAccountNow \? accountKeyOf\(tynnAccountNow\.status\(\)\) : null, keychainReady: /);
         // The contacts look again too: this machine may be another workstation now, or none (Tynn #1555).
-        expect(host).toMatch(/onChange: \(\) => \{ featureChanged\(\); pokeSummary\(\); void hostContactsNow\?\.look\(\); \}/);
+        expect(host).toMatch(/onChange: \(\) => \{ featureChanged\(\); pokeSummary\(\); remoteReport\.check\(\); void hostContactsNow\?\.look\(\); \}/);
         expect(host).toMatch(/account\.onChange\(pokeSummary\)/);
     });
 });

@@ -9,26 +9,57 @@ import { LocalBlobs } from './local-blobs.js';
 import { LocalPageBudget, LocalPages } from './local-pages.js';
 import { beginArtboardBuildTiming } from './artboard-build-timing.js';
 
-interface Scope { ref: string; label: string; expires: number; timer: ReturnType<typeof setTimeout>; releaseBudget: (() => void) | null; refs: Set<string>; sources: Set<BlobSource>; heldSources: Set<StreamResource>; opening: Map<AbortController, Promise<void>>; closing: Promise<void> }
+interface Scope { ref: string; label: string; expires: number; timer: ReturnType<typeof setTimeout>; releaseBudget: (() => void) | null; gone?: () => void; refs: Set<string>; sources: Set<BlobSource>; heldSources: Set<StreamResource>; opening: Map<AbortController, Promise<void>>; closing: Promise<void> }
 interface StreamResource { scope: Scope; type: 'source'; source: BlobSource; closing: Promise<void> | null }
 interface ArtboardFileResource { scope: Scope; type: 'artboard-file'; artifact: ArtboardArtifact }
 type Resource = StreamResource | ArtboardFileResource | ({ scope: Scope } & ({ type: 'blob'; kind: BlobKind; bytes: Buffer | null; sha256: string } | { type: 'page'; kind: FilesPageKind; value: readonly unknown[] | Record<string, unknown>; object: boolean; projected: boolean; cache?: Map<number, MetadataItem> } | { type: 'draft-page'; items: readonly DraftMetadata[] } | { type: 'artboard-page'; items: readonly ArtboardMetadata[] }));
 const sourceValue = (value: unknown): value is BlobSource => !!value && typeof value === 'object' && typeof (value as BlobSource).read === 'function' && typeof (value as BlobSource).close === 'function';
 
+/** All places held for so long is said in the log (Tynn #1629). */
+export const FULL_SAID_MS = 5_000;
+
 /** One connection's workspace/draft/ArtBoard snapshots. Shared budget and expiry, including forgotten finally/release. */
 export class LocalFilesContent {
     readonly blobs: LocalBlobs;
     readonly pages: LocalPages;
-    readonly #budget = new LocalPageBudget();
+    readonly #budget: LocalPageBudget;
     readonly #scopes = new Map<string, Scope>();
     readonly #refs = new Map<string, Resource>();
     readonly #now: () => number;
     #closed = false;
-    constructor(deps: { now?: () => number; openBlob?: BlobOpener; openPage?: PageOpener } = {}) {
+    readonly #deps: { freed?: () => void; waiting?: () => number; log?: (line: string) => void };
+    /** Every place is held: since when, what the window asked meanwhile, and whether that was said. */
+    #full: { since: number; reads: number; calls: number; said: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+    /** `freed`: a held response went, whichever way: read, given up, or too old. `waiting`: how many wait for that. */
+    constructor(deps: { now?: () => number; openBlob?: BlobOpener; openPage?: PageOpener; freed?: () => void; waiting?: () => number; log?: (line: string) => void } = {}) {
+        this.#deps = deps;
         this.#now = deps.now ?? Date.now;
+        this.#budget = new LocalPageBudget(Date.now, () => this.#places());
         this.blobs = new LocalBlobs(async (kind, ref) => this.#refs.has(ref) ? this.#blob(kind, ref) : deps.openBlob ? deps.openBlob(kind, ref) : Promise.reject(new Error('no such workspace content ref on this connection')));
         this.pages = new LocalPages(async (kind, ref) => this.#refs.has(ref) ? this.#page(kind, ref) : deps.openPage ? deps.openPage(kind, ref) : Promise.reject(new Error('no such workspace metadata ref on this connection')), this.#budget, ref => this.#refs.get(ref)?.scope.ref);
     }
+    #places(): void {
+        const full = this.#full;
+        if (this.#budget.full) {
+            if (full !== null || this.#closed) return;
+            const timer = setTimeout(() => this.#sayFull('full'), FULL_SAID_MS); timer.unref?.();
+            this.#full = { since: this.#now(), reads: 0, calls: 0, said: false, timer };
+            return;
+        }
+        if (full !== null) { clearTimeout(full.timer); if (full.said) this.#sayFull(this.#closed ? 'gone' : 'free'); this.#full = null; }
+        if (!this.#closed) this.#deps.freed?.();
+    }
+    /** Counts only: whether the window was reading while nothing more could be sent to it. */
+    #sayFull(state: 'full' | 'free' | 'gone'): void {
+        const f = this.#full;
+        if (f === null) return;
+        f.said = true;
+        this.#deps.log?.(`window places ${state} ms=${this.#now() - f.since} held=${this.#budget.size} waiting=${this.#deps.waiting?.() ?? 0} reads=${f.reads} calls=${f.calls}`);
+    }
+    /** The window asked for something: `read` = a piece of what is held for it, or that it is done with it. */
+    heard(read: boolean): void { if (this.#full !== null) { if (read) this.#full.reads += 1; else this.#full.calls += 1; } }
+    /** Whether one more response can be held now. */
+    get room(): boolean { return !this.#closed && !this.#budget.full; }
     /**
      * A response scope for one call. It takes a page slot only when its result is actually HELD (its first ref), never
      * while the host is still running the call or for a result that travels inline (Tynn #547). `label` names the holder.
@@ -49,9 +80,10 @@ export class LocalFilesContent {
         const held = this.#heldJson(value, 'terminal-json', label);
         return held === null ? value : { terminalContent: held };
     }
-    /** A whole result with no bound of its own (P4 family 11, the feature snapshot): inline when small, else one blob. */
-    jsonResult(value: unknown, label: string): unknown {
+    /** A whole result with no bound of its own (P4 family 11, the feature snapshot): inline when small, else one blob; `gone` once that is held no more. */
+    jsonResult(value: unknown, label: string, gone?: () => void): unknown {
         const held = this.#heldJson(value, 'features-json', label);
+        if (held !== null && gone) this.#scope(held.ref).gone = gone;
         return held === null ? value : { jsonContent: held };
     }
     #heldJson(value: unknown, kind: 'terminal-json' | 'features-json', label: string): { ref: string; blob: string } | null {
@@ -136,7 +168,7 @@ export class LocalFilesContent {
         scope.closing = Promise.all([...scope.opening.values(), ...[...scope.heldSources].map(resource => this.#closeStream(resource).catch(() => { console.warn('[genie] a content response source could not be released'); }))]).then(() => {});
         scope.heldSources.clear();
         for (const id of scope.refs) { const resource = this.#refs.get(id); if (resource?.type === 'blob') resource.bytes = null; this.#refs.delete(id); }
-        scope.refs.clear(); scope.sources.clear(); scope.releaseBudget?.(); scope.releaseBudget = null;
+        scope.refs.clear(); scope.sources.clear(); scope.releaseBudget?.(); scope.releaseBudget = null; scope.gone?.();
         return { released: true };
     }
     async releaseAndWait(ref: unknown): Promise<{ released: boolean }> {

@@ -164,6 +164,8 @@ export interface RemoteAccessStatus {
     readonly locked: boolean;
     /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
     readonly neverLocks?: boolean;
+    /** Remote access cannot be turned off here (Tynn #1567): a machine nobody sits at. Absent = the setting decides. */
+    readonly alwaysOn?: boolean;
     /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
     readonly machineLock?: MachineLockView;
     /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
@@ -206,6 +208,8 @@ export interface RemoteAccessHostOptions {
     readonly contactMail?: ContactMailPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
     readonly guestMail?: GuestMailPort;
+    /** The host's lifecycle log: a window that does not read what was sent to it (Tynn #1629). */
+    readonly log?: (line: string) => void;
 }
 
 export class RemoteAccessHost {
@@ -239,6 +243,7 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
+            ...(options.log ? { log: options.log } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.contactMail ? { contactMail: options.contactMail } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
@@ -248,7 +253,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.alwaysOn() ? { alwaysOn: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {

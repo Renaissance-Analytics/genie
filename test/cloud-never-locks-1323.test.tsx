@@ -154,7 +154,7 @@ describe('blocked changes on a cloud machine', () => {
     it('genie-host asks after every answer of Tynn, and the log is its own', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         expect(src).toMatch(/onCloud: \(\) => applyCloud\(\),/);
-        expect(src).toMatch(/applyCloud = \(\) => \{ cloudNeverLocks\(remoteAccessHost, relayHostService\.cloud\(\), say\); machineLock\.look\(\); \};\s+applyCloud\(\);/);
+        expect(src).toMatch(/applyCloud = \(\) => \{ cloudNeverLocks\(remoteAccessHost, managed !== null \|\| relayHostService\.cloud\(\), say\); machineLock\.look\(\); \};\s+applyCloud\(\);/);
         expect(src).toMatch(/return \{ role: outcome\.role, unbound: outcome\.unbound === true, removed: outcome\.removed, cloud: outcome\.cloud \};/);
     });
     it('a window reads it from its genie-host; an older one says nothing of it', async () => {
