@@ -152,6 +152,9 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
         return g;
     };
 
+    /** What its old run had not read goes to the next one by itself, as what was sent after it does; unless that run did get it. */
+    const older = (g: Genie) => (g.first().prompts.join('\n').includes('the older one') ? 0 : 1);
+
     it('goes on: it is on the list, and the next Genie starts it and gives it what was sent, once', async () => {
         const g = await between();
         await g.ends();
@@ -163,6 +166,7 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
         await n.host.deliverKept(atlas.id);
         const got = () => n.of(atlas.id).flatMap((r) => r.prompts).join('\n');
         await expect.poll(() => { for (const r of n.of(atlas.id)) r.events.onTurnEnd?.(END); return times('rename the folder', got()); }, { timeout: 10_000 }).toBe(1);
+        if (older(g) === 1) await expect.poll(() => { for (const r of n.of(atlas.id)) r.events.onTurnEnd?.(END); return times('the older one', got()); }, { timeout: 5_000 }).toBe(1);
     });
 
     it('called off: it is really started again, once, and gets what was sent, once', async () => {
@@ -170,6 +174,7 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
         g.drain.release();
         await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
         await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('rename the folder', g.all()); }, { timeout: 10_000 }).toBe(1);
+        if (older(g) === 1) await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('the older one', g.all()); }, { timeout: 5_000 }).toBe(1);
         await wait(1_000);
         expect(g.of(atlas.id)).toHaveLength(2);
         expect(times('rename the folder', g.all())).toBe(1);
