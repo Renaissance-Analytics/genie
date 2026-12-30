@@ -10,7 +10,8 @@ describe('genie-host.ts', () => {
 
     it('the idle exit asks hostIdleStep, with the armed flows and scheduled tasks from its own replicas', () => {
         const src = host();
-        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count, windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), IDLE_MS\)/);
+        // A connection with an agent of a contact holds the host as an agent of its own does (Tynn #1556).
+        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count \+ \(hostContactsNow\?\.connections\(\) \?\? 0\), windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), IDLE_MS\)/);
     });
 
     it('the wait is hostIdleMs of GENIE_HOST_IDLE_MS, and with none (0 = never) no idle clock is started (P10.1c)', () => {
