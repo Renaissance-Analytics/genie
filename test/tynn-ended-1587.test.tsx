@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TYNN_ENDED } from '../src/core/tynn-ended.js';
+import { tynnIntegration } from '../src/main/feature-machine.js';
+import { TynnAccount, type TynnAccountPort } from '../src/main/tynn-account.js';
+import { TynnAccountService } from '../src/main/tynn-account-service.js';
+import { Shell } from '../src/renderer/Shell.js';
+import { EMPTY_SNAPSHOT } from '../src/renderer/bridge.js';
+import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
+import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
+import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
+
+/**
+ * TYNN ENDED THIS SIGN-IN (Tynn #1587): the device was removed there, or its key taken back. Tynn answers with no reason, so none
+ * is claimed. It is said on every page until the person signs in again or closes it; a sign-out they pressed themselves is not.
+ */
+const OTHER = `gpk_${'1'.repeat(26)}.${'c'.repeat(64)}`;
+
+/** Tynn as the account meets it. `me`: what /me answers a key; codes give the key that is next. */
+function tynn() {
+    const state = { me: 200, token: PAIRING_TOKEN, reachable: true };
+    const say = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+    const jar = new Map<string, string>();
+    const timers: Array<() => void> = [];
+    const ports = {
+        ...fakeTynnStorage(), credentials: plainCredentialStore, host: () => 'https://tynn.example',
+        schedule: (_ms: number, fn: () => void) => { timers.push(fn); return () => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1); }; },
+        cookies: { set: async (_h: string, n: string, v: string) => { jar.set(n, v); }, get: async (_h: string, n: string) => jar.get(n) ?? null, clear: async () => { jar.clear(); } },
+        fetch: async (url: string, init: Parameters<import('../src/main/tynn-account.js').SessionFetch>[1]) => {
+            if (!state.reachable) throw new Error('offline');
+            if (isTynnMetaCall(url.slice('https://tynn.example'.length), init)) return matchingTynnMeta();
+            const me = { id: '7', name: 'Ada', email: 'ada@example.com' };
+            if (init.credentials === 'include') return say(200, { ...me, pairing_token: state.token, pairing_scopes: PAIRING_SCOPES });
+            return state.me === 200 ? say(200, init.method === 'DELETE' ? { revoked: true } : me) : say(state.me, { message: 'Not found.' });
+        },
+    };
+    return { ports, state, retry: async () => { timers.shift()?.(); for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); } };
+}
+const code = (c: string): string => c.repeat(64);
+
+describe('the account', () => {
+    it.each([404, 401])('Tynn’s no (%s) to a sign-in it had given is kept, over a restart too, until the next sign-in', async (no) => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        expect(account.ended()).toBeNull();
+        await account.signIn(code('a'));
+        expect(account.ended()).toBeNull();
+        let told = 0;
+        account.onChange(() => { told += 1; });
+        t.state.me = no;
+        await account.recheck();
+        const ended = account.ended();
+        expect(ended).toMatch(/^[0-9a-f]{12}$/);
+        expect(told).toBeGreaterThan(0);
+        const next = await TynnAccount.open(t.ports);
+        expect(next.ended()).toBe(ended);
+
+        t.state.me = 200;
+        t.state.token = OTHER;
+        expect((await next.signIn(code('b'))).ok).toBe(true);
+        expect(next.ended()).toBeNull();
+        expect((await TynnAccount.open(t.ports)).ended()).toBeNull();
+        t.state.me = no;
+        await next.recheck();
+        // Another sign-in that ended is news again, though the last one was closed.
+        expect(next.ended()).toMatch(/^[0-9a-f]{12}$/);
+        expect(next.ended()).not.toBe(ended);
+    });
+
+    it('a passing no heals by itself: Tynn answers again, and nothing is said any more', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        t.state.me = 404;
+        await account.recheck();
+        expect(account.ended()).not.toBeNull();
+        t.state.me = 200;
+        await t.retry();
+        expect(account.status().signedIn).toBe(true);
+        expect(account.ended()).toBeNull();
+    });
+
+    it('a sign-out the person pressed ended nothing, also one pressed after Tynn did; nor does a Tynn that is out of reach', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        t.state.reachable = false;
+        await account.recheck();
+        expect(account.ended()).toBeNull();
+        expect((await TynnAccount.open(t.ports)).ended()).toBeNull();
+        t.state.reachable = true;
+        await account.signOut();
+        expect(account.ended()).toBeNull();
+        await account.signIn(code('b'));
+        t.state.me = 404;
+        await account.recheck();
+        expect(account.ended()).not.toBeNull();
+        await account.signOut();
+        expect(account.ended()).toBeNull();
+        expect((await TynnAccount.open(t.ports)).ended()).toBeNull();
+    });
+});
+
+describe('what the window is told', () => {
+    it('by the host’s account, as it happens', async () => {
+        const t = tynn();
+        const account = await TynnAccount.open(t.ports);
+        await account.signIn(code('a'));
+        const service = new TynnAccountService(account), heard: Array<string | null> = [];
+        service.onEvent((dump) => heard.push(dump.ended));
+        t.state.me = 404;
+        await account.recheck();
+        expect(heard).toEqual([account.ended()]);
+        expect(service.dump()).toMatchObject({ status: { signedIn: false }, ended: account.ended() });
+        expect(account.ended()).not.toBeNull();
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toContain('ended: () => featureTynn.dump().ended');
+    });
+    const port = (ended: string | null, status: ReturnType<TynnAccountPort['status']> = { signedIn: false }): TynnAccountPort => ({
+        status: () => status, ended: () => ended, host: () => 'https://tynn.example', startSignIn: async () => ({ url: '' }), signIn: async () => ({ ok: false, reason: '' }), signOut: async () => ({ ok: true, revoked: true }), onChange: () => () => {},
+    });
+    it('that Tynn ended it, only while signed out and not too old for Tynn', () => {
+        expect(tynnIntegration({} as never, port('abc')).tynn.ended).toBe('abc');
+        expect('ended' in tynnIntegration({} as never, port(null)).tynn).toBe(false);
+        expect('ended' in tynnIntegration({} as never, port('abc', { signedIn: true, host: '', user: { name: '', email: '' } })).tynn).toBe(false);
+        expect('ended' in tynnIntegration({} as never, port('abc', { signedIn: false, tooOld: { minGenie: null, reason: '' } as never })).tynn).toBe(false);
+    });
+});
+
+describe('the window', () => {
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    let host: HTMLDivElement, root: Root, went: string[], asked: unknown[];
+    const start = (): void => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); };
+    beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.localStorage.clear(); went = []; asked = []; start(); });
+    afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; window.localStorage.clear(); });
+    const features = (ended: string | null, signedIn = false): FeatureData => ({ ...EMPTY_FEATURES, integrations: { tynnSignedIn: signedIn, tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, ...(ended === null ? {} : { ended }) }, github: { status: 'signed-in' } } as never });
+    const show = (f: FeatureData, more: Record<string, unknown> = {}, workspaces: unknown[] = [{ id: 'w', path: '/w', agentsKnown: true }]): void => act(() => root.render(
+        <Shell route="genie://dashboard" snapshot={{ ...EMPTY_SNAPSHOT, workspaces: workspaces as never }} features={f} servable={['dashboard', 'agent', 'workspace']} agentDetail={null} agentResolved={false} selectedRowId={null} chatThread={null} pinned={null}
+            onNavigate={(to) => { went.push(to); }} onFeature={(a) => { asked.push(a); }} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} {...more} />,
+    ));
+    const bar = (): HTMLElement | null => host.querySelector('[data-tynn-ended]');
+    const press = (action: string): void => act(() => { bar()!.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click(); });
+
+    it('says it, with Sign in that leads to the sign-in', () => {
+        show(features('one'));
+        expect(bar()!.textContent).toContain('Tynn ended this sign-in. Sign in again to use Tynn here.');
+        expect(TYNN_ENDED).toBe('Tynn ended this sign-in. Sign in again to use Tynn here.');
+        press('tynn-ended-sign-in');
+        expect(went).toEqual(['genie://settings/tynn']);
+        // It stays until they are signed in.
+        expect(bar()).not.toBeNull();
+        show(features(null, true));
+        expect(bar()).toBeNull();
+    });
+
+    it('closed, it stays closed after a restart of the window; the next one that ends is said', () => {
+        show(features('one'));
+        press('tynn-ended-close');
+        expect(bar()).toBeNull();
+        act(() => root.unmount()); host.remove(); start();
+        show(features('one'));
+        expect(bar()).toBeNull();
+        show(features('two'));
+        expect(bar()).not.toBeNull();
+    });
+
+    it('closed, signed in and ended once more, it is said again', () => {
+        show(features('one'));
+        press('tynn-ended-close');
+        show(features(null, true));
+        show(features('one'));
+        expect(bar()).not.toBeNull();
+    });
+
+    it('with no workspace yet, the first page does not call it optional beside it; a sign-out of their own keeps today’s line', () => {
+        show(features('one'), {}, []);
+        expect(host.textContent).toContain(TYNN_ENDED);
+        expect(host.textContent).not.toContain('Not signed in to Tynn (optional)');
+        press('tynn-ended-close');
+        expect(host.textContent).toContain('Not signed in to Tynn (optional)');
+        show(features(null), {}, []);
+        expect(bar()).toBeNull();
+        expect(host.textContent).toContain('Not signed in to Tynn (optional)');
+    });
+
+    it('a window that drives another machine does not say it: there it is that machine’s sign-in', () => {
+        show(features('one'), { remote: { host: 'studio', driving: false } });
+        expect(bar()).toBeNull();
+    });
+});

@@ -94,10 +94,10 @@ describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () =
 
 describe('a connection that ended because the device was removed (Tynn #1587)', () => {
     const TYNN_SAYS = 'This device was removed from your Tynn account. Sign in to Tynn on it again to connect.';
-    it('is over for good, as the machine says it and as Tynn does; a plain no may come back by itself', () => {
-        for (const reason of [DEVICE_REMOVED, TYNN_SAYS]) expect([overForGood(reason), relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem]).toEqual([true, reason]);
+    it('is over for good, as the machine says it and as Tynn does, and so is any other clear no of Tynn; a drop comes back by itself', () => {
+        for (const reason of [DEVICE_REMOVED, TYNN_SAYS, NOT_ALLOWED]) expect([overForGood(reason), relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem]).toEqual([true, reason]);
         expect(overForGood('this workstation admits a guest only through a share link')).toBe(true);
-        for (const reason of [NOT_ALLOWED, 'The connection dropped.', 'grant expired']) expect(overForGood(reason), reason).toBe(false);
+        for (const reason of ['The connection dropped.', 'grant expired', 'Tynn did not answer']) expect(overForGood(reason), reason).toBe(false);
     });
     it('signing in again on that device connects the window that says it, without a restart', () => {
         const held = { failed: true, connected: false, dialling: false, left: false, takeOver: false };
