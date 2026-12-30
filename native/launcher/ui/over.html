@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Update Genie</title>
+<!-- THE DOWNLOADED INSTALLER OVER A GENIE THAT IS HERE (Tynn #1532), in the setup window's look (setup.html). One page, one
+     screen at a time: src/over.rs says what each shows, src/ui.rs `run_over` gives it to window.genieOver.show, and the
+     buttons answer through window.ipc.postMessage (wry). Nothing here is fetched: the page has no network. -->
+<style>/*GENIE_CSS*/
+html,body{height:100%;overflow:hidden;user-select:none}
+[hidden]{display:none!important}
+.win{width:100%;height:100%}
+/* A desktop that tiles its windows gives this one the whole screen: what it says stays as wide as its own window. */
+.body{width:100%;max-width:520px;box-sizing:border-box;margin:0 auto}
+.tb{-webkit-app-region:drag}
+.tb-ctl i{cursor:pointer;-webkit-app-region:no-drag}
+.lead{color:var(--ink);font-size:14.5px;overflow-wrap:anywhere}
+.versions{display:flex;gap:10px;align-items:center;justify-content:center;margin:6px 0 14px}
+.versions span{padding:8px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line-soft);font-size:13.5px}
+.versions b{display:block;font-size:11.5px;color:var(--muted);font-weight:600}
+.versions em{white-space:nowrap}
+.versions small{display:block;font-size:11.5px;color:var(--muted)}
+.versions i{font-style:normal;color:var(--muted)}
+.actions{display:flex;gap:10px}
+.actions .btn{flex:1;padding:12px}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body class="only">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lampfill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="var(--lamp-a)"/>
+      <stop offset="1" stop-color="var(--lamp-b)"/>
+    </linearGradient>
+    <symbol id="lamp" viewBox="0 0 72 44">
+      <path fill="url(#lampfill)" d="M12 27c0-5.5 7.6-8.6 19.5-8.6S51 21.5 51 27c0 0 5.8-.6 10.2-6 2.1-2.5 4.6-3.6 7.3-2.6-3.5 1.3-5.6 5.4-8.7 9.6-3.3 4.4-8 6.8-13.4 7.4H24.5C17 35.4 12 32 12 27z"/>
+      <path fill="none" stroke="url(#lampfill)" stroke-width="2.6" stroke-linecap="round" d="M12.4 25.5c-6.4.4-9.2-5.8-5.2-8.4 2.3-1.5 4.9-.4 6 1.8"/>
+      <path fill="url(#lampfill)" d="M21.5 19c2.2-4.4 6.2-5.8 10-5.8s7.8 1.4 10 5.8z"/>
+      <circle fill="url(#lampfill)" cx="31.5" cy="10.6" r="2.4"/>
+      <path fill="url(#lampfill)" d="M24 35.6h15l3.6 5H20.4z"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M5 10.5l3.2 3.2L15 6.8"/></symbol>
+    <symbol id="i-x" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M6 6l8 8M14 6l-8 8"/></symbol>
+  </defs>
+</svg>
+
+<main class="board">
+<section class="screen on">
+  <div class="win">
+    <div class="tb"><svg class="tb-lamp"><use href="#lamp"/></svg><span>Update Genie</span><div class="tb-ctl"><i data-say="minimize">–</i><i id="x" data-say="close">×</i></div></div>
+    <div class="body">
+      <div class="hero" id="hero" style="--p:0"><div class="glow"></div><div class="smoke"><i></i><i></i><i></i></div><svg class="lamp"><use href="#lamp"/></svg><span class="done-badge" id="badge" hidden><svg><use href="#i-check"/></svg></span></div>
+      <h1 class="center" id="title"></h1>
+      <p class="lead center" id="lead"></p>
+      <div class="versions" id="versions" hidden><span><b>On this computer</b><em id="from" style="font-style:normal"></em></span><i>→</i><span><b>In this installer</b><em id="to" style="font-style:normal"></em></span></div>
+      <p class="muted center" id="note" hidden></p>
+      <div class="bar" id="bar" style="--p:0%" hidden><div class="fill"></div></div>
+      <ul class="steps" id="steps" hidden></ul>
+      <div class="foot"><div class="actions">
+        <button class="btn" id="cancel" data-say="cancel" hidden>Cancel</button>
+        <button class="btn" id="close" data-say="close" hidden>Close</button>
+        <button class="btn primary" id="update" data-say="update" hidden>Update</button>
+        <button class="btn primary" id="open" data-say="open" hidden>Open Genie</button>
+      </div></div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function send(kind) { if (window.ipc) window.ipc.postMessage(JSON.stringify({ kind: kind })); }
+  // The buttons of each screen, the one Enter presses last.
+  var BUTTONS = { ask: ['cancel', 'update'], work: [], done: ['close', 'open'], same: ['close', 'open'], failed: ['close'], unfinished: ['close', 'open'] };
+  var ALL = ['cancel', 'close', 'update', 'open'];
+  var state = null;
+  function text(id, words) { $(id).textContent = words || ''; $(id).hidden = !words; }
+  // The build in its brackets has a line of its own, and is never broken.
+  function version(id, words) {
+    var at = words.indexOf(' ('), build = document.createElement('small');
+    $(id).textContent = at < 0 ? words : words.slice(0, at);
+    build.textContent = at < 0 ? '' : words.slice(at + 2, -1);
+    if (at >= 0) $(id).appendChild(build);
+  }
+  document.querySelectorAll('[data-say]').forEach(function (b) {
+    b.addEventListener('click', function () { send(b.getAttribute('data-say')); });
+  });
+  document.querySelector('.tb').addEventListener('mousedown', function (e) { if (!e.target.closest('[data-say]') && e.button === 0) send('drag'); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') send('close'); });
+  window.genieOver = {
+    state: function () { return state; },
+    show: function (s) {
+      var other = !state || state.screen !== s.screen;
+      state = s;
+      ['title', 'lead', 'note'].forEach(function (k) { text(k, s[k]); });
+      $('versions').hidden = s.screen !== 'ask';
+      if (s.screen === 'ask') { $('lead').hidden = true; version('from', s.from); version('to', s.to); }
+      var works = s.screen === 'work', good = s.screen === 'done' || s.screen === 'same';
+      $('hero').className = 'hero' + (works ? ' working' : good ? ' ready' : s.screen === 'failed' || s.screen === 'unfinished' ? ' bad' : '');
+      $('hero').style.setProperty('--p', String(works ? s.percent : s.screen === 'ask' ? 0 : 100));
+      $('badge').hidden = !good;
+      $('x').hidden = works;
+      $('bar').hidden = $('steps').hidden = !works;
+      if (works) {
+        $('bar').style.setProperty('--p', s.percent + '%');
+        $('steps').textContent = '';
+        s.steps.forEach(function (step) {
+          var li = document.createElement('li'), st = document.createElement('span');
+          if (step.state !== 'todo') li.className = step.state;
+          st.className = 'st';
+          if (step.state === 'done') st.innerHTML = '<svg><use href="#i-check"/></svg>';
+          li.appendChild(st);
+          li.appendChild(document.createTextNode(step.label));
+          $('steps').appendChild(li);
+        });
+      }
+      if (!other) return;
+      var mine = BUTTONS[s.screen] || [];
+      ALL.forEach(function (id) { $(id).hidden = mine.indexOf(id) < 0; });
+      if (mine.length) $(mine[mine.length - 1]).focus({ preventScroll: true });
+    },
+  };
+  send('loaded');
+})();
+</script>
+</body>
+</html>

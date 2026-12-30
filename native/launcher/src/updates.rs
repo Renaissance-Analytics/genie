@@ -103,6 +103,9 @@ pub struct Shared {
     asking: Mutex<Asking>,
     /// This launcher is handing over to its own update now.
     pub own_update: AtomicBool,
+    /// The host build a downloaded installer brought and asks for (Tynn #1532; `launcher.apply {all, brought}`), until what was
+    /// asked with it is done.
+    pub brought: Mutex<Option<String>>,
 }
 
 /// WHAT A PERSON ASKED TO UPDATE, IN THIS LAUNCHER (Tynn #1234; `control::update`). One lock for all of it, so an ask that
@@ -242,6 +245,17 @@ impl Shared {
         self.taken_up.store(false, Ordering::SeqCst);
         self.keep();
     }
+    /// The host update being drained for is of `build` and no other (`row_of_the_asked_host`).
+    fn host_is_to_be(&self, build: &str) {
+        {
+            let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
+            if h["phase"] != "draining" || h["to"] != build {
+                return;
+            }
+            h["exactly"] = json!(true);
+        }
+        self.keep();
+    }
     /// Who the update under way pauses, by a host that did not say so before it began: those that run, and those it has stopped
     /// already (Tynn #1535). Kept with the update, for its later steps. Answers what the update holds then.
     fn paused_agents(&self, activity: &Value) -> Value {
@@ -326,6 +340,7 @@ impl Shared {
         if next.is_none() {
             a.running = false;
             a.window = false;
+            *self.brought.lock().unwrap_or_else(|p| p.into_inner()) = None;
         }
         next
     }
@@ -459,12 +474,56 @@ fn stage(roots: &Roots, keys: &[VerifyingKey], offer: &Offer, channel: &str, cur
     result
 }
 
+/// The host's row while the host does an update this launcher asked it for (`ask_host`): that build, checked again here. The
+/// host asks for a check first, and there is not always a feed that names what is here (Tynn #1532). With no answer from the
+/// feed the update goes on. With one, a build it does not name was withdrawn, or is not for this channel: only an installer
+/// the person started themselves goes on (`brought`). An update that goes on so is of that very build (`swap_host`).
+fn row_of_the_asked_host(shared: &Shared, roots: &Roots, keys: &[VerifyingKey], st: &state::State, feed_answered: bool) -> Option<Value> {
+    let current = current_of(st, Track::Host);
+    let h = shared.host_update();
+    if h["phase"] != "draining" || (feed_answered && h["brought"] != true) {
+        return None;
+    }
+    let to = h["to"].as_str()?;
+    let m = verify_build(roots, Track::Host, to, keys, HashScope::Executables).ok().filter(|_| newer_than(to, current.as_deref()))?;
+    shared.host_is_to_be(to);
+    Some(json!({"track": "host", "current": current, "channel": channel_of(st, Track::Host), "state": "ready", "withClient": m.with_client,
+        "offer": {"build": to, "notes": null, "prerelease": null}, "restartsHost": of_track(Track::Host).map(|c| c.restarts_host).unwrap_or(false)}))
+}
+
+fn newer_than(build: &str, current: Option<&str>) -> bool {
+    current.map_or(true, |c| compare_track_builds(build, c) == std::cmp::Ordering::Greater)
+}
+
+/// The last look at a host build the feed did not answer for, right before the swap: Genie's signature, every file of it and
+/// of the client it brings, and newer than the host that is here.
+fn exactly(roots: &Roots, keys: &[VerifyingKey], build: &str, from: Option<&str>) -> Result<Manifest, String> {
+    if !newer_than(build, from) {
+        return Err(format!("The host {build} is not newer than the one that is here."));
+    }
+    let m = verify_build(roots, Track::Host, build, keys, HashScope::All)?;
+    if let Some(client) = &m.with_client {
+        verify_build(roots, Track::Client, client, keys, HashScope::All)?;
+    }
+    Ok(m)
+}
+
 /// `launcher.check`: the feed read, every newer build made ready, the rows. Nothing is applied.
 pub fn check_now(shared: &Shared, roots: &Roots) -> Result<Value, String> {
     let _one = shared.checking.lock().unwrap_or_else(|p| p.into_inner());
     let keys = keys::trusted_keys(roots);
-    let list = feed::fetch_list(roots)?;
     let st = state::read(&roots.state_file())?;
+    let list = match feed::fetch_list(roots) {
+        Ok(list) => list,
+        Err(why) => {
+            let asked = row_of_the_asked_host(shared, roots, &keys, &st, false).ok_or(why)?;
+            let mut rows = shared.rows.lock().unwrap_or_else(|p| p.into_inner());
+            rows.retain(|r| r["track"] != "host");
+            rows.push(asked);
+            drop(rows);
+            return Ok(view_tracks(shared, roots));
+        }
+    };
     let mut rows = Vec::new();
     for track in ORDER {
         if !listed(&st, track) {
@@ -502,6 +561,15 @@ pub fn check_now(shared: &Shared, roots: &Roots) -> Result<Value, String> {
                 Err(why) => {
                     row["state"] = json!(if why.contains("Nothing was installed") { "refused" } else { "failed" });
                     row["why"] = json!(why);
+                }
+            }
+        }
+        // Read as late as this: the host may have been asked while the feed was read.
+        if track == Track::Host {
+            if let Some(asked) = row_of_the_asked_host(shared, roots, &keys, &st, true) {
+                let feeds = if row["state"] == "ready" { row["offer"]["build"].as_str() } else { None };
+                if feeds.map_or(true, |b| asked["offer"]["build"].as_str().map_or(false, |a| compare_track_builds(a, b) == std::cmp::Ordering::Greater)) {
+                    row = asked;
                 }
             }
         }
@@ -1057,7 +1125,8 @@ pub fn ask_host(shared: &Shared, roots: &Roots, windows_open: usize) -> Result<V
     }
     // Who the drain will pause, for the Updates window's "keeping agents" screen.
     let agents = host::activity(roots).map(|a| json!({"count": a["agents"], "names": a["agentNames"]})).unwrap_or(Value::Null);
-    shared.set_host_update(json!({"phase": "draining", "from": from, "to": to, "said": null, "agents": agents, "steps": ["draining"], "at": now()}));
+    let brought = shared.brought.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(to.as_str());
+    shared.set_host_update(json!({"phase": "draining", "from": from, "to": to, "said": null, "agents": agents, "steps": ["draining"], "at": now(), "brought": brought}));
     match host::call(roots, "engine.updates", json!(["install", [{"from": "launcher", "build": to}]]), Duration::from_secs(30)) {
         Ok(v) => Ok(json!({"asked": true, "build": to, "host": v})),
         Err(why) => {
@@ -1087,7 +1156,13 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
     let Ok(st) = state::read(&roots.state_file()) else { return None };
     let from = current_of(&st, Track::Host);
     let prev_client = current_of(&st, Track::Client);
-    let Some((to, m)) = ready_build(roots, &keys, Track::Host, from.as_deref()) else {
+    let asked = shared.host_update();
+    let exact = asked["to"].as_str().filter(|_| asked["phase"] == "draining" && asked["exactly"] == true);
+    let found = match exact {
+        Some(b) => verify_build(roots, Track::Host, b, &keys, HashScope::Executables).ok().map(|m| (b.to_string(), m)),
+        None => ready_build(roots, &keys, Track::Host, from.as_deref()),
+    };
+    let Some((to, m)) = found else {
         shared.host_phase("failed", from.as_deref(), "", Some("The host stopped for an update, but no host update is ready here.".to_string()));
         let _ = host::ensure_host(roots, &keys);
         return None;
@@ -1096,6 +1171,13 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
     if !wait_gone(after_pid, host::HOST_GONE) {
         end(after_pid);
         wait_gone(after_pid, Duration::from_secs(10));
+    }
+    if exact.is_some() {
+        if let Err(why) = exactly(roots, &keys, &to, from.as_deref()) {
+            shared.host_phase("failed", from.as_deref(), &to, Some(format!("The host {to} was looked at again right before the change and was not used: {why}")));
+            let _ = host::ensure_host(roots, &keys);
+            return None;
+        }
     }
     shared.host_phase("swapping", from.as_deref(), &to, None);
     if let Err(why) = point_host(roots, &to, m.with_client.as_deref()) {

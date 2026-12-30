@@ -673,6 +673,8 @@ export interface PreAuth {
      * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
      */
     readonly station?: string;
+    /** A mail grant (Tynn #426): the connection carries agent mail from `station` and nothing else, whatever its hello says. Never with `isOwner`. */
+    readonly mail?: true;
     /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
     readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
@@ -740,7 +742,7 @@ export type WireMessage =
      * from an older host. `compatible: false` (with `code` and `reason`): outside the support window, this connection is
      * UPDATE-ONLY: `host.version` and `host.update` answer, every other call is refused with `code: 'version'`.
      */
-    | { kind: 'welcome'; connectionId: string; host: string; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: true; token?: string; protocol?: number; build?: string; track?: string; schema?: string; minSchema?: string; capabilities?: readonly string[]; compatible?: false; code?: RefusalCode; reason?: string }
+    | { kind: 'welcome'; connectionId: string; host: string; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: true; mail?: true; token?: string; protocol?: number; build?: string; track?: string; schema?: string; minSchema?: string; capabilities?: readonly string[]; compatible?: false; code?: RefusalCode; reason?: string }
     /** `code: 'version'` (Tynn #894): refused for the protocol floor, either side's. */
     /** `locked` (Tynn #1351): the machine lets no paired device in until it is unlocked at `unlockAt`; the pairing stays. */
     | { kind: 'refused'; reason: string; code?: RefusalCode; unlockAt?: string }
