@@ -83,7 +83,9 @@ describe('a clean stop', () => {
         expect(ms).toBeGreaterThan(4_500);
         expect(ms).toBeLessThan(8_000);
         expect(existsSync(at('mail.json'))).toBe(false);
-        expect(said.filter((l) => l.includes('another program held the file') && l.includes('EPERM'))).toHaveLength(1);
+        const refused = said.filter((l) => l.includes('EPERM'));
+        expect(refused, 'once, not at each try').toHaveLength(1);
+        expect(refused[0]).toContain('another program held the file');
         expect(said.join()).not.toMatch(/not ready|stood still/);
     }, 30_000);
 
