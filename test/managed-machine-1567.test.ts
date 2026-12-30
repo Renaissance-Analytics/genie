@@ -222,6 +222,23 @@ describe('signing in without a person', () => {
         expect(r.log.filter((l) => l.includes('signed this workstation out'))).toHaveLength(1);
     });
 
+    it('signed in is never said with a reason why not, also while the sign-in is still being taken', async () => {
+        const c = clock();
+        let signedIn = false, taken: () => void = () => {};
+        const s = new MachineSignIn({
+            // As the account does it: it is signed in some moments before its answer is there.
+            account: { status: () => ({ signedIn }), onChange: () => () => {}, machineSignedIn: () => { signedIn = true; return new Promise((done) => { taken = () => { done({ ok: true }); }; }); } },
+            ask: async () => (c.waits.length === 0 ? DOWN : YES), schedule: c.schedule, now: () => c.at, log: () => {},
+        });
+        s.start(); await settle();
+        expect(s.why()).toMatch(/could not be reached/); // CONTROL
+        await c.fire();
+        expect(signedIn).toBe(true);
+        expect(s.why()).toBeNull();
+        taken(); await settle();
+        expect(s.why()).toBeNull();
+        s.stop();
+    });
     it('its sign-in ended while it ran: asks for a new one by itself', async () => {
         const r = signer([YES]);
         r.s.start(); await settle();
