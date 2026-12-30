@@ -143,7 +143,7 @@ describe('an invitation somebody sent', () => {
     it.each(['', 'https://tynn.example/contacts/invitation', `${TOKEN}x`, TOKEN.slice(1), 'a share link https://tynn.example/invites/accept/abc'])('is not found in %j', (typed) => { expect(invitationTokenOf(typed)).toBeNull(); });
     it('is read whole before it is answered, and the secret goes in the body, never in an address', async () => {
         const { api, asked } = page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: offer } } });
-        expect(await api.open(`${HOST}/contacts/invitation#${TOKEN}`)).toEqual({ ok: true, offer: { person: 'Mara Lindqvist', workstation: 'Harbour PC', youBecome: 'client', theyBecome: 'service', on: 'yours', control: true, whole: true, workspaces: [], agents: [{ id: 'agent_x', name: 'stock-keeper', workspace: null }], expiresAt: '2027-01-05T10:00:00Z' } });
+        expect(await api.open(`${HOST}/contacts/invitation#${TOKEN}`)).toEqual({ ok: true, offer: { person: 'Mara Lindqvist', workstation: 'Harbour PC', youBecome: 'client', theyBecome: 'service', on: 'yours', control: true, whole: true, workspaces: [], askEachVisit: false, agents: [{ id: 'agent_x', name: 'stock-keeper', workspace: null }], expiresAt: '2027-01-05T10:00:00Z' } });
         expect(asked).toEqual([[`POST ${AT}/open`, { token: TOKEN }]]);
     });
     it('a right this Genie does not know is not passed over: the offer is not shown', async () => {
@@ -151,6 +151,11 @@ describe('an invitation somebody sent', () => {
             expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, rights } } } }).api.open(TOKEN)).toMatchObject({ ok: false });
         }
         expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, they_become: 'king' } } } }).api.open(TOKEN)).toMatchObject({ ok: false });
+    });
+    it('whether the visited one is asked each time is read; not said is yes', async () => {
+        for (const [asked_each_visit, askEachVisit] of [[true, true], [false, false], [undefined, true]]) {
+            expect(await page({ [`POST ${AT}/open`]: { status: 200, body: { invitation: { ...offer, rights: { ...offer.rights, asked_each_visit } } } } }).api.open(TOKEN)).toMatchObject({ ok: true, offer: { askEachVisit } });
+        }
     });
     it('what is no link is not asked of Tynn', async () => {
         const { api, asked } = page();

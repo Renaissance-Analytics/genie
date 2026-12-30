@@ -1,0 +1,299 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { Contact } from '../src/core/contacts.js';
+import type { ContactsApi, ContactsView, Offer } from '../src/core/contacts-page.js';
+import { Dashboard } from '../src/renderer/components/Dashboard.js';
+
+/**
+ * THE CONTACTS TAB OF THE DASHBOARD (Tynn #1555), after the pictures the owner picked: who this workstation is in contact with,
+ * inviting somebody, answering an invitation, and one relationship. The names are made up.
+ */
+const mara: Contact = {
+    id: 'rel_1', person: 'Mara Lindqvist', email: 'mara@example.com', workstationId: 'ws_2', workstation: 'Harbour PC', role: 'client', status: 'online',
+    theirs: [{ id: 'agent_k', name: 'stock-keeper', workspace: 'stock' }, { id: 'agent_p', name: 'price-list', workspace: 'stock' }], ours: [{ id: 'agent_1', name: 'front-desk', workspace: null }],
+    rights: { on: 'theirs', control: true, whole: true, workspaces: [] }, askedEachVisit: false, stands: true, paused: null, knocks: [],
+};
+const tobias: Contact = {
+    ...mara, id: 'rel_2', person: 'Tobias Renner', email: 'tobias@example.com', workstation: 'Workshop laptop', role: 'service',
+    theirs: [{ id: 'agent_s', name: 'site-care', workspace: null }], ours: [{ id: 'agent_1', name: 'front-desk', workspace: 'shop' }],
+    rights: { on: 'yours', control: true, whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }] },
+};
+const view = (over: Partial<ContactsView> = {}): ContactsView => ({
+    machine: 'Studio PC', contacts: [mara, tobias], invitations: [], trouble: null,
+    agents: [{ id: 'agent_1', name: 'front-desk', workspaceIds: ['shop'] }, { id: 'agent_2', name: 'docs-writer', workspaceIds: ['docs'] }], ...over,
+});
+/** They ask to come here. */
+const comesHere: Offer = { person: 'Tobias Renner', workstation: 'Workshop laptop', youBecome: 'client', theyBecome: 'service', on: 'yours', control: true, whole: true, workspaces: [], askEachVisit: false, agents: [], expiresAt: '2027-01-05T10:00:00Z' };
+/** I may go there. */
+const goThere: Offer = { ...comesHere, youBecome: 'service', theyBecome: 'client', on: 'theirs' };
+const TOKEN = 'a1B2'.repeat(16), LINK = `https://tynn.example/contacts/invitation#${TOKEN}`;
+
+let box: HTMLDivElement, root: Root;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box); });
+afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
+const words = (at: Element | null = document.body): string => (at?.textContent ?? '').replace(/\s+/g, ' ');
+const q = <T extends HTMLElement = HTMLButtonElement>(s: string): T | null => document.body.querySelector<T>(s);
+const press = (s: string) => act(async () => { const at = q(s); if (!at) throw new Error(`there is no ${s}`); at.click(); });
+const type = (s: string, value: string) => act(async () => {
+    const at = q<HTMLInputElement>(s)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(at, value);
+    at.dispatchEvent(new Event('input', { bubbles: true }));
+});
+/** The box or the dot with these words beside it. */
+const choice = (label: string): HTMLInputElement => {
+    const at = [...document.body.querySelectorAll('label')].find((l) => words(l).trim() === label);
+    const input = at ? document.getElementById(at.htmlFor) : null;
+    if (!input) throw new Error(`there is no choice called ${label}`);
+    return input as HTMLInputElement;
+};
+const choose = (label: string) => act(async () => { choice(label).click(); });
+
+type Api = { [K in keyof ContactsApi]: Mock<ContactsApi[K]> };
+async function page(at: ContactsView | (() => ContactsView) = view(), over: Partial<ContactsApi> = {}, props: { agentOpen?: string | null; contacts?: boolean } = {}) {
+    let changed = (): void => {};
+    const api: Api = {
+        read: vi.fn(async () => (typeof at === 'function' ? at() : at)), invite: vi.fn(async () => ({ ok: true as const, url: LINK })), withdraw: vi.fn(async () => ({ ok: true as const })),
+        open: vi.fn(async () => ({ ok: true as const, offer: comesHere })), accept: vi.fn(async () => ({ ok: true as const })), decline: vi.fn(async () => ({ ok: true as const })),
+        change: vi.fn(async () => ({ ok: true as const })), show: vi.fn(async () => ({ ok: true as const })), cut: vi.fn(async () => ({ ok: true as const, told: true })),
+    };
+    for (const [name, does] of Object.entries(over)) (api as unknown as Record<string, unknown>)[name] = vi.fn(does as () => unknown);
+    const signIn = vi.fn();
+    const bridge = { ...api, subscribe: (on: () => void) => { changed = on; return () => { changed = () => {}; }; } };
+    await act(async () => {
+        root.render(<Dashboard rows={[]} workspaces={[{ id: 'shop', path: 'C:/shop', name: 'Shop front' }, { id: 'docs', path: 'C:/docs', name: 'Atlas docs' }]} onOpenAgent={() => {}} onAddAgent={undefined}
+            contacts={props.contacts === false ? undefined : { api: bridge, agentOpen: props.agentOpen ?? null, onSignIn: signIn }} />);
+    });
+    return { api, signIn, tell: () => act(async () => { changed(); }) };
+}
+const open = () => press('[data-dashboard-tab="contacts"]');
+
+describe('the tab', () => {
+    it('is on the Dashboard with how many there are, and not in a window without contacts of its own', async () => {
+        await page();
+        expect(words(q('[data-dashboard-tab="contacts"]'))).toBe('Contacts2');
+        expect(q('[data-action="contacts-invite"]')).toBeNull();
+        await page(view(), {}, { contacts: false });
+        expect(q('[data-dashboard-tab="contacts"]')).toBeNull();
+    });
+    it('shows each with email, workstation, agents and role, and asks Tynn anew when it is opened', async () => {
+        const { api } = await page();
+        expect(api.read.mock.calls).toEqual([[false]]);
+        await open();
+        expect(api.read.mock.calls).toEqual([[false], [true]]);
+        const rows = [...document.body.querySelectorAll('[data-contact]')];
+        expect(rows.map((r) => r.getAttribute('data-contact'))).toEqual(['rel_1', 'rel_2']);
+        for (const said of ['Mara Lindqvist', 'mara@example.com', 'Harbour PC', 'Client', 'stock-keeper', 'price-list']) expect(words(rows[0]!)).toContain(said);
+        expect(words(rows[1]!)).toContain('Service Member');
+    });
+    it('offers no Knock, no Pause and no email invitation yet; their places are kept', async () => {
+        await page(); await open();
+        expect(words()).not.toMatch(/Knock|Pause|by email/);
+        expect(document.body.querySelectorAll('[data-contact-agent] [data-place="act"]')).toHaveLength(3);
+    });
+    it('a change told by the machine is read, without asking Tynn again', async () => {
+        let now = view(); const { api, tell } = await page(() => now);
+        await open(); now = view({ contacts: [tobias] });
+        await tell();
+        expect(api.read).toHaveBeenLastCalledWith(false);
+        expect(q('[data-contact="rel_1"]')).toBeNull();
+    });
+    it('nobody yet says how it starts; not known is not nobody', async () => {
+        await page(view({ contacts: [] })); await open();
+        expect(words()).toContain('No contacts yet');
+        await page(view({ contacts: null, trouble: { kind: 'offline', why: 'the network is not there' } }));
+        await press('[data-action="contacts-try-again"]');
+        expect(words()).not.toContain('No contacts yet');
+        expect(words()).toContain('Tynn could not be reached');
+    });
+    it('signed out it says so and offers the sign-in; the contacts stay, and nothing that needs Tynn can be pressed', async () => {
+        const { signIn } = await page(view({ trouble: { kind: 'signed-out' } })); await open();
+        await press('[data-action="contacts-sign-in"]');
+        expect(signIn).toHaveBeenCalledTimes(1);
+        expect(q('[data-contact="rel_1"]')).not.toBeNull();
+        expect([q('[data-action="contacts-invite"]')!.disabled, q('[data-action="contacts-answer"]')!.disabled]).toEqual([true, true]);
+    });
+    it.each([
+        [{ kind: 'not-yet' as const }, 'cannot do contacts yet'], [{ kind: 'removed' as const }, 'This computer is not on Tynn'], [{ kind: 'not-registered' as const, why: 'its key could not be read' }, 'its key could not be read'],
+    ])('%o is said', async (trouble, said) => { await page(view({ trouble })); await open(); expect(words()).toContain(said); });
+    it('an invitation that waits is listed, and taken back', async () => {
+        const { api } = await page(view({ invitations: [{ id: 'rel_9', role: 'team', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], expiresAt: '2027-01-05T10:00:00Z' }] })); await open();
+        expect(words(q('[data-invitation="rel_9"]'))).toMatch(/Team Member.*Shop front/);
+        await press('[data-action="contacts-withdraw"]');
+        expect(api.withdraw).toHaveBeenCalledWith('rel_9');
+        expect(words()).toContain('The invitation is taken back');
+    });
+});
+
+describe('inviting somebody', () => {
+    const start = async (props: { agentOpen?: string | null } = {}, over: Partial<ContactsApi> = {}) => { const p = await page(view(), over, props); await open(); await press('[data-action="contacts-invite"]'); return p; };
+    it('a Service Member, for the workspaces that are ticked; the link is shown once, with who sends it', async () => {
+        const { api } = await start({ agentOpen: 'agent_1' });
+        expect([choice('Service Member').checked, choice('Only these workspaces').checked, choice('Shop front').checked, choice('Atlas docs').checked]).toEqual([true, true, true, false]);
+        expect(words()).toContain('You send it yourself');
+        await press('[data-action="contacts-make-link"]');
+        expect(api.invite).toHaveBeenCalledWith({ role: 'service', whole: false, workspaces: ['shop'], askEachVisit: false, agents: [] });
+        expect(words(q('[data-invitation-link]'))).toContain(LINK);
+        expect(q('[data-action="contacts-copy-link"]')).not.toBeNull();
+    });
+    it('with nothing ticked there is no link to make, and it says what is missing', async () => {
+        await start();
+        expect(q('[data-action="contacts-make-link"]')!.disabled).toBe(true);
+        expect(words()).toContain('Tick at least one workspace');
+        await choose('The whole of Studio PC');
+        expect(q('[data-action="contacts-make-link"]')!.disabled).toBe(false);
+    });
+    it('"Ask me every time" is off at first, and goes with it', async () => {
+        const { api } = await start({ agentOpen: 'agent_1' });
+        await choose('Team Member');
+        await press('[data-ask-every-time] button');
+        await press('[data-action="contacts-make-link"]');
+        expect(api.invite).toHaveBeenCalledWith({ role: 'team', whole: false, workspaces: ['shop'], askEachVisit: true, agents: [] });
+    });
+    it('a Client: the agents they can write to, the one that is open already picked; nothing about what they may use here', async () => {
+        const { api } = await start({ agentOpen: 'agent_1' });
+        await choose('Client');
+        expect(words()).toContain('Agents they can write to');
+        expect(words()).not.toContain('What they may use');
+        expect([choice('front-desk').checked, choice('docs-writer').checked]).toEqual([true, false]);
+        await choose('docs-writer');
+        await press('[data-action="contacts-make-link"]');
+        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: ['agent_1', 'agent_2'] });
+    });
+    it('the picked agent can be taken off: they see none, it says so and still goes through', async () => {
+        const { api } = await start({ agentOpen: 'agent_1' });
+        await choose('Client'); await choose('front-desk');
+        expect(words()).toContain('They see none of your agents');
+        await press('[data-action="contacts-make-link"]');
+        expect(api.invite).toHaveBeenCalledWith({ role: 'client', whole: false, workspaces: [], askEachVisit: false, agents: [] });
+    });
+    it('a refusal is said, and what was chosen stays', async () => {
+        await start({ agentOpen: 'agent_1' }, { invite: async () => ({ ok: false, reason: 'This workstation has 20 open invitations. Withdraw one first.' }) });
+        await press('[data-action="contacts-make-link"]');
+        expect(words()).toContain('This workstation has 20 open invitations');
+        expect(choice('Shop front').checked).toBe(true);
+    });
+});
+
+describe('"I have an invitation"', () => {
+    const start = async (offer: Offer = comesHere, over: Partial<ContactsApi> = {}, agentOpen: string | null = 'agent_1') => {
+        const p = await page(view(), { open: async () => ({ ok: true, offer }), ...over }, { agentOpen });
+        await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+        return p;
+    };
+    it('takes the link; one that does not work is one plain line on the same panel, and the text stays', async () => {
+        const reason = 'This invitation does not work. Ask the person who sent it for a new one.';
+        const { api } = await start(comesHere, { open: async () => ({ ok: false, reason }) });
+        expect(api.open).toHaveBeenCalledWith(LINK);
+        expect(words(q('[data-invitation-typed]'))).toContain(reason);
+        expect(q<HTMLInputElement>('[data-invitation-typed] input')!.value).toBe(LINK);
+    });
+    it('says first who invites and as what, then every right, then what is given, all before Accept', async () => {
+        await start();
+        const said = words(q('[data-invitation-offer]'));
+        const at = ['Tobias Renner invites you to be their Client', 'Tobias becomes your Service Member. From Workshop laptop.', 'If you accept, Tobias can, on Studio PC:', 'open and change what you tick below', 'start and stop agents and terminals there', 'without asking you each time', 'see your agents there and knock on them', 'not see who else has access, lock or remove Studio PC, or add account keys', 'Tobias asks for the whole workstation. You can give less.', 'The whole of Studio PC', 'Ask me every time'].map((w) => said.indexOf(w));
+        expect(at).not.toContain(-1);
+        expect(at).toEqual([...at].sort((a, b) => a - b));
+    });
+    it('gives what is ticked and no more', async () => {
+        const { api } = await start();
+        await press('[data-action="contacts-accept"]');
+        expect(api.accept).toHaveBeenCalledWith({ link: LINK, on: 'yours', whole: false, workspaces: ['shop'], askEachVisit: false, agents: [] });
+        expect(words()).toContain('Tobias Renner is your contact now');
+        expect(q('[data-invitation-offer]')).toBeNull();
+    });
+    it('the line about being asked follows the switch', async () => {
+        const { api } = await start();
+        await press('[data-ask-every-time] button');
+        expect(words(q('[data-invitation-offer]'))).not.toContain('without asking you each time');
+        await press('[data-action="contacts-accept"]');
+        expect(api.accept).toHaveBeenCalledWith(expect.objectContaining({ askEachVisit: true }));
+    });
+    it('who only looks is not said to change anything', async () => {
+        await start({ ...comesHere, control: false });
+        const said = words(q('[data-invitation-offer]'));
+        expect(said).toContain('look at what you tick below');
+        expect(said).toContain('not change anything there');
+        expect(said).not.toMatch(/open and change|start and stop/);
+    });
+    it('where I go there: what I can do, as offered, and which of my agents they can write to', async () => {
+        const { api } = await start({ ...goThere, whole: false, workspaces: [{ id: 'w9', name: 'Workshop site' }] });
+        const said = words(q('[data-invitation-offer]'));
+        expect(said).toContain('Tobias Renner invites you to be their Service Member');
+        expect(said).toContain('If you accept, you can, on Workshop laptop:');
+        expect(said).toContain('open and change Workshop site');
+        expect(said).toContain('Agents they can write to');
+        expect(q('[data-ask-every-time]')).toBeNull();
+        await press('[data-action="contacts-accept"]');
+        expect(api.accept).toHaveBeenCalledWith({ link: LINK, on: 'theirs', whole: false, workspaces: ['w9'], askEachVisit: false, agents: ['agent_1'] });
+    });
+    it('one that asks each time says so to who will be asked for', async () => {
+        await start({ ...goThere, askEachVisit: true });
+        expect(words(q('[data-invitation-offer]'))).toContain('come in when Tobias allows it, each time');
+    });
+    it('is declined, and says so; a refusal keeps it open', async () => {
+        const { api } = await start();
+        await press('[data-action="contacts-decline"]');
+        expect(api.decline).toHaveBeenCalledWith(LINK);
+        expect(words()).toContain('Declined');
+        expect(q('[data-invitation-offer]')).toBeNull();
+        await start(comesHere, { accept: async () => ({ ok: false, reason: 'These two workstations already have a relationship.' }) });
+        await press('[data-action="contacts-accept"]');
+        expect(words()).toContain('already have a relationship');
+        expect(q('[data-invitation-offer]')).not.toBeNull();
+    });
+});
+
+describe('one relationship', () => {
+    const into = async (id: string, over: Partial<ContactsApi> = {}, at: ContactsView | (() => ContactsView) = view()) => { const p = await page(at, over); await open(); await press(`[data-contact="${id}"] [data-action="contacts-open"]`); return p; };
+    it('says what each is and what it allows; Back leads to the list', async () => {
+        await into('rel_1');
+        expect(words(q('[data-relationship="rel_1"]'))).toMatch(/You are the Service Member.*You can open and change the whole of Harbour PC, without being asked each time\./);
+        expect(q('[data-ask-every-time]')).toBeNull();
+        await press('[data-action="contacts-back"]');
+        expect(q('[data-contact="rel_1"]')).not.toBeNull();
+    });
+    it('where they come here: what they may use, the agents they see, and "Ask me every time"', async () => {
+        let now = view(); const { api, tell } = await into('rel_2', {}, () => now);
+        const said = words(q('[data-relationship="rel_2"]'));
+        expect(said).toMatch(/You are the Client.*Tobias can open and change Shop front on Studio PC, without asking you each time\./);
+        expect(said).toContain('front-desk');
+        expect(said).not.toContain('docs-writer');
+        await press('[data-ask-every-time] button');
+        expect(api.change).toHaveBeenCalledWith('rel_2', { askEachVisit: true });
+        now = view({ contacts: [mara, { ...tobias, askedEachVisit: true }] });
+        await tell();
+        expect(words(q('[data-relationship="rel_2"]'))).toContain('and asks you each time');
+    });
+    it('where I go there: the agents they can write to are ticked here', async () => {
+        const { api } = await into('rel_1');
+        expect([choice('front-desk').checked, choice('docs-writer').checked]).toEqual([true, false]);
+        await choose('docs-writer');
+        expect(api.show).toHaveBeenCalledWith('rel_1', ['agent_1', 'agent_2']);
+    });
+    it('Cut asks once, says that it cannot be undone, and only then cuts', async () => {
+        const { api } = await into('rel_1');
+        await press('[data-action="contacts-cut"]');
+        expect(api.cut).not.toHaveBeenCalled();
+        expect(words(q('[data-relationship="rel_1"]'))).toContain('This cannot be undone');
+        await press('[data-action="contacts-cut-keep"]');
+        expect(q('[data-action="contacts-cut-confirm"]')).toBeNull();
+        await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
+        expect(api.cut).toHaveBeenCalledWith('rel_1');
+        expect(words()).toContain('The relationship with Mara Lindqvist is over');
+        expect(q('[data-relationship]')).toBeNull();
+    });
+    it('a cut Tynn has not heard yet holds here, and it says that', async () => {
+        await into('rel_1', { cut: async () => ({ ok: true, told: false }) });
+        await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
+        expect(words()).toContain('Tynn hears it as soon as it can be reached');
+    });
+    it('one that ended meanwhile leads back to the list', async () => {
+        let now = view(); const { tell } = await into('rel_1', {}, () => now);
+        now = view({ contacts: [tobias] });
+        await tell();
+        expect(q('[data-relationship]')).toBeNull();
+        expect(q('[data-contact="rel_2"]')).not.toBeNull();
+    });
+});
