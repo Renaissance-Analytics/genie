@@ -38,12 +38,13 @@ const verifyHost = (hello: Record<string, unknown>): string | null => {
 };
 
 /** How Tynn answers now. */
-type Mood = 'yes' | 'no' | 'unknown grant' | 'busy' | 'fault' | 'gateway' | 'not reached' | 'hangs';
+type Mood = 'yes' | 'no' | 'device removed' | 'unknown grant' | 'busy' | 'fault' | 'gateway' | 'not reached' | 'hangs';
 const SILENT: Mood[] = ['busy', 'fault', 'gateway', 'not reached', 'hangs'];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const ANSWERS: Record<Mood, () => Promise<Response>> = {
     yes: async () => json(200, { active: true }),
     no: async () => json(200, { active: false, revoked: true }),
+    'device removed': async () => json(200, { active: false, revoked: false, device_removed: true }),
     'unknown grant': async () => json(404, { active: false, error: 'unknown_grant' }),
     busy: async () => json(429, { message: 'Too Many Attempts.' }),
     fault: async () => json(500, { message: 'Server Error' }),
@@ -184,7 +185,23 @@ describe('what ends a session at once, as before', () => {
     it.each(['no', 'unknown grant'] as const)('a clear no (%s)', async (how) => {
         const t = await guest();
         mood = how; await seconds(31);
-        expect(t.closedBecause()).toBe('grant is no longer active');
+        expect(t.closedBecause()).toBe('Tynn no longer allows this connection.');
+    });
+    it('a removed device: the person reads that it was removed, whichever way it ends', async () => {
+        const REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
+        const looked = await guest();
+        mood = 'device removed'; await seconds(31);
+        expect(looked.closedBecause()).toBe(REMOVED);
+        expect(await open()).toEqual({ ok: false, reason: REMOVED });
+        mood = 'yes';
+        const told = await guest();
+        mood = 'device removed'; await link.revalidate(); await settle();
+        expect(told.closedBecause()).toBe(REMOVED);
+        mood = 'yes';
+        await guest();
+        mood = 'device removed';
+        // What a guest's mail is told.
+        expect(await connections.at(-1)!.recheck!()).toBe(REMOVED);
     });
     it('a clear no after a silence, at the next question', async () => {
         const t = await guest();
@@ -192,7 +209,7 @@ describe('what ends a session at once, as before', () => {
         mood = 'busy'; await seconds(25);
         expect(await works(t)).toBe(true);
         mood = 'no'; await seconds(21);
-        expect(t.closedBecause()).toBe('grant is no longer active');
+        expect(t.closedBecause()).toBe('Tynn no longer allows this connection.');
     });
     it.each(['busy', 'fault', 'not reached'] as const)('a revocation told to this machine, though Tynn does not confirm it (%s)', async (how) => {
         const t = await guest();
@@ -249,11 +266,11 @@ describe('a renewal that meets a silence', () => {
         await seconds(8 * 60);
         expect(await works(t)).toBe(true);
     });
-    it('ends the session when Tynn then says no', async () => {
+    it.each([['no', 'Tynn no longer allows this connection.'], ['device removed', 'This device was removed in Tynn, so the connection ended. Sign in again to use it.']] as const)('ends the session when Tynn then says no (%s), in words', async (how, words) => {
         const t = await guest(true);
         await seconds(9 * 60 + 50);
-        mood = 'busy'; await seconds(12); mood = 'no'; await seconds(45);
-        expect(t.closedBecause()).toMatch(/no longer active/);
+        mood = 'busy'; await seconds(12); mood = how; await seconds(45);
+        expect(t.closedBecause()).toBe(words);
     });
 });
 

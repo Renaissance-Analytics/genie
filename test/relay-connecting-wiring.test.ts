@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { notLetIn, relayConnectView } from '../src/core/relay-connect.js';
+import { DEVICE_REMOVED, NOT_ALLOWED, notLetIn, overForGood, relayConnectView } from '../src/core/relay-connect.js';
 import { remoteWindowSearch } from '../src/core/remote-window.js';
 import { principalOf, type HostGrant } from '../src/main/relay-grant.js';
 import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
@@ -87,8 +87,23 @@ describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () =
         for (const reason of ['The connection dropped.', 'grant revoked', 'the host ended the session']) expect([notLetIn(reason), problem(reason)]).toEqual([null, reason]);
     });
     it('it is said at once, not dialled again as if the machine were restarting', () => {
-        expect(app).toMatch(/wayInOver\.current = opened\.over === true;\s*if \(notLetIn\(opened\.reason\) !== null\) wayInOver\.current = true;/);
-        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*if \(notLetIn\(reason\) !== null\) wayInOver\.current = true;/);
+        expect(app).toMatch(/wayInOver\.current = opened\.over === true;\s*if \(overForGood\(opened\.reason\)\) wayInOver\.current = true;/);
+        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
+    });
+});
+
+describe('a connection that ended because the device was removed (Tynn #1587)', () => {
+    const TYNN_SAYS = 'This device was removed from your Tynn account. Sign in to Tynn on it again to connect.';
+    it('is over for good, as the machine says it and as Tynn does; a plain no may come back by itself', () => {
+        for (const reason of [DEVICE_REMOVED, TYNN_SAYS]) expect([overForGood(reason), relayConnectView('Aionima', { kind: 'failed', step: 'host', reason }).problem]).toEqual([true, reason]);
+        expect(overForGood('this workstation admits a guest only through a share link')).toBe(true);
+        for (const reason of [NOT_ALLOWED, 'The connection dropped.', 'grant expired']) expect(overForGood(reason), reason).toBe(false);
+    });
+    it('the window that was open says it, not that the machine is restarting', () => {
+        // Heard before the client hears the close, so the drop is judged with it.
+        const dial = app.slice(app.indexOf('const transport = channelTransport(net, opened.channel);'));
+        expect(dial).toMatch(/^[^\n]*\n\s*transport\.onClose\(\(\) => \{ endedBecause\.current = transport\.closedBecause\(\); \}\);\s*const next = connectRemote\(/);
+        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(\{ kind: 'failed', step: 'host', reason: why \}\);\s*if \(leaving\.current \|\| companionTicket\.current !== null \|\| overForGood\(why\)\) return;\s*hostRedial\.dropped\(\);/);
     });
 });
 
