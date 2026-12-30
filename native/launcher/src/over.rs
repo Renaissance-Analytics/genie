@@ -231,13 +231,23 @@ fn ready(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path
         None if host_runs(roots) => Some(started_again(roots, folder)?),
         None => None,
     };
+    // Looked at a second time, they do not count from the beginning again.
+    let mut most = 0;
+    let say: &mut dyn FnMut(Step) = &mut |step: Step| {
+        if let Step::Unpack(p) = step {
+            most = p.max(most);
+        }
+        say(if let Step::Unpack(_) = step { Step::Unpack(most) } else { step })
+    };
     // A launcher that runs checks them itself, as after a download.
-    let unpacked = if running.is_none() { unpack_and_check(roots, from, keys, say) } else { unpack_all(roots, from, keys, say) };
+    let unpacked = unpack_all(roots, from, keys, say);
     match turn(roots, folder)? {
         // A launcher clears, as it starts, what was not whole yet: that is unpacked again. It has started, so it clears no more.
         Turn::Running(build) if running.is_none() => Ok((Turn::Running(build), unpack_all(roots, from, keys, say)?)),
-        // It may have gone again since. While its place is held none clears anything, so what fails now is wrong with the files.
-        Turn::Ours(place) if unpacked.is_err() => Ok((Turn::Ours(place), unpack_and_check(roots, from, keys, say)?)),
+        // One may have run until just now. As it starts it clears what is not whole, and after an update whole builds too that
+        // state.json does not name; that update may have been to a newer Genie. While the place is held none does either, so all
+        // is looked at now, and what fails is wrong with the files.
+        Turn::Ours(place) => Ok((Turn::Ours(place), unpack_and_check(roots, from, keys, say)?)),
         turn => Ok((turn, unpacked?)),
     }
 }
