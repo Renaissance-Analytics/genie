@@ -440,17 +440,7 @@ try {
     await wide(p);
     await click(p, act('invite-close'));
 
-    // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
-    const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };
-    await reopen('older');
-    check(await has(p, '[data-contacts="not-yet"]', 30_000) && /cannot do contacts yet/.test(await text(p, LIST) ?? ''), '6-an-older-tynn-is-said');
-    await reopen('out');
-    check(await has(p, '[data-contacts="signed-out"]', 30_000) && await has(p, PERSON('mara')), '6b-signed-out-is-said-and-the-contacts-stay');
-    await pictures(p, '7-signed-out');
-    check(await click(p, act('sign-in')) && await has(p, '[data-settings-page="tynn"]'), '6c-and-leads-to-signing-in');
-
     // ── A COUNT THAT COMES, GOES OR GROWS MOVES NO TAB (Tynn #1555): none, 9, 10, 99 and 100 of each, on the Dashboard as it opens. ──
-    tynn.mode = 'own';
     const stood = [];
     for (const n of [0, 9, 10, 99, 100]) {
         await g.host.restart(() => counted(n));
@@ -485,6 +475,15 @@ try {
         const all = stood.filter((x) => x.at === where);
         check(all.length === 5 && all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `8b-a-count-moves-no-tab-at-${where}`, JSON.stringify(all.map((x) => [x.n, ...x.left])));
     }
+
+    // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
+    const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };
+    await reopen('older');
+    check(await has(p, '[data-contacts="not-yet"]', 30_000) && /cannot do contacts yet/.test(await text(p, LIST) ?? ''), '6-an-older-tynn-is-said');
+    await reopen('out');
+    check(await has(p, '[data-contacts="signed-out"]', 30_000) && await has(p, PERSON('mara')), '6b-signed-out-is-said-and-the-contacts-stay');
+    await pictures(p, '7-signed-out');
+    check(await click(p, act('sign-in')) && await has(p, '[data-settings-page="tynn"]'), '6c-and-leads-to-signing-in');
 
     // ── SOMEBODY NEW: signed in, with no workspace yet ──
     await g.viewer.start();

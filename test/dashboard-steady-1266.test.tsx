@@ -51,6 +51,10 @@ describe('the chosen tab is whole in view where the tabs are wider than their ba
         $('[data-dashboard-tab="activity"]')!.getBoundingClientRect = () => box(at[0] - bar.scrollLeft, at[1] - bar.scrollLeft);
         return bar;
     };
+    it('a bar that scrolls shows no scroll bar: one would come under the tabs and lift them (the page gives every box a thin one)', () => {
+        draw({ uncollectedMail: 1 });
+        for (const box of [$('[data-dashboard-tabs]')!, $('[data-signal-strip]')!]) expect(box.className.split(' ')).toContain('[scrollbar-width:none]!');
+    });
     it('when it is chosen, after a press elsewhere, and after a jump; a press in the bar leaves the bar to the person', () => {
         draw({ uncollectedMail: 1 });
         const bar = laidOut([80, 160]);

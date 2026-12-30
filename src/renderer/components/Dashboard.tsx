@@ -1024,7 +1024,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              */}
             <div ref={setTabsRow} data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
             {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
-            <div data-dashboard-tabs="" className="-mb-px -mr-3 min-w-0 @lg:mr-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]">
+            <div data-dashboard-tabs="" className="-mb-px -mr-3 min-w-0 @lg:mr-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]!">
             <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
                 <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
@@ -1052,7 +1052,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
             {tab === 'agents' && strip.length > 0 ? (
-                <div data-signal-strip="" className="ml-auto flex min-w-12 shrink-[99] items-center gap-2 self-center overflow-x-auto p-0.5 pl-3 [scrollbar-width:none]">
+                <div data-signal-strip="" className="ml-auto flex min-w-12 shrink-[99] items-center gap-2 self-center overflow-x-auto p-0.5 pl-3 [scrollbar-width:none]!">
                     {strip.map((signal) => signal.action ? (
                         <HostButton action={updateAction(signal.action)} size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} run={() => waiting?.onSignalAction?.(signal.action!)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
                             <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
