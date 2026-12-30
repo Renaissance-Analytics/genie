@@ -62,7 +62,7 @@ function genie(options: { slow?: boolean } = {}) {
     };
     const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
     const host = new SessionHost({
-        userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
+        userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
         driverFor: (record) => ({ events, shellLines }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
@@ -315,6 +315,55 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         await expect.poll(() => times('the work', got()), { timeout: 10_000 }).toBe(1);
         await wait(700);
         expect(times('the work', got())).toBe(1);
+    });
+
+    // Codex takes no message in a turn, so Genie holds it; Claude is given it at once.
+    const holding = async (way: (g: Genie) => unknown): Promise<Genie> => {
+        atlas = { ...atlas, provider: 'codex' };
+        const g = genie({ slow: true });
+        g.begins();
+        g.host.prompt(atlas.id, 'the older one', 'you');
+        void Promise.resolve(way(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        expect(g.first().prompts.join('')).not.toContain('the older one');
+        return g;
+    };
+    const HOLDS = ['the person’s Restart', 'a restart for its workspace’s trust'] as const;
+
+    it.each(HOLDS.flatMap((name) => (['goes on', 'is called off'] as const).map((how) => [name, how] as const)))('%s, and an update that %s: what its old run still held goes to the next one, once', async (name, how) => {
+        const g = await holding(WAYS[name]!.go);
+        void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(700);
+        let n = g;
+        if (how === 'is called off') g.drain.release();
+        else { await g.ends(); n = genie(); n.host.start(atlas, dir, { why: 'boot-restore' }); await n.host.deliverKept(atlas.id); }
+        const later = () => (n === g ? n.of(atlas.id).slice(1) : n.of(atlas.id)), got = () => later().flatMap((r) => r.prompts).join(' | ');
+        await expect.poll(() => { later().at(-1)?.events.onTurnEnd?.(END); return times('the older one', got()); }, { timeout: 10_000 }).toBe(1);
+        await wait(500);
+        expect(times('the older one', got())).toBe(1);
+    });
+
+    it.each(HOLDS)('%s, and a Stop before its next run: what its old run still held says that it was not sent', async (name) => {
+        const g = await holding(WAYS[name]!.go);
+        g.host.stop(atlas.id);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(1_200);
+        const messages = chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: g.host.ledgerFor(atlas.id) } as never);
+        expect(messages.find((m) => m.text === 'the older one')).toMatchObject({ delivered: false, queued: false });
+        expect(g.of(atlas.id)).toHaveLength(1);
+    });
+
+    it.each(HOLDS)('%s, a Stop before its next run and Start right after: what its old run still held is given to it, once', async (name) => {
+        const g = await holding(WAYS[name]!.go);
+        g.host.stop(atlas.id);
+        g.host.start(atlas, dir, { why: 'start' });
+        g.letItEnd();
+        await expect.poll(() => { g.of(atlas.id)[1]?.events.onTurnEnd?.(END); return times('the older one', g.all()); }, { timeout: 10_000 }).toBe(1);
+        await wait(500);
+        expect([g.of(atlas.id).length, times('the older one', g.all())]).toEqual([2, 1]);
     });
 
     it('a stop of the person’s between the two runs: it does not come back', async () => {
