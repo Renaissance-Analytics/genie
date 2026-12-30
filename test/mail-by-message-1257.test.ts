@@ -36,6 +36,12 @@ const texts = (mail: readonly { readonly text: string }[]): string[] => mail.map
 const send = (on: InboxStore | Older, from: string, to: string, text: string) => on.send({ from: from as never, to: to as never, text });
 /** As genie-host has it: only mail not read yet is handed on. */
 const seen = <T extends InboxStore | Older>(on: T): T => { on.setVisibility(() => true); return on; };
+/** This much mail, there before Genie starts: the start moves it in one write, where as many sends are as many writes to the disk. */
+const mailBefore = async (count: number, from: string, to: string, text: (i: number) => string): Promise<void> => {
+    await mkdir(box(), { recursive: true });
+    const messages = Array.from({ length: count }, (_, i) => ({ seq: i + 1, id: `msg_before_${i + 1}`, from, to, text: text(i), attachments: [], sentAt: NOW, readAt: null }));
+    writeFileSync(json(), JSON.stringify({ messages, cursors: {}, lastSeq: count }));
+};
 const reads = async (on: InboxStore | Older, who: string): Promise<string[]> => texts((await on.receive({ participant: who as never })).messages);
 
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'mail-1257-')); said = []; });
@@ -62,9 +68,9 @@ describe('the move out of mail.json', () => {
     });
 
     it('a send writes that message and not the rest', async () => {
-        const was = await older();
-        for (let i = 0; i < 400; i += 1) await send(was, a, b, `note ${i} `.padEnd(3000, 'x'));
+        await mailBefore(400, a, b, (i) => `note ${i} `.padEnd(3000, 'x'));
         const store = await open();
+        expect(store.all()).toHaveLength(400);
         const wal = (): number => { try { return statSync(`${db()}-wal`).size; } catch { return 0; } };
         const before = wal();
         await send(store, a, b, 'one more');
@@ -725,16 +731,19 @@ describe('what the windows are told of a change', () => {
     };
 
     it('what changed, without a look at the rest', async () => {
+        await mailBefore(200, a, c, (i) => `note ${i}`);
         const store = await open();
+        expect(store.all()).toHaveLength(200);
         const version = new Set<string>();
         const hidden = new Set<string>();
         store.setVisibility((m) => !hidden.has(m.to), () => version);
-        for (let i = 0; i < 200; i += 1) await send(store, a, c, `note ${i}`);
         const events = service(store);
         const walk = vi.spyOn(Map.prototype, 'keys');
-        const sent = await send(store, a, b, 'x');
-        expect(walk).not.toHaveBeenCalled();
-        walk.mockRestore();
+        let sent: InboxMessage;
+        try {
+            sent = await send(store, a, b, 'x');
+            expect(walk).not.toHaveBeenCalled();
+        } finally { walk.mockRestore(); }
         expect(events).toMatchObject([{ appended: [{ id: sent.id }], updated: [], removed: [] }]);
         await store.receive({ participant: b });
         expect(events[1]).toMatchObject({ appended: [], updated: [{ id: sent.id, readAt: NOW }], removed: [] });
