@@ -1,0 +1,69 @@
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentId } from '../src/core/identity.js';
+import { recordBeforeStop, recordShutdown, type ShutdownRecordPorts } from '../src/main/shutdown-record.js';
+import { Store } from '../src/main/store.js';
+
+/**
+ * WHO COMES BACK AFTER THE HOST'S OWN STOP (Tynn #1602): from the tray, by `genie shut-down`, by the launcher or the system. The host
+ * makes the record itself, so every way of stopping has it. In the real app: scripts/stop-remembers-cdp.mjs.
+ */
+let dir: string;
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-stop-1602-')); });
+afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+const [idle, working, stopped] = ['agent_idle', 'agent_working', 'agent_stopped'] as unknown as [AgentId, AgentId, AgentId];
+function genie() {
+    const store = new Store(dir);
+    const sessions = new Map<string, { inTurn: boolean }>([[idle, { inTurn: false }], [working, { inTurn: true }]]);
+    const ports: Required<ShutdownRecordPorts> = {
+        agents: () => [idle, working, stopped].map((id) => ({ id })),
+        probe: (id) => { const s = sessions.get(id); return s ? { running: true, turnState: s.inTurn ? 'working' : 'idle', inTurn: s.inTurn } : null; },
+        pending: async () => ({ running: await store.readRunningAtQuit(), interrupted: await store.readInterruptedAtQuit() }),
+        markRunningAtQuit: (ids) => store.writeRunningAtQuit(ids),
+        markInterruptedAtQuit: (ids) => store.writeInterruptedAtQuit(ids),
+    };
+    return { sessions, ports };
+}
+const onDisk = async () => { const next = new Store(dir); return { running: await next.readRunningAtQuit(), interrupted: await next.readInterruptedAtQuit() }; };
+const none = (error: unknown): void => { throw error; };
+
+describe("the host's own stop", () => {
+    it('keeps who ran and who was cut off in a turn; whoever the person had stopped stays stopped', async () => {
+        await recordBeforeStop(genie().ports, none);
+        expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
+    });
+
+    it('after a Quit or an update that made the record and stopped the agents: that record stands', async () => {
+        const { ports, sessions } = genie();
+        await recordShutdown(ports);
+        sessions.clear();
+        await recordBeforeStop(ports, none);
+        expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
+    });
+
+    it('a record that fails is said, and Genie stops', async () => {
+        const said: string[] = [];
+        await recordBeforeStop({ ...genie().ports, markRunningAtQuit: () => Promise.reject(new Error('the disk is full')) }, (error) => { said.push(String(error)); });
+        expect(said).toEqual(['Error: the disk is full']);
+    });
+
+    it('a disk that does not answer is said, and Genie stops', async () => {
+        const said: string[] = [];
+        await recordBeforeStop({ ...genie().ports, pending: () => new Promise(() => {}) }, (error) => { said.push(String(error)); }, 20);
+        expect(said).toEqual(['Error: not written within 20 ms']);
+    });
+
+    it('makes it before anything of Genie ends, and an update makes the same one', () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        const stop = host.slice(host.indexOf('async function shutdown(why: string)'));
+        const at = stop.indexOf('await recordBeforeStop(atStop,');
+        expect(at).toBeGreaterThan(stop.indexOf('shuttingDown = true;'));
+        for (const ends of ['mcpRecovery.dispose()', 'marketplaceHost.close()', 'host.stopAll()']) expect(stop.indexOf(ends)).toBeGreaterThan(at);
+        expect(host).toMatch(/hostDrainAgents\(\{\s*agents: atStop\.agents,\s*probe: atStop\.probe,/);
+        expect(host).toMatch(/readPending: atStop\.pending,\s*writeRunningAtQuit: atStop\.markRunningAtQuit,\s*writeInterruptedAtQuit: atStop\.markInterruptedAtQuit,/);
+    });
+});
