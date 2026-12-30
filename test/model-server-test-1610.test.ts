@@ -26,7 +26,8 @@ const lmStudio = (req: IncomingMessage, res: ServerResponse): void => {
     else json(res, { error: `Unexpected endpoint or method. (${req.method} ${req.url})` });
 };
 const locked = (then: typeof ollama) => (req: IncomingMessage, res: ServerResponse, body: string): void => { if (req.headers.authorization === `Bearer ${KEY}`) then(req, res, body); else json(res, { error: 'no' }, 401); };
-const told = async (address: string, key?: string): Promise<string> => { const r = await tryServer(address, { timeoutMs: 700, ...(key === undefined ? {} : { key }) }); expect(r.ok).toBe(false); return r.ok ? '' : `${r.what} ${r.cure}`; };
+const words = (r: Extract<Awaited<ReturnType<typeof tryServer>>, { ok: false }>): string => [r.what, r.cure, ...(r.steps ?? []).map((s) => `${s.where}: ${s.how}`), r.warning ?? ''].join(' ');
+const told = async (address: string, key?: string): Promise<string> => { const r = await tryServer(address, { timeoutMs: 700, ...(key === undefined ? {} : { key }) }); expect(r.ok).toBe(false); return r.ok ? '' : words(r); };
 
 describe('reached', () => {
     it('Ollama: its version, and which of its models can use tools', async () => {
@@ -53,6 +54,28 @@ describe('reached', () => {
     });
 });
 
+describe('how a server is opened to the network, as its maker says', () => {
+    const shut = (port: number): Extract<Awaited<ReturnType<typeof tryServer>>, { ok: false }> => { const r = whyNot(`http://192.168.1.20:${port}`, { kind: 'absent', how: 'refused' }, false); if (r.ok) throw new Error('reached'); return r; };
+
+    it('Ollama: its app on Windows and Mac, its service on Linux, and that it then answers everybody without a key', () => {
+        const r = shut(11_434);
+        expect(r.steps!.map((s) => s.where)).toEqual(['Windows or Mac', 'Linux']);
+        expect(r.steps![0]!.how).toMatch(/Share with other devices/);
+        expect(r.steps![1]!.how).toMatch(/systemctl edit ollama[.]service.*Environment="OLLAMA_HOST=0[.]0[.]0[.]0".*systemctl restart ollama/s);
+        expect(r.warning).toMatch(/everybody on that network.*without a key/i);
+        expect(words(r)).not.toMatch(/LM Studio/);
+    });
+
+    it('LM Studio: its own switch, and that a key can be asked for', () => {
+        const r = shut(1_234);
+        expect(words(r)).toMatch(/Serve on Local Network/);
+        expect(r.warning).toMatch(/key/);
+        expect(words(r)).not.toMatch(/OLLAMA/);
+    });
+
+    it('another port: both, each by its name', () => { expect(shut(8_080).steps!.map((s) => s.where)).toEqual(['Ollama on Windows or Mac', 'Ollama on Linux', 'LM Studio']); });
+});
+
 describe('not reached: why, and what to do', () => {
     it('nobody at that port: the computer is there. Both causes are named, for neither can be told from here', async () => {
         const at = await serve(ollama); await new Promise((done) => { open.splice(0)[0]!.close(done); });
@@ -71,7 +94,7 @@ describe('not reached: why, and what to do', () => {
 
     // A firewall that drops what comes ends in no answer too, but nobody took the connection. For real: scripts/model-server-live.ts.
     it('nobody takes the connection: a firewall or a wrong address, and no word of a busy server', () => {
-        const r = whyNot('http://192.168.1.20:11434', { kind: 'silent', connected: false }, false), said = r.ok ? '' : `${r.what} ${r.cure}`;
+        const r = whyNot('http://192.168.1.20:11434', { kind: 'silent', connected: false }, false), said = r.ok ? '' : words(r);
         expect(said).toMatch(/no connection.*192[.]168[.]1[.]20.*firewall.*11434.*address.*OLLAMA_HOST/s);
         expect(said).not.toMatch(/busy/);
     });
