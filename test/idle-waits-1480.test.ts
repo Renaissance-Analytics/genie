@@ -548,7 +548,9 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         const leave = async (w: World): Promise<Left | undefined> => {
             const done: Left[] = [];
             void w.host.leaveFolder(w.A.configDir!).then((r) => { done.push(r); });
-            for (let i = 0; i < 60 && done.length === 0; i += 1) { await step(2_000, () => done.length > 0); await disk(); }
+            // Ended by the time the disk was given, not by the number of looks: 60 of them are over in a third of a second (Tynn #1605).
+            const over = () => done.length > 0;
+            await besideTheDisk((ms) => step(40 * ms, over), over);
             return done[0];
         };
 
