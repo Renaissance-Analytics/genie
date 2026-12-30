@@ -41,11 +41,12 @@ describe('a refusal about one version', () => {
         expect(said()[0]).toContain(names);
         expect(said()[0]).toContain(refusal.reason);
         expect(drawnOf()).toEqual(before);
-        // It takes no room: nothing in the page's flow, and not wider or higher than the page.
+        // Under the part that scrolls, at the right: it lies on nothing of the page, and is not wider than it nor higher than a part of it.
         const classes = over()!.className.split(' ');
-        expect(classes).toContain('absolute'); expect(classes).toContain('overflow-y-auto');
-        expect(classes.some((c) => c.startsWith('max-w-'))).toBe(true); expect(classes.some((c) => c.startsWith('max-h-'))).toBe(true);
-        expect(over()!.parentElement!.className.split(' ')).toContain('relative');
+        expect(classes).not.toContain('absolute'); expect(classes).not.toContain('fixed');
+        expect(classes).toEqual(expect.arrayContaining(['shrink-0', 'items-end', 'overflow-y-auto', 'max-h-[40%]']));
+        expect(over()!.previousElementSibling!.hasAttribute('data-toolchain-body')).toBe(true);
+        expect(over()!.parentElement!.getAttribute('data-surface')).toBe('toolchain');
         expect(over()!.closest(`${PANEL}, ${MAIN}, [data-toolchain-aside]`)).toBeNull();
     });
     it('a removal says first that nothing was removed, also when its reason names the version itself', async () => {

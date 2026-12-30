@@ -165,11 +165,24 @@ try {
         const b = el.getBoundingClientRect(), on = [[b.left + 3, b.top + 3], [b.right - 3, b.bottom - 3], [(b.left + b.right) / 2, (b.top + b.bottom) / 2]].map(([x, y]) => el.contains(document.elementFromPoint(x, y)));
         return { many: all.length, text: el.textContent.trim(), inside: b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight, onTop: on.every(Boolean), whole: el.scrollWidth <= el.clientWidth };
     }, REFUSAL);
+    // What a person can press and it lies on: looked at every 6 px of it. And that it is at the bottom right of the page, not over the chat.
+    const coversOf = () => there.evaluate((s) => {
+        const el = document.querySelector(s), page = document.querySelector('[data-settings-toolchain]');
+        if (!el || !page) return null;
+        const r = el.getBoundingClientRect(), of = page.getBoundingClientRect(), under = new Set(); let points = 0;
+        for (let x = r.left + 1; x < r.right; x += 6) for (let y = r.top + 1; y < r.bottom; y += 6) {
+            points += 1;
+            for (const e of document.elementsFromPoint(x, y)) { const press = e.closest('button, a[href], input, select, textarea, summary, [role="radio"], [role="button"]'); if (press && !el.contains(press) && !press.contains(el)) under.add(press.getAttribute('aria-label') ?? press.textContent.trim()); }
+        }
+        return { points, under: [...under], right: Math.round(of.right - r.right), bottom: Math.round(of.bottom - r.bottom), inPage: r.left >= of.left && r.right <= of.right && r.top >= of.top && r.bottom <= of.bottom };
+    }, REFUSAL);
     const refusedAt = async (name, width, pressed, want) => {
         const as = `r-${name}-${width}`;
         check(pressed, `${as}-pressed`);
         const came = await until(refusal, 15_000, 100), during = await rowsOnPage(there);
         check(came?.many === 1 && came.text.includes(OTHER) && want.test(came.text) && came.inside && came.onTop && came.whole, `${as}-it-says-why-and-of-which-version-over-the-page`, words(came));
+        const covers = await coversOf();
+        check(covers !== null && covers.points > 100 && covers.under.length === 0 && covers.inPage && covers.right <= 24 && covers.bottom <= 24, `${as}-it-covers-nothing-to-press-and-is-at-the-bottom-right-of-the-page`, words(covers));
         await there.shot(join(OUT, `${as}.png`));
         await new Promise((r) => setTimeout(r, 2_000));
         check(await has(there, REFUSAL, 100), `${as}-it-stays-until-it-is-put-away`);
