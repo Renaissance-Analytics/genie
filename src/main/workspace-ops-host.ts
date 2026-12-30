@@ -361,10 +361,10 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 /** Name a cloned envelope's Tynn project in its project.json, unless it does already; the rest of it stays as cloned. One without that file gets it. */
 export async function linkToTynn(ports: { readonly fs: Pick<WorkspaceOpsPorts['fs'], 'readJson' | 'writeJson'> }, path: string, manifest: { readonly name: string; readonly description?: string; readonly tynn: TynnLink }): Promise<void> {
-    const file = join(path, 'project.json');
-    const current = await ports.fs.readJson(file);
-    if (!isRecord(current)) await ports.fs.writeJson(file, { ...freshManifest(path, 'empty'), ...manifest }, null);
-    else if (!sameLink(current.tynn, manifest.tynn)) await ports.fs.writeJson(file, { ...current, tynn: manifest.tynn }, current);
+    const manifestPath = join(path, 'project.json');
+    const current = await ports.fs.readJson(manifestPath);
+    if (!isRecord(current)) await ports.fs.writeJson(manifestPath, { ...freshManifest(path, 'empty'), ...manifest }, null);
+    else if (!sameLink(current.tynn, manifest.tynn)) await ports.fs.writeJson(manifestPath, { ...current, tynn: manifest.tynn }, current);
 }
 
 /** The envelope already names this project on this host (an `owner` it records is its own business, kept). */

@@ -1,9 +1,9 @@
 import { rename, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { tynnLink } from '../core/tynn.js';
 import { AssignedWorkspaces, type AssignedWorkspacesPorts, type Done } from './assigned-workspaces.js';
 import { gitCloneAlone, gitSubmodules, gitSubmoduleUrls } from './git-ports.js';
+import { userHome } from './paths.js';
 import { linkedProjectId, linkToTynn, registeredEnvFile } from './workspace-ops-host.js';
 import { nodeWorkspaceFs } from './workspace-fs.js';
 
@@ -30,7 +30,7 @@ export function openAssignedWorkspaces(h: AssignedWorkspacesHost): Promise<Assig
     const fs = nodeWorkspaceFs();
     return AssignedWorkspaces.open({
         file: join(h.home, 'assigned-workspaces.json'),
-        parent: h.parent ?? join(homedir(), 'workspaces'),
+        parent: h.parent ?? join(userHome(), 'workspaces'),
         call: h.call,
         git: h.git ?? { clone: gitCloneAlone, submodules: gitSubmodules, submoduleUrls: gitSubmoduleUrls },
         folders: {
