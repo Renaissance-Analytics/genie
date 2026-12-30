@@ -85,6 +85,7 @@ import { hostBuild, pidAlive } from './engine-launch.js';
 import { legacyHostFinder } from './legacy-host-start.js';
 import { HostDirectory, localHostState, readPairedHosts } from './host-directory-window.js';
 import { callLauncher, keepAttached, launcherReachable, launcherWire } from './launcher-control.js';
+import { askInWindow } from './close-question-window.js';
 import { inFront, questionOver } from './question-in-front.js';
 import { materializeHostRuntime } from './host-runtime.js';
 import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute, programForLinks } from '../core/launcher-link.js';
@@ -1698,10 +1699,11 @@ async function boot(): Promise<void> {
         if (there && there.webContents.id !== from) there.webContents.send('genie:unsaved-files-free', at);
     }, (from, id, value) => { unsavedWindows.answered(from, id, value); });
     const overWindow = (): BrowserWindow | null => BrowserWindow.getFocusedWindow() ?? (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() ? window : null);
-    const message = (options: Electron.MessageBoxOptions, front = false, holding: readonly number[] = []) => {
-        const over = front ? questionOver(BrowserWindow.getAllWindows(), (w) => w.webContents.id, holding, overWindow()) : overWindow();
-        const ask = () => (over ? dialog.showMessageBox(over, options) : dialog.showMessageBox(options));
-        return front && over ? inFront(over, ask) : ask();
+    const message = (options: Electron.MessageBoxOptions, front = false, holding: readonly number[] = []): Promise<{ readonly response: number }> => {
+        if (!front) { const there = overWindow(); return there ? dialog.showMessageBox(there, options) : dialog.showMessageBox(options); }
+        const over = questionOver(BrowserWindow.getAllWindows(), (w) => w.webContents.id, holding, overWindow());
+        const ask = () => askInWindow(here, over, options);
+        return over ? inFront(over, ask) : ask();
     };
     const lost = new LostEdits(join(app.getPath('userData'), 'lost-edits.json'));
     lostEdits = lost;

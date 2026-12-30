@@ -69,12 +69,12 @@ export async function saveThrough(windows: AskWindows, shelf: Pick<UnsavedShelf,
     return silent ? NO_ANSWER : edit.machine === '' ? 'no window has it open any more.' : 'its computer is not connected.';
 }
 
-/** Electron's own dialog, so that it is there also when a window hangs. `front`: it goes by itself, so it has to be seen (question-in-front.ts), over one of the windows `holding` the edits. */
+/** In no page of Genie's, so that it is there also when a window hangs. `front`: it goes by itself, so it has to be seen (question-in-front.ts), over one of the windows `holding` the edits, and no key meant for something else may answer it (close-question-window.ts). */
 export interface MessageBox {
     (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }, front: boolean, holding: readonly number[]): Promise<{ readonly response: number }>;
 }
 
-/** Enter and Esc keep Genie open where that is a choice. Where it is not, Esc and the X are no answer (`null`), never the button that gives the edits up. */
+/** Enter and Esc keep Genie open where that is a choice. Where it is not, Enter is no answer, and Esc and the X are no answer (`null`), never the button that gives the edits up. */
 export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal, holding: readonly number[]): Promise<CloseAnswer | null> {
     const cancel = 2, stays = words.buttons.length > cancel;
     const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal }, !stays, holding);
