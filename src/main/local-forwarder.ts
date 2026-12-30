@@ -1,10 +1,110 @@
-import { createServer, request } from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer, request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import type { ServerKind } from '../core/local-request.js';
-/** Tynn #1610: not built yet. A plain pass-through without any of its limits. */
-export interface Forwarder { readonly address: string; readonly key: string; close(): Promise<void> }
-export async function startForwarder({ to }: { readonly to: string; readonly server: ServerKind }): Promise<Forwarder> {
-    const s = createServer((req, res) => { const up = request(new URL(req.url ?? '/', to), { method: req.method, headers: req.headers }, (a) => { res.writeHead(a.statusCode ?? 502, a.headers); a.pipe(res); a.on('error', () => { res.end(); }); }); up.on('error', (e) => { res.writeHead(502); res.end(String(e)); }); req.pipe(up); });
-    await new Promise<void>((done) => { s.listen(0, '0.0.0.0', done); });
-    return { address: `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1`, key: 'none', close: () => new Promise((done) => { s.close(() => { done(); }); s.closeAllConnections(); }) };
+import { carryRequest, giveBack, type ServerKind, type ToolGroup } from '../core/local-request.js';
+
+/**
+ * BETWEEN CODEX AND A MODEL ON THIS COMPUTER (Tynn #1610): core/local-request.ts says what is changed on the way, and why.
+ *
+ * One for each run of an agent, on 127.0.0.1 and a port of its own. It takes only what carries the key made for this run, so no
+ * other program and no web page can use it, and it sends only to the server it was started for: two addresses of it, nothing
+ * from the request's path or headers. It writes nothing down, and its errors say no word of a request. It lives in Genie's own
+ * process, so it ends with Genie however Genie ends.
+ */
+export interface Forwarder {
+    /** What Codex is given as the server's address. */
+    readonly address: string;
+    /** Sent as "Authorization: Bearer <key>". Given to Codex by its environment, never on its command line. */
+    readonly key: string;
+    /** Ends it, and what is under way. Twice is once. */
+    close(): Promise<void>;
+}
+
+/** A conversation with pictures in it is large; more than this is none. */
+const MAX_BYTES = 256 * 1_048_576;
+const digest = (text: string): Buffer => createHash('sha256').update(text).digest();
+
+function say(res: ServerResponse, status: number, message: string): void {
+    if (res.headersSent) { res.destroy(); return; }
+    res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
+    res.end(JSON.stringify({ error: { message, type: 'genie_local' } }));
+}
+
+/** The whole of a request. `null`: too large, or not text. */
+async function whole(req: IncomingMessage): Promise<string | null> {
+    const parts: Buffer[] = [];
+    let size = 0;
+    for await (const part of req as AsyncIterable<Buffer>) { size += part.length; if (size > MAX_BYTES) return null; parts.push(part); }
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(parts)); } catch { return null; }
+}
+
+/** The answer, on as it comes. With groups of tools taken apart, a line is held until it is whole. */
+function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<string, ToolGroup>): void {
+    // Broken off there is broken off here: Codex must not take half an answer for a whole one.
+    answer.on('error', () => { res.destroy(); });
+    answer.on('aborted', () => { res.destroy(); });
+    if (groups.size === 0 || !/^text[/]event-stream/i.test(answer.headers['content-type'] ?? '')) { answer.pipe(res); return; }
+    let rest: Buffer = Buffer.alloc(0);
+    answer.on('data', (part: Buffer) => {
+        rest = rest.length === 0 ? part : Buffer.concat([rest, part]);
+        const end = rest.lastIndexOf(10) + 1;
+        if (end === 0) return;
+        const lines = rest.subarray(0, end);
+        rest = rest.subarray(end);
+        // Whole lines are whole characters. One without a call goes on as its own bytes.
+        const out = lines.includes('"function_call"') ? Buffer.from(lines.toString('utf8').split('\n').map((line) => giveBack(line, groups)).join('\n')) : lines;
+        if (!res.write(out)) { answer.pause(); res.once('drain', () => { answer.resume(); }); }
+    });
+    answer.on('end', () => { if (answer.complete) res.end(rest); else res.destroy(); });
+}
+
+export async function startForwarder({ to, server }: { readonly to: string; readonly server: ServerKind }): Promise<Forwarder> {
+    const target = new URL(to), key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`);
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+
+    const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        if (!timingSafeEqual(digest(req.headers.authorization ?? ''), right)) { say(res, 401, 'This address is for one agent of Genie only.'); return; }
+        const path = req.method === 'POST' && req.url === '/v1/responses' ? '/v1/responses' : req.method === 'GET' && req.url === '/v1/models' ? '/v1/models' : null;
+        if (path === null) { say(res, 404, 'Genie carries nothing else to this server.'); return; }
+        let body: Buffer | null = null, groups: ReadonlyMap<string, ToolGroup> = new Map();
+        if (path === '/v1/responses') {
+            const text = req.headers['content-encoding'] === undefined ? await whole(req) : null;
+            if (text === null) { say(res, 413, 'Genie could not read this request.'); return; }
+            const carried = carryRequest(text, server);
+            if (!carried.ok) { say(res, 422, carried.reason); return; }
+            body = Buffer.from(carried.body, 'utf8');
+            groups = carried.groups;
+        }
+        const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
+        // A connection for each request: a kept one that the server closed meanwhile would read as "does not answer".
+        const up = send({ agent: false, protocol: target.protocol, hostname: target.hostname.replace(/^[[]|[\]]$/g, ''), port: target.port, method: req.method, path, headers }, (answer) => {
+            const status = answer.statusCode ?? 502;
+            // Codex would follow it, with the whole conversation.
+            if (status >= 300 && status < 400) { answer.resume(); say(res, 502, 'The server sends on to another address. Genie does not follow.'); return; }
+            const { 'content-type': type } = answer.headers;
+            res.writeHead(status, type === undefined ? {} : { 'content-type': type });
+            res.flushHeaders();
+            back(answer, res, groups);
+        });
+        up.on('error', () => { say(res, 502, 'The server does not answer.'); });
+        // A Stop, or Codex gone: the server need not go on.
+        res.on('close', () => { up.destroy(); });
+        up.end(body ?? undefined);
+    };
+
+    const listener = createServer((req, res) => {
+        res.on('error', () => undefined);
+        take(req, res).catch(() => { say(res, 502, 'Genie could not carry this request.'); });
+    });
+    // Nothing goes through but the two requests above: no tunnel, no other protocol.
+    listener.on('connect', (_req, socket) => { socket.destroy(); });
+    listener.on('upgrade', (_req, socket) => { socket.destroy(); });
+    await new Promise<void>((done, fail) => { listener.once('error', fail); listener.listen(0, '127.0.0.1', () => { listener.off('error', fail); done(); }); });
+    let closing: Promise<void> | null = null;
+    return {
+        address: `http://127.0.0.1:${(listener.address() as AddressInfo).port}/v1`,
+        key,
+        close: () => (closing ??= new Promise((done) => { listener.close(() => { done(); }); listener.closeAllConnections(); })),
+    };
 }
