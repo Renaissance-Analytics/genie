@@ -24,7 +24,7 @@ export interface SessionPorts {
     readonly fetch: typeof fetch;
     readonly now?: () => number;
     /** The provider's own program, as Genie manages it: fixed arguments, no shell. */
-    readonly run: (provider: CloudProvider, args: readonly string[]) => Promise<Reply<{ readonly text: string }>>;
+    readonly run: (provider: CloudProvider, args: readonly string[], input?: string) => Promise<Reply<{ readonly text: string }>>;
     /** This machine's own key for `mark`; it never leaves the host. */
     readonly markKey: string;
     readonly timeoutMs?: number;
@@ -135,6 +135,13 @@ function linkTexts(link: string, id: string | undefined): string[] {
     return [link, `${url.pathname}${url.search}`, ...[...url.pathname.split('/'), ...url.searchParams.values()].filter((part) => part.length >= 16 && part !== id)];
 }
 
+/** By the provider's own program. When it says no, the request had left: of a change nobody knows whether it was made. */
+async function through(send: NonNullable<OpenSignIn['send']>, request: HttpRequest): Promise<HttpAnswer> {
+    const reply = await send(request);
+    if (!reply.ok) throw new ProviderProblem(reply, true);
+    return reply.answer;
+}
+
 export interface AccountHandle { readonly accountId: string; readonly how: ConnectHow; readonly kept: KeptSignIn }
 
 export class ProviderSessions {
@@ -196,9 +203,9 @@ export class ProviderSessions {
                     hookSent = true;
                 }
                 if (!reads && request.read === undefined && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');
-                const signed = request.ownRight ? {} : await (await this.#signedIn(adapter, account)).sign(request);
+                const opened = request.ownRight ? null : await this.#signedIn(adapter, account), send = opened?.send, signed = opened === null || send ? {} : await opened.sign(request);
                 if (!reads && request.read === undefined) seen.wrote = true;
-                const answer = await this.#send(request, signed, signal);
+                const answer = send ? await through(send, request) : await this.#send(request, signed, signal);
                 if (step === null) answers.push(answer.text);
                 if (!adapter.hook) return answer;
                 const { answer: clean, links } = withoutHook(answer, adapter.hook.field);
@@ -276,7 +283,7 @@ export class ProviderSessions {
         if (!read.ok) throw new ProviderProblem(read, false);
         const ports: SignInPorts = {
             now: this.#now,
-            run: (args) => this.#ports.run(adapter.provider, args),
+            run: (args, input) => this.#ports.run(adapter.provider, args, input),
             http: this.withoutSignIn(adapter, new AbortController().signal),
         };
         const opened = await way.open(read.kept, ports);

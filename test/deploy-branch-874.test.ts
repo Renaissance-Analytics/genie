@@ -72,7 +72,7 @@ describe('a deploy that names its branch', () => {
         expect([done.ok, sent, read]).toEqual([true, ['POST'], []]);
     });
 
-    it.each<[string, Doing, (() => Reply<{ readonly commit: string }>)?, ProviderStep?]>([
+    it.each<[string, Doing, ((() => Reply<{ readonly commit: string }>) | undefined)?, ProviderStep?]>([
         ['the branch has moved', async (s, p) => { await look(s, p); await deploy(s, p); }, () => ({ ok: true, commit: MOVED })],
         ['the repository did not answer', async (s, p) => { await look(s, p); await deploy(s, p); }, () => ({ ok: false, why: 'unreachable', reason: 'x' })],
         ['the adapter did not look', deploy],

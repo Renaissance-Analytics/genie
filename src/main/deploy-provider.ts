@@ -81,8 +81,8 @@ export class ProviderProblem extends Error {
  * BEFORE anything is sent with it: a refresh token that works once is lost otherwise. `kept: null`: Genie keeps nothing, and the provider's
  * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell.
  */
-export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[]): Promise<Reply<{ readonly text: string }>>; now(): number }
-export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
+export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; /** `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */ run(args: readonly string[], input?: string): Promise<Reply<{ readonly text: string }>>; now(): number }
+export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>; /** For a provider's own program that sends a request with its own sign-in, which Genie never sees: it goes out this way, after the same checks. */ send?(request: HttpRequest): Promise<Reply<{ readonly answer: HttpAnswer }>> }
 
 /**
  * ONE SIGN-IN ON THE PROVIDER'S PAGE, IN THE PERSON'S BROWSER. The host makes all of it anew each time and catches the answer: the browser is
