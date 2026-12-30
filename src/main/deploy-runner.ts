@@ -163,13 +163,13 @@ export class DeployRunner {
         return read.ok ? this.#post(ask, read, values, null) : { kind: 'refused', reason: read.reason };
     }
 
-    /** The person's press. It answers at once; how it goes on is in the item. */
-    approve(itemId: string, by: Approver, typed: readonly string[] = []): Answered {
+    /** The person's press. It answers at once; how it goes on is in the item. `manage`: they also let Genie manage a service that was there already. */
+    approve(itemId: string, by: Approver, typed: readonly string[] = [], manage = false): Answered {
         const item = this.#waiting(itemId);
         if (!item) return no('This is not waiting any more.');
         const granted = this.#approvals.grant(item.plan, by, typed);
         if (!granted.ok) return granted;
-        this.#start(item, granted.approvalId);
+        this.#start(item, granted.approvalId, manage);
         return { ok: true };
     }
 
@@ -181,6 +181,19 @@ export class DeployRunner {
         // It is rejected whether or not that can be written down: nothing is sent either way.
         await this.#record(item, { kind: 'person' }, 'reject', 'rejected');
         this.#tell(item, 'rejected');
+        return { ok: true };
+    }
+
+    /** From now on each change to it waits for the person again. Nothing is changed at the provider. */
+    async stopManaging(workspaceId: string, targetId: string, by: Approver): Promise<Answered> {
+        const kept = this.#ports.targets.get(targetId), target = kept?.workspaceId === workspaceId ? kept : null;
+        if (by.kind !== 'person') return no('Only the person decides what Genie manages.');
+        if (!target) return no('There is no such place to deploy to in this workspace.');
+        if (!target.adopted) return no('Genie made this service itself. Its rules say what agents may do.');
+        // It is stopped whether or not that can be written down: it only takes a right away.
+        this.#ports.targets.update(targetId, { managed: false, managedSince: null });
+        await this.#ports.audit.append({ actor: { kind: 'person' }, action: 'manage', result: 'stopped', accountId: target.accountId, target: targetId }).catch((error: unknown) => this.#ports.log(`deploy: its record was not written: ${words(error)}`));
+        this.#ports.changed();
         return { ok: true };
     }
 
@@ -269,17 +282,17 @@ export class DeployRunner {
     /* ---------- doing it ---------- */
 
     /** From here on it does not wait any more, so a second press finds nothing. `approvalId` null: it goes alone. */
-    #start(item: DeployItem, approvalId: string | null): void {
+    #start(item: DeployItem, approvalId: string | null, manage = false): void {
         this.#set(item.id, { state: 'running', said: null });
         const before = this.#turns.get(item.targetId) ?? Promise.resolve();
-        const mine = before.then(() => this.#run(item.id, approvalId)).catch((error: unknown) => {
+        const mine = before.then(() => this.#run(item.id, approvalId, manage)).catch((error: unknown) => {
             this.#ports.log(`deploy ${item.id}: ${error instanceof ProviderProblem ? error.failure.why : words(error)}`);
             this.#end(item.id, 'unknown', 'Something went wrong in Genie. Look at the provider for what was done.');
         }).then(() => { if (this.#turns.get(item.targetId) === mine) this.#turns.delete(item.targetId); });
         this.#turns.set(item.targetId, mine);
     }
 
-    async #run(id: string, approvalId: string | null): Promise<void> {
+    async #run(id: string, approvalId: string | null, manage: boolean): Promise<void> {
         const item = this.#items.find((i) => i.id === id)!, values = this.#values.get(id) ?? {};
         const actor: AuditActor = approvalId === null ? item.by : { kind: 'person' };
         /** Nothing was sent: what the person approved waits again, and what would clean up waits for the person; what else went alone has ended. */
@@ -299,7 +312,7 @@ export class DeployRunner {
             const posted = await this.#post(item, read, values, approvalId === null ? null : 'It changed since you approved it, and nothing was done. Look at it again.', item);
             return posted.kind === 'refused' ? this.#end(id, 'failed', posted.reason) : this.#drop(id);
         }
-        if (approvalId !== null && read.target.adopted && !read.target.managed) this.#ports.targets.update(item.targetId, { managed: true });
+        if (manage && approvalId !== null && read.target.adopted && !read.target.managed && await this.#record(item, actor, 'manage', 'from now on', approvalId)) this.#ports.targets.update(item.targetId, { managed: true, managedSince: { at: this.#now(), by: actor } });
         // The person saw these very ones and approved: they are not asked about again.
         if (approvalId !== null) { try { this.#ports.keys.letPass(item.workspaceId, read.plan.keys); } catch (error) { this.#ports.log(`deploy ${id}: ${words(error)}`); } }
         this.#set(id, { plan: read.plan });

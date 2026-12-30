@@ -20,8 +20,8 @@ import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
  * - alone: the rules let an agent do all of it without the person.
  * - approval: it waits for the person.
  * - refused: the rules say never.
- * A target that was found at the provider waits for the person whatever the rules let go, until they approved a first change: that lets Genie
- * manage it (section 4.5), and the plan says so.
+ * A target that was found at the provider waits for the person whatever the rules let go, each time, until they let Genie manage it
+ * (section 4.5). They can do that with an approval, or approve this one time only.
  * What the person asks for is never refused by the rules. What Genie itself proposes is only the cleaning up after a failed deploy, which has
  * a rule of its own (`tidy`).
  */
@@ -117,7 +117,7 @@ function deedOf(step: PlanStep, target: DeployTarget): Deed {
 
 const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known' };
 
-const FOUND = 'Genie has not changed this service before: it was there already. Approve also lets Genie manage it.';
+const FOUND = 'This service was there already, and Genie does not manage it.';
 
 /** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
 export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string } {

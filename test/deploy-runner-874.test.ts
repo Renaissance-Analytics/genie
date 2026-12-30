@@ -143,14 +143,32 @@ describe('from a wish to what waits', () => {
         expect(seen).toEqual(['c-9', null]);
     });
 
-    it('a service that was there already waits once; from the person\'s Approve on Genie manages it', async () => {
-        const w = world({ target: { adopted: true, managed: false } }), { runner, id, item } = await waiting(w, again('c-2'));
-        expect([item()?.why, w.cloud.sent, w.targets.get('tgt-1')?.managed]).toEqual(['Genie has not changed this service before: it was there already. Approve also lets Genie manage it.', [], false]);
-        runner.approve(id, person);
-        await runner.quiet('tgt-1');
-        expect([w.cloud.sent, w.targets.get('tgt-1')?.managed]).toEqual([['/deploy/shop'], true]);
-        expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
-        await runner.quiet('tgt-1');
+    describe('a service that was there already', () => {
+        const found = { target: { adopted: true, managed: false } };
+        it('approved for one time only, the next change asks again', async () => {
+            const w = world(found), { runner, id, item } = await waiting(w, again('c-2'));
+            expect([item()?.why, w.cloud.sent]).toEqual(['This service was there already, and Genie does not manage it.', []]);
+            runner.approve(id, person);
+            await runner.quiet('tgt-1');
+            expect([w.cloud.sent, w.targets.get('tgt-1')?.managed]).toEqual([['/deploy/shop'], false]);
+            expect((await runner.propose(ask(again('c-3')))).kind).toBe('waiting');
+            await runner.quiet('tgt-1');
+            expect(w.cloud.sent).toEqual(['/deploy/shop']);
+        });
+        it('approved with Genie to manage it, the rules hold for the next; when and by whom is kept; the person can stop it, and nothing is changed there by that', async () => {
+            const w = world(found), { runner, id } = await waiting(w, again('c-2'));
+            runner.approve(id, person, [], true);
+            await runner.quiet('tgt-1');
+            expect(w.targets.get('tgt-1')).toMatchObject({ managed: true, managedSince: { at: expect.any(Number) as number, by: { kind: 'person' } } });
+            expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
+            await runner.quiet('tgt-1');
+            const sent = [...w.cloud.sent];
+            expect([(await runner.stopManaging('ws-1', 'tgt-1', { kind: 'agent', name: 'atlas', workspace: 'ws-1' })).ok, (await runner.stopManaging('ws-2', 'tgt-1', person)).ok, w.targets.get('tgt-1')?.managed]).toEqual([false, false, true]);
+            expect(await runner.stopManaging('ws-1', 'tgt-1', person)).toEqual({ ok: true });
+            expect(w.targets.get('tgt-1')).toMatchObject({ managed: false, managedSince: null });
+            expect((await runner.propose(ask(again('c-4')))).kind).toBe('waiting');
+            expect(w.cloud.sent).toEqual(sent);
+        });
     });
 
     describe('what looks like a key in the commit (Tynn #876)', () => {

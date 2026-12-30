@@ -7,6 +7,7 @@ import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/c
 import type { DeckItem } from '../src/core/deck.js';
 import { deckActionForWire } from '../src/core/deck-answer-wire.js';
 import { planPriceWords, stepPriceWords, type StepPrice } from '../src/core/deploy-estimate.js';
+import { ASK_ALWAYS, USUAL, type DeployRules } from '../src/core/deploy-rules.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { deployDeck } from '../src/main/deploy-deck.js';
 import { deployHost, endedMail } from '../src/main/deploy-host.js';
@@ -35,20 +36,20 @@ const STEPS = [
     step('destroy', { kind: 'database', name: 'orders-old', providerId: 'db-9' }, costs('-10'), { loses: 'All its data goes with it.' }),
 ];
 
-function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, deployedBefore = true) {
-    const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore, adopted: false, managed: true } as const;
+function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, deployedBefore = true, there: { adopted?: boolean; managed?: boolean; rules?: DeployRules } = {}) {
+    const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore, adopted: there.adopted ?? false, managed: there.managed ?? true } as const;
     const plan = makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] } });
     const item: DeployItem = { id: 'i-1', at: NOW, by: { kind: 'agent', name: 'atlas', workspace: 'ws-1' }, workspaceId: 'ws-1', targetId: 'tgt-1', wish: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here: ask before making services.', trial: null, first: [], state: 'waiting', said: null, steps: steps.map(() => ({ state: 'not-started', reason: null, made: null, stays: [] })), cleans: null, own: [], endedAt: null, ...over };
-    const approve = vi.fn((_id: string, _by: unknown, _typed?: readonly string[]) => ({ ok: true }) as { ok: true } | { ok: false; reason: string }), reject = vi.fn(async (_id: string, _by: unknown) => ({ ok: true }) as const);
+    const approve = vi.fn((_id: string, _by: unknown, _typed?: readonly string[], _manage?: boolean) => ({ ok: true }) as { ok: true } | { ok: false; reason: string }), reject = vi.fn(async (_id: string, _by: unknown) => ({ ok: true }) as const);
     const made = deployDeck({
         runner: { items: () => [item], approve, reject }, accounts: { list: () => [{ id: 'acc-1', label: 'Main team' }] as never }, now: () => NOW,
-        targets: { get: () => ({ ...target, workspaceId: 'ws-1', name: 'web', environment: 'Staging', repo: null, service: null }) }, agentId: (name) => (name === 'atlas' ? 'a-atlas' : null),
+        targets: { get: () => ({ ...target, workspaceId: 'ws-1', name: 'web', environment: 'Staging', repo: null, service: { id: 'app-1', kind: 'app', name: 'web' } }) }, rulesFor: () => there.rules ?? USUAL, agentId: (name) => (name === 'atlas' ? 'a-atlas' : null),
     });
     const ports = { deckItems: () => made.items(), deployments: made } as unknown as DeckAnswerPorts;
     const press = (optionId: string, typed?: unknown, own = ports) => answerDeck({ kind: 'deck.answer', item: { id: 'deploy_i-1', ...(typed === undefined ? {} : { typed }) }, optionId } as DeckAnswerAction, own);
     return { made, ports, press, approve, reject, item: () => made.items()[0]! };
 }
-const view = (item: DeckItem, over: Partial<Parameters<typeof DeployPlanCardView>[0]> = {}) => <DeployPlanCardView item={item} plan={item.deploy!} onAnswer={() => {}} typed={{}} onType={() => {}} off={false} looking={false} {...over} />;
+const view = (item: DeckItem, over: Partial<Parameters<typeof DeployPlanCardView>[0]> = {}) => <DeployPlanCardView item={item} plan={item.deploy!} onAnswer={() => {}} typed={{}} onType={() => {}} manage onManage={() => {}} off={false} looking={false} {...over} />;
 const button = (html: string, option: string): string => new RegExp(`<button[^>]*data-approval-option="${option}"[^>]*>`).exec(html)?.[0] ?? '';
 
 describe('what looks like a key (Tynn #876)', () => {
@@ -68,6 +69,30 @@ describe('what looks like a key (Tynn #876)', () => {
         expect([html.includes('data-deploy-keys="not-looked"'), markupText(html).includes('could not look for keys'), html.includes('Approve only if')]).toEqual([true, true, false]);
     });
     it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
+});
+
+describe('a service that was there already (Tynn #875)', () => {
+    const COMMIT = '4f2a91c0'.repeat(5), again = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))], wish = { kind: 'deploy', commit: COMMIT } as const, there = { adopted: true, managed: false };
+    it('the card says both: what is done now, and that Genie manages it from now on with what that allows', () => {
+        const item = deck(again, { wish }, true, there).item(), text = markupText(renderToStaticMarkup(view(item)));
+        for (const words of ['Deploy 4f2a91c to web', 'From now on Genie manages web', 'Agents may then, without asking you: deploy it again, put an older version live.']) { expect(text).toContain(words); expect(item.lines?.map((l) => l.text).join('\n')).toContain(words); }
+        expect(markupText(renderToStaticMarkup(view(deck(again, { wish }, true, { ...there, rules: ASK_ALWAYS }).item())))).toContain('agents do nothing there without you');
+    });
+    it('Approve sends both, or this one time only; without the card it is a button each', async () => {
+        const d = deck(again, { wish }, true, there), html = (manage: boolean) => renderToStaticMarkup(view(d.item(), { manage }));
+        expect([button(html(true), 'approve-manage') !== '', button(html(true), 'approve'), button(html(false), 'approve') !== '', button(html(false), 'approve-manage')]).toEqual([true, '', true, '']);
+        expect(html(false)).toContain('data-deploy-manage="once"');
+        expect(d.item().answer).toMatchObject({ options: [{ id: 'approve-manage', label: 'Approve and manage' }, { id: 'approve', label: 'Approve once' }, { id: 'reject' }] });
+        await d.press('approve-manage'); await d.press('approve');
+        expect(d.approve.mock.calls.map((c) => c[3])).toEqual([true, false]);
+    });
+    it('CONTROL: one that Genie manages, or that is destroyed, has no such line', () => {
+        const gone = [step('destroy', { kind: 'app', name: 'web', providerId: 'app-1' }, costs('-5'))];
+        for (const d of [deck(again, { wish }, true, { adopted: true, managed: true }), deck(again, { wish }), deck(gone, {}, true, there)]) {
+            expect(renderToStaticMarkup(view(d.item()))).not.toContain('data-deploy-manage');
+            expect(d.item().answer).toMatchObject({ options: [{ id: 'approve' }, { id: 'reject' }] });
+        }
+    });
 });
 
 describe('what the person sees', () => {
@@ -148,7 +173,7 @@ describe('who answers', () => {
         const d = deck();
         await d.press('approve', ['orders-old', 7]);
         await d.press('reject');
-        expect(d.approve.mock.calls).toEqual([['i-1', { kind: 'person' }, ['orders-old']]]);
+        expect(d.approve.mock.calls).toEqual([['i-1', { kind: 'person' }, ['orders-old'], false]]);
         expect(d.reject.mock.calls).toEqual([['i-1', { kind: 'person' }]]);
     });
 

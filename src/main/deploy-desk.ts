@@ -69,7 +69,7 @@ export class DeployDesk {
         return { ok: true, services: read.services.filter((s) => !known.has(s.ref.id)) };
     }
 
-    /** One that is there becomes a place of this workspace. Nothing is changed at the provider, and the first change to it asks the person. */
+    /** One that is there becomes a place of this workspace. Nothing is changed at the provider, and each change to it asks the person until they let Genie manage it. */
     async adopt(workspaceId: string, accountId: string, serviceId: string): Promise<Said<{ readonly target: KeptTarget }>> {
         const found = await this.found(workspaceId, accountId);
         if (!found.ok) return found;

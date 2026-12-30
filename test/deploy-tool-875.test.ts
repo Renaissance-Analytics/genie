@@ -211,12 +211,13 @@ describe('what comes out', () => {
 });
 
 describe('a place of the workspace', () => {
-    it('one that is there is taken in without a change there, and its first change waits for the person', async () => {
+    it('one that is there is taken in without a change there, and its change waits for the person', async () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'found', account: 'acc-1' })).answer.services.map((s: Answer) => s.service)).toEqual(['app-9']);
         const { target } = (await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-9' })).answer;
         expect(w.targets.get(target)).toMatchObject({ workspaceId: 'ws-1', adopted: true, managed: false, repo: { url: 'https://git.example/team/billing.git' } });
         expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-9' })).isError).toBe(true);
+        expect((await w.ask({ action: 'targets' })).answer.targets.find((t: Answer) => t.id === target)).toMatchObject({ managed: false, agents_may: { alone: [], ask: expect.arrayContaining(['again', 'back']) as string[] } });
         expect((await w.ask({ action: 'deploy', target })).answer.state).toBe('pending');
         expect(w.did.applied).toEqual([]);
     });

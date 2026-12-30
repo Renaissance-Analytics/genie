@@ -67,6 +67,13 @@ export const LOOSER_WORDS: Readonly<Record<Deed | 'notKnown' | 'over', string>> 
     notKnown: 'Agents can do things whose price nobody knows without asking you.',
     over: 'Agents can change the bill by any amount without asking you.',
 };
+/** `first` and `tidy` are not here: it is live already, and `tidy` is Genie's own. */
+const MAY: readonly (readonly [Deed, string])[] = [['again', 'deploy it again'], ['back', 'put an older version live'], ['make', 'make services'], ['change', 'change its size and settings'], ['set', 'change its variables'], ['destroy', 'destroy it and its data']];
+/** What Genie managing a service that was there already means from then on, by the rules that hold for it now. */
+export function managedWords(rules: DeployRules): string {
+    const may = MAY.filter(([deed]) => rules.deeds[deed] === 'alone').map(([, words]) => words);
+    return may.length === 0 ? 'The rules here then hold for it too: agents do nothing there without you.' : `The rules here then hold for it too. Agents may then, without asking you: ${may.join(', ')}.`;
+}
 /** A higher amount is for each plan, and an agent may make many. */
 export const EACH_PLAN = 'It counts for each plan. Several plans together can cost more.';
 

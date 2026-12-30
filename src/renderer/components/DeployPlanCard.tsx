@@ -1,7 +1,7 @@
-import { Button, Icon, Input } from '@particle-academy/react-fancy';
+import { Button, Icon, Input, Switch } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import type { DeckItem } from '../../core/deck.js';
-import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
+import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
@@ -42,14 +42,15 @@ function Step({ step }: { step: DeployStepView }) {
 
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
+    const [manage, setManage] = useState(true);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
-    return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
+    return <DeployPlanCardView {...props} typed={typed} manage={manage} onManage={setManage} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bounded = false, touch = false, typed, onType, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
-    const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm';
+export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
+    const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE;
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'}`}>
             <div className="flex shrink-0 items-center gap-3">
@@ -78,13 +79,26 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
                     <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
                 </div>
             ) : null}
+            {plan.manage ? (
+                <div data-deploy-manage={manage ? 'on' : 'once'} className="flex shrink-0 flex-col gap-2 rounded-md border border-[var(--border-1)] px-3 py-2 text-[13px] [overflow-wrap:anywhere]">
+                    <span className="flex items-start gap-3"><Icon name="check" size="sm" className="mt-0.5 shrink-0" /><span className="font-medium">{plan.manage.now}</span></span>
+                    <div className="flex items-start gap-3">
+                        <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="font-medium">{plan.manage.on}</span>
+                            {/* Both stand in one place, so the buttons below stay where they are. */}
+                            <span className="grid text-[var(--fg-3)]">{([[true, plan.manage.means], [false, 'Only this one time. The next change asks you again.']] as const).map(([on, text]) => <span key={text} aria-hidden={on === manage ? undefined : true} className={`[grid-area:1/1] ${on === manage ? '' : 'invisible'}`}>{text}</span>)}</span>
+                        </div>
+                        {looking ? null : <Switch size={size} checked={manage} disabled={off} onCheckedChange={onManage} aria-label={plan.manage.on} />}
+                    </div>
+                </div>
+            ) : null}
             {looking ? null : <>
                 {plan.type.map((name) => (
                     <label key={name} className="flex shrink-0 flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
                 ))}
                 {refusal ? <p data-approval-refusal="" role="alert" className="shrink-0 text-xs text-[var(--danger)]">{refusal}</p> : null}
                 <div className="flex shrink-0 items-center gap-2">
-                    <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} disabled={off || waits} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
+                    <Button type="button" size={size} color="blue" data-approval-option={yes} disabled={off || waits} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
                     <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} disabled={off} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                 </div>
             </>}

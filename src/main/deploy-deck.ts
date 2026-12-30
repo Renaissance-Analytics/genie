@@ -1,10 +1,11 @@
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
-import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, deployLines, deployPlanView, deployTitle, type DeployPlanRead } from '../core/deploy-view.js';
+import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, deployLines, deployPlanView, deployTitle, type DeployPlanRead } from '../core/deploy-view.js';
+import { managedWords, type DeployRules } from '../core/deploy-rules.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
 import { typedNamesNeeded } from './deploy-approval.js';
 import type { DeployItem, DeployRunner } from './deploy-runner.js';
-import type { TargetBook } from './deploy-targets.js';
+import type { KeptTarget, TargetBook } from './deploy-targets.js';
 
 /**
  * THE PLANS THAT WAIT, ON THE DECK (Tynn #874). Each shows every step, what it costs and where that price is from, and what would be lost.
@@ -16,6 +17,7 @@ export interface DeployDeckPorts {
     readonly runner: Pick<DeployRunner, 'items' | 'approve' | 'reject'>;
     readonly accounts: Pick<CloudAccountBook, 'list'>;
     readonly targets: Pick<TargetBook, 'get'>;
+    rulesFor(target: KeptTarget): DeployRules;
     /** The asking agent's id, while it is here. */
     agentId(name: string, workspaceId: string): string | null;
     now?(): number;
@@ -27,11 +29,14 @@ export interface DeployDeck {
 }
 
 /** What the window needs of an item to draw it. */
-export function planRead(item: DeployItem, { accounts, targets }: Pick<DeployDeckPorts, 'accounts' | 'targets'>): DeployPlanRead {
+export function planRead(item: DeployItem, { accounts, targets, rulesFor }: Pick<DeployDeckPorts, 'accounts' | 'targets' | 'rulesFor'>): DeployPlanRead {
     const target = targets.get(item.targetId), { provider, accountId, deployedBefore } = item.plan.target;
+    // Of one that is destroyed there is nothing left to manage.
+    const unmanaged = target !== null && target.adopted && !target.managed && !item.plan.steps.some((s) => s.kind === 'destroy' && s.resource.providerId === target.service?.id);
     return {
         target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, deployedBefore },
         steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan),
+        ...(unmanaged ? { unmanaged: { means: managedWords(rulesFor(target)), commit: item.wish.kind === 'deploy' ? item.wish.commit : null } } : {}),
     };
 }
 
@@ -42,7 +47,7 @@ export function deployDeck(ports: DeployDeckPorts): DeployDeck {
         return {
             id: `${DEPLOY_DECK_PREFIX}${item.id}`, source: 'agent-question', agentId: by.kind === 'agent' ? ports.agentId(by.name, by.workspace) : null, agentName: who, workspaceId: item.workspaceId,
             title: deployTitle(read, who, item.cleans !== null), blocking: false, priority: 'high', at: item.at, forwardedFrom: null, noNote: true,
-            answer: { kind: 'inline', options: [{ id: DEPLOY_APPROVE, label: 'Approve', tone: 'ok' }, { id: DEPLOY_REJECT, label: 'Reject', tone: 'bad' }] },
+            answer: { kind: 'inline', options: [...(view.manage === null ? [{ id: DEPLOY_APPROVE, label: 'Approve', tone: 'ok' as const }] : [{ id: DEPLOY_APPROVE_MANAGE, label: 'Approve and manage', tone: 'ok' as const }, { id: DEPLOY_APPROVE, label: 'Approve once', tone: 'ok' as const }]), { id: DEPLOY_REJECT, label: 'Reject', tone: 'bad' }] },
             lines: deployLines(view), deploy: view, ...(item.said === null ? {} : { why: item.said }),
         };
     };
@@ -51,8 +56,8 @@ export function deployDeck(ports: DeployDeckPorts): DeployDeck {
         answer: async (deckId, optionId, typed) => {
             const id = deckId.slice(DEPLOY_DECK_PREFIX.length);
             if (!deckId.startsWith(DEPLOY_DECK_PREFIX) || !ports.runner.items().some((item) => item.id === id && item.state === 'waiting')) throw new Error(DECK_ITEM_GONE);
-            if (optionId !== DEPLOY_APPROVE && optionId !== DEPLOY_REJECT) throw new Error('This is no answer to a deployment plan. Nothing was done.');
-            const done = optionId === DEPLOY_APPROVE ? ports.runner.approve(id, { kind: 'person' }, typed) : await ports.runner.reject(id, { kind: 'person' });
+            if (optionId !== DEPLOY_APPROVE && optionId !== DEPLOY_APPROVE_MANAGE && optionId !== DEPLOY_REJECT) throw new Error('This is no answer to a deployment plan. Nothing was done.');
+            const done = optionId === DEPLOY_REJECT ? await ports.runner.reject(id, { kind: 'person' }) : ports.runner.approve(id, { kind: 'person' }, typed, optionId === DEPLOY_APPROVE_MANAGE);
             if (!done.ok) throw new Error(done.reason);
         },
     };

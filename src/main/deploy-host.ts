@@ -77,7 +77,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter, newestCommit });
     return {
         desk, forAgents: { desk, audit, rulesFor: (target) => rules.rulesFor(target) },
-        accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, agentId: ports.agentId }),
+        accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, rulesFor: (target) => rules.rulesFor(target), agentId: ports.agentId }),
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
         stop: () => runner.close(),
     };

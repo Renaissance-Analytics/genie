@@ -10,6 +10,8 @@ import { planPriceWords, estimateOf, sourceWords, stepPriceWords, type StepPrice
 export const DEPLOY_DECK_PREFIX = 'deploy_';
 export const DEPLOY_APPROVE = 'approve';
 export const DEPLOY_REJECT = 'reject';
+/** Approve, and from then on Genie manages the service. `DEPLOY_APPROVE` alone is always this one time only. */
+export const DEPLOY_APPROVE_MANAGE = 'approve-manage';
 
 export const CLOUD_NAMES = { 'laravel-cloud': 'Laravel Cloud', digitalocean: 'DigitalOcean', vercel: 'Vercel', azure: 'Azure', aws: 'AWS', render: 'Render', linode: 'Linode' } as const;
 export type CloudName = keyof typeof CLOUD_NAMES;
@@ -44,6 +46,8 @@ export interface DeployPlanView {
     readonly why: string;
     /** What looks like a key in it: file, line and kind. */
     readonly keys: { readonly looked: boolean; readonly lines: readonly string[] } | null;
+    /** A service that was there already and that Genie does not manage: what is done now, and what the person may let go on from now. */
+    readonly manage: { readonly now: string; readonly on: string; readonly means: string } | null;
     /** The names to type before it can be approved: data that would be lost. */
     readonly type: readonly string[];
 }
@@ -65,6 +69,8 @@ export interface DeployPlanRead {
     readonly why: string;
     readonly type: readonly string[];
     readonly keys?: KeysRead | undefined;
+    /** The service is not managed by Genie. `means`: what the rules let agents do once it is. `commit`: the one that is deployed. */
+    readonly unmanaged?: { readonly means: string; readonly commit: string | null } | undefined;
 }
 
 const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: string]>> = {
@@ -74,7 +80,7 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
 /** A deploy and a variable say what they are by themselves. */
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 
-export function deployPlanView({ target, steps, first, trial, why, type, keys }: DeployPlanRead, now: number): DeployPlanView {
+export function deployPlanView({ target, steps, first, trial, why, type, keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
     const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys);
     return {
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
@@ -83,6 +89,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys }:
             price: stepPriceWords(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
         price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
+        manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${target.service}`, on: `From now on Genie manages ${target.service}`, means: unmanaged.means },
     };
 }
 
@@ -103,4 +110,5 @@ export const deployLines = (view: DeployPlanView): { readonly text: string }[] =
     { text: [view.price, ...view.sources].join('. ') },
     ...(view.keys?.lines ?? []).map((text) => ({ text })),
     { text: view.why },
+    ...(view.manage ? [{ text: view.manage.now }, { text: `${view.manage.on}. ${view.manage.means}` }] : []),
 ];

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
+import type { AuditActor } from './deploy-audit.js';
 import type { DeployTarget } from './deploy-plan.js';
 import type { ProviderRef } from './deploy-provider.js';
 
@@ -16,6 +17,8 @@ export interface KeptTarget extends DeployTarget {
     readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null } | null;
     /** What it is at the provider; null: it is not made yet. */
     readonly service: ProviderRef | null;
+    /** Of one that was there already: when it was given to Genie to manage, and by whom. */
+    readonly managedSince?: { readonly at: number; readonly by: AuditActor } | null | undefined;
 }
 
 export interface TargetBook {
@@ -23,7 +26,7 @@ export interface TargetBook {
     get(id: string): KeptTarget | null;
     put(target: KeptTarget): void;
     /** Null: there is no such target. */
-    update(id: string, now: Partial<Pick<KeptTarget, 'service' | 'deployedBefore' | 'managed'>>): KeptTarget | null;
+    update(id: string, now: Partial<Pick<KeptTarget, 'service' | 'deployedBefore' | 'managed' | 'managedSince'>>): KeptTarget | null;
     /** Genie forgets it. Nothing is changed at the provider. */
     remove(id: string): void;
 }

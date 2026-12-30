@@ -126,11 +126,13 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {
-                const { deeds, notKnown, over } = rulesFor(t), of = (leave: string): string[] => DEEDS.filter((d) => d !== 'tidy' && deeds[d] === leave);
-                return { id: t.id, name: t.name, environment: t.environment, provider: CLOUD_NAMES[t.provider], account: t.accountId, repo: t.repo, made: t.service !== null, found_there: t.adopted, agents_may: { alone: of('alone'), ask: of('ask'), never: of('never'), when_the_price_is_not_known: notKnown, over: { ...over.amount, a_month: over.then } } };
+                const { deeds, notKnown, over } = rulesFor(t), waits = t.adopted && !t.managed;
+                // Of one that Genie does not manage each change waits for the person, whatever the rules let go.
+                const of = (leave: string): string[] => DEEDS.filter((d) => d !== 'tidy' && (waits && deeds[d] === 'alone' ? 'ask' : deeds[d]) === leave);
+                return { id: t.id, name: t.name, environment: t.environment, provider: CLOUD_NAMES[t.provider], account: t.accountId, repo: t.repo, made: t.service !== null, found_there: t.adopted, managed: t.managed, agents_may: { alone: of('alone'), ask: of('ask'), never: of('never'), when_the_price_is_not_known: notKnown, over: { ...over.amount, a_month: over.then } } };
             }) };
             case 'found': { const read = await desk.found(ws, args.account); return read.ok ? { ok: true, services: read.services.map((s) => ({ service: s.ref.id, kind: s.ref.kind, name: s.ref.name, environment: s.environment, repo: s.repo, url: s.url })) } : read; }
-            case 'adopt': { const done = await desk.adopt(ws, args.account, args.service); return done.ok ? { ok: true, target: done.target.id, says: 'It is a place of this workspace now. Nothing was changed there. The first change to it asks the person.' } : done; }
+            case 'adopt': { const done = await desk.adopt(ws, args.account, args.service); return done.ok ? { ok: true, target: done.target.id, says: 'It is a place of this workspace now. Nothing was changed there. Each change to it asks the person, until they let Genie manage it.' } : done; }
             case 'add': { const done = desk.add(ws, { accountId: args.account, name: args.name, environment: args.environment, repo: args.repo, branch: args.branch, folder: args.folder ?? null }); return done.ok ? { ok: true, target: done.target.id, says: 'Nothing is made yet: `plan` it.' } : done; }
             case 'status': {
                 const [deploys, health] = await Promise.all([desk.deploys(ws, args.target), desk.health(ws, args.target)]);
