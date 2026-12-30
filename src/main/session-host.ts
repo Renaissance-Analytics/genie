@@ -3461,8 +3461,9 @@ export class SessionHost {
             again = this.againTry(agentId);
             const verdict = await this.ended(agentId);
             if (this.#folderFree) await this.#folderFree(active);
-            // It starts on neither account; its next run is told what the move ended.
-            if (!again.wanted()) { await this.#keepCut(agentId); return; }
+            // It starts on neither account; its next run is told what the move ended. Not waited for: a Start pressed meanwhile would be
+            // taken for this move's, which starts nothing any more.
+            if (!again.wanted()) { void this.#keepCut(agentId).catch(() => undefined); return; }
             const started = this.start(runRecord, cwd, { account: active, quiet: true, movedFrom: from, why: 'account-move', ...(gone ? { fromRecord: 'gone' as const } : fresh ? { fromRecord: 'asked' as const } : {}) });
             // Its old process could not be ended: the start refuses to put a second one beside it, and says so on the agent.
             if (verdict && !verdict.verified && verdict.survivors.length > 0 && !started.ok) { await this.#keepCut(agentId); return; }
@@ -5086,7 +5087,9 @@ export class SessionHost {
 
     /** Its session for the list of who comes back after a stop of Genie's (shutdown-record.ts). */
     probeAtStop(agentId: AgentId): { readonly running: boolean; readonly turnState: string; readonly inTurn?: boolean | undefined } | null {
-        return this.probe(agentId);
+        // Between two runs it has none, or one that does not say whether its turn was cut. One the person stopped there is not among them.
+        const again = this.#running.has(agentId) ? undefined : this.#startsAgain.get(agentId);
+        return again ? { running: false, turnState: 'idle', inTurn: again.cut } : this.probe(agentId);
     }
 
     probe(agentId: AgentId): LiveSession | null {
@@ -5218,8 +5221,12 @@ export class SessionHost {
      * Stop everything, at once (quit, upgrade): no grace, so the kill and the reap have run when this returns.
      */
     stopAll(onLeft?: (left: number) => void): Promise<void> {
-        // One that is between two runs is not started again.
+        // One that is between two runs is not started again; what the provider was too busy for is kept for its next run.
         this.#cutting.clear();
+        for (const [id, again] of this.#startsAgain) {
+            again.stopped ??= { cutting: false, kept: new Set() };
+            if (again.failed && !again.failed.kept) { again.failed.kept = true; this.#keepFailed(id, again.failed.prompt); }
+        }
         this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
         for (const id of ids) this.stop(id, { graceful: false, ending: true });
