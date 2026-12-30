@@ -95,6 +95,8 @@ pub struct Shared {
     kept: Mutex<Option<std::path::PathBuf>>,
     /// The host's last word on the agents of a host that went back, and when (`with_agent_states`).
     agent_states: Mutex<Option<(Instant, Vec<Value>)>>,
+    /// The host's last word on whom its update waits for (null: none yet), and when to ask again (`with_waiting`).
+    waiting_for: Mutex<Option<(Instant, Value)>>,
     /// The host update shown is one an earlier launcher began (`restore`).
     taken_up: AtomicBool,
     /// What a person asked to update and is not done yet (Tynn #1234).
@@ -253,6 +255,21 @@ impl Shared {
             h["exactly"] = json!(true);
         }
         self.keep();
+    }
+    /// Who the update under way pauses, by a host that did not say so before it began: those that run, and those it has stopped
+    /// already (Tynn #1535). Kept with the update, for its later steps. Answers what the update holds then.
+    fn paused_agents(&self, activity: &Value) -> Value {
+        let Some(running) = activity["agentNames"].as_array() else { return Value::Null };
+        let names: Vec<Value> = running.iter().chain(activity["waitingFor"]["stopped"].as_array().into_iter().flatten()).cloned().collect();
+        let agents = {
+            let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
+            if h["phase"] == "draining" && h["agents"].is_null() {
+                h["agents"] = json!({"count": names.len(), "names": names});
+            }
+            h["agents"].clone()
+        };
+        self.keep();
+        agents
     }
     fn host_phase(&self, phase: &str, from: Option<&str>, to: &str, said: Option<String>) {
         if phase == "failed" {
@@ -794,6 +811,40 @@ fn with_agent_states(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
     h
 }
 
+/// WHOM THE HOST'S UPDATE WAITS FOR (Tynn #1535), asked of the host at each look while it drains: `agents.waiting` (names) and
+/// `agents.ready` (how many). After the drain nobody is waited for. An older host does not say, and nothing is added.
+/// A busy host may not have answered the one look before the update began (`apply_host`): who is paused is then taken from its
+/// first answer here. One that is slow to answer is left alone as long as it took, so the window does not only wait for it.
+fn with_waiting(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
+    let mut kept = shared.waiting_for.lock().unwrap_or_else(|p| p.into_inner());
+    match h["phase"].as_str().unwrap_or("") {
+        "draining" => {
+            if kept.as_ref().map_or(true, |(again, _)| Instant::now() >= *again) {
+                let asked = Instant::now();
+                let activity = host::activity(roots);
+                if let (Some(a), true) = (&activity, h["agents"].is_null()) {
+                    h["agents"] = shared.paused_agents(a);
+                }
+                let said = activity.and_then(|a| a.get("waitingFor").cloned()).map(|w| if w.is_null() { json!({"names": [], "ready": null}) } else { w });
+                // No answer this time: what it said last stands.
+                let w = said.or_else(|| kept.as_ref().map(|(_, w)| w.clone())).unwrap_or(Value::Null);
+                *kept = Some((Instant::now() + asked.elapsed().max(STATES_FRESH), w));
+            }
+        }
+        "stopping" | "swapping" | "starting" | "rolling-back" => {
+            if let Some((_, w)) = kept.as_mut().filter(|(_, w)| !w.is_null()) {
+                *w = json!({"names": [], "ready": h["agents"]["count"]});
+            }
+        }
+        _ => *kept = None,
+    }
+    if let (Some((_, w)), true) = (kept.as_ref().filter(|(_, w)| !w.is_null()), h["agents"].is_object()) {
+        h["agents"]["waiting"] = w["names"].clone();
+        h["agents"]["ready"] = w["ready"].clone();
+    }
+    h
+}
+
 /// "All 3 of your agents are back." / "1 of your 3 agents is back, 1 is starting, 1 did not start."
 fn states_words(states: &[Value]) -> String {
     let count = |s: &str| states.iter().filter(|a| a["state"] == s).count();
@@ -869,7 +920,7 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         }
         rows.push(row);
     }
-    let mut update = with_agent_states(shared, roots, shared.host_update());
+    let mut update = with_agent_states(shared, roots, with_waiting(shared, roots, shared.host_update()));
     // The host went back, and a newer update than the one that failed is ready: the list is what the person needs (Tynn #1232).
     if update["phase"] == "rolled-back" {
         let failed = update["to"].as_str().unwrap_or("").to_string();

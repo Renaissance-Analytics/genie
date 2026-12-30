@@ -415,6 +415,27 @@ export class Store {
         });
     }
 
+    /**
+     * STOPPED BEFORE THE COMMON STOP (Tynn #1535), because it was ready: on the lists at once, so whichever process records the shutdown
+     * keeps it (it has no session by then), and a crash in the wait brings it back too. It ends no restore: that is the record's to do.
+     */
+    addToAtQuit(id: string, interrupted: boolean): Promise<void> {
+        return this.#atQuit(async () => {
+            const [running, cut] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
+            if (!running.includes(id)) await writeJsonAtomic(this.runningAtQuitFile, [...running, id]);
+            if (interrupted && !cut.includes(id)) await writeJsonAtomic(this.interruptedAtQuitFile, [...cut, id]);
+        });
+    }
+
+    /** The shutdown was called off, and it runs again. */
+    dropFromAtQuit(id: string): Promise<void> {
+        return this.#atQuit(async () => {
+            const [running, cut] = await Promise.all([this.readRunningAtQuit(), this.readInterruptedAtQuit()]);
+            if (running.includes(id)) await writeJsonAtomic(this.runningAtQuitFile, running.filter((x) => x !== id));
+            if (cut.includes(id)) await writeJsonAtomic(this.interruptedAtQuitFile, cut.filter((x) => x !== id));
+        });
+    }
+
     /** A restore is in flight here: begun, and no shutdown record written since. */
     #restoring = false;
     /** The two at-quit files' changes, one at a time: a restore's read-modify-write never interleaves with a record. */

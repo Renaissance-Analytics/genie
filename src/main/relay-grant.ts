@@ -35,6 +35,8 @@ export interface HostGrant {
     scopes: WorkspaceScope[];
     /** On a mail grant only: whose behalf it was made on, its owner's own workstations or a relationship between two people. */
     behalf?: 'owner' | 'relationship';
+    /** Only on one made on behalf of a relationship: which. */
+    relationship?: string;
     expiresAt: number;
     confirmationKeyThumbprint?: string;
     /** What Tynn says THIS workstation is (`aud_role`, genie#1278); anything but exactly the primary role reads as restricted. */
@@ -111,14 +113,16 @@ export function verifyMemberGrant(token: string, opts: { keys: readonly TynnJwk[
 }
 
 /** What only a mail grant says, when it is in the one form Tynn makes: held to a key, from another workstation, no site, no other scope. */
-function mailClaims(claims: Record<string, unknown>): { behalf: 'owner' | 'relationship' } | null {
+function mailClaims(claims: Record<string, unknown>): { behalf: 'owner' } | { behalf: 'relationship'; relationship: string } | null {
     const { scope, sites, behalf } = claims;
     const cnf = claims.cnf !== null && typeof claims.cnf === 'object' ? text((claims.cnf as Record<string, unknown>).jkt) : null;
     const from = text(claims.src_ws);
     if (!Array.isArray(scope) || scope.length !== 1 || scope[0] !== MAIL_SCOPE) return null;
     if (sites === null || typeof sites !== 'object' || Object.keys(sites).length > 0) return null;
     if (!cnf || !from || from === claims.aud) return null;
-    return behalf === 'owner' || behalf === 'relationship' ? { behalf } : null;
+    const relationship = text(claims.rel);
+    if (behalf === 'owner') return claims.rel === undefined ? { behalf } : null;
+    return behalf === 'relationship' && relationship ? { behalf, relationship } : null;
 }
 
 /** A guest's account as this host names them (Tynn #1268): the same person each time, and Tynn's id is not kept or shown. */
@@ -126,17 +130,25 @@ export function guestOf(sub: string): string {
     return `guest-${createHash('sha256').update(sub).digest('hex').slice(0, 32)}`;
 }
 
+/** Whether this workstation has that relationship, with that other workstation. */
+export type KnowsContact = (relationship: string, workstationId: string) => boolean;
+
 /**
  * Who the grant's holder is on THIS Genie. The owner's own grant is the owner; anyone else is a guest — of the whole
  * host (`host:all`), or of the one workspace named. Genie 2 scopes a guest to a single workspace, so a grant naming
  * several is refused in words rather than widened.
  */
-export function principalOf(grant: HostGrant, signedInHere: string | null): { ok: true; principal: PreAuth } | { ok: false; reason: string } {
+export function principalOf(grant: HostGrant, signedInHere: string | null, knows: KnowsContact = () => false): { ok: true; principal: PreAuth } | { ok: false; reason: string } {
     const label = grant.name ?? grant.sub;
     // A MAIL GRANT (Tynn #426) is judged first and by itself: its holder is neither the owner nor a guest, only the workstation
     // Tynn names, and `mail` is what this host holds the connection to (remote-host.ts). Everywhere else it can do least.
     if (grant.capability === 'mail') {
-        if (grant.behalf !== 'owner') return { ok: false, reason: 'this Genie takes no agent mail from another person’s workstation yet' };
+        // ANOTHER PERSON'S WORKSTATION (Tynn #1556): by a relationship this one knows, whoever is signed in here, or nobody.
+        // Which agents may write is asked for each message (contact-mail.ts).
+        if (grant.behalf === 'relationship') {
+            if (!grant.relationship || !grant.sourceWorkstationId || !knows(grant.relationship, grant.sourceWorkstationId)) return { ok: false, reason: 'this workstation has no such contact, so it takes no agent mail from it' };
+            return { ok: true, principal: { label, isOwner: false, workspaceId: null, readonly: true, station: grant.sourceWorkstationId, mail: true, relationship: grant.relationship } };
+        }
         if (signedInHere === null || signedInHere === '' || grant.sub !== signedInHere || !grant.sourceWorkstationId) return { ok: false, reason: "this workstation takes agent mail only from its owner's own workstations" };
         return { ok: true, principal: { label, isOwner: false, workspaceId: null, readonly: true, station: grant.sourceWorkstationId, mail: true } };
     }
