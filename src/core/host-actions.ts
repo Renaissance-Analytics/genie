@@ -52,6 +52,8 @@ export const HOST_ACTIONS = {
     // Cleared again it is off the list already: safe (Tynn #1481).
     'activity.clear': check,
     'access.read': check,
+    // How much is kept beside the agents' chats (Tynn #1526): set again to the same, it is the same.
+    'kept.limit': check,
     'access.new-link': answer,
     // Asked again it is gone at Tynn already, and the list says so: safe.
     'access.end-link': check,

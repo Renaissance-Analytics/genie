@@ -10,9 +10,9 @@ import type { SessionHost } from './session-host.js';
  *
  * Kept out of `doctor.ts`, which imports Electron, so it can be tested without one.
  */
-export function doctorPrompt(host: Pick<SessionHost, 'promptWith'>, agentId: AgentId, text: unknown, files: unknown): boolean {
+export async function doctorPrompt(host: Pick<SessionHost, 'promptWith'>, agentId: AgentId, text: unknown, files: unknown): Promise<boolean> {
     const attachments = attachmentsFromRenderer(files);
     if (typeof text !== 'string' || attachments === null) return false;
     if (text.trim() === '' && attachments.length === 0) return false;
-    return host.promptWith(agentId, text, attachments, 'you').ok;
+    return (await host.promptWith(agentId, text, attachments, 'you')).ok;
 }
