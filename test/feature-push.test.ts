@@ -175,7 +175,7 @@ describe('pushes are one at a time, the latest state always last (core/latest-pu
         expect(owner).toContain('readonly #push: LatestPush<FeatureData>;');
         expect(owner).toContain('this.#push = new LatestPush({ build: () => this.#snapshot(emptyState()), deliver: data => {');
         expect(owner).toContain('if (!this.#closed) for (const listener of this.#listeners) listener(data);');
-        expect(owner).toContain('#changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }');
+        expect(owner).toContain('#changed(): void { if (this.#closed) return; this.#lookOnce(); if (this.#listeners.size > 0) this.#push.request(); }');
         expect(owner).toMatch(/onEngineStatusesLate: \(\) => this\.#changed\(\)/);
         // Every client hears the push through RemoteHost, from genie-host's HostFeatures; the engine link's own
         // features.invalidated event is retired with the engine.features route (Tynn #898 step 2e-2).

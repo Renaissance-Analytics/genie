@@ -2,7 +2,7 @@ import { withoutSignIn, type AccountRecord } from './accounts.js';
 import { GaveWay, type CliReading } from './cli-readings.js';
 import type { Headroom } from './headroom.js';
 import { signedOutBy, type SignedOutBy } from './refused-sign-ins.js';
-import { homeOtherAccount, USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
+import { USAGE_FAILURE, usageFailureCode, type UsageFailure } from './usage-failure.js';
 
 /** A reading of an account younger than this needs no probe; and no account is probed twice in it (Tynn #1084). */
 export const PROBE_STALE_MS = 15 * 60_000;
@@ -14,9 +14,10 @@ export const REFUSED_AGAIN_MS = 5 * 60_000;
 /**
  * An account's probe as the panel shows it: being read now, `again` = the provider refused it and it is read once more soon, or why
  * the last read failed. `null`: nothing to say. A failure's
- * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details".
+ * `code` is what the panel says in words (core/usage-failure.ts, Tynn #789); `reason` is the raw detail, behind "details"; `at` is absent
+ * where no read said it, but a look at who is signed in (Tynn #1579).
  */
-export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at: number };
+export type UsageProbeState = { readonly state: 'reading' } | { readonly state: 'again'; readonly at: number } | { readonly state: 'failed'; readonly code: string; readonly reason: string; readonly at?: number };
 
 export interface UsageProbePorts {
     /**
@@ -249,13 +250,6 @@ export class UsageProbes {
         const failed = this.#failed.get(accountId);
         if (!failed || signedOutBy(failed.code) === null) return;
         this.#failed.delete(accountId); this.#askedAt.delete(accountId);
-    }
-
-    /** Somebody else is signed in where this account was: the panel says that, as a read of it would now (Tynn #1579). */
-    takenByAnother(account: Pick<AccountRecord, 'id' | 'provider'>): void {
-        this.#stopWaiting(account.id);
-        const { code, detail } = homeOtherAccount(account.provider);
-        this.#failed.set(account.id, { code, reason: detail, at: this.#p.now() });
     }
 
     /** A forgotten account leaves (Tynn #484). */

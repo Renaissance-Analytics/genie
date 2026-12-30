@@ -78,12 +78,13 @@ describe('the row, from the click to its end', () => {
         expect(remove('8.4.27')!.disabled).toBe(false);
     });
 
-    it.each([['an answer that says no', { ok: false as const, reason: 'the connection to this machine was lost' }], ['a call that failed', new Error('the connection to this machine was lost')]])('%s: the row says why it stayed', async (_what, end) => {
+    it.each([['an answer that says no', { ok: false as const, reason: 'the connection to this machine was lost' }], ['a call that failed', new Error('the connection to this machine was lost')]])('%s: it says why that version stayed', async (_what, end) => {
         const g = gate<{ ok: false; reason: string }>();
         await draw(scene('go', ['1.27.3']), 'go', () => g.answer);
         await act(async () => { remove('1.27.3')!.click(); });
         await act(async () => { if (end instanceof Error) g.fail(end); else g.settle(end); });
-        expect(box.querySelector('[data-go-version="1.27.3"] [data-remove-failed]')?.textContent).toContain('the connection to this machine was lost');
+        // Over the page, so no row below is pushed down (Tynn #1285).
+        expect(box.querySelector('[data-version-refusals] [data-remove-failed="1.27.3"]')?.textContent).toContain('the connection to this machine was lost');
         expect(remove('1.27.3')!.disabled).toBe(false);
     });
 });

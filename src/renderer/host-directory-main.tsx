@@ -22,7 +22,7 @@ function HostDirectoryApp() {
         return off;
     }, []);
     if (!state) return null;
-    return <HostDirectoryScreen view={state.view} busy={state.busy} notice={state.notice} onAction={(action) => { void bridge?.act(action); }} />;
+    return <HostDirectoryScreen view={state.view} busy={state.busy} notice={state.notice} onAction={(action) => bridge?.act(action)} />;
 }
 
 initTheme();

@@ -72,8 +72,10 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
         theirs: work.theirs(action, of ?? '', at),
-        /** Held up, and this is the button that says so. */
-        held: work.speaks(key) === me ? heldUp(work.listed(action, of ?? '', at)) : null,
+        /** Held up, and this is the button that says so: the pressed one, where no line of its row does. Where nobody pressed, nothing may move. */
+        held: work.on(key) && !work.carried(key) && work.speaks(key) === me ? heldUp(work.listed(action, of ?? '', at)) : null,
+        /** What it waits for, for the button's own title. */
+        waits: work.listed(action, of ?? '', at)?.waits,
         refused: work.says(refusedAs) === me ? work.failed(refusedAs) : null,
         clear: () => work.clear(refusedAs),
         heard: () => work.heard(key),
@@ -115,18 +117,45 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     const said = asks.find((ask) => work.says(keyOf(at, ask)) === me && work.failed(keyOf(at, ask)) !== null) ?? null;
     /** An entry's press, when the entry is gone with its menu. */
     const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, work: { action: ask.action, of: ask.of ?? '' }, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
-    const held = asks.flatMap((ask) => (work.speaks(keyOf(at, ask)) === me ? heldUp(work.listed(ask.action, ask.of ?? '', at)) ?? [] : []))[0] ?? null;
+    const held = asks.flatMap((ask) => (work.on(keyOf(at, ask)) && !work.carried(keyOf(at, ask)) && work.speaks(keyOf(at, ask)) === me ? heldUp(work.listed(ask.action, ask.of ?? '', at)) ?? [] : []))[0] ?? null;
     return { me, start, held, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '', at)) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(at, ask)) && !work.theirs(ask.action, ask.of ?? '', at)), said, refused: said === null ? null : work.failed(keyOf(at, said)), clear: () => { if (said !== null) work.clear(keyOf(at, said)); } };
 }
 
-/** What is said at the control: why not, what it waits for, or that no answer came. A refusal is closed by its own button alone. */
+/**
+ * What is said at the control: why not, what it waits for, or that no answer came. A refusal is closed by its own button alone. What it
+ * waits for stands in its row, last and on a line of its own: over the page it lay on the next row, and what is there could not be pressed.
+ * A row with a HeldLine says it there instead, and keeps its height.
+ */
 export function HostSaid({ action, me, refused, held = null, onDismiss }: { action: HostActionName; me: string; refused: string | null; held?: AtWork | null; onDismiss: () => void }) {
-    if (refused === null && held !== null) return <Popover.Content data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="flex max-w-80 items-center gap-2 px-2.5 py-1.5 text-xs"><HeldUp held={held} /></Popover.Content>;
+    if (refused === null && held !== null) return <span data-work-held={held.waits !== undefined ? 'waits' : 'late'} data-held-own-line="" role="status" className="order-last flex min-w-0 basis-full items-center gap-2 text-xs"><HeldUp held={held} /></span>;
     return (
         <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
             <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
             <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
         </Popover.Content>
+    );
+}
+
+/** This part of the row says what these wait for, so their buttons do not. */
+export function useCarried(asks: readonly HostAsk[]): void {
+    const at = useShownComputer(), keys = asks.map((ask) => keyOf(at, ask));
+    useLayoutEffect(() => { const gone = asks.map((ask, i) => work.carry(keys[i]!, () => heldUp(work.listed(ask.action, ask.of ?? '', at)) !== null)); return () => { for (const go of gone) go(); }; }, [keys.join('|')]);
+}
+
+/**
+ * A LINE OF A ROW THAT SAYS WHAT ITS BUTTONS WAIT FOR, IN PLACE OF WHAT STANDS THERE (Tynn #1285): the row is as high as before, so
+ * nothing below it moves in any window (Tynn #1522). `asks`: the work of the row's buttons. `children`: what it says otherwise.
+ */
+export function HeldLine({ asks, className = '', children }: { asks: readonly HostAsk[]; className?: string; children?: ReactNode }) {
+    useCarried(asks);
+    const listed = useHeldUp(), held = asks.flatMap((ask) => listed({ action: ask.action, of: ask.of ?? '' }) ?? [])[0] ?? null;
+    if (held === null) return <span data-held-line="" className={`relative ${className}`}>{children}</span>;
+    // What stood there keeps its room, unseen: neither the height nor the width of the line changes, however long either text is.
+    return (
+        <span data-held-line="" className={`relative ${className}`}>
+            <span className="invisible">{children}</span>
+            <span data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="absolute inset-0 flex min-w-0 items-center gap-2 text-xs [&>button]:-my-1.5 [&>span]:truncate"><HeldUp held={held} /></span>
+        </span>
     );
 }
 
@@ -137,7 +166,7 @@ export function HeldUp({ held }: { held: AtWork }) {
     const end = held.stops === true ? 'work.end' : held.back === true ? 'work.takeBack' : null;
     return (
         <>
-            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span> : null}
+            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]" title={held.waits !== undefined ? `Waits for ${held.waits}` : undefined}>{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span> : null}
             {end !== null && letGo !== null ? <Button size="xs" type="button" className="shrink-0" data-work-let-go={end} loading={asked} disabled={asked} onClick={(event) => {
                 event.stopPropagation(); setAsked(true);
                 void Promise.resolve(letGo?.(end, held)).then(() => { setAsked(false); }, () => { setAsked(false); });
@@ -165,9 +194,9 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={refused !== null || waits || asked.held !== null} onOpenChange={() => {}} placement="bottom">
+        <Popover open={refused !== null || (waits && asked.held === null)} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
-                <Button {...button} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+                <Button {...button} {...(asked.waits !== undefined ? { title: `Waits for ${asked.waits}` } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
