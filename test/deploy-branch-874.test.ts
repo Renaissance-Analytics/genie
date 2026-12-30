@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { newestCommitAt, type GitAsk } from '../src/main/deploy-branch.js';
+import { newestCommitAt, repositoryAt, type GitAsk } from '../src/main/deploy-branch.js';
 import type { ApplyPorts, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 
@@ -19,7 +19,7 @@ describe('the newest commit of a branch', () => {
         const { calls, ask } = asked(`${COMMIT}\trefs/heads/main\n`), dir = folder();
         expect(await newestCommitAt(REPO, dir, ask)).toEqual({ ok: true, commit: COMMIT });
         expect(calls).toHaveLength(1);
-        expect(calls[0]).toMatchObject({ args: ['ls-remote', '--', REPO.url, 'refs/heads/main'], cwd: dir, env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh' } });
+        expect(calls[0]).toMatchObject({ args: ['ls-remote', '--', REPO.url, 'refs/heads/main'], cwd: dir, env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', SSH_ASKPASS_REQUIRE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh' } });
     });
 
     it.each([
@@ -32,7 +32,19 @@ describe('the newest commit of a branch', () => {
         expect(await newestCommitAt(REPO, folder(), asked(`${MOVED}\trefs/heads/old/refs/heads/main\n${COMMIT}\trefs/heads/main\n`).ask)).toEqual({ ok: true, commit: COMMIT });
     });
 
-    it.each(['http://git.example/a', 'ssh://git.example/a', 'ext::sh -c x', '--upload-pack=x', 'file:///etc', 'https://name:canary-word@git.example/a', 'https://canary-word@git.example/a'])('%s is not asked, and is not repeated', async (url) => {
+    it.each(['git@git.example:team/web.git', 'ssh://git@git.example/team/web.git', 'ssh://git@git.example:2222/team/web.git'])('%s, the remote of a person who signs in with a key, is asked as it is', async (url) => {
+        const { calls, ask } = asked(`${COMMIT}\trefs/heads/main\n`);
+        expect(await newestCommitAt({ url, branch: 'main' }, folder(), ask)).toEqual({ ok: true, commit: COMMIT });
+        expect(calls[0]!.args).toEqual(['ls-remote', '--', url, 'refs/heads/main']);
+    });
+
+    it.each([
+        ['https://name:canary-word@git.example/team/web.git', 'https://git.example/team/web.git'], ['https://canary-word@git.example/team/web.git', 'https://git.example/team/web.git'],
+        ['https://git.example/team/web.git?token=canary-word#canary-word', 'https://git.example/team/web.git'], ['https://git.example/team/web', 'https://git.example/team/web'],
+        ['ssh://git:canary-word@git.example/a', null], ['git@-oProxyCommand=x:a', null], ['ssh://git@-oProxyCommand=x/a', null], ['ext::sh -c x', null], ['/srv/web.git', null],
+    ])('%s stands in a plan as %s', (address, stands) => { expect(repositoryAt(address)).toBe(stands); });
+
+    it.each(['http://git.example/a', 'ssh://git.example/a', 'git@-oProxyCommand=x:a', 'ext::sh -c x', '--upload-pack=x', 'file:///etc', 'https://name:canary-word@git.example/a', 'https://canary-word@git.example/a'])('%s is not asked, and is not repeated', async (url) => {
         const { calls, ask } = asked(`${COMMIT}\trefs/heads/main\n`);
         const reply = await newestCommitAt({ url, branch: 'main' }, folder(), ask);
         expect([reply.ok, calls.length]).toEqual([false, 0]);

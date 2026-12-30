@@ -21,16 +21,27 @@ const withGit: GitAsk = (args, options) => withinGitLimit((limit) => new Promise
 const no = (why: 'refused' | 'unreachable', reason: string): Reply<{ readonly commit: string }> => ({ ok: false, why, reason });
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export async function newestCommitAt(repo: BranchAt, folder: string, ask: GitAsk = withGit): Promise<Reply<{ readonly commit: string }>> {
+/** `git@host:team/web.git` and `ssh://git@host/team/web.git`: the usual remote of a person who signs in with a key. No password can stand in it. */
+const BY_KEY = /^(?:[a-z][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*:(?![/:])|ssh:[/][/][a-z][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*(?::[0-9]+)?[/])[^:@\s]+$/i;
+/** The address as it may stand in a plan: without a sign-in, for a plan is shown and written down. Null: Genie does not read such an address. */
+export function repositoryAt(address: string): string | null {
+    if (BY_KEY.test(address)) return address;
     let url: URL;
-    try { url = new URL(repo.url); } catch { return no('refused', 'The repository has no address that Genie can read.'); }
-    if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return no('refused', 'The repository\'s address is not plain https.');
+    try { url = new URL(address); } catch { return null; }
+    if (url.protocol !== 'https:') return null;
+    url.username = ''; url.password = ''; url.search = ''; url.hash = '';
+    return url.href;
+}
+
+export async function newestCommitAt(repo: BranchAt, folder: string, ask: GitAsk = withGit): Promise<Reply<{ readonly commit: string }>> {
+    // Only an address that is already without a sign-in: one that holds it was not made ready for a plan.
+    if (repositoryAt(repo.url) !== repo.url) return no('refused', 'The repository has no address that Genie can read.');
     const ref = `refs/heads/${repo.branch}`;
     let text: string;
     try {
         await mkdir(folder, { recursive: true });
         // ssh too: a person's own git config may send an https address there. Nothing else, so no helper program is started by an address.
-        text = await ask(['ls-remote', '--', url.href, ref], { cwd: folder, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh', GIT_CEILING_DIRECTORIES: dirname(folder) } });
+        text = await ask(['ls-remote', '--', repo.url, ref], { cwd: folder, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', SSH_ASKPASS_REQUIRE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh', GIT_CEILING_DIRECTORIES: dirname(folder) } });
     } catch (error) {
         return no('unreachable', error instanceof GitDidNotAnswer ? 'The repository did not answer.' : 'Genie could not read the branch at the repository.');
     }

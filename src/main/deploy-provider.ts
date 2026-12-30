@@ -228,6 +228,8 @@ export interface ProviderAdapter {
      */
     readonly hook?: { readonly field: string; readonly commitIn: string };
     readonly can: ProviderCan;
+    /** One plain sentence where variables are typed, when the provider keeps them otherwise than a person would think, as when it does not hide them. */
+    readonly variables?: string;
     /** The least time between two readings of the costs, as the provider's own refresh and price ask for, and what one reading costs. */
     readonly costsEvery: { readonly ms: number; readonly price: Money | null };
 

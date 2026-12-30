@@ -6,6 +6,7 @@ import { billChange } from '../core/deploy-estimate.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
+import { repositoryAt } from './deploy-branch.js';
 import { keptInBook } from './deploy-connect.js';
 import { approvalClass, canonicalJson, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Wish } from './deploy-provider.js';
@@ -207,7 +208,10 @@ export class DeployRunner {
     /** Some providers build the newest commit when they make a service, so its plan says which that is. */
     async #atCommit(wish: Wish): Promise<Wish> {
         if (wish.kind !== 'be') return wish;
-        const { url, branch, folder } = wish.spec.repo, now = await this.#ports.newestCommit({ url, branch });
+        const { branch, folder } = wish.spec.repo, url = repositoryAt(wish.spec.repo.url);
+        // A remote may hold a sign-in, and the plan is shown and written down.
+        if (url === null) return { kind: 'be', spec: { ...wish.spec, repo: { url: '', branch, folder, commit: null } } };
+        const now = await this.#ports.newestCommit({ url, branch });
         return { kind: 'be', spec: { ...wish.spec, repo: { url, branch, folder, commit: now.ok ? now.commit : null } } };
     }
 

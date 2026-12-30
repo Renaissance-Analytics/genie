@@ -141,6 +141,16 @@ describe('from a wish to what waits', () => {
         expect(seen).toEqual(['c-9', null]);
     });
 
+    it('the sign-in that the address of a repository holds reaches neither the plan nor the provider nor git', async () => {
+        const seen: unknown[] = [], asked: string[] = [];
+        const w = world({ steps: (wish) => { if (wish.kind === 'be') seen.push(wish.spec.repo); return [make('orders')]; }, ports: { newestCommit: async (repo) => { asked.push(repo.url); return { ok: true, commit: 'c-9' }; } } }), runner = await w.start(), wish = spec();
+        if (wish.kind !== 'be') throw new Error('not a spec');
+        for (const url of ['https://name:canary-word@git.example/team/web.git', 'http://name:canary-word@git.example/team/web.git']) await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, url } } }));
+        expect(asked).toEqual(['https://git.example/team/web.git']);
+        expect(seen).toMatchObject([{ url: 'https://git.example/team/web.git', commit: 'c-9' }, { url: '', commit: null }]);
+        expect(JSON.stringify([seen, runner.items()])).not.toContain('canary');
+    });
+
     it.each([
         ['a target of another workspace', { target: { workspaceId: 'ws-2' } }], ['a target of another account', { target: { accountId: 'acc-9' } }],
         ['an account of another provider', { target: { provider: 'vercel' as const } }], ['a target Genie may not manage', { target: { adopted: true, managed: false } }],
