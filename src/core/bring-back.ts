@@ -105,8 +105,18 @@ function startedIn(rows: readonly TimedEvent[]): Set<string> {
  * THE SAME COMMAND (Tynn #1627): the same words in the same order, with quotes and one full stop, comma or semicolon at the very end put
  * aside. A helper copies its command out of a sentence, and once left the full stop away. No word may be missing, added or another.
  */
-const bare = (command: string): string => oneLine(oneLine(command.slice(0, TEXT_KEPT)).replace(/[.,;]$/, '').replace(/["'`]/g, ''));
-const sameCommand = (a: string | null, b: string | null): boolean => a !== null && b !== null && bare(a) === bare(b);
+const bare = (command: string): string => oneLine(oneLine(command).replace(/[.,;]$/, '').replace(/["'`]/g, ''));
+const sameCommand = (a: string | null, b: string | null): boolean => a !== null && b !== null && whole(a) && whole(b) && bare(a) === bare(b);
+/** Known to its end: neither cut as it was kept with the chat ({@link TEXT_KEPT}), nor shortened in its row (core/tool-row-bound.ts). */
+const whole = (command: string): boolean => command.length !== TEXT_KEPT && !command.endsWith('…');
+
+/** As far as both are known they are the same, and at least one is not known to its end: that says neither that it is the same nor that it is not. */
+function sameBeginning(a: string | null, b: string | null): boolean {
+    if (a === null || b === null || (whole(a) && whole(b))) return false;
+    const x = a.replace(/…$/, ''), y = b.replace(/…$/, ''), known = Math.min(x.length, y.length);
+    if ((whole(a) && x.length === known && y.length > known) || (whole(b) && y.length === known && x.length > known)) return false;
+    return x.slice(0, known) === y.slice(0, known);
+}
 
 /**
  * Which of it runs again, or did, by this run's rows: a helper under its own id; a command as a new task of the same owner with the same
@@ -117,15 +127,15 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     return broughtBack(cut, rows).back;
 }
 
-/** That, and by owner the commands started that are none of it. */
-function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly others: ReadonlyMap<string | undefined, readonly string[]> } {
+/** That; of which a command was started that may be it (`maybe`); and by owner the commands started that are none of it. */
+function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly maybe: ReadonlySet<string>; readonly others: ReadonlyMap<string | undefined, readonly string[]> } {
     const started = startedIn(rows);
     const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
     const shells = agentShells(rows);
     const free = new Set([...shells.running, ...shells.ended].filter((s) => started.has(s.key) && s.kind !== 'subagent' && !s.ambient && s.foreground !== true));
-    const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a.slice(0, TEXT_KEPT)) === oneLine(b.slice(0, TEXT_KEPT));
+    const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a) === oneLine(b);
     const rules: readonly ((t: CutTask, s: { readonly command: string | null; readonly description: string | null }) => boolean)[] = [
-        (t, s) => same(t.command, s.command),
+        (t, s) => same(t.command, s.command) && sameCommand(t.command, s.command),
         (t, s) => sameCommand(t.command, s.command),
         (t, s) => t.command === null && same(t.description, s.description),
         (t) => t.owner !== undefined && t.command === null,
@@ -135,9 +145,14 @@ function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back
         const found = [...free].find((s) => s.owner === t.owner && rule(t, s));
         if (found) { free.delete(found); back.add(t.id); }
     }
+    const maybe = new Set<string>();
+    for (const t of cut.tasks) {
+        const found = back.has(t.id) ? undefined : [...free].find((s) => s.owner === t.owner && sameBeginning(t.command, s.command));
+        if (found) { free.delete(found); maybe.add(t.id); }
+    }
     const others = new Map<string | undefined, string[]>();
     for (const s of free) others.set(s.owner, [...others.get(s.owner) ?? [], clip(s.command ?? s.description ?? s.key)]);
-    return { back, others };
+    return { back, maybe, others };
 }
 
 /** Why the agent did not start one again, in its own words: its lines `- id: why`. */
@@ -336,12 +351,15 @@ export class BringBack {
         this.#finish(this.#lastEnd === 'failed');
     }
 
-    /** What the agent itself was to start, and did not, with no reason: helpers, also a finished one whose command was cut, and its own commands. */
+    /**
+     * What the agent itself was to start, and did not, with no reason: helpers, also a finished one whose command was cut, and its own
+     * commands. Not one that it may have started: asked for again, it would run twice.
+     */
     #missing(): Set<string> {
-        const { subagents, tasks } = this.stillOpen();
-        const started = startedIn(this.#ports.rows());
+        const { subagents, tasks } = this.stillOpen(), rows = this.#ports.rows();
+        const started = startedIn(rows), { maybe } = broughtBack(this.#cut, rows);
         const over = (this.#cut.over ?? []).filter((h) => !started.has(h.id) && tasks.some((t) => t.owner === h.id));
-        return new Set([...subagents, ...over, ...tasks.filter((t) => t.owner === undefined)].map((i) => i.id));
+        return new Set([...subagents, ...over, ...tasks.filter((t) => t.owner === undefined && !maybe.has(t.id))].map((i) => i.id));
     }
 
     #finish(failed: boolean): void {
@@ -365,9 +383,9 @@ export class BringBack {
     #settle(now: boolean): void {
         if (this.#phase !== 'settling') return;
         const rows = this.#ports.rows();
-        const { back, others } = broughtBack(this.#cut, rows), said = this.#reasons(rows), started = startedIn(rows);
+        const { back, maybe, others } = broughtBack(this.#cut, rows), said = this.#reasons(rows), started = startedIn(rows);
         const runs = new Set(agentShells(rows).running.map((s) => s.key));
-        const waits = this.#cut.tasks.some((t) => t.owner !== undefined && !back.has(t.id) && !said.has(t.id) && started.has(t.owner) && runs.has(t.owner));
+        const waits = this.#cut.tasks.some((t) => t.owner !== undefined && !back.has(t.id) && !maybe.has(t.id) && !said.has(t.id) && started.has(t.owner) && runs.has(t.owner));
         if (waits && !now) return;
         this.#stopTimer();
         const failed = this.#lastEnd === 'failed';
@@ -378,8 +396,9 @@ export class BringBack {
         for (const t of this.#cut.tasks) {
             if (back.has(t.id) || said.has(t.id)) continue;
             const other = t.owner === undefined ? undefined : others.get(t.owner);
+            if (maybe.has(t.id)) unclear.set(t.id, 'a command that begins the same was started after the restart, and only the beginning is known');
             // Of two with the same command one came back, and nothing says which.
-            if (this.#cut.tasks.some((o) => o !== t && back.has(o.id) && o.owner === t.owner && sameCommand(o.command, t.command))) unclear.set(t.id, 'one of those with this command was started again');
+            else if (this.#cut.tasks.some((o) => o !== t && back.has(o.id) && o.owner === t.owner && sameCommand(o.command, t.command))) unclear.set(t.id, 'one of those with this command was started again');
             else if (other) unclear.set(t.id, `its helper started another command after the restart: ${other.join('; ')}`);
         }
         this.#ports.letGo();
