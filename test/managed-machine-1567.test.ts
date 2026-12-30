@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
+import { relayFetchOver } from '../src/main/host-relay-fetch.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
 import { WorkstationService } from '../src/main/workstation-service.js';
@@ -278,6 +279,20 @@ describe('what the machine asks Tynn with its key', () => {
         expect(t.sent[0]).toMatchObject({ url: `${TYNN}/api/v1/workstations/${ID}/remote-access`, method: 'PUT', body: { on: true } });
         expect(await tynn(404).calls.remoteAccess(true)).toBe(false);
         expect(await tynn(0).calls.remoteAccess(true)).toBe(false);
+    });
+    it('and it gets there over the fetch genie-host gives it', async () => {
+        const sent: string[] = [];
+        const send = async (url: string, init: { method: string; body?: string }) => { sent.push(`${init.method} ${new URL(url).pathname.split('/').at(-1)} ${init.body ?? ''}`); return { ok: true, status: 204, headers: { get: () => null }, text: async () => '' }; };
+        const calls = machineTynnCalls({ tynnHost: TYNN, workstationId: ID, authHeader: () => 'Workstation 1:sig', fetch: relayFetchOver(send as never) });
+        expect(await calls.remoteAccess(true)).toBe(true);
+        expect(sent).toEqual(['PUT remote-access {"on":true}']);
+    });
+    it('not taken: says so in the log, with why', async () => {
+        const log: string[] = [];
+        const over = (fetch: () => Promise<Response>) => machineTynnCalls({ tynnHost: TYNN, workstationId: ID, authHeader: () => 'x', fetch, log: (line) => { log.push(line); } });
+        await over(async () => { throw new Error('offline'); }).remoteAccess(true);
+        await over(async () => new Response('{}', { status: 503 })).remoteAccess(true);
+        expect(log).toEqual([expect.stringMatching(/remote access.*offline/), expect.stringMatching(/remote access.*HTTP 503/)]);
     });
 });
 
