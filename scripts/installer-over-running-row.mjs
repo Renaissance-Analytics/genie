@@ -33,6 +33,8 @@
  *                a newer installer updates, and the folder is whole.
  *   damaged-same (Windows) the same folder and the version that is there: whole again, nothing restarted.
  *   closed       Genie not running: it ends at the new version, and nothing runs that did not.
+ *   started      Genie not running, and started while the installer unpacks: that Genie does the update, its agents are kept.
+ *   started-late the same, started when all is unpacked: whichever of the two comes first, one version is here and runs.
  *   one-drive    (Windows) `person` with TEMP on Genie's own drive, as most people have it.
  *
  * WHAT THE PERSON SEES is photographed, one state per picture: over-<case>-<state>-<os>.png.
@@ -52,7 +54,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readF
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const CASES = ['person', 'cancel', 'silent', 'same', 'older', 'foreign', 'swapped', 'killed', 'damaged', 'damaged-same', 'closed', 'one-drive'];
+const CASES = ['person', 'cancel', 'silent', 'same', 'older', 'foreign', 'swapped', 'killed', 'damaged', 'damaged-same', 'closed', 'started', 'started-late', 'one-drive'];
 const WINDOWS_ONLY = ['silent', 'same', 'damaged', 'damaged-same', 'one-drive'];
 const at = process.argv.indexOf('--cases');
 const asked = at > 0 ? String(process.argv[at + 1]).split(',').filter(Boolean) : [];
@@ -432,14 +434,24 @@ async function opensGenie(id) {
 }
 
 // ---------------------------------------------------------------- the cases
-async function updatePressed(was, it) {
+/** `meanwhile` is what the person does while it works. */
+async function updatePressed(was, it, meanwhile = async () => {}) {
     await press('update');
     const works = await shows('work', 15_000);
     check(Boolean(works), `${CASE}.4 it says at once that it works`, JSON.stringify(works ?? await screen()));
+    const other = meanwhile().catch((e) => check(false, `${CASE}.4 what was done meanwhile`, String(e?.stack ?? e).slice(0, 400)));
     await sleep(1_200);
     picture('working');
     let agentsSeen = false;
     const done = await until(async () => { const s = await screen(); if (!agentsSeen && s?.steps?.[2]?.state === 'now') { agentsSeen = true; picture('restarting-agents'); } return s && ['done', 'failed', 'unfinished'].includes(s.screen) ? s : it.ended !== null ? { screen: 'ended', code: it.ended } : null; }, 600_000, 500);
+    await other;
+    was.agentsSeen = agentsSeen;
+    if (done?.screen === 'done') {
+        // Read in the moment it says so: what runs, and not what state.json names.
+        const l = await wireHello(RUNTIME, 3_000), h = hostRecord();
+        check(!l.ok || l.welcome?.build === NEW, `${CASE}.4 when it says so, the launcher that answers is ${NEW}`, JSON.stringify(l.welcome ?? l.reason).slice(0, 160));
+        check(!alive(h?.pid) || (h.build === NEW && executableOf(h.pid).includes(NEW)), `${CASE}.4 when it says so, the host that runs is ${NEW}`, `${h?.pid} ${h?.build}`);
+    }
     await sleep(1_500);
     picture(done?.screen === 'done' ? 'done' : 'not-done');
     check(done?.screen === 'done' && done.lead === `Genie is now ${COMES}.`, `${CASE}.4 it says that it is done, and which version Genie is now`, JSON.stringify(done).slice(0, 500));
@@ -600,8 +612,7 @@ const RUNS = {
         const it = start(file);
         if (!await question(it, was)) return;
         await press('update');
-        const partial = await until(() => ['client', 'host', 'launcher', 'browser'].some((t) => existsSync(join(CODE, t)) && readdirSync(join(CODE, t)).some((d) => d.endsWith('.partial'))), 180_000, 20);
-        check(partial === true, 'killed.4 CONTROL: it was in the middle of unpacking');
+        check(await unpacking() === true, 'killed.4 CONTROL: it was in the middle of unpacking');
         if (WIN) sh('taskkill', ['/F', '/T', '/PID', String(it.pid)]); else try { process.kill(-it.pid, 'SIGKILL'); } catch { /* gone */ }
         await ended(it, 15_000);
         await sleep(2_000);
@@ -645,26 +656,73 @@ const RUNS = {
         folderWhole('damaged-same.5');
     },
     async closed() {
-        const was = await atWork();
-        if (WIN) was.uninstaller = readFileSync(join(FOLDER, 'Uninstall Genie.exe'));
-        const file = installerOf('new');
-        await closeWindow(session);
-        const q = sh(EXE, ['shut-down'], { timeout: 240_000 });
-        // It answers as it begins to go.
-        const gone = await until(() => (!alive(was.launcher) && !alive(was.host) ? true : null), 60_000, 500);
-        check(q.status === 0 && gone === true, 'closed.2 CONTROL: Genie was shut down', `exit ${q.status}`);
-        was.programs = programs();
-        const it = start(file);
-        const s = await shows('ask', 90_000);
-        if (!check(Boolean(s), 'closed.3 the installer asks first', JSON.stringify(s ?? await screen()))) { picture('no-question'); return; }
-        await sleep(1_500);
-        picture('question');
-        check(difference(was.programs, programs()).length === 0, 'closed.3 nothing of the programs was changed while it asks');
+        const { was, it } = await shutDownAndAsked();
+        if (!it) return;
         if (await updatePressed(was, it)) await isNew(was, { running: false });
         check(!alive(launcherPid()) && !alive(hostRecord()?.pid), 'closed.5 nothing was started that did not run');
         await personsThings(was);
     },
+    async started() {
+        const { was, it } = await shutDownAndAsked();
+        if (!it) return;
+        const done = await updatePressed(was, it, async () => {
+            check(await unpacking() === true, 'started.4 CONTROL: it was in the middle of unpacking');
+            await openedAgain();
+            Object.assign(was, { open: true, launcher: launcherPid(), host: hostRecord()?.pid, providers: await providers() });
+            check(alive(was.launcher) && alive(was.host) && hostRecord()?.build === BEFORE, 'started.4 CONTROL: the Genie of before was started', JSON.stringify(hostRecord()).slice(0, 200));
+        });
+        console.log(`  now: ${JSON.stringify(builds())}; the program ${programBuild()}; launcher ${was.launcher} -> ${launcherPid()}, host ${was.host} -> ${hostRecord()?.pid} ${hostRecord()?.build}`);
+        if (!done) return;
+        check(was.agentsSeen, 'started.4 it says that the agents are restarted, now that some run');
+        await isNew(was);
+    },
+    async 'started-late'() {
+        const { was, it } = await shutDownAndAsked();
+        if (!it) return;
+        const done = await updatePressed(was, it, async () => {
+            // The host is the last to be unpacked.
+            check(await until(() => existsSync(join(CODE, 'host', NEW, '.complete')), 300_000, 20) === true, 'started-late.4 CONTROL: all was unpacked');
+            open();
+        });
+        console.log(`  now: ${JSON.stringify(builds())}; the program ${programBuild()}; launcher ${launcherPid()}`);
+        if (!done) return;
+        was.open = true;
+        // A Genie that came in the moment it was changed is told that one is there already; the person opens it again.
+        if (!(await wireHello(RUNTIME, 3_000)).ok) { console.log('  the installer was first: Genie is opened again'); await openedAgain(); }
+        await isNew(was);
+    },
 };
+/** Genie at work, then shut down; the newer installer started, and its question on the screen. */
+async function shutDownAndAsked() {
+    const was = await atWork();
+    if (WIN) was.uninstaller = readFileSync(join(FOLDER, 'Uninstall Genie.exe'));
+    const file = installerOf('new');
+    await closeWindow(session);
+    const q = sh(EXE, ['shut-down'], { timeout: 240_000 });
+    // It answers as it begins to go.
+    const gone = await until(() => (!alive(was.launcher) && !alive(was.host) ? true : null), 60_000, 500);
+    check(q.status === 0 && gone === true, `${CASE}.2 CONTROL: Genie was shut down`, `exit ${q.status}`);
+    was.programs = programs();
+    const it = start(file);
+    const s = await shows('ask', 90_000);
+    if (!check(Boolean(s), `${CASE}.3 the installer asks first`, JSON.stringify(s ?? await screen()))) { picture('no-question'); return { was, it: null }; }
+    await sleep(1_500);
+    picture('question');
+    check(difference(was.programs, programs()).length === 0, `${CASE}.3 nothing of the programs was changed while it asks`);
+    return { was, it };
+}
+const unpacking = () => until(() => ['client', 'host', 'launcher', 'browser'].some((t) => existsSync(join(CODE, t)) && readdirSync(join(CODE, t)).some((d) => d.endsWith('.partial'))), 180_000, 20);
+/** Genie opened by its own program, as a shortcut does. */
+function open() {
+    const log = openSync(join(GHOME, 'logs', 'row-launcher.log'), 'a');
+    spawn(EXE, [], { detached: true, stdio: ['ignore', log, log], windowsHide: false, env: launcherEnv() }).unref();
+}
+/** The same, and waited for: its launcher, its host, and the agents that ran before. */
+async function openedAgain() {
+    open();
+    if (!await until(async () => (await wireHello(RUNTIME, 3_000)).ok, 60_000, 200)) throw new Error('the launcher did not answer');
+    if (!await until(() => (alive(hostRecord()?.pid) ? true : null), 120_000, 200)) throw new Error('the host did not start');
+}
 /** The client's own log: which window it showed, and for what. */
 const CLIENT_LOG = join(GHOME, 'logs', 'genie-client.log');
 const windowsOpen = async () => (await wireCall(RUNTIME, 'launcher.status', [], 15_000)).value?.clients ?? [];

@@ -972,7 +972,7 @@ over_row() {
     on_display timeout 2820 env OVER_ROW_OUT="$OUT/$1" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9470 OVER_ROW_DEADLINE_MS=2700000 node scripts/installer-over-running-row.mjs --cases "$2"
 }
 row_installer-over() { over_row installer-over person,cancel,closed; }
-row_installer-over-faults() { over_row installer-over-faults older,foreign,swapped,killed; }
+row_installer-over-faults() { over_row installer-over-faults older,foreign,swapped,killed,started,started-late; }
 row_version-skew() { need_build && need_tracks && need_display && on_display timeout 1500 env LAUNCHER_ROW_OUT="$OUT/version-skew" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9419 LAUNCHER_ROW_DEADLINE_MS=1380000 node scripts/launcher-updates-row.mjs --row version-skew; }
 row_toolchain() {
     need_build && need_display || return 1

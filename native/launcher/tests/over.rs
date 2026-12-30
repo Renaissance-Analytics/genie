@@ -13,9 +13,15 @@ use genie_launcher::state;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const OLD: &str = "2026.11.25-1";
 const NEW: &str = "2026.11.26-1";
+/// On Windows the launcher's place is one for the whole user: the tests that take it, or need it free, go one after the other.
+static PLACE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    PLACE.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn launcher_package(build: &str) -> Package<'_> {
     Package::new("launcher", build, vec![(launcher_executable_name().to_string(), format!("the launcher {build}").into_bytes()), ("LICENSE".to_string(), b"new licence".to_vec())])
@@ -105,6 +111,7 @@ fn packages_genies_key_did_not_sign_are_refused_before_anything_is_said_of_their
 
 #[test]
 fn a_genie_that_does_not_run_gets_every_part_at_once_and_keeps_its_channel_and_nothing_is_started() {
+    let _alone = alone();
     let (base, r, key) = setup("over-rest");
     let keys = [verifying(&key)];
     install_fakes(&r, &key, &base);
@@ -137,6 +144,7 @@ fn a_genie_that_does_not_run_gets_every_part_at_once_and_keeps_its_channel_and_n
 
 #[test]
 fn a_package_that_is_not_what_its_manifest_names_changes_nothing_that_is_installed() {
+    let _alone = alone();
     let (base, r, key) = setup("over-damaged");
     install_fakes(&r, &key, &base);
     let from = carries(&base.join("new"), &key, NEW);
@@ -324,6 +332,312 @@ fn a_host_that_went_back_after_other_parts_were_changed_is_no_genie_that_was_not
 #[test]
 fn a_host_that_went_back_with_nothing_else_changed_is_the_genie_of_before() {
     assert_eq!(asked_of("over-kind-none", NEW, |_| Some(host_went_back(false))), Failed::NotChanged(WENT_BACK.into()));
+}
+
+/// A Genie that was not running and is started by the person when `moment` says so: what the installer asks of it, and how the
+/// update ended. `starting` is what a launcher does before it answers, which is `after` that.
+fn started_meanwhile(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Roots), after: Duration) -> (Result<(), Failed>, Vec<String>) {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    let folder = base.join("programs");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(launcher_executable_name()), b"the launcher of before").unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut launcher = None;
+    let public = verifying(&key);
+    let result = over::update(&r, &from, &[public], Some(&folder), &mut |step| {
+        if launcher.is_some() || !moment(step) {
+            return;
+        }
+        starting(&r);
+        let (roots, asked, mut build) = (r.clone(), asked.clone(), OLD);
+        let answers = move |method: &str, args: &Value| match method {
+            "launcher.status" => Some(json!({"build": build})),
+            "launcher.updates" => Some(json!({"tracks": [], "hostUpdate": null, "atWork": false})),
+            "launcher.apply" if args[0]["track"] == "launcher" => {
+                asked.lock().unwrap().push("the launcher".to_string());
+                build = NEW;
+                Some(json!({}))
+            }
+            "launcher.apply" => {
+                // As the launcher does: a build that is not whole is not taken up.
+                let whole: Vec<&str> = [("client", Track::Client), ("browser", Track::Browser), ("host", Track::Host)].into_iter()
+                    .filter(|(_, t)| genie_launcher::folder::verify_build(&roots, *t, NEW, &[public], genie_launcher::folder::HashScope::All).is_ok()).map(|(n, _)| n).collect();
+                asked.lock().unwrap().push(whole.join(" "));
+                state::change(&roots, "test", |st| {
+                    for t in &whole {
+                        st.point(t, NEW, "stable");
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                Some(json!({"asked": whole}))
+            }
+            _ => None,
+        };
+        let (r, name) = (r.clone(), name.to_string());
+        let start = std::thread::spawn(move || {
+            std::thread::sleep(after);
+            stand_in(&r, &name, answers)
+        });
+        launcher = Some(if after.is_zero() { Ok(start.join().unwrap()) } else { Err(start) });
+    });
+    let _launcher = launcher.expect("CONTROL: the moment came").unwrap_or_else(|start| start.join().unwrap());
+    assert_eq!(std::fs::read(folder.join(launcher_executable_name())).unwrap(), b"the launcher of before", "a program that runs is its launcher's to change");
+    let asked = asked.lock().unwrap().clone();
+    (result, asked)
+}
+
+#[test]
+fn a_genie_started_once_all_is_unpacked_does_the_update_itself() {
+    let (result, asked) = started_meanwhile("over-meanwhile", |s| s == Step::Unpack(100), |_| {}, Duration::ZERO);
+    assert_eq!(asked, ["the launcher", "client browser host"]);
+    assert_eq!(result, Ok(()));
+}
+
+/// A launcher takes its place before it answers: in between nothing is changed under it.
+#[test]
+fn a_genie_that_is_still_starting_is_waited_for() {
+    let _alone = alone();
+    let (result, asked) = started_meanwhile("over-meanwhile-starting", |s| s == Step::Unpack(100), |r| {
+        let place = genie_launcher::control::take_place(r).unwrap().expect("no launcher has it");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4));
+            drop(place);
+        });
+    }, Duration::from_secs(2));
+    assert_eq!(asked, ["the launcher", "client browser host"]);
+    assert_eq!(result, Ok(()));
+}
+
+/// While the installer has the place no launcher starts, and one starts again afterwards.
+#[test]
+fn no_launcher_starts_while_its_place_is_taken() {
+    let _alone = alone();
+    let (_base, r, key) = setup("over-place");
+    let place = genie_launcher::control::take_place(&r).unwrap().expect("no launcher has it");
+    assert!(genie_launcher::control::take_place(&r).unwrap().is_none());
+    let out = genie_in(&r, &key).arg("serve").output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("already running"), "{out:?}");
+    drop(place);
+    let _launcher = common::live::start(&r, &key);
+    assert!(genie_launcher::control::take_place(&r).unwrap().is_none(), "a launcher that runs has it");
+}
+
+/// A host that runs, as far as the installer sees one: its record, with the process number of this test, and the build it says it is.
+fn host_that_is(r: &Roots, name: &str, build: &'static str) {
+    let runtime = r.runtime_dir();
+    std::fs::create_dir_all(&runtime).unwrap();
+    let short = if build == NEW { "n" } else { "o" };
+    let endpoint = if cfg!(windows) { format!(r"\\.\pipe\genie-host-{name}-{short}-{}", std::process::id()) } else { runtime.join(format!("{short}.sock")).display().to_string() };
+    let listener = LocalListener::bind(&endpoint).unwrap();
+    std::fs::write(runtime.join("host.token"), "t").unwrap();
+    std::thread::spawn(move || loop {
+        let Ok(stream) = listener.accept() else { continue };
+        let mut out = stream.try_clone().unwrap();
+        if BufReader::new(stream).lines().map_while(Result::ok).next().is_some() {
+            let _ = writeln!(out, "{}", json!({"kind": "welcome", "protocol": genie_launcher::ENGINE_PROTOCOL, "build": build}));
+        }
+    });
+    std::fs::write(runtime.join("host.json"), json!({"pid": std::process::id(), "build": build, "endpoint": endpoint, "protocol": genie_launcher::ENGINE_PROTOCOL, "startedAt": 1}).to_string()).unwrap();
+}
+
+/// The end of an update whose launcher says that all is done, and names every new part in state.json: a host of before ran, the
+/// launcher that answers from then on is `launcher`, and `then` is what becomes of the host.
+fn all_named_new(name: &'static str, launcher: &'static str, then: impl Fn(&Roots) + Send + 'static) -> (Result<(), Failed>, Roots) {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    host_that_is(&r, name, OLD);
+    let (roots, mut build) = (r.clone(), NEW);
+    let _launcher = stand_in(&r, name, move |method, _| match method {
+        "launcher.status" => Some(json!({"build": build})),
+        "launcher.updates" => Some(json!({"tracks": [], "hostUpdate": null, "atWork": false})),
+        "launcher.apply" => {
+            state::change(&roots, "test", |st| {
+                for t in ["client", "browser", "host"] {
+                    st.point(t, NEW, "stable");
+                }
+                Ok(())
+            })
+            .unwrap();
+            build = launcher;
+            then(&roots);
+            Some(json!({"asked": ["client", "browser", "host"]}))
+        }
+        _ => None,
+    });
+    (over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |_| {}), r)
+}
+
+fn why_not_finished(result: Result<(), Failed>) -> String {
+    match result {
+        Err(Failed::Unfinished { why, new }) => {
+            assert_eq!(new, [Track::Client, Track::Browser], "the parts that are the new ones");
+            why
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What runs is asked, and not read from state.json, which names the new build first.
+#[test]
+fn genie_is_not_updated_while_the_host_of_before_is_the_one_that_runs() {
+    assert_eq!(why_not_finished(all_named_new("over-runs-old", NEW, |_| {}).0), format!("The new version is installed, but the host that runs is still {OLD}."));
+}
+
+#[test]
+fn genie_is_not_updated_when_its_host_does_not_come_back() {
+    let ended = all_named_new("over-runs-none", NEW, |r| std::fs::remove_file(r.runtime_dir().join("host.json")).unwrap()).0;
+    assert_eq!(why_not_finished(ended), "The new version is installed, but Genie's host did not start.");
+}
+
+#[test]
+fn genie_is_not_updated_while_the_launcher_of_before_is_the_one_that_answers() {
+    let ended = all_named_new("over-runs-launcher", OLD, |r| host_that_is(r, "over-runs-launcher", NEW)).0;
+    assert_eq!(why_not_finished(ended), format!("The new version is installed, but the launcher that runs is still {OLD}."));
+}
+
+#[test]
+fn a_host_that_is_still_coming_up_is_waited_for() {
+    let (ended, r) = all_named_new("over-runs-soon", NEW, |r| {
+        std::fs::remove_file(r.runtime_dir().join("host.json")).unwrap();
+        let r = r.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4));
+            host_that_is(&r, "over-runs-soon", NEW);
+        });
+    });
+    assert_eq!(ended, Ok(()));
+    assert_eq!(genie_launcher::host::read_record(&r).map(|h| h.build).as_deref(), Some(NEW), "it is not said before the new host runs");
+}
+
+/// A file that went away while it was unpacked is not one that somebody else signed.
+#[test]
+fn a_file_that_was_only_cleared_away_is_not_called_unsigned() {
+    let _alone = alone();
+    let (base, r, key) = setup("over-cleared");
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    let before = text_of(&r);
+    let mut cleared = 0;
+    let result = over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |s| {
+        // It says 100 before the last file is in its place as well.
+        if s == Step::Unpack(100) && std::fs::remove_file(r.build_dir(Track::Host, NEW).unwrap().join(host_executable_name())).is_ok() {
+            cleared += 1;
+        }
+    });
+    assert!(cleared > 0, "CONTROL: it was cleared away");
+    assert_eq!(result, Err(Failed::NotChanged("Files of the new version were removed while it was being unpacked. Start this installer again.".into())));
+    assert_eq!(text_of(&r), before);
+}
+
+/// A Genie that was started and shut down again while it unpacks: what it cleared away is unpacked again, and Genie is updated.
+#[cfg(windows)]
+#[test]
+fn what_a_genie_that_has_gone_again_cleared_away_is_unpacked_again() {
+    let _alone = alone();
+    let (base, r, key) = setup("over-cleared-once");
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    std::fs::create_dir_all(base.join("programs")).unwrap();
+    let mut cleared = Vec::new();
+    let result = over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |s| {
+        if cleared.is_empty() && matches!(s, Step::Unpack(p) if p > 0) {
+            cleared = genie_launcher::folder::sweep(&r);
+        }
+    });
+    assert!(!cleared.is_empty(), "CONTROL: it cleared something");
+    assert_eq!(result, Ok(()));
+    assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
+}
+
+/// Nothing may run once it was changed at rest: a host that does is one of before.
+#[cfg(windows)]
+#[test]
+fn a_host_that_runs_after_genie_was_changed_at_rest_is_told_of() {
+    let _alone = alone();
+    let (base, r, key) = setup("over-rest-host");
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    std::fs::create_dir_all(base.join("programs")).unwrap();
+    let result = over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |s| {
+        if s == Step::Programs {
+            host_that_is(&r, "over-rest-host", OLD);
+        }
+    });
+    let Err(Failed::Unfinished { why, .. }) = result else { panic!("{result:?}") };
+    assert_eq!(why, format!("The new version is installed, but the host that runs is still {OLD}."));
+}
+
+/// Windows changes no program that runs: one that was started just then, and ends as the place is taken, is waited for.
+#[cfg(windows)]
+#[test]
+fn a_program_that_is_just_ending_is_waited_for() {
+    let _alone = alone();
+    let (base, r, key) = setup("over-ending");
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    let folder = base.join("programs");
+    std::fs::create_dir_all(&folder).unwrap();
+    let exe = folder.join("Genie.exe");
+    std::fs::copy("C:/Windows/System32/ping.exe", &exe).unwrap();
+    let mut ending = None;
+    let result = over::update(&r, &from, &[verifying(&key)], Some(&folder), &mut |s| {
+        if s == Step::Programs {
+            ending = Some(std::process::Command::new(&exe).args(["-n", "4", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap());
+        }
+    });
+    ending.expect("CONTROL: it was started").wait().unwrap();
+    assert_eq!(result, Ok(()));
+    assert_eq!(std::fs::read_to_string(&exe).unwrap(), format!("the launcher {NEW}"));
+}
+
+/// The other way round. Linux writes the person's link here too (tests/desktop.rs).
+#[cfg(windows)]
+#[test]
+fn a_genie_shut_down_while_it_unpacks_is_changed_at_rest() {
+    let _alone = alone();
+    let (base, r, key) = setup("over-shut-meanwhile");
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    std::fs::create_dir_all(base.join("programs")).unwrap();
+    let mut launcher = Some(stand_in(&r, "over-shut-meanwhile", |method, _| (method == "launcher.status").then(|| json!({"build": OLD}))));
+    let result = over::update(&r, &from, &[verifying(&key)], Some(&base.join("programs")), &mut |s| {
+        if s == Step::Unpack(100) {
+            launcher.take();
+        }
+    });
+    assert_eq!(result, Ok(()));
+    assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
+}
+
+#[test]
+fn agents_that_run_since_the_question_are_told_of_before_they_are_restarted() {
+    let (_base, r, _key) = setup("over-agents-now");
+    let none = Step::Unpack(40);
+    assert!(!over::agents_now(&r, false, none));
+    assert!(over::agents_now(&r, true, none) && over::agents_now(&r, false, Step::Agents));
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::write(r.runtime_dir().join("host.json"), json!({"pid": std::process::id(), "build": OLD, "endpoint": "none", "protocol": 1, "startedAt": 1}).to_string()).unwrap();
+    assert!(over::agents_now(&r, false, none), "a host runs now");
+}
+
+#[test]
+fn an_update_with_no_agent_running_says_that_none_was_restarted() {
+    assert_eq!(over::ended(&Ok(()), NEW, false)["note"], "No agent was running, so none was restarted.");
+    assert_eq!(over::ended(&Ok(()), NEW, true)["note"], "Your agents were restarted and go on.");
+}
+
+/// A launcher clears what is not whole as it starts, and what is being unpacked is not whole.
+#[test]
+fn what_a_genie_that_starts_clears_away_is_unpacked_again() {
+    let cleared = std::cell::RefCell::new(Vec::new());
+    let (result, asked) = started_meanwhile("over-meanwhile-early", |s| matches!(s, Step::Unpack(p) if p > 0), |r| cleared.borrow_mut().extend(genie_launcher::folder::sweep(r)), Duration::ZERO);
+    assert!(!cleared.borrow().is_empty(), "CONTROL: it cleared something");
+    assert_eq!(asked, ["the launcher", "client browser host"]);
+    assert_eq!(result, Ok(()));
 }
 
 #[test]
