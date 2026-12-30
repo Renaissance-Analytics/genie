@@ -86,7 +86,7 @@ async function run() {
         }
         c.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const title = c.querySelector('[data-deck-title]');
-        return { id: c.dataset.deckItem, buttons: buttons.map((b) => b.textContent.trim() || b.getAttribute('aria-label')), cut, wide, title: title === null ? null : Math.round(title.getBoundingClientRect().width) };
+        return { id: c.dataset.deckItem, buttons: buttons.map((b) => b.textContent.trim() || b.getAttribute('aria-label')), cut, wide, title: title === null ? null : Math.round(title.getBoundingClientRect().width), short: title !== null && c.closest('[data-notice-toast]') !== null && title.scrollWidth > title.clientWidth + 1 };
     }));
     const whole = async (name, ids, button) => {
         await sleep(1_000);
@@ -94,7 +94,7 @@ async function run() {
         check(mine.length > 0 && mine.every((c) => c.buttons.includes(button)), `${name}-CONTROL-the-card-is-there-with-${button}`, seen.map((c) => [c.id, c.buttons.join(' | ')]));
         check(mine.every((c) => c.cut.length === 0), `${name}-every-button-is-whole`, mine.map((c) => c.cut));
         check(mine.every((c) => c.wide.length === 0), `${name}-nothing-scrolls-sideways`, mine.map((c) => c.wide));
-        check(mine.every((c) => c.title !== null && c.title >= 100), `${name}-its-title-can-be-read`, mine.map((c) => c.title));
+        check(mine.every((c) => c.title !== null && c.title >= 100 && !c.short), `${name}-its-title-can-be-read`, mine.map((c) => c.title));
         await shot(name);
     };
     /** Where one card is open at a time: this one. */

@@ -92,6 +92,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const looking = useOnlyLook() !== null;
     const dismissable = !looking && onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
+    const opens = Boolean(item.agentId) && item.source !== 'genie';
     const showForm = !looking && item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
@@ -139,7 +140,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* The provider an item is about, as its logo (Tynn issue #770): a rate-limit notice names no account. */}
                 {item.provider ? <span data-deck-provider={item.provider} className="shrink-0 text-[var(--fg-3)]"><ProviderLogo provider={item.provider} size="sm" /></span> : null}
 
-                {item.agentName ? (
+                {/* A pop-up names the agent above, and its Open is the same door. */}
+                {item.agentName && !(stacked && opens) ? (
                     <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} title={item.agentName} className="max-w-full shrink-0 truncate font-medium">
                         {item.agentName}
                     </Button>
@@ -148,7 +150,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* An agent's question is titled by its header — short, plain — and set like a title. */}
                 {/* Anything else (a to-do, a message) is its own text: it wraps, read whole — the row is where it is read. */}
                 {onCard ? <span className="flex-1" /> : questions ? (
-                    <span data-deck-title={item.id} className={`${TITLE_ROOM} truncate font-semibold text-[var(--fg-1)]`}>{title}</span>
+                    <span data-deck-title={item.id} className={`${stacked ? 'basis-full [overflow-wrap:anywhere]' : `${TITLE_ROOM} truncate`} font-semibold text-[var(--fg-1)]`}>{title}</span>
                 ) : (() => {
                     // A short bold title (Tynn #602): the item's first line, and all the closed row shows.
                     // The folded detail (Tynn #693) is something to open too, even under a title that fits.
@@ -179,7 +181,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     <time data-deck-age={item.id} dateTime={new Date(item.at).toISOString()} className="shrink-0 text-[12px] text-[var(--fg-4)]">{ageLabel(item.at, now)}</time>
                 ) : null}
                 {/* Open: the agent it is about — a door, for when the answer needs its context. */}
-                {item.agentId && item.source !== 'genie' ? (
+                {opens ? (
                     <Button size="xs" type="button" data-action="deck-open" data-deck-open={item.id} onClick={() => onOpenItem(item)} className="shrink-0 rounded px-1.5 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
                         Open
                     </Button>
@@ -187,6 +189,12 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* Done (a to-do's answer, a message's) ends the row, beside Open (Tynn #602): not a row of its own. */}
                 {item.answer.kind === 'inline' && item.source !== 'agent-question' && !stacked ? (
                     <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
+                ) : null}
+                {/* A stale question's form is folded: opened from here, answered all the same. */}
+                {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
+                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
+                        Answer
+                    </Button>
                 ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
@@ -223,13 +231,6 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
              * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
-                <div className="mt-2">
-                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
-                        Answer
-                    </Button>
-                </div>
-            ) : null}
             {/* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */}
             {formRefusal?.itemId === item.id && !showForm ? (
                 <p data-deck-refusal={item.id} role="alert" className="mt-2 text-xs text-[var(--danger)]">{formRefusal.reason}</p>
