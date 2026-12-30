@@ -10,7 +10,7 @@
  * `seed` leaves what a window that minted would leave: the binding in the vault, the key in the keychain, the account on disk.
  * `run` starts agent A through the window (no account in that window, so no Tynn: the POSITIVE CONTROL that the gauge can read
  * "no tynn server"), kills Electron main ONLY, and sends A's real `agentinbox send` to the stopped agent B through the host's real
- * MCP server. The host wakes B. The stub provider records the MCP servers it was really given, the bearer included.
+ * MCP server. Before that, A says what it did about two seeded security alerts (Tynn #1590). The host wakes B. The stub provider records the MCP servers it was really given, the bearer included.
  *
  * THE NEGATIVE: `run --expect-bug`, on a tree scripts/perf-lag/agent-key-bug-back.mjs has broken. Everything up to the mail must still hold,
  * and check 8 inverts: B started by the host with NO Tynn key. A PASS there is this check seen catching the bug.
@@ -31,6 +31,7 @@ if (!process.env.CI && userInfo().username !== 'genie') { console.error('refusin
 
 const PORT = Number(process.env.CDP_PORT ?? 9222);
 const PUBLIC_ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+const NOTICES = join(homedir(), '.genie', 'security-notices.json');
 const KEY = `rpk_${PUBLIC_ID}.${'ab'.repeat(32)}`;
 const USER = 'vm-user-1';
 const PROJECT = 'vm-project-1';
@@ -56,6 +57,9 @@ if (phase === 'seed') {
     writeFileSync(join(home, 'agent-credentials', 'agents.json'), JSON.stringify({ version: 1, records: { [JSON.stringify([USER, PROJECT, B_ID])]: { userId: USER, projectId: PROJECT, genieId: B_ID, remoteAgentId: 'remote-1', state: 'ready', publicId: PUBLIC_ID } } }), { mode: 0o600 });
     // The record a sign-in leaves, with no pairing token in the keychain: the account knows whose it is, is not signed in, and mints nothing.
     writeFileSync(join(home, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER, scopes: ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'] }), { mode: 0o600 });
+    // Two open alerts agent A was told of (Tynn #1590), as a host that ran before keeps them.
+    const alertOf = (number) => ({ key: `acme/app:dependabot:${number}`, kind: 'dependabot', number, ref: `acme/app#${number}`, title: `Unsafe parser ${number}`, repo: 'acme/app', severity: 'high', url: `https://github.com/acme/app/security/dependabot/${number}`, at: Date.now(), handled: null, github: null, hands: [{ id: codex.id, name: codex.name, stage: 'has', at: Date.now() }] });
+    writeFileSync(NOTICES, JSON.stringify({ alerts: [alertOf(1), alertOf(2)], dismissed: [] }));
     writeFileSync(RECORD, '');
     say('seeded');
     process.exit(0);
@@ -157,6 +161,17 @@ try {
     // POSITIVE CONTROL: this gauge can read "no tynn server", from a real start. The window here has no account.
     const given = (record) => Object.entries(record?.servers ?? {}).filter(([, server]) => server.enabled).map(([name]) => name);
     check(first?.servers !== undefined && !given(first).includes('tynn') && !first.servers.tynn?.bearer, '4-CONTROL-the-gauge-reads-no-tynn-server', `given: ${given(first).join(',')}; disabled so none is inherited: ${first?.servers?.tynn?.enabled === false}`);
+
+    say('A says what it did about two security alerts');
+    const REASON = 'the fix needs a paid plan';
+    const asked = () => cdp.evaluate('document.body.innerText.includes("the fix needs a paid plan")');
+    const askedBefore = await asked();
+    const answers = [];
+    for (const args of [{ ref: 'acme/app#1', outcome: 'fixed', note: 'updated the parser' }, { ref: 'acme/app#2', outcome: 'needs-person', note: REASON }]) answers.push((await callTool(genie, 'checkIssues', { action: 'handled', ...args })).parsed?.result?.content?.[0]?.text ?? 'no answer');
+    check(answers.every((text) => /"ok": ?true/.test(text)), '4a-its-word-on-an-alert-is-taken', answers.join(' ').slice(0, 300));
+    const kept = JSON.parse(readFileSync(NOTICES, 'utf8')).alerts.map((alert) => `${alert.ref} ${alert.handled?.by}: ${alert.handled?.verb}, ${alert.handled?.note}`);
+    check(kept.includes(`acme/app#1 ${a.name}: fixed, updated the parser`) && kept.includes(`acme/app#2 ${a.name}: needs-person, ${REASON}`), '4b-and-kept-beside-the-alert', kept.join('; '));
+    check(!askedBefore && Boolean(await until('the person to be asked', 15_000, asked)), '4c-the-person-is-asked-with-its-reason', `asked before: ${askedBefore}`);
 
     const host = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8'));
     const matching = pgrep(`remote-debugging-port=${PORT}`);
