@@ -775,6 +775,11 @@ function useChosenTabInView(top: HTMLElement | null, tab: DashboardTab): void {
     }, [top, tab]);
 }
 
+/** A tab's name takes the room it takes when it is the chosen one, in heavier letters: choosing a tab moves none of the others. */
+function TabName({ children }: { children: string }) {
+    return <span data-tab-name={children} className="inline-grid after:invisible after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-tab-name)]">{children}</span>;
+}
+
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter, contacts, firstRun }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
@@ -1016,22 +1021,22 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
                 <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
-                        <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" />Activity
+                        <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" /><TabName>Activity</TabName>
                         {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={TAB_PILL}>{tabCounts.fresh}<span className={TAB_WORDS}> new</span></span> : null}
                         {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{tabCounts.needs}<span className={TAB_WORDS}> need you</span></span> : null}
                     </Tabs.Tab>
                     {pins !== null ? (
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
-                            <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" />Pinned
+                            <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" /><TabName>Pinned</TabName>
                             {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
-                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={pinsFresh(pins) ? `${TAB_PILL} ${PILL_FRESH}` : TAB_TOTAL(crowded)}>{pins.length}</span> : null}
+                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={pinsFresh(pins) ? `${TAB_PILL} ${PILL_FRESH}` : TAB_PILL}>{pins.length}</span> : null}
                         </Tabs.Tab>
                     ) : null}
                     {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
-                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" />Contacts{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL(crowded)}>{people.view.contacts.length}</span> : null}
+                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL(crowded)}>{people.view.contacts.length}</span> : null}
                     </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>

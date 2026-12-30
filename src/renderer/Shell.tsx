@@ -1240,7 +1240,9 @@ function ShellBody({
                 <PageFootContext.Provider value={foot}>
                 <OnPageContext.Provider value={tell}>
                 <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
-                <main className="min-w-0 flex-1 overflow-auto">
+                {/* On the Dashboard the scroll bar's room is kept when there is none: a tab with few rows is as wide as one with many, so
+                    choosing a tab, or a row that comes or goes, moves nothing under the mouse (Tynn #1555). */}
+                <main className={`min-w-0 flex-1 overflow-auto ${parsed.surface === 'dashboard' ? '[scrollbar-gutter:stable]' : ''}`}>
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
                         <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
