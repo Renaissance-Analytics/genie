@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
@@ -529,6 +529,8 @@ function Row-limit-hold { Need-Build; Need-TestMachine; Run 'limit-hold-cdp' { n
 function Row-account-switch-truth { Need-Build; Need-TestMachine; Run 'account-switch-truth-cdp' { node scripts/account-switch-truth-cdp.mjs } }
 # Tynn #1643: what only informs of an account is not in the title bar; the Accounts panel says it, with its button.
 function Row-title-bar-calm { Need-Build; Need-TestMachine; Run 'title-bar-calm-cdp' { node scripts/title-bar-calm-cdp.mjs } }
+# A notice in the accounts panel gets longer by itself, in a wide and a narrow window (Tynn #1591, #1643)
+function Row-panel-notices { Need-Build; Need-TestMachine; Run 'panel-notices-cdp 1440' { node scripts/panel-notices-cdp.mjs 1440 }; Run 'panel-notices-cdp 480' { node scripts/panel-notices-cdp.mjs 480 } }
 # The app opened for no-pty..layout wrote this log: the spawn host started, and never fell back.
 function Row-spawn-host {
     if (-not $script:AppHome) { Block 'the app was not opened in this run (the seed row opens it)' }
@@ -899,6 +901,7 @@ function Ceiling([string]$name) {
         'limit-hold' { return 540 }
         'account-switch-truth' { return 540 }
         'title-bar-calm' { return 660 }
+        'panel-notices' { return 660 }
         'files-watch' { return 240 }
         { $_ -in 'chat-drafts', 'artboard' } { return 420 }
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }

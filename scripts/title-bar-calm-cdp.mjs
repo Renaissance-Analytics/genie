@@ -295,7 +295,7 @@ try {
     // B4: the panel's Switch now, with a real click, and every frame of the title bar and of the offer meanwhile.
     demand(await page.evaluate(WATCH), 'the title bar is watched');
     const offered = await page.evaluate(HOLD, 'offer', [`${OFFER} [data-action="switch-offer-switch"]`, `${OFFER} [data-action="switch-offer-dismiss"]`]);
-    if (await there(`${NEWS} [data-action="switch-now"]`)) { await click(`${NEWS} [data-action="switch-now"]`); await away(); }
+    if (await there(`${NEWS} [data-action="switch-now"]`)) await click(`${NEWS} [data-action="switch-now"]`);
     const moved = await maybe('vega on Main', async () => runsOf(vega).at(-1) === null, 60_000);
     check('B4a', moved && runsOf(vega).length === 2 && runsOf(atlas).length === 2, 'Switch now: vega goes on on Main, in its own conversation', { atlas: runsOf(atlas), vega: runsOf(vega) });
     const after = await maybe('nobody follows', async () => { const t = await text(NEWS); return t !== null && !/follow/.test(t) ? t : null; }, 60_000);

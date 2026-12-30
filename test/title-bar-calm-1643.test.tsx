@@ -257,6 +257,26 @@ describe('two notices in the Accounts panel', () => {
         expect([top(), slots().length]).toEqual([was, 3]);
     });
 
+    it('the empty place closes once the mouse leaves the panel, and not before', async () => {
+        await show(12, null); await panel(); await show(12, OFFER); await show(0, OFFER);
+        const box = document.querySelector('[data-account-popover="claude"]')!, was = top();
+        await act(async () => { box.dispatchEvent(new Event('pointermove', { bubbles: true })); });
+        expect([slots().length, top()]).toEqual([2, was]);
+        await act(async () => { box.dispatchEvent(new Event('pointerleave')); });
+        expect(slots().map((el) => [el.childElementCount, el.style.minHeight])).toEqual([[1, '']]);
+    });
+
+    it('and in a panel of another width', async () => {
+        const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!; let wide = 400;
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => wide });
+        try {
+            await show(12, null); await panel(); await show(12, OFFER); await show(0, OFFER);
+            expect(slots()).toHaveLength(2);
+            wide = 300; await show(0, OFFER);
+            expect(slots().map((el) => [el.childElementCount, el.style.minHeight])).toEqual([[1, '']]);
+        } finally { Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width); }
+    });
+
     it('CONTROL: the question a person opened in it is asked right there', async () => {
         const stays = (offer: SwitchOffer | null) => act(async () => {
             const view = { ...accountsView(KNOWN, [], { claude: A }, {})[0]!, stillOn: [{ accountId: B, label: 'Account 2', count: 1, stays: 'its chat was not found' }] };
