@@ -41,7 +41,10 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
     const live = new Set(midTurnAgents(sessions.map((a) => ({ id: a.id, inTurn: a.probe?.inTurn ?? null }))));
     const resumeOwed = new Set<string>(pending.interrupted);
     const midTurn = sessions.filter((a) => live.has(a.id) || resumeOwed.has(a.id)).map((a) => a.id);
-    return Promise.all([ports.markRunningAtQuit(comeBack), ports.markInterruptedAtQuit(midTurn)]);
+    // Both are over before this is, also when one fails: what follows ends Genie.
+    const written = await Promise.allSettled([ports.markRunningAtQuit(comeBack), ports.markInterruptedAtQuit(midTurn)]);
+    for (const one of written) if (one.status === 'rejected') throw one.reason;
+    return written;
 }
 
 /**

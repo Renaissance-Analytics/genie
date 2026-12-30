@@ -55,10 +55,6 @@ async function streams(id) {
 /** Genie started: its launcher, and the host through it. */
 async function start() {
     if (!alive(launcherPid())) {
-        // On Windows its pipe can outlive its process for a moment, and a launcher started in it says that one is running already.
-        const from = Date.now(), pipe = () => WIN && readdirSync('//./pipe/').some((name) => name.startsWith('genie-launcher-'));
-        if (!await until(() => !pipe(), 30_000, 50)) throw new Error('the pipe of the launcher that ended is still there');
-        if (Date.now() - from > 100) console.log(`  the pipe of the launcher that ended was there for ${Date.now() - from} ms more`);
         const log = openSync(LAUNCHER_LOG, 'a');
         spawn(LAUNCHER, ['serve'], { detached: true, stdio: ['ignore', log, log], windowsHide: false, env: { ...h.env, GENIE_LAUNCHER_TRAY_PROBE: '1' } }).unref();
         if (!await until(() => alive(launcherPid()), 30_000)) throw new Error(`the launcher did not start: ${readOr(LAUNCHER_LOG).slice(-400)}`);

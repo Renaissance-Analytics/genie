@@ -823,14 +823,32 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+const ALREADY_RUNNING: &str = "Genie's launcher is already running for this user";
+
+fn recorded_pid(roots: &Roots) -> Option<u64> {
+    std::fs::read_to_string(roots.runtime_dir().join("launcher.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["pid"].as_u64())
+}
+
 fn already_running(roots: &Roots) -> String {
-    let pid = std::fs::read_to_string(roots.runtime_dir().join("launcher.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["pid"].as_u64());
-    match pid {
-        Some(p) => format!("Genie's launcher is already running for this user (pid {p})."),
-        None => "Genie's launcher is already running for this user.".to_string(),
+    match recorded_pid(roots) {
+        Some(p) => format!("{ALREADY_RUNNING} (pid {p})."),
+        None => format!("{ALREADY_RUNNING}."),
+    }
+}
+
+/// How long a start waits for a launcher that is ending.
+const ENDING: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Takes what one launcher per user holds. A launcher that ends takes its record away first and lets go of the rest as it is
+/// gone (exit_launcher; on Windows its pipe is there as long as a client has its own end open), so a Genie opened in that
+/// moment waits for it (Tynn #1602). One that the record names, and that runs, is running: said at once.
+fn once_let_go<T>(roots: &Roots, mut take: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let t = std::time::Instant::now();
+    loop {
+        match take() {
+            Err(why) if why.starts_with(ALREADY_RUNNING) && t.elapsed() < ENDING && !recorded_pid(roots).is_some_and(|pid| pid_alive(pid as u32)) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            other => return other,
+        }
     }
 }
 
@@ -972,14 +990,16 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
     #[cfg(unix)]
     let lock = match handover {
         Some(_) => retry(bound, || single_instance(&roots))?,
-        None => single_instance(&roots)?,
+        None => once_let_go(&roots, || single_instance(&roots))?,
     };
     crate::folder::sweep(&roots);
     let endpoint = endpoint(&roots)?;
     let listener = match handover {
         Some(_) => retry(bound, || LocalListener::bind_handed_over(&endpoint).map_err(|e| format!("the launcher's endpoint {endpoint} was not let go: {e}")))?,
-        None => LocalListener::bind(&endpoint).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists { already_running(&roots) } else { format!("the launcher's endpoint {endpoint} could not be made: {e}") }
+        None => once_let_go(&roots, || {
+            LocalListener::bind(&endpoint).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists { already_running(&roots) } else { format!("the launcher's endpoint {endpoint} could not be made: {e}") }
+            })
         })?,
     };
     let token = new_token()?;
