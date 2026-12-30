@@ -52,14 +52,14 @@ export function HelpButton({ label, title, touch = false, children, marks = {} }
             <Popover.Trigger>
                 <Button ref={button} type="button" variant="circle" size={touch ? 'md' : 'xs'} icon="circle-help" aria-label={label} title={label} className={`shrink-0 rounded-full ${thumb(touch)}`} {...marks} />
             </Popover.Trigger>
-            <Popover.Content aria-label={label} data-what-is-this="" onKeyDown={onKeyDown} className="w-80 max-w-[calc(100vw-1rem)] overflow-hidden border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[13px] text-[var(--fg-1)] dark:border-[var(--border-1)] dark:bg-[var(--surface-raised)] dark:text-[var(--fg-1)]">
+            <Popover.Content aria-label={label} data-what-is-this="" onKeyDown={onKeyDown} className="w-96 max-w-[calc(100vw-1rem)] overflow-hidden border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[13px] text-[var(--fg-1)] dark:border-[var(--border-1)] dark:bg-[var(--surface-raised)] dark:text-[var(--fg-1)]">
                 {/* What is free above or below the ?, whichever is more, is at least half the window less half the ? and the gaps. */}
-                <div ref={panel} tabIndex={-1} className="flex max-h-[calc(50dvh-2.5rem)] flex-col gap-2 overflow-y-auto p-3 outline-none">
-                    <div className="flex items-start justify-between gap-2">
+                <div ref={panel} tabIndex={-1} className="flex max-h-[calc(50dvh-2.5rem)] flex-col outline-none">
+                    <div className="flex shrink-0 items-start justify-between gap-2 px-3 pb-1 pt-2">
                         <div className="min-w-0 flex-1 text-sm font-medium">{title}</div>
                         <Button type="button" size={touch ? 'md' : 'xs'} variant="ghost" icon="x" aria-label="Close" title="Close" data-action="close-help" onClick={() => change(false)} className={`shrink-0 ${thumb(touch)}`} />
                     </div>
-                    {children}
+                    <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-3 pb-3">{children}</div>
                 </div>
             </Popover.Content>
         </Popover>

@@ -144,10 +144,10 @@ describe('how it opens and closes', () => {
     it('it is no part of the page\'s flow, answers nothing, and only one is open', async () => {
         await page();
         await openGroup('unresolved');
-        const before = box.innerHTML.replace(/aria-(expanded|controls)="[^"]*"/g, '');
+        const before = box.innerHTML.replace(/ aria-(expanded|controls)="[^"]*"/g, '');
         await open(at('[data-compliance-next] [data-help]'));
         expect(box.contains(panel())).toBe(false);
-        expect(box.innerHTML.replace(/aria-(expanded|controls)="[^"]*"/g, '')).toBe(before);
+        expect(box.innerHTML.replace(/ aria-(expanded|controls)="[^"]*"/g, '')).toBe(before);
         const other = all('[data-open-question] [data-help]').at(-1)!;
         await act(async () => { other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
         await press(other);

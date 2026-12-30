@@ -184,7 +184,7 @@ try {
             const p = panel.getBoundingClientRect(), row = ask.closest('[data-compliance-next], [data-open-question]');
             const answers = [...(row?.querySelectorAll('[data-answer]') ?? [])];
             const over = answers.filter((b) => { const r = b.getBoundingClientRect(); return r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom; });
-            const inner = panel.firstElementChild;
+            const inner = panel.firstElementChild.lastElementChild;
             return { over: over.map((b) => b.dataset.answer), inSight: p.left >= 0 && p.top >= 0 && p.right <= innerWidth && p.bottom <= innerHeight, answers: row ? answers.length : null, below: inner.scrollHeight - inner.clientHeight, says: panel.textContent.slice(0, 160) };
         }, selector), 10_000, 100);
         check(open !== null && open.inSight && open.over.length === 0 && open.answers !== 0, `10-${name}-opens-in-sight-and-leaves-yes-and-no-free`, JSON.stringify(open));
@@ -213,7 +213,7 @@ try {
     }
     await press('[data-obligation="OBL-HIPAA"] [data-help]');
     await press('[data-what-is-this] [data-action="show-sources"]');
-    check(Boolean(await until(() => page(() => document.querySelectorAll('[data-what-is-this] a[href^="https:"]').length > 0), 10_000, 100)), '10-the-sources-are-one-click-further');
+    check(Boolean(await until(() => page(() => { const links = [...document.querySelectorAll('[data-what-is-this] a[href^="https:"]')], last = links.at(-1)?.getBoundingClientRect(); return last !== undefined && links.at(-1).contains(document.elementFromPoint(last.x + 20, last.y + last.height / 2)); }), 10_000, 100)), '10-the-sources-are-one-click-further-and-in-sight');
     await shot('10-sources');
 } catch (error) {
     check(false, 'the-check-threw', error instanceof Error ? error.stack ?? error.message : String(error));

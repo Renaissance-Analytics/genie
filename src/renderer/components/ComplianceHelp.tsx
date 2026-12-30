@@ -1,5 +1,5 @@
 import { Button, Icon, Skeleton } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Obligation, ObligationId, Source, SourceId } from '../../core/compliance/types.js';
 import type { RecordReply } from '../../core/compliance-view.js';
 import type { Compliance } from '../use-compliance.js';
@@ -63,19 +63,23 @@ function Plain({ id, record, touch, whole = false }: Shared & { id: ObligationId
 
 function Sources({ ids, checked, record, touch }: Shared & { ids: readonly SourceId[]; checked: string }) {
     const [open, setOpen] = useState(false);
+    const list = useRef<HTMLUListElement>(null);
+    /** What was asked for is seen, also where the text above it fills the panel. */
+    const shown = useCallback((): void => list.current?.scrollIntoView({ block: 'nearest' }), []);
     return (
         <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <span data-checked="" className={MUTED}>{checked}</span>
                 <Button type="button" size={touch ? 'md' : 'xs'} icon={open ? 'chevron-down' : 'chevron-right'} data-action="show-sources" aria-expanded={open} onClick={() => setOpen(!open)} className={thumb(touch)}>Sources</Button>
             </div>
-            {open ? <ul className="flex flex-col gap-1.5">{ids.map((id) => <li key={id}><OneSource id={id} record={record} touch={touch} /></li>)}</ul> : null}
+            {open ? <ul ref={list} className="flex flex-col gap-1.5">{ids.map((id) => <li key={id}><OneSource id={id} record={record} touch={touch} onShown={shown} /></li>)}</ul> : null}
         </div>
     );
 }
 
-function OneSource({ id, record, touch }: Shared & { id: SourceId }) {
+function OneSource({ id, record, touch, onShown }: Shared & { id: SourceId; onShown: () => void }) {
     const read = useRecord(id, record);
+    useEffect(() => { if (read !== null) onShown(); }, [read, onShown]);
     if (read === null) return <Skeleton shape="text" width="60%" />;
     if (!read.ok) return <p role="alert" className="text-[var(--danger)]">{read.reason}</p>;
     const s = read.record as Source;
