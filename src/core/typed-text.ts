@@ -55,7 +55,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/QuestionForm.tsx': { '`note${i}`': 'kept' },
     'components/RepoChangesPanel.tsx': { 'New branch name': 'open', 'CommitComposer': 'open', 'Tag name': 'open' },
     'components/SafeModeBanner.tsx': { 'data-crash-report-text': 'open', 'data-crash-report-notes': 'open' },
-    'components/Sidebar.tsx': { 'agentView ? \'Filter agents\' : \'Filter workspaces\'': 'search' },
+    'components/Sidebar.tsx': { 'Filter workspaces': 'search' },
     'components/SitePanel.tsx': { 'moic.gen': 'address' },
     'components/TynnBoardForms.tsx': { 'Title': 'kept', 'Description': 'kept', 'Why': 'kept' },
     'components/TynnBoardPanel.tsx': { '`Why: ${step.label}`': 'kept' },

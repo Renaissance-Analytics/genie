@@ -122,7 +122,7 @@ const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
 /** One status colour for the whole row, fidelity dot and census chip. */
-/** The map lives in `agent-status-color.ts`: the sidebar's agent list draws the same colours (Tynn #687). */
+/** The map lives in `agent-status-color.ts`. */
 const stateStyle = agentStatusStyle;
 
 const STATUS_TONE = {
