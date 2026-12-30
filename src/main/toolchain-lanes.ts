@@ -13,7 +13,7 @@ export const langLane = (lang: DefaultLang): string => `lang ${lang}`;
 /** The system's package managers, and its installers that ask for the administrator: they lock the whole system themselves. */
 export const PACKAGES = 'packages';
 const NAMES: Readonly<Record<string, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', docker: 'Docker', git: 'Git', gh: 'GitHub CLI', npm: 'npm', composer: 'Composer', vcredist: 'the Visual C++ runtime' };
-const named = (tool: string): string => NAMES[tool] ?? (LANG_LABEL as Readonly<Record<string, string>>)[tool] ?? tool;
+export const named = (tool: string): string => NAMES[tool] ?? (LANG_LABEL as Readonly<Record<string, string>>)[tool] ?? tool;
 const CLI_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code' };
 
 /** A tool that brings its own updater touches itself, or the language it comes with; any other goes through the system's package manager. */
