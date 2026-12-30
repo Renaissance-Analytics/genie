@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+/**
+ * Tynn #1648: a site shown in a workspace tab stays inside its panel. A real Genie in its own window, on a TEST MACHINE only; the
+ * workspace has several tabs with long names, and two sites with pages of their own.
+ *   node scripts/site-inside-cdp.mjs <out>
+ * Pictures at 480, 760, 1000 and 1440:
+ *   1 a site alone in its tab     2 two sites beside each other     3 (480) a tab that is scrolled sideways     4 Hosting, a part of Genie missing
+ * Checked: the page lies in its box and over nothing else, all of the sidebar and of the tab's bars can be pressed, the page can be used,
+ * nothing scrolls sideways, and a page goes with its box in the same frame when its tab is scrolled or the window gets another size.
+ * `### site-inside <check>=PASS|FAIL`, then `### site-inside=`.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join, resolve } from 'node:path';
+import { click, drawn, text, uncover } from './cdp-hands.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+
+const OUT = resolve(process.argv[2] ?? 'ci-out/site-inside');
+const failures = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
+const words = (s) => JSON.stringify(s);
+const check = (ok, name, detail = '') => { console.log(`### site-inside ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 700)}`}`); if (!ok) failures.push(name); return ok; };
+
+let live = null;
+const over = async () => {
+    const g = live; live = null;
+    if (g) {
+        if (failures.length > 0) { console.log(`--- ${g.host.name}'s host log`); for (const l of g.host.log().split('\n').slice(-30)) console.log(l.slice(0, 260)); }
+        await g.end().then((ok) => check(ok, 'z-everything-started-is-ended'), (e) => check(false, 'z-the-end', e.message));
+    }
+    console.log(`### site-inside=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
+    process.exit(failures.length ? 1 : 0);
+};
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
+setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).unref();
+mkdirSync(OUT, { recursive: true });
+
+const SIZES = [[480, 800], [760, 800], [1000, 800], [1440, 900]];
+const SITE = 'storefront.gen', DOCS = 'handbook-of-the-storefront.gen';
+/** What each site was asked for. */
+const asked = [];
+const page = (name, color, items) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>body{font:16px sans-serif;margin:0;background:${color};color:#2b2620}header{padding:16px 24px;border-bottom:1px solid #0002}main{padding:8px 24px}a{color:inherit;display:block;padding:14px 0;border-bottom:1px solid #0001}</style><header><b>${name}</b></header><main><a id="first" href="/first">${items[0]}</a>${items.slice(1).map((i) => `<a href="#">${i}</a>`).join('')}</main>`;
+const serve = async (name, color, items) => { const s = createServer((req, res) => { asked.push(`${name} ${req.url}`); res.setHeader('content-type', 'text/html'); res.end(page(name, color, items)); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); s.unref(); return s.address().port; };
+const GOODS = ['Apples from the orchard', 'Bread, baked this morning', 'Cheese of the week', 'Honey', 'Jam and marmalade', 'Milk', 'Oats', 'Pears', 'Plums', 'Walnuts'];
+const PAGES = ['How an order is packed', 'Opening hours over the holidays', 'Prices and their labels', 'Returns', 'Suppliers', 'The till', 'Who has the keys'];
+const TABS = [
+    { id: 'alone', name: 'Storefront', layout: 'single', cells: [{ kind: 'site', ref: SITE }] },
+    { id: 'beside', name: 'The storefront beside its handbook for new people', layout: 'columns-2', cells: [{ kind: 'site', ref: SITE }, { kind: 'site', ref: DOCS }] },
+    { id: 'plain', name: 'Pictures for the front page', layout: 'grid-2x2', cells: [null, null, null, null] },
+    { id: 'more', name: 'Files', layout: 'single', cells: [{ kind: 'files', ref: null }] },
+];
+
+/** Where each shown page is and its box, and what is wrong in the window. */
+const look = (p) => p.evaluate(() => {
+    const seen = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0;
+    const main = document.querySelector('main'), pane = main.getBoundingClientRect(), wrong = [];
+    const pages = [...document.querySelectorAll('webview')].filter((w) => getComputedStyle(w).visibility === 'visible' && seen(w)).map((w) => {
+        const f = w.parentElement.getBoundingClientRect(), b = w.getBoundingClientRect();
+        const l = Math.max(f.left, b.left), t = Math.max(f.top, b.top), r = Math.min(f.right, b.right), d = Math.min(f.bottom, b.bottom);
+        if (l < pane.left - 1 || t < pane.top - 1 || r > pane.right + 1 || d > pane.bottom + 1) wrong.push(`a page is out of its pane: ${[l, t, r, d].map(Math.round)} in ${[pane.left, pane.top, pane.right, pane.bottom].map(Math.round)}`);
+        return [l, t, r - l, d - t].map(Math.round);
+    });
+    const boxes = [...document.querySelectorAll('[data-site-panel-box]')].filter(seen).map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); });
+    const named = (e) => (e.getAttribute('data-action') ?? e.getAttribute('data-site-action') ?? e.getAttribute('data-layout-option') ?? e.getAttribute('aria-label') ?? e.innerText ?? '').slice(0, 40);
+    const press = (sel, inside) => { for (const e of document.querySelectorAll(sel)) {
+        if (!seen(e)) continue;
+        const b = e.getBoundingClientRect();
+        if (inside && (b.left < pane.left - 1 || b.right > pane.right + 1)) { wrong.push(`${named(e)}: out at the side`); continue; }
+        for (const x of [b.left + 2, b.left + b.width / 2, b.right - 2]) { const top = document.elementFromPoint(x, b.top + b.height / 2); if (!(top && (e.contains(top) || top.contains(e)))) { wrong.push(`${named(e)}: covered at ${Math.round(x)}`); break; } }
+    } };
+    press(':is([data-rail="collapsed"], [data-rail="expanded"]) :is(button, a)', false);
+    press('[data-designer-bar] button, [data-site-bar] button', true);
+    if (main.scrollWidth > main.clientWidth) wrong.push(`the tab scrolls sideways: ${main.scrollWidth} in ${main.clientWidth}`);
+    if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the window scrolls sideways');
+    for (const b of document.querySelectorAll('[data-panel]')) if (seen(b) && b.scrollWidth > b.clientWidth) wrong.push(`a panel scrolls sideways: ${b.scrollWidth} in ${b.clientWidth}`);
+    return { pages, boxes, wrong };
+});
+const same = (now) => words(now.pages.toSorted((a, b) => a[0] - b[0])) === words(now.boxes.toSorted((a, b) => a[0] - b[0]));
+
+try {
+    const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });
+    const sites = { storefrontaaaaaaa: site('storefront', SITE, await serve('Storefront', '#f3efe6', GOODS)), handbookaaaaaaaaa: site('handbook', DOCS, await serve('Handbook', '#e6eef3', PAGES)) };
+    const g = live = await twoGenies({ out: OUT, say, host: { port: 9506, agents: ['atlas', 'juno', 'documentation-and-screenshots', 'wren'].map((name, n) => ({ id: `agent_${(n + 1).toString(16).repeat(16)}`, name })), seed: ({ workspace }) => writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project', sites }, null, 2)}\n`) } });
+    await g.host.start();
+    const p = g.host.page;
+    await uncover(g.host, p);
+    await closeWhatsNew((e) => p.evaluate(e));
+    const genie = '(window.genieTest ?? window.genie)';
+    const listed = () => p.evaluate(`${genie}.features.snapshot().then((d) => (d.hosting?.sites ?? []).map((x) => ({ id: x.id, host: x.host, state: x.state })))`);
+    const up = await until(async () => {
+        const all = (await listed()).filter((s) => [SITE, DOCS].includes(s.host)), down = all.filter((s) => !['running', 'external'].includes(s.state));
+        if (all.length === 2 && down.length === 0) return all;
+        for (const s of down) if (s.state !== 'starting') await p.evaluate(`${genie}.features.act(${words({ kind: 'hosting.startSite', siteId: s.id })}).then(() => true, () => false)`);
+        return null;
+    }, 90_000, 1_000);
+    await p.evaluate((workspace, value) => (window.genieTest ?? window.genie).workspaces.setSetting(workspace, 'workspace_tabs', value), WORKSPACE, words({ tabs: TABS }));
+    const go = (to) => p.evaluate((h) => { window.location.hash = h; return true; }, `#genie://${to}`);
+    const tab = (id) => go(`workspace/${WORKSPACE}?view=tab:${id}`);
+    /** As many pages as boxes, each where its box is. */
+    const settled = (n) => until(async () => { const now = await look(p); return now.pages.length === n && same(now) ? now : null; }, 60_000, 250);
+    const each = async (name, n, small) => {
+        for (const [w, h] of SIZES) {
+            await p.size(w, h); await sleep(500);
+            const now = await settled(n) ?? await look(p);
+            check(now.pages.length === n && same(now) && now.wrong.length === 0 && now.boxes.every((b) => b[2] >= small && b[3] >= 200), `${name}-at-${w}`, words(now));
+            await p.shot(join(OUT, `${name}-${w}.png`));
+        }
+        await p.size(...SIZES[0]); await sleep(500);
+    };
+
+    await p.size(...SIZES[0]);
+    await tab('alone');
+    if (!check(up !== null && await settled(1) !== null, '0-CONTROL-the-site-is-in-its-tab', words(up))) throw new Error('no site');
+    await sleep(2_000);
+
+    await each('1-alone', 1, 380);
+    // Its page can be used: what cuts it takes no press away.
+    const first = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
+    for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, ...first, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+    check(await until(() => asked.includes('Storefront /first'), 10_000, 100), '1b-a-press-on-the-page-reaches-it', words(asked.slice(-4)));
+
+    await tab('beside');
+    check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
+    await each('2-beside', 2, 150);
+
+    // THE SIDEBAR while a site is shown: a press in its rightmost pixels, where the page used to lie.
+    await tab('alone'); await settled(1);
+    const edge = await p.evaluate(() => { const b = document.querySelector('[data-rail="collapsed"] button').getBoundingClientRect(); return { x: b.right - 3, y: b.top + b.height / 2 }; });
+    check(await p.evaluate((at) => document.elementFromPoint(at.x, at.y)?.closest('[data-rail="collapsed"]') !== null, edge), '2b-the-edge-of-the-sidebar-is-the-sidebars', words(edge));
+
+    // A TAB THAT IS SCROLLED. Nothing of Genie's is that wide any more, so this one is made so: its page goes along, and is cut.
+    await p.evaluate(() => { const s = document.createElement('style'); s.id = 'wide'; s.textContent = '[data-designed-tab] { min-width: 760px; }'; document.head.append(s); return true; });
+    check(await until(() => p.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth > m.clientWidth + 300; }), 10_000, 100), '3a-CONTROL-the-tab-can-be-scrolled');
+    const drift = (steps) => p.evaluate(async (n) => {
+        const main = document.querySelector('main'), frame = () => new Promise((r) => requestAnimationFrame(r)), far = [];
+        for (let i = 1; i <= n; i += 1) {
+            main.scrollLeft = i * 15; await frame(); await frame();
+            const w = [...document.querySelectorAll('webview')].find((x) => getComputedStyle(x).visibility === 'visible'), box = document.querySelector('[data-site-panel-box]');
+            far.push(w ? Math.abs(w.getBoundingClientRect().left - box.getBoundingClientRect().left) : 9999);
+        }
+        return { most: Math.max(...far), at: main.scrollLeft };
+    }, steps);
+    const went = await drift(16), cut = await look(p);
+    check(went.at === 240 && went.most <= 1, '3-the-page-goes-with-its-box-within-a-frame', words(went));
+    check(cut.pages.length === 1 && cut.wrong.every((w) => /scrolls sideways|out at the side/.test(w)) && cut.boxes[0][0] < cut.pages[0][0], '3b-and-lies-over-nothing-beside-its-pane', words(cut));
+    await p.shot(join(OUT, '3-scrolled-480.png'));
+    await p.size(620, 800); await sleep(400);
+    const wider = await look(p);
+    check(wider.pages.length === 1 && wider.wrong.every((w) => /scrolls sideways|out at the side/.test(w)), '3c-nor-in-another-width', words(wider));
+    await p.evaluate(() => { document.querySelector('#wide').remove(); return true; });
+
+    // A PART OF GENIE IS MISSING, as it is on this machine: Genie runs from its sources, with no Caddy beside it.
+    await p.size(...SIZES[0]);
+    await go('hosting');
+    const OFF = '[data-frontdoor-line="off"]';
+    check(await drawn(p, OFF, 30_000) && await p.evaluate(() => [...document.querySelectorAll('webview')].every((w) => getComputedStyle(w).visibility === 'hidden')), '4a-CONTROL-the-line-is-there-and-no-page-lies-over-it', await text(p, OFF));
+    /** The line without its details, and whether those are open. */
+    const line = await p.evaluate((s) => { const e = document.querySelector(s).cloneNode(true), more = e.querySelector('details'), open = more?.open; more?.remove(); return { says: e.textContent, open }; }, OFF);
+    check(/^A part of Genie is missing on this machine/.test(line.says) && !/Caddy|runtime/.test(line.says) && line.open === false, '4-it-says-what-does-not-work-and-what-does', words(line));
+    for (const [w, h] of [SIZES[0], SIZES[3]]) { await p.size(w, h); await sleep(400); await p.shot(join(OUT, `4-a-part-is-missing-${w}.png`)); }
+    await p.size(...SIZES[0]); await sleep(300);
+    check(await click(p, `${OFF} summary`) && await until(() => p.evaluate((s) => document.querySelector(`${s} details`).open, OFF), 5_000, 100) && /There is no Caddy at /.test(await text(p, OFF) ?? '') && await p.evaluate((s) => { const e = document.querySelector(s); return e.scrollWidth <= e.clientWidth + 1; }, OFF), '4b-where-it-looked-is-in-the-details', await text(p, OFF));
+    await p.shot(join(OUT, '5-its-details-480.png'));
+} catch (error) {
+    check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
+    if (live) await live.host.page?.shot(join(OUT, 'at-the-failure.png')).catch(() => {});
+}
+await over();
