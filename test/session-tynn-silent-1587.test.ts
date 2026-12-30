@@ -40,8 +40,8 @@ const verifyHost = (hello: Record<string, unknown>): string | null => {
 };
 
 /** How Tynn answers now. */
-type Mood = 'yes' | 'no' | 'device removed' | 'unknown grant' | 'busy' | 'fault' | 'gateway' | 'not reached' | 'hangs';
-const SILENT: Mood[] = ['busy', 'fault', 'gateway', 'not reached', 'hangs'];
+type Mood = 'yes' | 'no' | 'device removed' | 'unknown grant' | 'busy' | 'fault' | 'gateway' | 'not reached' | 'unreadable' | 'says nothing' | 'hangs';
+const SILENT: Mood[] = ['busy', 'fault', 'gateway', 'not reached', 'unreadable', 'says nothing', 'hangs'];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 const ANSWERS: Record<Mood, () => Promise<Response>> = {
     yes: async () => json(200, { active: true }),
@@ -52,6 +52,9 @@ const ANSWERS: Record<Mood, () => Promise<Response>> = {
     fault: async () => json(500, { message: 'Server Error' }),
     gateway: async () => new Response('<html>Bad Gateway</html>', { status: 502 }),
     'not reached': async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+    // A 200 that is no answer: a page of something in between, cut off, or without a word about the grant.
+    unreadable: async () => new Response('<html>Sign in to this network</html>', { status: 200 }),
+    'says nothing': async () => json(200, {}),
     hangs: () => new Promise(() => {}),
 };
 
@@ -63,6 +66,11 @@ let onlyGrant: string | null;
 /** Grants Tynn took back, one by one. */
 let takenBack: Set<string>;
 let lastYes: number;
+/** The next question is answered this much later, with what Tynn knew when it was asked. */
+let answersAfter: number;
+/** Tynn's keys now, and whether it gives them out. */
+let kids: string[];
+let keysMood: Mood | null;
 let narrow: boolean;
 let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
@@ -73,17 +81,18 @@ const seconds = async (n: number) => { await vi.advanceTimersByTimeAsync(n * 100
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; takenBack = new Set(); lastYes = 0; narrow = false; connections = [];
+    mood = 'yes'; asked = []; lastAsked = ''; onlyGrant = null; takenBack = new Set(); lastYes = 0; answersAfter = 0; kids = ['tynn-1']; keysMood = null; narrow = false; connections = [];
     relay = fakeRelay(verifyHost);
     const ports = relayHostPorts({
         tynnHost: 'https://tynn.example.com', workstationId: WS_ID, authHeader: () => 'x',
         fetch: async (url, init) => {
             const now = mood;
-            if (url.endsWith('/grants/public-keys')) return now === 'yes' ? json(200, { keys: [tynnJwk] }) : ANSWERS[now]();
+            if (url.endsWith('/grants/public-keys')) { const k = keysMood ?? now; return k === 'yes' ? json(200, { keys: kids.map((kid) => ({ ...tynnJwk, kid })) }) : ANSWERS[k](); }
             asked.push(Date.now());
             lastAsked = (JSON.parse(String(init?.body)) as { token: string }).token;
             if (onlyGrant !== null && lastAsked !== onlyGrant) return ANSWERS['device removed']();
             if (takenBack.has(lastAsked)) return ANSWERS.no();
+            if (answersAfter > 0) { const wait = answersAfter; answersAfter = 0; await new Promise((done) => setTimeout(done, wait)); return ANSWERS[now](); }
             if (now === 'yes') lastYes = Date.now();
             return ANSWERS[now]();
         },
@@ -101,16 +110,16 @@ beforeEach(async () => {
 });
 afterEach(() => { link.close(); vi.useRealTimers(); });
 
-async function open(renew = false, kid?: string): Promise<{ ok: true; transport: RelayMemberTransport } | { ok: false; reason: string }> {
+async function open(renew: boolean | (() => string) = false, kid?: string): Promise<{ ok: true; transport: RelayMemberTransport } | { ok: false; reason: string }> {
     const pop = PopKeypair.generate();
     const opening = openRelayMember({
         socket: relay.socket, relayUrl: RELAY, workstationId: WS_ID, grant: grantFor(pop, {}, kid), hostPublicKey: hostDer.toString('base64'), pop,
-        ...(renew ? { renew: async () => ({ ok: true as const, token: grantFor(pop) }) } : {}),
+        ...(renew ? { renew: async () => ({ ok: true as const, token: grantFor(pop, {}, typeof renew === 'function' ? renew() : undefined) }) } : {}),
     });
     await seconds(1);
     return opening;
 }
-async function guest(renew = false): Promise<RelayMemberTransport> {
+async function guest(renew: boolean | (() => string) = false): Promise<RelayMemberTransport> {
     const r = await open(renew);
     if (!r.ok) throw new Error(r.reason);
     return r.transport;
@@ -233,6 +242,27 @@ describe('what ends a session at once, as before', () => {
         await link.revalidate(); await mail; await settle();
         expect(t.closedBecause()).toMatch(/^Tynn did not answer/);
     });
+    it('a yes to a question asked before the revocation does not count: Tynn is asked anew', async () => {
+        const t = await guest();
+        answersAfter = 5_000;
+        const mail = connections[0]!.recheck!();
+        await settle();
+        mood = 'no';
+        const before = asked.length;
+        await link.revalidate(); await settle();
+        expect(asked.length).toBe(before + 1);
+        expect(t.closedBecause()).toBe('Tynn no longer allows this connection.');
+        await seconds(6); await mail;
+        expect(t.closedBecause()).toBe('Tynn no longer allows this connection.');
+    });
+    it('nor for somebody who is being let in just then', async () => {
+        answersAfter = 5_000;
+        const opening = open();
+        await settle();
+        mood = 'no'; await link.revalidate(); await seconds(6);
+        const r = await opening;
+        expect(r.ok ? r.transport.closedBecause() : r.reason).toBe('Tynn no longer allows this connection.');
+    });
     it('this machine lets fewer people in, and Tynn does not answer', async () => {
         const t = await guest();
         mood = 'busy'; narrow = true; await seconds(31);
@@ -248,7 +278,7 @@ describe('what ends a session at once, as before', () => {
 });
 
 describe('without an answer nothing new is taken', () => {
-    it.each(['busy', 'fault', 'gateway', 'not reached'] as const)('nobody is let in (%s)', async (how) => {
+    it.each(['busy', 'fault', 'gateway', 'not reached', 'unreadable', 'says nothing'] as const)('nobody is let in (%s)', async (how) => {
         // Its keys are known already, so it is the question about the grant that has no answer.
         await guest();
         mood = how;
@@ -284,6 +314,41 @@ describe('a renewal that meets a silence', () => {
     });
 });
 
+/** Tynn signs with a new key, and this machine cannot read which keys it has: that is no answer, not a forged grant. */
+describe('a key of Tynn that is not known here', () => {
+    const NO_ANSWER = 'Tynn did not answer whether this access still holds. Try again in a moment.';
+    it('a renewal signed with it while Tynn gives no keys: the session goes on, and takes it when Tynn does', async () => {
+        const t = await guest(() => 'tynn-2');
+        await seconds(9 * 60 + 50);
+        keysMood = 'busy'; await seconds(60);
+        expect(await works(t)).toBe(true);
+        kids = ['tynn-1', 'tynn-2']; keysMood = null; await seconds(8 * 60);
+        expect(await works(t)).toBe(true);
+    });
+    it('Tynn gives its keys and it is not among them: a clear no', async () => {
+        const t = await guest(() => 'tynn-2');
+        await seconds(10 * 60 + 5);
+        expect(t.closedBecause()).toBe('grant renewal refused: unknown signing key');
+    });
+    it('a wrong signature for a key that is known is a clear no, also while Tynn gives no keys', async () => {
+        const pop = PopKeypair.generate(), good = grantFor(pop), other = grantFor(PopKeypair.generate());
+        const forged = `${good.split('.').slice(0, 2).join('.')}.${other.split('.')[2]}`;
+        let down = false, introspected = 0;
+        const check = grantValidator({ workstationId: WS_ID, keys: async () => { if (down) throw new Error('busy'); return [tynnJwk]; }, introspect: async () => { introspected++; return true; } });
+        expect((await check(good)).ok).toBe(true);
+        down = true;
+        expect(await check(forged)).toEqual({ ok: false, reason: 'signature verification failed' });
+        expect(introspected).toBe(1);
+    });
+    it('nobody new is let in with it, nor while no key was ever read', async () => {
+        keysMood = 'fault';
+        expect(await open()).toEqual({ ok: false, reason: NO_ANSWER });
+        keysMood = null; await guest(); keysMood = 'busy';
+        expect(await open(false, 'tynn-2')).toEqual({ ok: false, reason: NO_ANSWER });
+        expect(connections).toHaveLength(1);
+    });
+});
+
 it('a renewal that Tynn refuses because the device was removed ends it in those words, and no others', async () => {
     const t = await guest(true);
     onlyGrant = lastAsked;
@@ -296,7 +361,7 @@ it('a renewal that Tynn refuses because the device was removed ends it in those 
 it('Tynn’s keys are not forgotten because it was busy when somebody came with a new one', async () => {
     const t = await guest();
     mood = 'busy';
-    expect(await open(false, 'tynn-2')).toMatchObject({ ok: false, reason: 'unknown signing key' });
+    expect(await open(false, 'tynn-2')).toMatchObject({ ok: false, reason: expect.stringMatching(/^Tynn did not answer/) });
     // Still busy at the next look at the first one, whose key was known.
     await seconds(35); mood = 'yes'; await seconds(60);
     expect(await works(t)).toBe(true);

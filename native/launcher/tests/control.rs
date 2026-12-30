@@ -24,6 +24,52 @@ fn one_launcher_per_user_and_it_says_so() {
     assert!(text(&out).contains("already running"), "{}", text(&out));
 }
 
+/// What a launcher that is ending holds for a moment more, with its record gone already (Tynn #1602).
+#[cfg(unix)]
+fn still_held(r: &Roots) -> std::fs::File {
+    use std::os::unix::io::AsRawFd;
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    let lock = std::fs::File::create(r.runtime_dir().join("launcher.lock")).unwrap();
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    lock
+}
+#[cfg(windows)]
+fn still_held(r: &Roots) -> genie_launcher::win::TestPipe {
+    genie_launcher::win::test_default_pipe(&genie_launcher::control::endpoint(r).unwrap()).unwrap()
+}
+fn let_go(#[cfg(unix)] held: std::fs::File, #[cfg(windows)] mut held: genie_launcher::win::TestPipe) {
+    #[cfg(windows)]
+    held.close();
+    drop(held);
+}
+
+#[test]
+fn started_while_the_one_before_it_ends_it_waits_for_it() {
+    let _one = one_at_a_time();
+    let (_b, r, key) = setup("after-stop");
+    let held = still_held(&r);
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let_go(held);
+    });
+    let l = start(&r, &key);
+    assert_eq!(launcher_pid(&r), Some(l.child.id()));
+    ending.join().unwrap();
+}
+
+#[test]
+fn one_that_never_lets_go_is_said_after_a_while() {
+    let _one = one_at_a_time();
+    let (_b, r, key) = setup("never-lets-go");
+    let held = still_held(&r);
+    let from = Instant::now();
+    let out = run(genie_in(&r, &key).arg("serve"));
+    assert_eq!(out.status.code(), Some(125));
+    assert!(text(&out).contains("already running"), "{}", text(&out));
+    assert!(from.elapsed() < Duration::from_secs(30), "{:?}", from.elapsed());
+    let_go(held);
+}
+
 #[test]
 fn launcher_json_says_pid_endpoint_build_and_schema() {
     let _one = one_at_a_time();

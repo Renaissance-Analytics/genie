@@ -2,7 +2,6 @@ import { Button, Icon } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { ledgerRow, waitsFor, type ComingBack, type TimedEvent } from '../../core/stream-view.js';
 import { lastTurnAt, openCallState, type CallsNow } from '../../core/call-state.js';
-import type { PromptDelivery } from '../../core/prompt-delivery.js';
 import type { TurnCard } from '../../core/turn-cards.js';
 import { StreamRow } from './StreamRow.js';
 
@@ -12,7 +11,7 @@ import { StreamRow } from './StreamRow.js';
  * Rows are the same `StreamRow` the ledger draws, so a turn reads the same either way.
  */
 
-const NO_DELIVERIES: ReadonlyMap<string, PromptDelivery> = new Map();
+const NO_DELIVERIES: ReadonlyMap<string, string> = new Map();
 
 const CHIP_TONE = { ok: 'text-[var(--success)]', violet: 'text-[var(--violet-400)]' } as const;
 
@@ -30,7 +29,7 @@ export interface TurnCardsProps {
     /** What the session says of calls without an end (core/call-state.ts); absent = the ledger's word: running. */
     calls?: CallsNow | undefined;
     /** How each queued message stands, and what the agent's next run begins with: what a kept message waits for. */
-    deliveries?: ReadonlyMap<string, PromptDelivery> | undefined;
+    deliveries?: ReadonlyMap<string, string> | undefined;
     coming?: ComingBack | undefined;
     /** The whole stream's newest turn is read from here, not from the rows a filter left. */
     activity: readonly TimedEvent[];

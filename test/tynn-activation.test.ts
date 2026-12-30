@@ -291,7 +291,8 @@ it('does not provision an unlinked or OS agent, refuses unknown workspace bindin
 it('genie-host recovers the Tynn agents when the account changes; the window only says its secrets moved, and notes a missing Tynn (genie#1234)', async () => {
     const main = await readFile('src/main/main.ts', 'utf8');
     const host = await readFile('src/main/genie-host.ts', 'utf8');
-    expect(/account\.onChange\(\(\) => \{ void tynnRecovery\?\.recover\(\); \}\)/.test(host), 'an account change asks the host’s recovery').toBe(true);
+    // ...and then looks at every agent's key, so the keys that no longer work are counted at once (Tynn #1616).
+    expect(host.includes('account.onChange(() => { void tynnRecovery?.recover().then(() => tynnRecovery?.kick()); });'), 'an account change asks the host’s recovery, and then has the keys looked at').toBe(true);
     // The one-time move is genie-host's own since Tynn #959 (2g-3b): it recovers its agents itself once something moved.
     expect(/tynnRecovery\?\.recover\(\{ secretsMoved: true \}\)/.test(host), 'genie-host recovers after a move by itself').toBe(true);
     expect(/tynn\(\)\.recovery\(/.test(main), 'the window tells the host nothing about its move').toBe(false);

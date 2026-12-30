@@ -15,18 +15,23 @@ import { reconnectDelay } from '../core/mobile.js';
  * - `accessChanged()`: Tynn took the access back, which a changed role does too (Tynn #1587). The hold is `changed`, and the host
  *   is dialled once, a new way in asked of Tynn as ever. Whatever comes of it, no dial follows by itself; and the connection it
  *   gave being taken back within a minute is not asked about again, so nothing goes round in a circle.
+ * - `ended()`: the connection ended for a reason that is no restart, such as Tynn having been silent (Tynn #1587). The hold is
+ *   `ended`, the window says that reason, and the host is dialled again: for as long as Tynn does not answer (`silentDelay`: 5 s
+ *   doubling to a minute), and once it does, for `giveUpAfterMs` as after a drop.
  * - `retryNow()`: the person pressed Retry. One dial now, the backoff started over; its outcome decides as above.
  *
  * `dial` says how a dial went: `connected`, `skew` (an older host), `failed`, or `over` (Tynn #1320: Tynn says the way in is
  * gone, a share link cancelled or expired; the hold lifts at once and the window shows that, with Retry). One run at a time; `stop()` ends it.
  */
-export type HostHold = 'restarting' | 'changed' | 'skew' | null;
-export type DialOutcome = 'connected' | 'skew' | 'failed' | 'over';
+export type HostHold = 'restarting' | 'changed' | 'ended' | 'skew' | null;
+/** `unanswered`: Tynn did not answer, which says nothing about the host. */
+export type DialOutcome = 'connected' | 'skew' | 'failed' | 'unanswered' | 'over';
 
 export interface HostReconnect {
     dropped(): void;
     skewed(): void;
     accessChanged(): void;
+    ended(): void;
     retryNow(): void;
     /** The person disconnected: the run ends and the hold lifts; a later drop starts a new one. */
     cancel(): void;
@@ -42,6 +47,11 @@ export const ACCESS_SETTLES_MS = 60_000;
 /** How long before older-host dial `attempt` (0-based): 20 s doubling, capped at 5 min. */
 export function skewDelay(attempt: number): number {
     return Math.min(HOST_SKEW_MAX_MS, HOST_SKEW_FIRST_MS * 2 ** Math.max(0, Math.min(attempt, 10)));
+}
+
+/** How long before the next dial after `attempt` + 1 that Tynn did not answer: 5 s doubling, capped at a minute. */
+export function silentDelay(attempt: number): number {
+    return Math.min(60_000, 5_000 * 2 ** Math.max(0, Math.min(attempt, 10)));
 }
 
 export function hostReconnect(input: {
@@ -60,7 +70,9 @@ export function hostReconnect(input: {
     let hold: HostHold = null;
     let attempt = 0;
     let skewAttempt = 0;
-    let since = 0;
+    let silentAttempt = 0;
+    /** Since when the host does not come back; `null`: not found out yet. */
+    let since: number | null = 0;
     /** When the last connection got by asking again came up. */
     let regainedAt = Number.NEGATIVE_INFINITY;
     // Each run has its own number: a dial that settles after a stop, a Retry or a new run decides nothing.
@@ -80,7 +92,15 @@ export function hostReconnect(input: {
             later(mine, skewWait(skewAttempt));
             return;
         }
-        if (hold === 'restarting') {
+        if (hold === 'ended' && outcome === 'unanswered') {
+            later(mine, silentDelay(silentAttempt++));
+            // Tynn's silence is not the host's: its five minutes count from when Tynn answers.
+            attempt = 0;
+            since = null;
+            return;
+        }
+        if (hold === 'restarting' || hold === 'ended') {
+            since ??= input.now();
             if (input.now() - since >= giveUpAfter) { end(); setHold(null); input.onGiveUp?.(); return; }
             attempt += 1;
             later(mine, delay(attempt));
@@ -106,6 +126,15 @@ export function hostReconnect(input: {
             attempt = 0;
             since = input.now();
             setHold('restarting');
+            later(run, delay(attempt));
+        },
+        ended: () => {
+            if (stopped || hold !== null) return;
+            end();
+            attempt = 0;
+            silentAttempt = 0;
+            since = null;
+            setHold('ended');
             later(run, delay(attempt));
         },
         skewed: () => {

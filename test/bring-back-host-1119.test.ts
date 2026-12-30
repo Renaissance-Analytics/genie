@@ -567,6 +567,17 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(await asked(w)).toBe('still there?');
     });
 
+    it.each(['a restart', 'a crash of Genie'] as const)('%s after it was started again, its text not known: asked for once, not the old one beside it (Tynn #1627)', async (what) => {
+        let w = busy();
+        await w.restart();
+        await asked(w);
+        w.say(helper(H1, 'Fix the links'), helper(H2, 'Read the log'), task({ event: 'started', taskId: 'bwait2', toolUseId: 'toolu_bwait2', taskType: 'local_bash', description: 'Wait for the build', isBackgrounded: true }));
+        if (what === 'a restart') await w.restart();
+        else { await w.host.settled(); w = world(); w.host.start(record, dir, { why: 'boot-restore' }); }
+        const words = (await asked(w)).split('\n').filter((l) => l.startsWith('- bwait'));
+        expect(words).toEqual(['- bwait2: Wait for the build']);
+    });
+
     it('Genie ended without a word (a crash): what the saved rows say was running is asked for', async () => {
         const crashed = busy();
         await crashed.host.settled();

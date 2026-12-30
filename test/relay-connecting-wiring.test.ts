@@ -88,7 +88,7 @@ describe('cut off by a machine that lets fewer people in now (Tynn #1293)', () =
     });
     it('it is said at once, not dialled again as if the machine were restarting', () => {
         expect(app).toMatch(/wayInOver\.current = opened\.over === true;\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
-        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
+        expect(app).toMatch(/const reason = transport\.closedBecause\(\) \?\? r\.reason;\s*tynnSilent\.current = noAnswer\(\{ reason \}\);\s*if \(overForGood\(reason\)\) wayInOver\.current = true;/);
     });
 });
 
@@ -117,17 +117,17 @@ describe('a connection that ended because the device was removed (Tynn #1587)', 
         // No answer is not a no.
         expect(afterAccessChange({ reason: 'Tynn could not be reached (offline)' })).toBe('Tynn could not be reached (offline)');
         expect(afterAccessChange({ reason: 'Server Error', unanswered: true })).toBe('Tynn could not be reached (Server Error)');
-        expect(app).toMatch(/const reason = hostHoldNow\.current === 'changed' \? afterAccessChange\(opened\) : opened\.reason;/);
+        expect(app).toMatch(/const reason = hostHoldNow\.current === 'changed' \|\| hostHoldNow\.current === 'ended' \? afterAccessChange\(opened\) : opened\.reason;/);
     });
     it('the window says that it asks again, and is kept meanwhile', () => {
         expect(app).toMatch(/hostHold === 'changed' && asked\.kind === 'working' && asked\.asking !== true \? \{ kind: 'reconnecting', because: 'access', step: asked\.step \}/);
-        expect(app).toMatch(/const over = state\?\.connected === true \? false : hostHold === 'changed' \|\| \(relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\)\) \? true : null;/);
+        expect(app).toMatch(/const over = state\?\.connected === true \? false : hostHold === 'changed' \|\| hostHold === 'ended' \|\| \(relayConnect\.kind === 'failed' && overForGood\(relayConnect\.reason\)\) \? true : null;/);
     });
     it('the window that was open says it, not that the machine is restarting', () => {
         // Heard before the client hears the close, so the drop is judged with it.
         const dial = app.slice(app.indexOf('const transport = channelTransport(net, opened.channel);'));
         expect(dial).toMatch(/^[^\n]*\n\s*transport\.onClose\(\(\) => \{ endedBecause\.current = transport\.closedBecause\(\); \}\);\s*const next = connectRemote\(/);
-        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(\{ kind: 'failed', step: 'host', reason: why \}\);\s*if \(leaving\.current \|\| companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*hostRedial\.dropped\(\);/);
+        expect(app).toMatch(/const why = endedBecause\.current \?\? state\?\.lastRefusal \?\? 'The connection dropped\.';\s*setRelayConnect\(\{ kind: 'failed', step: 'host', reason: why \}\);\s*if \(leaving\.current \|\| companionTicket\.current !== null\) return;\s*if \(why === NOT_ALLOWED\) \{ hostRedial\.accessChanged\(\); return; \}\s*if \(overForGood\(why\)\) return;\s*if \(saysRestart\(why\)\) \{ hostRedial\.dropped\(\); return; \}/);
     });
 });
 
