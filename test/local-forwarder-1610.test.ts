@@ -386,6 +386,20 @@ describe('the question whether the instructions arrive', () => {
         await expect.poll(() => cut).toBe(true);
     }, 10_000);
 
+    it('the whole word counts, however the hyphen is written: not its number alone, not a piece of it, not one that goes on', async () => {
+        const answers = async (say: (digits: string) => readonly string[]): Promise<string> => {
+            const s = await local((_q, res) => {
+                const digits = /heron-([0-9]{5})/.exec(s.seen.at(-1)!.body)![1]!;
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                for (const delta of say(digits)) res.write(event({ type: 'response.output_text.delta', delta }));
+                res.end(event({ type: 'response.completed', response: { status: 'completed' } }));
+            });
+            return instructionsArrive(await forward(s.at), 'm', never);
+        };
+        for (const right of [(d: string) => ['heron-', d], (d: string) => ['It is **Heron\u2011', d, '**.'], (d: string) => ['heron ', d.slice(0, 2), d.slice(2), '\n']]) expect(await answers(right)).toBe('arrived');
+        for (const wrong of [(d: string) => [d], (d: string) => ['heron-', d.slice(0, 4)], (d: string) => ['heron-', d, '7'], (d: string) => ['heron-1', d], (d: string) => ['sheron-', d, '.'], (d: string) => ['heron: a bird. ', d]]) expect(await answers(wrong)).toBe('lost');
+    });
+
     it('a server that fails, is gone, answers half or is called off gives no verdict on the model', async () => {
         expect(await instructionsArrive(await forward((await local((_q, res) => { res.writeHead(500); res.end('{}'); })).at), 'm', never)).toBe('no-answer');
         expect(await instructionsArrive(await forward('http://127.0.0.1:1'), 'm', never)).toBe('no-answer');
