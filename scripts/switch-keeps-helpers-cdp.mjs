@@ -8,7 +8,7 @@
  *
  *   1  atlas has two helpers and a command of its own at work. The person switches to the other account
  *   2  nothing is cut; its header, its chat and the panel say what holds it, with "Move now"; then the same of its command
- *   3  all of it is done: atlas goes on on the other account, and each helper did its work once
+ *   3  all of it is done: atlas goes on on the other account, and each helper did its work once; nothing in the open panel moves meanwhile
  *   4  dunlin waits for a helper in its own turn, and the person switches: it is not cut, also when a command beside it is over meanwhile
  *   5  corvus has two helpers at work, the person switches, and the old account comes to 3 % left: it moves by itself, each helper goes on and is done
  *   6  boreas the same, and the old account refuses, which ends the helpers it refuses (last: Genie remembers a refusal until the limit resets)
@@ -17,6 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { stayed, stayFrom } from './account-cards-stay.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { limitsRelay } from './claude-limits-relay.mjs';
@@ -176,10 +177,18 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
     await shot('03-its-command');
 
     step('3', 'all of it is done');
+    await popover(true);
+    const heldRow = await text(`${POP} [data-accounts-holds]`);
+    await inPage(stayFrom, POP, 'section[data-account]');
     writeFileSync(file('atlas-flag'), 'now');
     check(await until(() => (allOf('atlas') ? true : null), 120_000) === true, '3a. it did the work after them');
     const there = await until(async () => { const t = await text(HEADER); return t === 'On Main' || /next work/.test(t ?? '') ? t : null; }, 60_000);
     check(Boolean(there), '3b. and nothing holds it any more', await text(HEADER));
+    await until(async () => ((await text(`${POP} [data-accounts-holds]`)) === null ? true : null), 10_000);
+    await sleep(1_000);
+    const stood = await inPage(stayed), rowAfter = await text(`${POP} [data-accounts-holds]`);
+    check(heldRow !== null && rowAfter === null && stood.frames > 0 && stood.measured > 0 && stood.moved.length === 0, '3e. the line that said what holds it is gone from the open panel, and no card or button moved', JSON.stringify({ heldRow, rowAfter, ...stood }));
+    await popover(false);
     if (there !== 'On Main') await say('Say the one word READY.');
     check(await until(async () => ((await text(HEADER)) === 'On Main' ? true : null), 90_000) === true, '3c. it is on the other account', await text(HEADER));
     check(dones('atlas-1') === 1 && dones('atlas-2') === 1 && (await text(ROW)) === null, '3d. each helper did its work once, and the line is gone');

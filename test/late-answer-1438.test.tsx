@@ -166,9 +166,8 @@ describe('what is said of a press', () => {
         const Probe = ({ on }: { on: string }) => { card = useAgentFiles(on === 'desk' ? host : other, features, { id: 'ws_1', path: '/w' }, on)!; return null; };
         await draw(<Probe on="desk" />);
         await act(async () => { card.onSync(); });
-        expect(card.syncing).toBe(true);
+        // That it is at work is its button's to show, and each computer's own: whose-work-1285.
         await draw(<Probe on="studio" />);
-        expect(card.syncing).toBe(false);
         await act(async () => { end({ ...features, integrations: { ...features.integrations, lastSync: { workspaceId: 'ws_1', results: [{ id: 'x', label: 'x', ok: true }] } } } as unknown as FeatureData); });
         expect(card.results).toBeNull();
         await draw(<Probe on="desk" />);

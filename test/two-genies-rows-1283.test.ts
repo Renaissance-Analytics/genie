@@ -6,12 +6,12 @@ import { linuxRow, linuxRows, linuxSh, windowsFunction, windowsPs1, windowsRows 
 /*
  * THE GATE RUNS EVERY CHECK THAT JOINS TWO REAL GENIES (Tynn #1283). They were run by hand before a release, so a change could
  * break share links with a green gate. Each script that starts two Genies (it imports `twoGenies`) is a row of both CI
- * scripts, by its own name; a new one makes this red until it is one. The two phone checks run beside them, on Linux.
+ * scripts, by its own name; a new one makes this red until it is one. The phone checks run beside them, on Linux.
  */
 const scripts = join(__dirname, '..', 'scripts');
 const read = (file: string) => readFileSync(join(scripts, file), 'utf8').replace(/\r\n/g, '\n');
 const pairs = readdirSync(scripts).filter((f) => f.endsWith('-cdp.mjs') && /import \{[^}]*\btwoGenies\b[^}]*\} from '\.\/two-genies-relay\.mjs'/.test(read(f))).map((f) => f.slice(0, -'-cdp.mjs'.length));
-const phones = ['phone-pages', 'phone-start'];
+const phones = ['phone-pages', 'phone-start', 'phone-pinned'];
 
 /** The seconds after which the script ends itself: its own `NN * 60_000` cap. */
 const cap = (row: string) => Number(/\b(\d+) \* 60_000\)\.unref\(\)/.exec(read(`${row}-cdp.mjs`))?.[1] ?? NaN) * 60;
@@ -43,7 +43,7 @@ describe('the readers', () => {
 });
 
 describe('every script that joins two Genies is a row of the gate', () => {
-    it('Linux: all of them, once each, and the two phone checks', () => {
+    it('Linux: all of them, once each, and the phone checks', () => {
         expect([...pairs, ...phones].filter((r) => linuxRows.filter((x) => x === r).length !== 1)).toEqual([]);
     });
 

@@ -64,7 +64,7 @@ const isFilesWindow = (address: string): boolean => /^genie:\/\/[^/?]+\/[^/?]+\/
 /** The workspace whose page the window is at was removed from Genie: which one. `null`: it is there, or hibernated, or the page is of none. */
 function goneFrom(address: string, ctx: AddressContext): AddressPlace | null {
     const place = keptPlace(address);
-    return place !== null && addressAtPlace(place, ctx) === null && !ctx.asleep?.has(place.workspaceId) && !isFilesWindow(address) ? place : null;
+    return place !== null && addressAtPlace(place, ctx) === null && !isFilesWindow(address) ? place : null;
 }
 
 /**

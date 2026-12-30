@@ -209,6 +209,11 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('councils.proposal', 'refuse', ['ui-kit', 'UI-0001']),
         row('councils.act', 'refuse', [{ kind: 'check' }]),
     ],
+    // The pins (Tynn #1611) are the person's own, from the agents of every workspace.
+    'the pins': [
+        row('pins.list', 'refuse'),
+        row('pins.act', 'refuse', [{ kind: 'off', id: 'pin_1' }]),
+    ],
     // Compliance (Tynn #510): the shared workspace's own, read and answered; never another's.
     compliance: [
         row('compliance.scope', 'allow', ['tynn'], [['fancy']]),

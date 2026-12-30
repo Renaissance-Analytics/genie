@@ -79,6 +79,9 @@ export const CAP_ANSWER_PARTS = 'answer-parts';
 export const CAP_DIRECT_SITES = 'direct-sites';
 /** The ADF catalog's envelope (`catalog.ts` `CATALOG_SCHEMA_VERSION`). */
 export const CAP_CATALOG = 'catalog';
+/** The host is a cloud workstation (Tynn #1567): its image is what is updated, and that is started on tynn.ai, never from a window. */
+export const CAP_UPDATED_ON_TYNN = 'updated-on-tynn';
+export const UPDATED_ON_TYNN = 'An update of this cloud workstation is started on tynn.ai.';
 
 export const MAX_CAPABILITIES = 256;
 const MAX_CAPABILITY_LENGTH = 128;
@@ -226,11 +229,13 @@ export interface HostUpdateView {
     readonly hostBuild: string | null;
     readonly hostMinSchema: string;
     readonly windowDays: number;
+    /** Its update is started on tynn.ai (CAP_UPDATED_ON_TYNN), so no window offers it. Absent = as any host. */
+    readonly onTynn?: true;
 }
 
 export function hostUpdate(client: ProtocolOffer, host: ProtocolOffer): HostUpdateView {
     const compatible = negotiate(client, host).ok;
-    return { needed: host.schema < client.schema, compatible, hostSchema: host.schema, hostBuild: host.build, hostMinSchema: host.minSchema, windowDays: SUPPORT_WINDOW_DAYS };
+    return { needed: host.schema < client.schema, compatible, hostSchema: host.schema, hostBuild: host.build, hostMinSchema: host.minSchema, windowDays: SUPPORT_WINDOW_DAYS, ...(levels(host).has(CAP_UPDATED_ON_TYNN) ? { onTynn: true as const } : {}) };
 }
 
 /** What a host answers to `host.update` (the launcher wires it in a later step; until then the port is a stub). */

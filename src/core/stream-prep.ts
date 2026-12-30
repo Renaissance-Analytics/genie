@@ -1,5 +1,6 @@
-import { activityRows, joinToolFrame, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
+import { activityRows, deliveryStep, joinToolFrame, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
 import { compactionStep, type OpenCompaction } from './compaction.js';
+import type { PromptDelivery } from './prompt-delivery.js';
 import type { StreamEvent } from './stream-event.js';
 import { moreOfThought } from './whole-replies.js';
 import { grewTogether } from './agent-push-wire.js';
@@ -31,6 +32,8 @@ export interface PreparedStream {
     readonly durations: ReadonlyMap<string, number>;
     /** Per compaction divider (by row id): the highest turn started before it. */
     readonly summarised: ReadonlyMap<string, number>;
+    /** How each queued message stands, by its id: the newest word on it (Tynn #1612). */
+    readonly deliveries: ReadonlyMap<string, PromptDelivery>;
 }
 
 /** The reference: the whole pipeline over the whole ledger (what the Stream ran on every push). */
@@ -43,7 +46,9 @@ export function prepareStream(ledger: readonly TimedEvent[]): PreparedStream {
         if (row.event.kind === 'turn') turnsSoFar = Math.max(turnsSoFar, row.event.n);
         else if (row.event.kind === 'divider') summarised.set(row.id, turnsSoFar);
     }
-    return { rows, durations, summarised };
+    const deliveries = new Map<string, PromptDelivery>();
+    for (const { event: e } of ledger) if (e.kind === 'prompt_delivery') deliveries.set(e.id, e.status);
+    return { rows, durations, summarised, deliveries };
 }
 
 type Totals = { cost: number | null; in: number | null; out: number | null };
@@ -65,6 +70,7 @@ interface Undo {
     lastActivity: StreamEvent | undefined;
     compaction: { readonly open: OpenCompaction | null; readonly at: number; readonly gone: number };
     open: readonly OpenCall[];
+    delivery: { readonly id: string; readonly status: PromptDelivery | undefined; readonly at: number | undefined } | null;
 }
 
 /** How many of the newest open calls are looked at again per push. */
@@ -88,6 +94,9 @@ export class StreamPrep {
     #durations = new Map<string, number>();
     #turnsSoFar = 0;
     #summarised = new Map<string, number>();
+    /** How each queued message stands, and the row in `#out` that says it (Tynn #1612). */
+    #deliveries = new Map<string, PromptDelivery>();
+    #deliveryAt = new Map<string, number>();
     /** The newest ACTIVITY row read (activityRows' last, before its tool updates fold): a compaction repeating it is not a row (genie#1249). */
     #lastActivity: StreamEvent | undefined;
     /** joinCompactions: the newest compaction, its row in `#out`, and how many of those rows stand for nothing (too little to compact). */
@@ -138,7 +147,7 @@ export class StreamPrep {
             this.#process(ledger, this.#length);
         }
         // The fold's own array and maps, read by the caller now (a copy would cost the whole history again).
-        return { rows: this.#compaction.gone > 0 ? this.#out.filter((r) => r.event.kind !== 'divider' || r.event.phase !== 'nothing') : this.#out, durations: this.#durations, summarised: this.#summarised };
+        return { rows: this.#compaction.gone > 0 ? this.#out.filter((r) => r.event.kind !== 'divider' || r.event.phase !== 'nothing') : this.#out, durations: this.#durations, summarised: this.#summarised, deliveries: this.#deliveries };
     }
 
     /** A row before the newest that is not the row read there: only the open calls' are looked at, a handful a push. */
@@ -160,6 +169,8 @@ export class StreamPrep {
         this.#durations = new Map();
         this.#turnsSoFar = 0;
         this.#summarised = new Map();
+        this.#deliveries = new Map();
+        this.#deliveryAt = new Map();
         this.#lastActivity = undefined;
         this.#compaction = { open: null, at: -1, gone: 0 };
         this.#length = 0;
@@ -185,7 +196,7 @@ export class StreamPrep {
         const undo: Undo = {
             outLength: this.#out.length, replaced: [], joinAdded: null, lastThink: this.#lastThink,
             usageSeen: this.#usageSeen, lastUsed: this.#lastUsed, pending: this.#pending.slice(), previous: { ...this.#previous },
-            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity, compaction: this.#compaction, open: this.#open,
+            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity, compaction: this.#compaction, open: this.#open, delivery: null,
         };
         const replace = (i: number, next: TimedEvent) => { undo.replaced.push([i, this.#out[i]!]); this.#out[i] = next; };
         const e = row.event;
@@ -225,6 +236,16 @@ export class StreamPrep {
         if (e.kind === 'think' && e.joins === true && this.#lastThink >= 0) {
             replace(this.#lastThink, moreOfThought(this.#out[this.#lastThink]!, e));
             return undo;
+        }
+
+        // A message kept again says nothing new; one the next run took was no draft (deliveryStep).
+        if (e.kind === 'prompt_delivery') {
+            const before = this.#deliveries.get(e.id), at = this.#deliveryAt.get(e.id), step = deliveryStep(before, e.status);
+            undo.delivery = { id: e.id, status: before, at };
+            this.#deliveries.set(e.id, e.status);
+            if (step === 'instead') replace(at!, { ...this.#out[at!]!, event: e });
+            if (step !== 'row') return undo;
+            this.#deliveryAt.set(e.id, this.#out.length);
         }
 
         // A compaction divider repeating the one before it, nothing shown between (repeatsCompaction): one compaction.
@@ -297,6 +318,11 @@ export class StreamPrep {
         for (const [id, prev] of u.durations) { if (prev === undefined) this.#durations.delete(id); else this.#durations.set(id, prev); }
         this.#turnsSoFar = u.turnsSoFar;
         if (u.summarisedAdded !== null) this.#summarised.delete(u.summarisedAdded);
+        if (u.delivery !== null) {
+            const { id, status, at } = u.delivery;
+            if (status === undefined) this.#deliveries.delete(id); else this.#deliveries.set(id, status);
+            if (at === undefined) this.#deliveryAt.delete(id); else this.#deliveryAt.set(id, at);
+        }
         this.#lastActivity = u.lastActivity;
         this.#compaction = u.compaction;
         this.#open = u.open;
