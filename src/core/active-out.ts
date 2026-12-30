@@ -115,7 +115,7 @@ export interface ActiveOutView {
     readonly failed?: true;
     /** Gone back, and agents still to follow: they can be moved now. */
     readonly moveNow?: true;
-    /** No warning: gone back, or what the way back waits for. */
+    /** Only news: gone back, or what the way back waits for. In the Accounts panel, not beside the chip (Tynn #1643); never with `switchTo`. */
     readonly calm?: true;
 }
 

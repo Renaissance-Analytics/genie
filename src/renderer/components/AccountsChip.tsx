@@ -122,8 +122,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
         return () => clearInterval(timer);
     }, [open, view.provider]);
     const active = activeAccountOf(view);
-    /** What the line beside the chip says of the way back (Tynn #1428): everything it says that is not that the active account ran out. */
+    /** What there is to say of the way back (Tynn #1428): everything that is not that the active account ran out. */
     const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
+    /** Beside the chip stands only what asks for something, or that nothing goes on; news is in the panel alone (Tynn #1643). */
+    const beside = view.activeOut?.calm ? undefined : view.activeOut;
     // Those that follow are named there already.
     const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
     /** Those that do nothing now: they move with their next work, and nothing is wrong (Tynn #1480). */
@@ -191,7 +193,18 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const notices = asTheyCame(noticesThere, {
         wayBack: wayBack ? (
             // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
-            <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+            <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">
+                <p>{wayBack.words}</p>
+                {wayBack.moveNow && onAccountsAct ? (
+                    <Acts><div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <HostButton action="accounts.move-now" of={provider} type="button" size="xs" icon="rotate-cw" data-action="switch-now"
+                            title={`Restart them on ${active.label} now: what they run is stopped, and each is told what was cut`}
+                            run={() => onAccountsAct({ kind: 'move-now', provider })}>
+                            Switch now
+                        </HostButton>
+                    </div></Acts>
+                ) : null}
+            </Callout>
         ) : null,
         stillOn: stillOn.length > 0 ? (
             /*
@@ -311,23 +324,16 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                 </div>
             </Popover.Content>
         </Popover>
-        {view.activeOut ? (
+        {beside ? (
             // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch. The way back to
-            // the account that was left is said in the same place (Tynn #1428), and is a warning only when it failed.
+            // the account that was left is offered in the same place (Tynn #1428), and is a warning only when it failed.
             <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
-                <span className="max-w-[26rem] truncate" title={view.activeOut.words}>{view.activeOut.words}</span>
-                {view.activeOut.switchTo && onAccountsAct ? (
-                    <HostButton action="accounts.switch" of={view.activeOut.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
-                        title={`Make ${view.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id, ...(view.activeOut!.back ? { way: 'back' as const } : {}) })}>
-                        {view.activeOut.back ? 'Switch back' : `Switch to ${view.activeOut.switchTo.label}`}
-                    </HostButton>
-                ) : null}
-                {view.activeOut.moveNow && onAccountsAct ? (
-                    <HostButton action="accounts.move-now" of={provider} type="button" size="xs" icon="rotate-cw" data-action="switch-now"
-                        title={`Restart them on ${active.label} now: what they run is stopped, and each is told what was cut`}
-                        run={() => onAccountsAct({ kind: 'move-now', provider })}>
-                        Switch now
+                <span className="max-w-[26rem] truncate" title={beside.words}>{beside.words}</span>
+                {beside.switchTo && onAccountsAct ? (
+                    <HostButton action="accounts.switch" of={beside.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
+                        title={`Make ${beside.switchTo.label} the active account: every agent continues on it, on its own conversation`}
+                        run={() => onAccountsAct({ kind: 'switch', id: beside.switchTo!.id, ...(beside.back ? { way: 'back' as const } : {}) })}>
+                        {beside.back ? 'Switch back' : `Switch to ${beside.switchTo.label}`}
                     </HostButton>
                 ) : null}
             </span>
