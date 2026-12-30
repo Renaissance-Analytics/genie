@@ -94,7 +94,7 @@ const TOP = (chat) => {
     const own = at(line), buttons = [...line.querySelectorAll('button')].filter((el) => getComputedStyle(el).visibility === 'visible' && el.getBoundingClientRect().width > 0);
     const whole = (el) => { const r = at(el), hit = document.elementFromPoint((r.left + r.right) / 2, r.top + r.height / 2); return r.left >= own.left && r.right <= own.right && r.top >= own.top && r.top + r.height <= own.top + own.height && Boolean(hit) && (hit === el || el.contains(hit)); };
     const words = [...line.querySelectorAll('[data-chat-doing], [data-chat-account]')];
-    return { second: box.querySelector('[data-chat-active-out]')?.textContent ?? null, says: words.map((el) => el.textContent), why: line.querySelector('[data-chat-account]')?.getAttribute('title') ?? null, line: own, log: at(box.querySelector('[data-chat-frame]')).top,
+    return { second: box.querySelector('[data-chat-active-out]')?.textContent ?? null, says: words.map((el) => el.textContent), why: line.querySelector('[data-chat-account]')?.getAttribute('title') ?? null, line: own, under: own.top - at(document.querySelector('[data-title-bar]')).height, log: at(box.querySelector('[data-chat-frame]')).top,
         oneLine: words.every((el) => el.getBoundingClientRect().height < 24), buttons: buttons.map((el) => ({ is: el.getAttribute('data-action'), whole: whole(el), ...at(el) })), wide: Math.round(box.getBoundingClientRect().width) };
 };
 /** In every frame from here on: whether what `parts` name stands anywhere else than at first, or is not there. */
@@ -235,7 +235,7 @@ try {
     demand(await maybe('Main active', () => page.evaluate(() => /Main|main@/.test(document.querySelector('[data-title-bar] [data-account-chip="claude"]')?.textContent ?? '')), 30_000), 'Main is the active account');
     await panel(true);
     const news = await maybe('the news in the panel', async () => { const t = await text(NEWS); return /follows/.test(t ?? '') ? t : null; }, 30_000);
-    check('B2a', /^Back on Main: its 5-hour limit has reset[.] 2 agents follow when they are quiet: .*runs /.test(news ?? '') && /atlas/.test(news) && /vega/.test(news), 'both still follow, and the panel says so by their names', news);
+    check('B2a', /^Back on Main: its 5-hour limit has reset[.] 2 agents follow when they are quiet: /.test(news ?? '') && /atlas is working/.test(news) && /vega is working/.test(news), 'both still follow, and the panel says so by their names', news);
     // Main is read once it is active: its share stands in the pill before anything is measured.
     await maybe('Main read', async () => /12%/.test((await text(CHIP)) ?? ''), 30_000);
     await panel(false);
@@ -259,7 +259,7 @@ try {
     await chatPictures('05-chat-follows', (width, t) => {
         const was = asked[width], stop = (x) => x?.buttons.find((b) => b.is === 'stop-turn'), narrow = width === 480;
         check(`C1a-${width}`, t?.second === null && t.says.at(-1) === '· switching to Main when it is quiet' && /5-hour limit has reset/.test(t.why ?? ''), 'its status line says it, with no second line, and why in the tooltip', t);
-        check(`C1b-${width}`, t?.oneLine && t.line.height === was.line.height && t.line.top === was.line.top && Boolean(stop(t)) && JSON.stringify(stop(t)) === JSON.stringify(stop(was)), 'the line is one line, as high as before, and Stop is where it was', { was: { line: was.line, stop: stop(was) }, now: { line: t?.line, stop: stop(t) } });
+        check(`C1b-${width}`, t?.oneLine && t.line.height === was.line.height && t.under === was.under && Boolean(stop(t)) && stop(t).left === stop(was).left && stop(t).top - t.line.top === stop(was).top - was.line.top, 'the line is one line, as high and as far under the title bar as before (which has lost its offer: a row of its own in a narrow window), and Stop is where it was in it', { was: { line: was.line, under: was.under, stop: stop(was) }, now: { line: t?.line, under: t?.under, stop: stop(t) } });
         check(`C1c-${width}`, t?.buttons.map((b) => b.is).join() === (narrow ? 'chat-more,stop-turn' : 'switch-now,stop-turn') && t.buttons.every((b) => b.whole), narrow ? 'its menu and Stop are whole, where a click reaches them' : 'Switch now and Stop are whole, where a click reaches them', t?.buttons);
     });
 
@@ -283,7 +283,7 @@ try {
 
     // B5: a switch offer comes under the news, in the open panel; the news then says less.
     await panel(true);
-    const left = await maybe('only vega', async () => { const t = await text(NEWS); return /1 agent follows when it is quiet: vega runs /.test(t ?? '') ? t : null; }, 20_000);
+    const left = await maybe('only vega', async () => { const t = await text(NEWS); return /1 agent follows when it is quiet: vega is working[.]/.test(t ?? '') ? t : null; }, 20_000);
     check('B5a', left !== null, 'only vega follows now', left ?? await text(NEWS));
     reads(0.96);
     await click(`${POP} [data-account="${MAIN}"] [data-action="check-usage"]`); await away();

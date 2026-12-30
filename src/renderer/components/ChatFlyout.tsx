@@ -724,7 +724,7 @@ function ChatFlyoutBody({
     const elsewhereId = scope?.kind === 'elsewhere' ? scope.workspaceId : null;
     const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
     /** Said in the status line, once (Tynn #1643): a line of its own is for what asks something, or says that the agent waits for room. */
-    const switchNow = thread?.activeOut?.moveNow && onSwitchNow ? { words: thread.activeOut.words, run: onSwitchNow } : null;
+    const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
     const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
     /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
     const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
@@ -893,7 +893,7 @@ function ChatFlyoutBody({
                             {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
                             <span data-chat-account="" className={`${oneLine ? 'min-w-0' : 'shrink-0'} truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
-                                title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${switchNow ? `${switchNow.words} ` : ''}${accountLine(thread.account).title}`}>
+                                title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
                         </span>

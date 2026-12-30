@@ -288,7 +288,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={onAccountsAct} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
                     <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
-                    <NoticePlaces open={open} notices={notices} asked={askFresh ? 'stillOn' : undefined} />
+                    <NoticePlaces notices={notices} asked={askFresh ? 'stillOn' : undefined} />
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">

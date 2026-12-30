@@ -445,7 +445,7 @@ describe('on screen', () => {
         expect(calls).toEqual([{ kind: 'switch', id: C }]);
     });
 
-    const thread = (activeOut: ActiveOutView): ChatThread => ({ agentId: 'a1', name: 'tynn', fidelity: 'declared', unread: null, context: { text: 'Ready', tone: 'ok' } as never, messages: [], activeOut } as unknown as ChatThread);
+    const thread = (activeOut: ActiveOutView): ChatThread => ({ agentId: 'a1', name: 'tynn', fidelity: 'declared', unread: null, context: { text: 'Ready', tone: 'ok' } as never, account: { label: 'Account 2', movesTo: 'Account 1', whenQuiet: true }, messages: [], activeOut } as unknown as ChatThread);
     it('the chat: the same two', async () => {
         const onSwitch = vi.fn(), onNow = vi.fn(async () => ({ ok: true }));
         const show = (view: ActiveOutView) => act(async () => { root.render(<ChatFlyout thread={thread(view)} onSend={() => {}} onClose={() => {}} onSwitchAccount={onSwitch} onSwitchNow={onNow} />); });
