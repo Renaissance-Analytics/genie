@@ -1,7 +1,9 @@
 import type { AccountIdentity, ConnectHow, ScopeReading } from '../core/deploy-account.js';
+import type { Money, StepPrice } from '../core/deploy-estimate.js';
 import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
 
 export type { AccountIdentity, Capability, CapabilityReading, ConnectHow, ScopeReading } from '../core/deploy-account.js';
+export type { Money, StepPrice } from '../core/deploy-estimate.js';
 
 /**
  * DEPLOYMENT: WHAT A PROVIDER IS TO GENIE (Tynn #874; spec parts 3, 4 and 7). One adapter per provider implements this.
@@ -17,9 +19,6 @@ export type { AccountIdentity, Capability, CapabilityReading, ConnectHow, ScopeR
  */
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
-
-/** Money is a decimal string in the provider's currency, as the provider said it: "12.50". Never a float, never converted. */
-export interface Money { readonly amount: string; readonly currency: string }
 
 /* ---------- the way to the provider ---------- */
 
@@ -143,15 +142,6 @@ export type Wish =
     | { readonly kind: 'deploy'; readonly commit: string }
     | { readonly kind: 'go-back'; readonly deployId: string }
     | { readonly kind: 'destroy'; readonly refs: readonly ProviderRef[] };
-
-/**
- * WHAT A STEP COSTS. `not-known` is an answer of its own: never 0, and a plan with one always waits for the person, with the link to the
- * provider's prices. `rounded`: the provider itself gives whole dollars only. `estimate`: worked out from its price list. `usage`: it also
- * costs by use, which is said and never added up.
- */
-export type StepPrice =
-    | { readonly known: true; readonly monthly: Money | null; readonly once: Money | null; readonly usage: boolean; readonly how: 'exact' | 'rounded' | 'estimate'; readonly source: string; readonly asOf: string }
-    | { readonly known: false; readonly why: string; readonly pricesUrl: string };
 
 /** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
 export interface ProviderStep extends PlanStep { readonly with: Json; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
