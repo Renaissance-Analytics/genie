@@ -252,11 +252,11 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
                 <div className="flex h-7 min-w-0 flex-1 items-center gap-2">
                 <Avatar size="xs" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
                 {renaming === null ? (
-                    <span className="min-w-0 truncate font-medium">{account.label}</span>
+                    <span data-account-name="" title={account.label} className="max-w-[70%] shrink-0 truncate font-medium">{account.label}</span>
                 ) : (
                     <Input size="sm" value={renaming} onValueChange={setRenaming} data-account-rename-input="" aria-label={`New name for ${account.label}`} className="w-48" />
                 )}
-                {account.email && account.email !== account.label ? <span title={account.email} className="min-w-0 shrink-[99] truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
+                {account.email && account.email !== account.label ? <span title={account.email} className="min-w-0 truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
                 </div>
                 {renaming !== null ? (
                     <span className="ml-auto flex items-center gap-1.5">

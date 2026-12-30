@@ -366,6 +366,8 @@ try {
         await settings(a);
         const set = async (id, ok) => ((await click(`${inSettings(id)} [data-row-menu]`)) && (await click('[data-row-item]', 'Check usage now')) ? a.when(`${id} in Settings at ${w}`, inSettings(id), ok, 60_000) : null);
         const there = async (id) => page.call((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); }, inSettings(id));
+        const names = await page.call(() => [...document.querySelectorAll('[data-settings-account] [data-account-name]')].map((el) => ({ name: el.textContent, whole: el.scrollWidth <= el.clientWidth })));
+        check(`${S}0`, names.length >= 3 && names.every((n) => n.whole), 'Settings: each name is whole, and its address gives way', names);
         await there(CLAUDE.studio); await shots(`${w}-settings-1-signed-in`);
         await stay('body', '[data-settings-account]');
         studio(0.33, { fail: 'oauth_org_not_allowed' });
