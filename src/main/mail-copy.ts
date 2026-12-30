@@ -26,6 +26,7 @@ export const MAIL_COPY_SOURCE = [
     'const { db: file, json, seen, pid } = workerData;',
     "const mark = (f) => { try { const s = fs.statSync(f); return s.size + ':' + s.mtimeMs; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };",
     "const temp = json + '.' + pid + '.copy.tmp';",
+    "const on = () => { parentPort.postMessage({ moving: true }); };",
     'const run = async () => {',
     '    if (mark(json) !== seen) return { foreign: true };',
     '    const dir = dirname(json);',
@@ -33,6 +34,7 @@ export const MAIL_COPY_SOURCE = [
     "    for (const name of fs.readdirSync(dir)) if (name.startsWith(basename(json) + '.') && name.endsWith('.copy.tmp')) fs.rmSync(join(dir, name), { force: true });",
     '    const db = new DatabaseSync(file, { readOnly: true });',
     "    const fd = fs.openSync(temp, 'w');",
+    '    on();',
     '    let rev = 0;',
     '    try {',
     "        db.exec('BEGIN');",
@@ -42,7 +44,7 @@ export const MAIL_COPY_SOURCE = [
     '        let text = \'{"messages":[\', first = true;',
     "        for (const row of db.prepare('SELECT message FROM mail ORDER BY seq, rowid').iterate()) {",
     "            text += (first ? '' : ',') + row.message; first = false;",
-    "            if (text.length > 1048576) { fs.writeSync(fd, text); text = ''; }",
+    "            if (text.length > 1048576) { fs.writeSync(fd, text); text = ''; on(); }",
     '        }',
     '        const cursors = {};',
     "        for (const row of db.prepare('SELECT participant, seq FROM cursors').all()) cursors[row.participant] = Number(row.seq);",
@@ -50,8 +52,10 @@ export const MAIL_COPY_SOURCE = [
     "        for (const key of ['lastSeq', 'deletedKeys', 'v1Import']) { const value = of(key); if (value !== null) text += ',\"' + key + '\":' + value; }",
     "        text += ',\"copy\":' + JSON.stringify({ db: JSON.parse(of('moved')).db, rev, lastSeq: Number(of('lastSeq') ?? 0) }) + '}';",
     '        fs.writeSync(fd, text);',
+    '        on();',
     "        db.exec('COMMIT');",
     '        fs.fsyncSync(fd);',
+    '        on();',
     '    } finally { fs.closeSync(fd); db.close(); }',
     '    const own = mark(temp);',
     '    for (let n = 0; ; n += 1) {',
@@ -72,11 +76,19 @@ export const MAIL_COPY_QUIET_MS = 3 * 60_000;
 export const MAIL_COPY_LONGEST_MS = 15 * 60_000;
 /** After a deletion. */
 export const MAIL_COPY_SOON_MS = 1_000;
-/** A clean stop waits this long for its copy and no longer. */
-export const MAIL_COPY_AT_STOP_MS = 3_000;
-export const MAIL_COPY_STANDS_MS = 3_000;
+/**
+ * A CLEAN STOP WAITS FOR ITS COPY while it goes on (Tynn #1577): no longer than STANDS once it stands still, and never longer than AT_STOP
+ * in all. That is below what the launcher gives a step of the host's stop that does not move (native/launcher/src/host.rs, StopBounds):
+ * above it, a slow disk would have Genie ended in the middle of an update.
+ */
+export const MAIL_COPY_AT_STOP_MS = 30_000;
+export const MAIL_COPY_STANDS_MS = 15_000;
+/** Another program has the file, for example a virus scanner: a stop tries again. Nothing else that failed is mended by waiting. */
+const HELD = /^(?:EPERM|EBUSY|EACCES)[:]|database is locked/;
+const HELD_AGAIN_MS = 250;
 
 type CopyWorker = Pick<Worker, 'on' | 'terminate' | 'unref'>;
+type Moving = { readonly moving: true };
 type Said = { readonly foreign: true } | { readonly failed: string } | { readonly rev: number; readonly seen: string | null };
 
 export interface MailCopyPorts {
@@ -99,6 +111,10 @@ export class MailCopier {
     #running: Promise<void> | null = null;
     #worker: CopyWorker | null = null;
     #stopped = false;
+    /** When the copy was last heard to go on. */
+    #moved = 0;
+    /** The last try failed because another program has the file. */
+    #held = false;
 
     constructor(ports: MailCopyPorts) {
         this.#ports = ports;
@@ -139,6 +155,7 @@ export class MailCopier {
             const said = await this.#ask();
             // Nobody reads the database now: what a deletion could not empty meanwhile.
             this.#ports.db.wipe();
+            this.#held = 'failed' in said && HELD.test(said.failed);
             if ('failed' in said) {
                 this.#ports.say(`the copy of the mail for older versions was not written: ${said.failed}`);
                 // Not at once: the reason is mostly still there. The next change, or this wait, asks again.
@@ -173,22 +190,41 @@ export class MailCopier {
             this.#worker = worker;
             worker.unref();
             const end = (said: Said): void => { this.#worker = null; resolve(said); };
-            worker.on('message', (said: Said) => end(said));
+            worker.on('message', (said: Said | Moving) => { this.#moved = performance.now(); if (!('moving' in said)) end(said); });
             worker.on('error', (error: Error) => end({ failed: error.message }));
             worker.on('exit', () => end({ failed: 'it was stopped' }));
         });
     }
 
-    /** The last copy, at a clean stop: within `limitMs`, and what is not ready then is left as it was. */
-    async stop(limitMs: number = MAIL_COPY_AT_STOP_MS, _standsMs?: number): Promise<void> {
+    /** The last copy, at a clean stop. What is not ready when its time is over is left as it was, and that is said. */
+    async stop(longestMs: number = MAIL_COPY_AT_STOP_MS, standsMs: number = MAIL_COPY_STANDS_MS): Promise<void> {
         this.#stopped = true;
         if (this.#timer) clearTimeout(this.#timer);
         this.#timer = null;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), limitMs); });
-        const how = await Promise.race([this.copy().then(() => 'done' as const), late]);
+        const began = this.#moved = performance.now();
+        let timer: ReturnType<typeof setTimeout> | undefined, over = false;
+        const late = new Promise<string>((r) => {
+            const look = (): void => {
+                const now = performance.now(), all = began + longestMs - now, still = this.#moved + standsMs - now;
+                if (all <= 0) r(`was not ready within ${longestMs} ms of the stop`);
+                else if (still <= 0) r(`stood still for ${standsMs} ms at the stop`);
+                else timer = setTimeout(look, Math.min(all, still));
+            };
+            look();
+        });
+        const last = async (): Promise<null> => {
+            for (;;) {
+                await this.copy();
+                // One that is held is no copy that goes on: it has no more time than one that stands still.
+                if (!this.#held || over || performance.now() - began + HELD_AGAIN_MS >= standsMs) return null;
+                await new Promise((r) => { setTimeout(r, HELD_AGAIN_MS); });
+                if (over) return null;
+            }
+        };
+        const why = await Promise.race([last(), late]);
+        over = true;
         clearTimeout(timer);
-        if (how === 'late') this.#ports.say(`the copy of the mail for older versions was not ready within ${limitMs} ms of the stop; the one before stays`);
+        if (why !== null) this.#ports.say(`the copy of the mail for older versions ${why}; the one before stays`);
         await this.#worker?.terminate();
     }
 }

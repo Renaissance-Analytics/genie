@@ -351,10 +351,10 @@ export class InboxStore {
         for (const reader of new Set(over.updated.map((m) => m.to))) for (const l of this.#readListeners) l(reader, over.updated.filter((m) => m.to === reader && m.readAt !== null).map((m) => m.id));
     }
 
-    /** The mail is closed: the last copy for older versions within its limit, then the database. Nothing is written after. */
-    async close(limitMs?: number, standsMs?: number): Promise<void> {
+    /** The mail is closed: the last copy for older versions within its limits (mail-copy.ts), then the database. Nothing is written after. */
+    async close(longestMs?: number, standsMs?: number): Promise<void> {
         this.#endAgain();
-        await this.#copier?.stop(limitMs, standsMs);
+        await this.#copier?.stop(longestMs, standsMs);
         this.#db?.close();
     }
 
