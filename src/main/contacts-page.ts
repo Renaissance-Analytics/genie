@@ -38,11 +38,13 @@ const words = (error: unknown): string => (error instanceof Error ? error.messag
 type Body = Record<string, unknown> | null;
 type Asked = { readonly ok: true; readonly body: Body } | (Refusal & { readonly trouble: ContactsTrouble | null });
 
-export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(): void } {
+export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(): void; /** Something about the account changed: only who is signed in, and where, is a change here. */ accountChanged(): void } {
     let invitations: readonly OpenInvitation[] = [];
     let trouble: ContactsTrouble | null = null;
     /** Something changed since the invitations were read: one may have been accepted. */
     let stale = true;
+    /** Tynn was asked once, whatever came of it: until then nothing is known to show. */
+    let readOnce = false;
 
     const ask = async (method: Method, path: string, body?: unknown): Promise<Asked> => {
         const failed = (reason: string, about: ContactsTrouble | null = null): Asked => ({ ok: false, reason, trouble: about });
@@ -77,15 +79,24 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
         stale = false;
         const asked = await ask('GET', '');
         const list = asked.ok ? invitationsOf(asked.body) : null;
-        if (list !== null) { invitations = list; trouble = null; return; }
+        if (list !== null) { if (!stale || !readOnce) invitations = list; trouble = null; return; }
         trouble = asked.ok ? { kind: 'offline', why: 'Tynn’s answer could not be read' } : asked.trouble ?? { kind: 'offline', why: asked.reason };
         if (trouble.kind !== 'offline') invitations = [];
     };
     let reading: Promise<void> | null = null;
-    /** One read at a time: a second one waits for the first and never shows what was before it, and a change meanwhile is read after it. */
+    let following = false;
+    /** One read at a time, so an older answer never replaces a newer one, and a change meanwhile is read after it; not when Tynn was not reached. */
     const upToDate = async (): Promise<void> => {
-        while (reading !== null || stale) await (reading ??= readInvitations().finally(() => { reading = null; }));
+        while (reading !== null || stale) await (reading ??= readInvitations().finally(() => { reading = null; readOnce = true; if (trouble?.kind === 'offline') stale = false; }));
     };
+    /** Read behind what is shown already; whoever shows it is told once it is here. */
+    const follow = (): void => {
+        if (following || (reading === null && !stale)) return;
+        following = true;
+        void upToDate().catch(() => {}).then(() => { following = false; ports.onChange(); });
+    };
+    const standing = (): string => { const a = ports.account(); return a ? JSON.stringify([a.host(), a.signedIn(), a.tooOld()]) : ''; };
+    let stood: string | null = null;
     /** Done or refused, how it is now is shown after it. */
     const settle = async (asked: Promise<Asked>): Promise<ContactsAnswer> => {
         const answer = await asked;
@@ -105,10 +116,18 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
 
     return {
         changed: () => { stale = true; ports.onChange(); },
+        accountChanged: () => {
+            const now = standing();
+            if (now === stood) return;
+            stood = now; stale = true; ports.onChange();
+        },
         read: async (fresh) => {
             const contacts = ports.contacts();
             if (fresh) stale = true;
-            await Promise.all([upToDate(), fresh ? contacts?.book.refresh() : undefined]);
+            // What is known here never waits for Tynn, except for its first answer and where it was asked for anew.
+            if (fresh || !readOnce) await Promise.all([upToDate(), fresh ? contacts?.book.refresh() : undefined]);
+            else follow();
+            stood ??= standing();
             return {
                 machine: ports.machine(), trouble, invitations,
                 contacts: contacts?.book.known() ? contacts.book.contacts() : null,
@@ -127,7 +146,10 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             const token = asked.body?.['token'], host = ports.account()?.host();
             return typeof token === 'string' && token !== '' && host !== undefined ? { ok: true, url: invitationUrl(host, token) } : no('Tynn answered without the link. Take the invitation back, then make another.');
         },
-        withdraw: (id) => settle(ask('DELETE', `/${encodeURIComponent(id)}`)),
+        withdraw: (id) => settle(ask('DELETE', `/${encodeURIComponent(id)}`).then((asked) => {
+            if (asked.ok) invitations = invitations.filter((i) => i.id !== id);
+            return asked;
+        })),
         open: async (link) => {
             const token = invitationTokenOf(link);
             if (token === null) return no(NO_LINK);

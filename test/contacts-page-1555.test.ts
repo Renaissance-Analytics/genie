@@ -133,6 +133,24 @@ describe('what is read', () => {
         api.accountChanged(); api.accountChanged();
         expect(changed).toHaveBeenCalledTimes(told + 1);
     });
+    it('a list that was on its way when one was taken back does not bring it back, not even for a moment', async () => {
+        const answers: Record<string, Said | Promise<Said>> = { [INDEX]: list(invitation()), [`DELETE ${AT}/rel_9`]: { status: 200, body: { ok: true } } };
+        const { api } = page(answers);
+        await api.read(true);
+        let before!: (said: Said) => void, after!: (said: Said) => void;
+        answers[INDEX] = new Promise<Said>((answer) => { before = answer; });
+        api.changed();
+        await api.read(false);
+        await new Promise((done) => setTimeout(done, 0));
+        answers[INDEX] = new Promise<Said>((answer) => { after = answer; });
+        await api.withdraw('rel_9');
+        before(list(invitation()));
+        await new Promise((done) => setTimeout(done, 0));
+        expect((await api.read(false)).invitations).toEqual([]);
+        after(list());
+        await new Promise((done) => setTimeout(done, 0));
+        expect((await api.read(false)).invitations).toEqual([]);
+    });
     it('signed out: the contacts stay, they need nobody signed in, and it says what does', async () => {
         const { api, asked } = page({}, { signedIn: false });
         const view = await api.read(true);

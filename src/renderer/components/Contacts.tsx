@@ -319,7 +319,7 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
                     </div>
                 )}
             </Modal.Body>
-            <Modal.Footer>
+            <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
                 <Button size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-invite-close" onClick={close}>{url === null ? 'Cancel' : 'Done'}</Button>
                 {url === null ? <HostButton action="contacts.invite" size="sm" color="blue" icon="share-2" data-action="contacts-make-link" disabled={visitsHere && !usable(use)} run={make}>Make the link</HostButton> : null}
             </Modal.Footer>
@@ -354,7 +354,7 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                     <p className={TONE}>You see everything it gives before you accept it.</p>
                 </div>
             </Modal.Body>
-            <Modal.Footer>
+            <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
                 <Button size="sm" type="button" variant="ghost" className={OUTLINE} onClick={close}>Cancel</Button>
                 <HostButton action="contacts.open" size="sm" color="blue" data-action="contacts-open-invitation" disabled={typed.trim() === ''} run={look}>Open it</HostButton>
             </Modal.Footer>
