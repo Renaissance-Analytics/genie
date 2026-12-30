@@ -82,7 +82,7 @@ struct Staged {
 }
 
 /// The newest `<track>-<build>-<platform>-<arch>.manifest.json` in `from`: its build and its file stem.
-fn find_package(from: &Path, track: Track) -> Result<(String, String), String> {
+pub(crate) fn find_package(from: &Path, track: Track) -> Result<(String, String), String> {
     let prefix = format!("{}-", track.as_str());
     let suffix = format!("-{}-{}.manifest.json", this_platform(), this_arch());
     let entries = std::fs::read_dir(from).map_err(|e| format!("{} could not be read: {e}", from.display()))?;
@@ -309,10 +309,15 @@ pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[Verify
 /// `<build>.partial`), then renamed to `<build>` with its manifest, signature and `.complete` LAST. `current` is NOT
 /// pointed at it: a check only makes an update ready; applying it is `updates::apply`. Its manifest.
 pub fn stage_from(roots: &Roots, from: &Path, track: Track, channel: &str, launcher_build: &str, keys: &[VerifyingKey]) -> Result<Manifest, String> {
+    stage_from_with(roots, from, track, channel, launcher_build, keys, &mut |_| {})
+}
+
+/// `stage_from`, saying each file as it lands.
+pub fn stage_from_with(roots: &Roots, from: &Path, track: Track, channel: &str, launcher_build: &str, keys: &[VerifyingKey], progress: &mut dyn FnMut(Progress)) -> Result<Manifest, String> {
     let st = state::read(&roots.state_file())?;
     let options = InstallOptions { from: from.to_path_buf(), profile: Profile::Both, channel: channel.to_string(), launcher_build: launcher_build.to_string() };
     let checked = check_package(roots, &options, keys, &st, track)?;
-    let staged = unpack(checked, &mut |_| {})?;
+    let staged = unpack(checked, progress)?;
     if let Err(e) = commit(&staged) {
         let _ = std::fs::remove_dir_all(&staged.partial);
         let _ = std::fs::remove_dir_all(&staged.target);

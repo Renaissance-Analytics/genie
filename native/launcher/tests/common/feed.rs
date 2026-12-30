@@ -22,6 +22,7 @@ pub struct Hits {
 struct Shared {
     releases: Vec<Value>,
     hits: Hits,
+    down: bool,
 }
 
 pub struct Feed {
@@ -35,7 +36,7 @@ impl Feed {
         std::fs::create_dir_all(dir).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let shared = Arc::new(Mutex::new(Shared { releases: Vec::new(), hits: Hits::default() }));
+        let shared = Arc::new(Mutex::new(Shared { releases: Vec::new(), hits: Hits::default(), down: false }));
         let s = Arc::clone(&shared);
         let d = dir.to_path_buf();
         std::thread::spawn(move || {
@@ -68,6 +69,16 @@ impl Feed {
         let release = json!({"tag_name": format!("{track}-v{build}"), "name": format!("{track} {build}"), "draft": false, "prerelease": prerelease,
             "body": format!("What is new in {track} {build}."), "assets": assets});
         self.shared.lock().unwrap().releases.insert(0, release);
+    }
+
+    /// The feed names no release at all (a build it does not have, whoever brought it).
+    pub fn withdraw(&self) {
+        self.shared.lock().unwrap().releases.clear();
+    }
+
+    /// The release list is answered with an error from now on.
+    pub fn stop_answering(&self) {
+        self.shared.lock().unwrap().down = true;
     }
 
     pub fn hits(&self) -> Hits {
@@ -115,6 +126,10 @@ fn serve(stream: TcpStream, shared: &Arc<Mutex<Shared>>, dir: &Path, _port: u16)
     if path.starts_with("/repos/o/r/releases") {
         let mut s = shared.lock().unwrap();
         s.hits.lists += 1;
+        if s.down {
+            drop(s);
+            return respond(&mut out, "503 Service Unavailable", &[], b"");
+        }
         let body = Value::Array(s.releases.clone()).to_string();
         let etag = etag_of(&body);
         if if_none_match.as_deref() == Some(etag.as_str()) {
