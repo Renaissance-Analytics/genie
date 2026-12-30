@@ -362,7 +362,7 @@ export class AssignedWorkspaces {
             await this.#p.folders.discard(part).catch((e: unknown) => this.#p.log(`assigned workspaces: ${part} could not be removed: ${said(e)}`));
             const without = [...new Set(urls.map(githubOwnerIn).filter((o): o is string => o !== null && !access.covers(o)))];
             // What is known: Tynn also answers without a token it could not make just then.
-            const hint = without.length > 0 ? ` Tynn gave no access to ${without.map((o) => `${o}’s`).join(' and ')} repositories. If its GitHub app is installed there, this is tried again by itself.` : '';
+            const hint = without.length > 0 ? ` Tynn gave no access to ${without.map((o) => `${o}’s`).join(' and ')} repositories. Install Tynn’s GitHub app there. If it is installed already, Genie tries again by itself.` : '';
             throw new Stopped(step, said(error) + hint);
         }
     }

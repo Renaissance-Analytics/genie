@@ -87,10 +87,10 @@ export class GitStoodStill extends Error {
     constructor(ms: number) { super(`nothing arrived for ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} s`}, so Genie ended it`); }
 }
 
-/** How much is under a folder: it changes with every file git writes. A file that goes away meanwhile is not counted. */
-async function writtenIn(folder: string): Promise<string> {
+/** How much is under these folders: it changes with every file git writes. A file that goes away meanwhile is not counted. */
+async function writtenIn(under: readonly string[]): Promise<string> {
     let files = 0, bytes = 0, newest = 0;
-    const folders = [folder];
+    const folders = [...under];
     for (let at = folders.pop(); at !== undefined; at = folders.pop()) {
         for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
             const path = join(at, entry.name);
@@ -102,13 +102,13 @@ async function writtenIn(folder: string): Promise<string> {
     return `${files} ${bytes} ${newest}`;
 }
 
-/** git for as long as something arrives in `folder`; ended, with all it started gone, when nothing has for {@link GIT_STALL}. */
-function whileItArrives<T>(folder: string, run: (limit: GitLimit) => Promise<T>): Promise<T> {
+/** git for as long as something arrives in one of `folders`; ended, with all it started gone, when nothing has for {@link GIT_STALL}. */
+function whileItArrives<T>(folders: readonly string[], run: (limit: GitLimit) => Promise<T>): Promise<T> {
     return endable(run, (end) => {
         let had = '', since = Date.now(), over = false;
         let timer: ReturnType<typeof setTimeout>;
         const look = async (): Promise<void> => {
-            const has = await writtenIn(folder);
+            const has = await writtenIn(folders);
             if (over) return;
             if (has !== had) { had = has; since = Date.now(); }
             else if (Date.now() - since >= GIT_STALL.ms) { end(new GitStoodStill(GIT_STALL.ms)); return; }
@@ -253,12 +253,14 @@ const UNATTENDED = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 const unattended = (auth: GitAuth): GitAuth => ({ ...auth, config: [...auth.config, ['http.lowSpeedLimit', '1'], ['http.lowSpeedTime', '60']] });
 
 export async function gitCloneAlone(url: string, into: string, auth: GitAuth): Promise<void> {
-    await whileItArrives(into, (limit) => gitWithAuth(undefined, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED, limit));
+    await whileItArrives([into], (limit) => gitWithAuth(undefined, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED, limit));
 }
 
 /** The repositories directly in this one, and not the ones in them (assigned-workspaces.ts goes on level by level). */
 export async function gitCheckoutSubmodules(path: string, auth: GitAuth): Promise<void> {
-    await whileItArrives(path, (limit) => gitWithAuth(path, ['submodule', '--quiet', 'update', '--init'], unattended(auth), UNATTENDED, limit));
+    // What arrives goes to where git keeps THIS repository: for one that is in another itself, in the outermost one's `.git`.
+    const kept = await git(path, ['rev-parse', '--absolute-git-dir']).then((dir) => dir.trim());
+    await whileItArrives([path, kept], (limit) => gitWithAuth(path, ['submodule', '--quiet', 'update', '--init'], unattended(auth), UNATTENDED, limit));
 }
 
 /**
