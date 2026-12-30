@@ -107,6 +107,14 @@ const hostRecord = () => readJson(join(RUNTIME, 'host.json'));
 const launcherPid = () => readJson(join(RUNTIME, 'launcher.json'))?.pid ?? null;
 const programBuild = () => (existsSync(EXE) ? (sh(EXE, ['version'], { timeout: 20_000 }).stdout ?? '').trim() : '(not there)');
 const providers = async () => (await processesNamed('stub-codex.mjs') ?? []).map((p) => p.key).sort();
+/** Genie's own processes, each with its start: Windows gives the number of one that ended to the next, so a number alone does not say which it is. */
+async function genies() {
+    for (let i = 0; i < 3; i++) { const seen = await processesNamed('enie'); if (seen) return seen; }
+    throw new Error("Genie's processes could not be read");
+}
+const keysOf = async (...pids) => (await genies()).filter((p) => pids.includes(p.pid)).map((p) => p.key);
+/** Those of `was` that still run, and any host of the version before, in words. */
+const ofBefore = async (was) => (await genies()).filter((p) => was.keys.includes(p.key) || p.cmd.includes(join(CODE, 'host', BEFORE))).map((p) => `${p.key} ${p.cmd.slice(0, 160)}`);
 const picture = (what) => { if (!WIN) quietDesktop(); return shot(`over-${CASE}-${what}-${OS}.png`); };
 let CASE = '';
 
@@ -259,6 +267,8 @@ async function atWork() {
     }
     for (const a of agents) if (!await until(async () => (await ticksOf(session.cdp, a.id)).max >= 4, 40_000)) throw new Error(`${a.name} does not stream`);
     const was = { launcher: launcherPid(), host: hostRecord()?.pid, providers: await providers(), mine: mine(), programs: programs() };
+    was.keys = await keysOf(was.launcher, was.host);
+    check(was.keys.length === 2, `${CASE}.2 CONTROL: launcher and host are known by number and start`, was.keys.join(' '));
     check(alive(was.launcher) && alive(was.host) && was.providers.length === AGENTS, `${CASE}.2 CONTROL: a live launcher and host, ${AGENTS} agents each with its own provider`, `launcher ${was.launcher}, host ${was.host}, providers ${was.providers.join(' ')}`);
     check(was.mine.agents.length >= AGENTS && was.mine.workspaces.length > 0, `${CASE}.2 CONTROL: the person's agents and workspaces are read`, JSON.stringify(was.mine).slice(0, 200));
     return was;
@@ -392,8 +402,10 @@ async function isNew(was, { running = true } = {}) {
     const hello = await wireHello(RUNTIME, 10_000);
     check(hello.ok && hello.welcome?.build === NEW, `${id} the launcher that answers is ${NEW}`, JSON.stringify(hello.welcome ?? hello.reason).slice(0, 200));
     const host = hostRecord();
-    check(alive(host?.pid) && host?.build === NEW && host.pid !== was.host && executableOf(host.pid).includes(NEW), `${id} the host that runs is ${NEW}`, `${host?.pid} ${host?.build} ${executableOf(host?.pid ?? 0)}`);
-    check(!alive(was.launcher) && !alive(was.host), `${id} the launcher and the host of before have ended`);
+    check(alive(host?.pid) && host?.build === NEW && !(await keysOf(host.pid)).some((key) => was.keys.includes(key)) && executableOf(host.pid).includes(NEW), `${id} the host that runs is ${NEW}`, `${host?.pid} ${host?.build} ${executableOf(host?.pid ?? 0)}`);
+    let left = null;
+    await until(async () => (left = await ofBefore(was)).length === 0, 10_000, 1_000);
+    check(left?.length === 0, `${id} the launcher and the host of before have ended`, left?.join('; ') ?? 'not read');
     const back = await until(async () => { const now = await providers(); return now.length === AGENTS && now.every((k) => !was.providers.includes(k)) ? now : null; }, 90_000, 2_000);
     await sleep(8_000);
     const now = await providers();
@@ -670,7 +682,8 @@ const RUNS = {
             check(await unpacking() === true, 'started.4 CONTROL: it was in the middle of unpacking');
             await openedAgain();
             Object.assign(was, { open: true, launcher: launcherPid(), host: hostRecord()?.pid, providers: await providers() });
-            check(alive(was.launcher) && alive(was.host) && hostRecord()?.build === BEFORE, 'started.4 CONTROL: the Genie of before was started', JSON.stringify(hostRecord()).slice(0, 200));
+            was.keys = await keysOf(was.launcher, was.host);
+            check(was.keys.length === 2 && alive(was.launcher) && alive(was.host) && hostRecord()?.build === BEFORE, 'started.4 CONTROL: the Genie of before was started', JSON.stringify(hostRecord()).slice(0, 200));
         });
         console.log(`  now: ${JSON.stringify(builds())}; the program ${programBuild()}; launcher ${was.launcher} -> ${launcherPid()}, host ${was.host} -> ${hostRecord()?.pid} ${hostRecord()?.build}`);
         if (!done) return;
@@ -704,7 +717,7 @@ async function shutDownAndAsked() {
     for (const list of ['running-at-quit.json', 'interrupted-at-quit.json']) writeFileSync(join(RUNTIME, list), JSON.stringify(agents.map((a) => a.id)));
     const q = sh(EXE, ['shut-down'], { timeout: 240_000 });
     // It answers as it begins to go.
-    const gone = await until(() => (!alive(was.launcher) && !alive(was.host) ? true : null), 60_000, 500);
+    const gone = await until(async () => ((await ofBefore(was)).length === 0 ? true : null), 60_000, 500);
     check(q.status === 0 && gone === true, `${CASE}.2 CONTROL: Genie was shut down`, `exit ${q.status}`);
     was.programs = programs();
     const it = start(file);
