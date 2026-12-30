@@ -136,6 +136,10 @@ try {
     const stood = await there.evaluate(() => { window.lookAgain(); return window.stood; }), asked = stood.filter((s) => s.checking);
     check(asked.length > 0 && stood.some((s) => !s.checking), '0a-CONTROL-seen-while-it-was-checked-and-after', words(stood));
     check(asked.length > 0 && stood.every((s) => s.top === asked.at(-1).top), '0b-Switch-stands-still-when-the-list-comes', words(stood));
+    // Opening the page asks for each account's usage, which cannot be read here: that comes when it comes, before the list or after it (Tynn #1591).
+    const over = await until(() => there.evaluate(() => { const rows = [...document.querySelectorAll('[data-settings-account]')]; return rows.length > 1 && rows.every((row) => row.querySelector('[data-account-usage-failed]') && !row.querySelector('[data-account-usage-reading]')); }), 90_000);
+    const all = await there.evaluate(() => { window.lookAgain(); return window.stood; });
+    check(over && all.every((s) => s.top === asked.at(-1)?.top), '0c-and-when-it-is-said-that-no-usage-could-be-read', words(all));
     const rest = [await waitRow(there, WEEKLY, (s) => s.disabled === false, 90_000), await waitRow(here, WEEKLY, (s) => s.disabled === false, 90_000)];
     check(rest.every((s) => s !== null && !s.busy && !s.active), '0-CONTROL-at-rest-in-both', words(rest));
 
