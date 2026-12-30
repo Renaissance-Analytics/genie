@@ -1,7 +1,7 @@
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import { maskCommand } from '../core/command-mask.js';
 import { ComputerLoad, type LoadAnswer, type LoadOwner, type LoadStep } from '../core/computer-load.js';
-import { LoadAttribution, type RawProcess } from '../core/load-attribution.js';
+import { LoadAttribution, type RawProcess, type RawReading } from '../core/load-attribution.js';
 import type { LoadReader } from './load-reader.js';
 import { LinuxLoad, realLinuxPorts } from './linux-load.js';
 import type { SpawnProfile } from './spawn-relay.js';
@@ -42,6 +42,7 @@ export class ComputerLoadHost {
     readonly #ptys = new Map<string, { readonly pty: Pty; named: boolean }>();
     /** The spawn hosts that are counted: put in before their first child, or never. */
     readonly #hosts = new Map<SpawnProfile, { readonly pid: number; /** `null`: it is; else why it is not. */ readonly counted: Promise<string | null> }>();
+    #counted: Pick<RawReading, 'atMs' | 'processes'> | null = null;
     #failed = 0;
     #stopped = true;
     #again: (() => void) | null = null;
@@ -56,6 +57,7 @@ export class ComputerLoadHost {
     #start(): void {
         const run = {
             reading: (raw: Parameters<LoadAttribution['read']>[0]) => {
+                this.#counted = { atMs: raw.atMs, processes: raw.processes };
                 // Who opened a terminal, and which process a pty is, is known a moment after the pty: so it is asked each time.
                 this.#nameThem();
                 this.#load.add(this.#attribution.read(raw));
@@ -162,6 +164,8 @@ export class ComputerLoadHost {
         }
     }
 
+    /** Every program there was at the last look, for who has to know whether one works (server-watch.ts). */
+    get counted(): Pick<RawReading, 'atMs' | 'processes'> | null { return this.#counted; }
     now(): LoadAnswer | null { return this.#load.now(); }
     history(): { readonly steps: readonly LoadStep[]; readonly names: ReadonlyMap<string, LoadOwner> } { return this.#load.history(); }
 

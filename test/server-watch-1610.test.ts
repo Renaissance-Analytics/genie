@@ -73,7 +73,7 @@ describe('the watch', () => {
             work: (port) => { asked.push(String(port)); return Promise.resolve({ at: clock, usedMs: 0 }); },
             later: (fn, ms) => { next = () => { clock += ms; fn(); }; return () => { next = null; }; },
         };
-        stop = watchServer({ address: here ? 'http://127.0.0.1:11434' : 'http://192.0.2.9:11434', seen: (s) => { said.push(s); } }, ports);
+        stop = watchServer({ address: here ? 'http://127.0.0.1:11434' : 'http://192.0.2.9:11434', counted: () => null, seen: (s) => { said.push(s); } }, ports);
         const step = async (): Promise<boolean> => { await new Promise((r) => { setImmediate(r); }); const go = next as (() => void) | null; next = null; go?.(); return go !== null; };
         return { said, asked, step, stop: () => { stop(); } };
     };
