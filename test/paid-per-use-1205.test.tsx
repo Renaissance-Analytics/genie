@@ -590,7 +590,7 @@ describe('in the windows', () => {
 it('how an account is paid is read again when it must be fresh, or was last read too long ago', async () => {
     let plan = 'plus', reads = 0;
     const book = [record(B, 'Second', { provider: 'codex' })];
-    const states = new CodexAccountsLive({ accounts: () => book, recordIdentity: async () => {}, changed: () => {}, describe: async () => { reads += 1; return { signedIn: true, subscriptionType: plan }; } });
+    const states = new CodexAccountsLive({ accounts: () => book, defaultDir: () => null, recordIdentity: async () => {}, changed: () => {}, describe: async () => { reads += 1; return { signedIn: true, subscriptionType: plan }; } });
     expect((await states.upToDate(60_000))[B]!.plan).toBe('plus');
     plan = 'self_serve_business_usage_based';
     expect([(await states.upToDate(60_000))[B]!.plan, reads]).toEqual(['plus', 1]);

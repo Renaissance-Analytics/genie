@@ -278,6 +278,7 @@ import { ComplianceAsking } from './compliance-asking.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail, toInbox } from './compliance-mail.js';
+import { reviewerOf } from '../core/compliance/review-rules.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
@@ -400,6 +401,7 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { PinStore, pinsOwnAnswers } from './pin-store.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
 import { askedTogether, CouncilChanges } from './council-changes.js';
@@ -715,6 +717,12 @@ async function main(): Promise<void> {
     // Before any agent comes back, and again while Genie runs (Tynn #1286).
     void chatDates.look();
     setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
+    // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
+    const pins = await PinStore.open({
+        home, log: say, agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
+        workspaceName: (id) => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; },
+        tell: (agentId, text) => own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }),
+    });
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
     const missingWorkspaces = nodeMissingWorkspaces(() => hostRegistry.workspaceStates(), say);
     missingWorkspaces.onChange(() => { phoneRegistryNow?.touch(); });
@@ -1886,8 +1894,8 @@ async function main(): Promise<void> {
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
     const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
     const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
-        // A review a person starts goes to the workspace's agent: its default, else its first.
-        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
+        // A review a person starts goes to the workspace's default agent, or to its first that can do one on this system.
+        agentFor: (workspaceId) => reviewerOf(hostRegistry.defaultAgentOf(workspaceId), hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId), process.platform) });
     // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
     const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
     // Whether this machine is locked (Tynn #1351): kept here, so a device paired by PIN, which Tynn knows nothing of, stays out too.
@@ -1926,6 +1934,7 @@ async function main(): Promise<void> {
         // Each window's own snapshot additions, on its connection only (its renderer notice).
         localSnapshot: (connectionId) => protocolTunnels.windowSnapshotOf(connectionId),
         hostErrors: (here) => hostErrors.items(here),
+        log: (line) => lifecycleLog(`host ${line}`),
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
@@ -1941,6 +1950,8 @@ async function main(): Promise<void> {
                 ...activityLogOwnAnswers(activityPort),
                 // The councils (Tynn #867), for every client that may see them.
                 ...councilsOwnAnswers(() => councilPageNow),
+                // What is pinned for the person (Tynn #1611).
+                ...pinsOwnAnswers(() => pins),
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
@@ -1949,6 +1960,7 @@ async function main(): Promise<void> {
             activityLog,
             accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
+            pins: { onChange: (listener) => pins.onChange(listener) },
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
@@ -2074,6 +2086,7 @@ async function main(): Promise<void> {
         signedOut: refusedSignIns,
         accounts: () => accounts.list(),
         describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex),
+        defaultDir: () => legacyProviderHomes().codex,
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
@@ -3921,6 +3934,7 @@ async function main(): Promise<void> {
             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
         }),
         settings,
+        workspacesDuring: (work, run) => (hostFeatures ? hostFeatures.during(work, run) : run()),
         workspaceLifecycle: {
             terminals: () => terminalHost,
             supervisor: () => processSupervisor,
@@ -4430,6 +4444,8 @@ async function main(): Promise<void> {
         flows: { store: hostFlows, runNow: (id, by) => hostFlows.runNow(id, by), stopRun: (id, by) => flowsService.stopRun(id, by), approve: (caller, action, detail, call) => approvals.gate(caller, action, detail, call) },
         // THE AGENTS' `council` (Tynn #865): an agent's own actions in this host's councils, and none of an owner's.
         councils: councils.forAgents,
+        // THE AGENTS' `pin` (Tynn #1611): what each pins for the person, its own alone.
+        pins,
         // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
         compliance,
         // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.

@@ -10,6 +10,7 @@ import type { PanelPrefs } from '../../core/files-panel-prefs.js';
 import { Comparison } from './Comparison.js';
 import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
+import { lineEndsShown } from '../../core/line-ends.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
 import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
 import { clearOfEdges, useMoreBeside } from '../use-more-beside.js';
@@ -583,7 +584,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                             <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme={theme ?? 'auto'} className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
                                         ) : (
                                             <div data-editor-theme={theme ?? 'auto'} className="flex h-full min-h-0 flex-col">
-                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line], ...onceMore(lineAsked) } : {})} theme={theme ?? 'auto'}>
+                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={lineEndsShown(open.text)} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: lineEndsShown(baseline) } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line], ...onceMore(lineAsked) } : {})} theme={theme ?? 'auto'}>
                                                 <PanelClickToEnd className="flex min-h-0 flex-1 flex-col">
                                                     <CodeEditor.Panel className="min-h-0 flex-1" />
                                                 </PanelClickToEnd>
