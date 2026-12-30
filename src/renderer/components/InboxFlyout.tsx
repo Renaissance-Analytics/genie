@@ -861,7 +861,8 @@ export function InboxFlyout({ value, inbox, pickFiles, onLater, loadThread, sear
         }, `Your message to ${peer.name} was not sent`, { title: `No answer about your message to ${peer.name}`, body: 'It may have been sent. Look in the thread before you send it again.' });
     };
     const onDownload = (id: string, name: string): unknown => {
-        const key = openKey, title = `${name} was not saved`;
+        // In a narrow window this is one line that is cut at its end: a file's name may be long, so what went wrong comes first.
+        const key = openKey, title = `Not saved: ${name}`;
         return asked(() => here.current.key === key, async () => {
             const got = await attachment(id);
             if (!got) return { ok: false, reason: 'That file is not there any more.' };

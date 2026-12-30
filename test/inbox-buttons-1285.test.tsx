@@ -79,7 +79,7 @@ describe('what is read, saved and shown', () => {
     });
     it('a file that could not be saved is said in the window when its thread is no longer there', async () => {
         const i = await inbox(); await click(i.attachment); await i.go(i.wren); await i.file.no('It is too large to send to another device.');
-        expect(i.said).toEqual([{ title: 'report.txt was not saved', body: 'It is too large to send to another device.', stays: true }]);
+        expect(i.said).toEqual([{ title: 'Not saved: report.txt', body: 'It is too large to send to another device.', stays: true }]);
         await i.go(i.atlas); expect(find(REFUSED)).toBeNull();
     });
     it('Newest works until the newest are there; when they do not come, what was on screen stays', async () => {
