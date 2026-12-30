@@ -3938,6 +3938,7 @@ async function main(): Promise<void> {
     });
     // The accounts and services exist: what the keychain no longer holds is said now, and looked at again when a sign-in lands.
     void attachHost.wire({
+        managed: managed !== null,
         tynn: () => (tynnAccountNow ? { onRecord: tynnAccountNow.savedUserId() !== null || tynnAccountNow.status().signedIn, signedIn: tynnAccountNow.status().signedIn } : null),
         githubLogin: () => githubAccountNow?.view().user?.login ?? null,
         agentKeyIds: () => agentKeys.lostKeys.ids(),
