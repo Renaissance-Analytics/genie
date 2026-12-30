@@ -49,8 +49,9 @@ mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
 // THE SEED. Fixture names only (no person).
 const WS = { id: 'orbitapi', name: 'orbit-api' };
 const AGENT = { key: 'meridian', id: `agent_${'d5'.repeat(16)}` };
-const wsPath = join(homedir(), 'projects', WS.name);
-mkdirSync(wsPath, { recursive: true });
+// A folder of this run's own: other rows leave theirs behind, and what Genie wrote there would be committed here instead of new.
+mkdirSync(join(homedir(), 'projects'), { recursive: true });
+const wsPath = mkdtempSync(join(homedir(), 'projects', `${WS.name}-`));
 writeFileSync(join(wsPath, 'project.json'), `${JSON.stringify({ name: WS.name }, null, 2)}\n`);
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WS.id, path: wsPath }], null, 2));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
