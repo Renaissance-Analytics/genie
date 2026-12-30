@@ -35,6 +35,7 @@ import { PairGuide } from './PairGuide.js';
 import { COULD_NOT_LOOK, isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
+import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { refusalKey, usePutAway } from '../put-away.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, liesOverPage, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
@@ -2148,7 +2149,7 @@ const removalOf = (what: string): string => `remove:${what}`;
 
 /**
  * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT (Tynn #1285): it names the version, stays until it is put away, and pushes no
- * row down. At the bottom right, under the part that scrolls and never on it: a button it lay on could not be pressed until it was put away.
+ * row down ({@link PageRefusals}).
  */
 function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { tc: ToolchainData; working: Working; busy: boolean; onAction: SurfaceProps['onAction']; putAway: readonly string[]; onPutAway: (key: string) => void }) {
     const told = (tc.refusals ?? []).filter((r) => liesOverPage(r, tc) && !putAway.includes(refusalKey(r))).map((r) => {
@@ -2164,17 +2165,14 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
     const all = [...told, ...unheard];
     if (all.length === 0) return null;
     return (
-        <div data-version-refusals="" className="flex max-h-[40%] shrink-0 flex-col items-end gap-2 overflow-y-auto px-3 py-2">
+        <PageRefusals data-version-refusals="">
             {all.map(({ key, names, reason, attrs, end }) => (
-                <div key={key} role="alert" className="flex max-w-[min(28rem,100%)] shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
-                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                        <p className="font-semibold">{names}</p>
-                        <RefusalLine reason={reason} attrs={attrs} busy={busy} onAction={onAction} />
-                    </div>
-                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="version-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={end} />
-                </div>
+                <PageRefusal key={key} action="version-refusal-dismiss" onPutAway={end}>
+                    <p className="font-semibold">{names}</p>
+                    <RefusalLine reason={reason} attrs={attrs} busy={busy} onAction={onAction} />
+                </PageRefusal>
             ))}
-        </div>
+        </PageRefusals>
     );
 }
 
