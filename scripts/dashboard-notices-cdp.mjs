@@ -48,6 +48,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
+import { newHostSince } from './host-record.mjs';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -221,7 +222,9 @@ let appBegan = RUN_BEGAN;
 /** The paired phone's page, kept for step 34. */
 let phoneCdp = null;
 let phone = null;
-const hostPidNow = () => { try { return JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
+const hostNow = () => { try { return JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')); } catch { return null; } };
+const hostPidNow = () => hostNow()?.pid ?? null;
+const runs = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
 /** The app and its genie-host, killed (no clean quit: what the host kept must already be on disk). `true` = something was left running. */
@@ -579,7 +582,7 @@ try {
     const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.cleared?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
     check('22. the security row and its × are in genie-host\'s file: the window keeps no list of its own', sawOnDisk, { secRowId });
     await shotRows('10-activity-before-restart-1280', '10b-activity-before-restart-wide-1920', 26);
-    const hostBefore = hostPidNow();
+    const hostBefore = hostNow();
     cdp.close();
     const leftRunning = await endApp();
     check('23. CONTROL: the app and genie-host were killed, nothing of them left running', !leftRunning, { hostBefore });
@@ -595,8 +598,8 @@ try {
     await connectWindow(PORT + 1);
     await waitFor('the Dashboard after the restart', `Boolean(document.querySelector('[data-surface="dashboard"]'))`, 60_000);
     if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 5_000)) await closeWhatsNew(ev);
-    const hostAfter = await (async () => { const until = Date.now() + 30_000; while (Date.now() < until) { const pid = hostPidNow(); if (pid && pid !== hostBefore) return pid; await sleep(500); } return hostPidNow(); })();
-    check('24. CONTROL: a new genie-host is serving this window (another pid)', hostAfter !== null && hostBefore !== null && hostAfter !== hostBefore, { hostBefore, hostAfter });
+    const hostAfter = await (async () => { const until = Date.now() + 30_000; while (Date.now() < until) { const h = newHostSince(hostBefore, hostNow(), runs); if (h) return h; await sleep(500); } return null; })();
+    check('24. CONTROL: a new genie-host is serving this window (another number, or the same one started later)', hostAfter !== null && hostBefore !== null, { hostBefore, hostAfter: hostAfter ?? hostNow() });
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     await waitFor('the Activity tab', `Boolean(document.querySelector('[data-dashboard-tab="activity"]'))`, 20_000);

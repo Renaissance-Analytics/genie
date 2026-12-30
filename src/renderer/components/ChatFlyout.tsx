@@ -30,7 +30,7 @@ import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
-import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -52,6 +52,7 @@ import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { FailureLine } from './FailureLine.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
+import { ChatActivityLine, ChatRunning } from './ChatActivityLine.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { PutBackEntry } from './AgentSkills.js';
 import type { CodexPutBack } from '../../core/codex-not-used.js';
@@ -87,7 +88,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -115,6 +116,8 @@ export interface ChatThread {
     beginning?: boolean | undefined;
     /** The message still arriving (`core/chat-view.ts` arrivingMessageId): drawn progressively. Absent = all finished. */
     arriving?: string | null | undefined;
+    /** What the agent is doing, for the chat's end (Tynn #1549, `core/chat-view.ts`). Absent = not said. */
+    activity?: ChatActivity | null | undefined;
 }
 
 const CONTEXT_TONE = { ok: 'text-[var(--success)]', warn: 'text-[var(--warning)]', bad: 'text-[var(--danger)]', muted: 'text-[var(--fg-3)]', cool: 'text-[var(--sky-400)]' } as const;
@@ -1065,6 +1068,7 @@ function ChatFlyoutBody({
                     } : undefined}
                     onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => Promise.all(queue.undelivered.map((m) => onDiscardDraft(m.id))).then(() => undefined) : undefined}
                 />
+                {messages.length > 0 ? <ChatActivityLine activity={thread?.activity} /> : null}
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
@@ -1426,8 +1430,10 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 if (who === 'system') {
                     return (
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
-                            <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
-                            <span>{personLine(m.text)}</span>
+                            {m.runsSince !== undefined ? <ChatRunning words={m.text} since={m.runsSince} /> : <>
+                                <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
+                                <span>{personLine(m.text)}</span>
+                            </>}
                         </div>
                     );
                 }
@@ -1450,8 +1456,8 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         {mailOnly && m.read !== undefined ? (
                             <span data-chat-read={m.id} className="font-mono text-[11px] text-[var(--fg-4)]">{m.read === null ? 'not read yet' : `read ${clock(m.read)}`}</span>
                         ) : null}
-                        {m.queued ? (m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForBackground || m.queuedForProvider
-                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : m.queuedForBackground ? 'Waiting · its background work is started again first, then this is sent' : m.queuedForReading ? 'Sent · waits a moment for Genie to finish reading the account’s usage' : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
+                        {m.queued ? (m.switchNamed || m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForBackground || m.queuedForProvider
+                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.switchNamed ? 'Waiting' : m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : m.queuedForBackground ? 'Waiting · its background work is started again first, then this is sent' : m.queuedForReading ? 'Sent · waits a moment for Genie to finish reading the account’s usage' : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
                             : <ChatQueuedNoteLive id={m.id} agentName={thread?.name ?? 'the agent'} silentSince={m.silentSince ?? null} actions={onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null} />) : null}
                         {/* A Withdraw / Edit that lost to the turn's end (Tynn #843): the host's words, on the message. */}
                         {queuedProblems?.[m.id] ? <span role="alert" className="text-[12px] text-[var(--warning)]">{queuedProblems[m.id]}</span> : null}

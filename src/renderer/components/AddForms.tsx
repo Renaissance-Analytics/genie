@@ -1,5 +1,8 @@
 import { PathBrowse } from './HostPathPicker.js';
 import { useState } from 'react';
+import { formKey } from '../../core/form-drafts.js';
+import { useKeptFields, useKeptForm } from '../kept-forms.js';
+import { ContainerEnvField } from './ContainerEnvField.js';
 import { Button, Input } from '@particle-academy/react-fancy';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import type { KnowledgeForm, Problem, ServiceForm, SiteFormDefaults, SiteMode } from '../../core/forms.js';
@@ -50,10 +53,13 @@ export interface AddSiteFormProps {
     readonly submitLabel?: string;
     /** The folder the root is relative to (the site's repo) — Browse picks inside it (Tynn #835); absent = typed only. */
     readonly root?: string | undefined;
+    /** Whose form it is, for what is typed in it and not sent: its workspace, and the folder or the site it is about. */
+    readonly keptAs?: { readonly workspaceId: string; readonly record: string };
 }
 
-export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersions = [], formId = 'add-site', submitLabel = 'Add site', root }: AddSiteFormProps) {
-    const { busy, refused, submit } = useSentOnce(onSubmit);
+export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersions = [], formId = 'add-site', submitLabel = 'Add site', root, keptAs }: AddSiteFormProps) {
+    const kept = useKeptForm(formKey(keptAs?.workspaceId ?? '', formId, keptAs?.record ?? '')), { start, onChange, sends } = useKeptFields(kept);
+    const { busy, refused, submit } = useSentOnce(sends(onSubmit));
     // An Edit opens on the site's pin; a pin to a version not installed here is shown as that, never swapped.
     const pinned = defaults.phpVersion ?? '';
     const runs = pinned === '' ? undefined : pickPinned(phpVersions.map((version) => ({ version, dir: '' })), pinned)?.version;
@@ -61,6 +67,7 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
         <form
             data-form={formId}
             className="flex flex-col gap-4 p-5"
+            onChange={onChange}
             onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
@@ -78,30 +85,30 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
         >
             <p className="text-sm text-[var(--fg-3)]">{defaults.hint}</p>
             <Row label="Name">
-                <Input name="name" defaultValue={defaults.name} placeholder="web.acme" />
+                <Input name="name" defaultValue={start('name', defaults.name)} placeholder="web.acme" />
                 <ProblemLine field="name" problems={problems} />
             </Row>
             <Row label="Serve mode">
-                <select name="mode" defaultValue={defaults.mode} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+                <select name="mode" defaultValue={start<string>('mode', defaults.mode)} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                     <option value="proxy">proxy — the repo’s own dev server, or a port you run</option>
                     <option value="static">static — a built directory</option>
                     <option value="php">php — public/ behind a FastCGI worker</option>
                 </select>
             </Row>
             <Row label="Dev server command ({port} is the free port Genie picks)">
-                <Input name="command" defaultValue={defaults.devServer?.command ?? ''} placeholder="npm run dev -- --port {port}" />
+                <Input name="command" defaultValue={start('command', defaults.devServer?.command ?? '')} placeholder="npm run dev -- --port {port}" />
             </Row>
             <Row label="Or a port you already run on">
-                <Input name="hostPort" type="number" defaultValue={defaults.hostPort === null ? '' : String(defaults.hostPort)} placeholder="5173" />
+                <Input name="hostPort" type="number" defaultValue={start('hostPort', defaults.hostPort === null ? '' : String(defaults.hostPort))} placeholder="5173" />
                 <ProblemLine field="hostPort" problems={problems} />
             </Row>
             <Row label="Root (static: the built directory; php: public)">
-                <Input name="root" defaultValue={defaults.root ?? ''} placeholder="dist" />
+                <Input name="root" defaultValue={start('root', defaults.root ?? '')} placeholder="dist" />
                 <PathBrowse name="root" root={root ?? null} />
                 <ProblemLine field="root" problems={problems} />
             </Row>
             <Row label="PHP version (php sites)">
-                <select name="phpVersion" data-php-version-select="" defaultValue={pinned} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+                <select name="phpVersion" data-php-version-select="" defaultValue={start('phpVersion', pinned)} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                     <option value="">The PHP on your PATH</option>
                     {phpVersions.map((v) => <option key={v} value={v}>PHP {v} — managed by Genie</option>)}
                     {/* Held to one patch (Tynn #1237): it gets no later security fix, and Genie keeps that patch for it. */}
@@ -114,13 +121,13 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 <ProblemLine field="phpVersion" problems={problems} />
             </Row>
             <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="spa" defaultChecked={defaults.spa} />
+                <input type="checkbox" name="spa" defaultChecked={start('spa', defaults.spa)} />
                 Single-page app — serve index.html for unknown paths
             </label>
             <FormRefused reason={refused} />
             <div className="flex gap-2">
                 <Button size="xs" color="blue" type="submit" loading={busy} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">{submitLabel}</Button>
-                <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
+                <Button size="xs" type="button" onClick={() => { kept.drop(); onCancel(); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
     );
@@ -143,9 +150,10 @@ export interface AddServiceFormProps {
  * plain "Add engine" never pulls.
  */
 export function AddServiceForm({ defaults, problems, consent, workspaceName, onSubmit, onCancel }: AddServiceFormProps) {
-    const { busy, refused, submit } = useSentOnce(onSubmit);
+    const kept = useKeptForm(formKey(defaults.workspaceId, 'add-service')), { start, onChange, sends } = useKeptFields(kept);
+    const { busy, refused, submit } = useSentOnce(sends(onSubmit));
     // Which engine is picked decides which fields there are: a custom image has no version, and needs its image and port.
-    const [engine, setEngine] = useState(defaults.engine);
+    const [engine, setEngine] = useState(() => start('engine', defaults.engine));
     const custom = engine === 'custom';
     // An engine that is never shared (Redis, the owner's D2): the choice is not offered, and the form says why.
     const onlyDedicated = SERVICE_CATALOG.find((d) => d.engine === engine)?.sharing === 'dedicated-only';
@@ -157,6 +165,7 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
         <form
             data-form="add-service"
             className="flex flex-col gap-4 p-5"
+            onChange={onChange}
             onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
@@ -190,7 +199,7 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
         >
             <p className="text-sm text-[var(--fg-3)]">An engine in a container on this machine, reached over 127.0.0.1 on a port Genie picks. Its credentials go into the workspace’s environment.</p>
             <Row label="Engine">
-                <select name="engine" defaultValue={defaults.engine} onChange={(e) => setEngine(e.currentTarget.value)} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+                <select name="engine" defaultValue={start('engine', defaults.engine)} onChange={(e) => setEngine(e.currentTarget.value)} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                     {SERVICE_CATALOG.filter((d) => !d.adoptOnly).map((d) => (
                         <option key={d.engine} value={d.engine}>
                             {d.engine} — {d.custom ? 'an image you name, dedicated to this workspace' : d.sharing === 'shared-only' ? 'shared, one per workstation' : `versions ${d.majors.join(', ')}`}
@@ -202,23 +211,23 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             {custom ? (
                 <div data-custom-fields className="flex flex-col gap-4">
                     <Row label="Image">
-                        <Input name="image" defaultValue={defaults.custom?.image ?? ''} placeholder="registry.example/team/app:1" />
+                        <Input name="image" defaultValue={start('image', defaults.custom?.image ?? '')} placeholder="registry.example/team/app:1" />
                         <ProblemLine field="image" problems={problems} />
                     </Row>
                     <Row label="Port it listens on (inside its container)">
-                        <Input name="port" type="number" defaultValue={defaults.custom?.port != null ? String(defaults.custom.port) : ''} placeholder="8080" />
+                        <Input name="port" type="number" defaultValue={start('port', defaults.custom?.port != null ? String(defaults.custom.port) : '')} placeholder="8080" />
                         <ProblemLine field="port" problems={problems} />
                     </Row>
                     <Row label="Name">
-                        <Input name="name" defaultValue={defaults.custom?.name ?? DEFAULT_CUSTOM_NAME} />
+                        <Input name="name" defaultValue={start('name', defaults.custom?.name ?? DEFAULT_CUSTOM_NAME)} />
                         <ProblemLine field="name" problems={problems} />
                     </Row>
                     <Row label="Environment (NAME=value, one per line) — the container gets it, and so does the workspace">
-                        <textarea name="env" rows={3} defaultValue={Object.entries(defaults.custom?.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n')} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 font-mono text-sm" />
+                        <ContainerEnvField env={defaults.custom?.env ?? {}} />
                         <ProblemLine field="env" problems={problems} />
                     </Row>
                     <Row label="It is a… (the workspace then gets that engine’s variables from it, with its live port and the credentials in its environment)">
-                        <select name="kind" data-custom-kind defaultValue={defaults.custom?.kind ?? ''} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+                        <select name="kind" data-custom-kind defaultValue={start<string>('kind', defaults.custom?.kind ?? '')} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                             <option value="">something else — only GENIE_SERVICE_CUSTOM_* and its own environment</option>
                             {CUSTOM_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
                         </select>
@@ -228,12 +237,12 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             ) : (
                 <>
                     <Row label="Version (major)">
-                        <Input name="major" defaultValue={defaults.major} placeholder="17" />
+                        <Input name="major" defaultValue={start('major', defaults.major)} placeholder="17" />
                         <ProblemLine field="major" problems={problems} />
                     </Row>
                     {variants.length > 0 ? (
                         <Row label="Image">
-                            <select name="variant" data-service-variant defaultValue={defaults.variant ?? ''} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
+                            <select name="variant" data-service-variant defaultValue={start('variant', defaults.variant ?? '')} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm">
                                 <option value="">{engine} — the official image</option>
                                 {variants.map(([name, v]) => <option key={name} value={name}>{name} — {v.summary}</option>)}
                             </select>
@@ -267,7 +276,7 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             <FormRefused reason={refused} />
             <div className="flex gap-2">
                 <Button size="xs" color="blue" type="submit" value="add" loading={busy && !consent} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">Add engine</Button>
-                <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
+                <Button size="xs" type="button" onClick={() => { kept.drop(); onCancel(); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
     );
@@ -346,7 +355,7 @@ type CreateProcess = Extract<FeatureAction, { kind: 'hosting.createProcess' }>;
  */
 export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, refused = null }: {
     readonly workspaces: readonly { id: string; path: string; name?: string | undefined }[];
-    readonly onSubmit: (action: CreateProcess) => void;
+    readonly onSubmit: (action: CreateProcess) => unknown;
     readonly onCancel: () => void;
     /** The host is asked. */
     readonly busy?: boolean;
@@ -354,10 +363,12 @@ export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, r
     readonly refused?: string | null;
 }) {
     const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm';
+    const kept = useKeptForm(formKey(workspaces.length === 1 ? workspaces[0]!.id : '', 'add-process')), { start, onChange, sends } = useKeptFields(kept);
     return (
         <form
             data-form="add-process"
             className="flex flex-col gap-4"
+            onChange={onChange}
             onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
@@ -367,7 +378,7 @@ export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, r
                 // A schedule makes it a SCHEDULED TASK (genie#1204, Genie 1's form): a preset, or a typed expression.
                 const preset = String(f.get('schedule') ?? '');
                 const schedule = (preset === 'custom' ? String(f.get('scheduleCustom') ?? '') : preset).trim();
-                onSubmit({
+                void sends(onSubmit)({
                     kind: 'hosting.createProcess',
                     workspaceId: w.id,
                     workspacePath: w.path,
@@ -385,35 +396,35 @@ export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, r
                 <input type="hidden" name="workspace" value={workspaces[0]!.id} />
             ) : (
                 <Row label="Workspace">
-                    <select name="workspace" defaultValue={workspaces[0]!.id} className={field}>
+                    <select name="workspace" defaultValue={start('workspace', workspaces[0]!.id)} className={field}>
                         {workspaces.map((w) => <option key={w.id} value={w.id}>{workspaceLabel(workspaces, w.id)}</option>)}
                     </select>
                 </Row>
             )}
-            <Row label="Name"><Input name="name" required placeholder="queue worker" /></Row>
-            <Row label="Command"><Input name="command" required placeholder="php artisan queue:work" /></Row>
+            <Row label="Name"><Input name="name" required defaultValue={start('name', '')} placeholder="queue worker" /></Row>
+            <Row label="Command"><Input name="command" required defaultValue={start('command', '')} placeholder="php artisan queue:work" /></Row>
             <Row label="Folder (optional)">
                 <span className="flex items-center gap-2">
-                    <Input name="folder" placeholder="a folder in the workspace" />
+                    <Input name="folder" defaultValue={start('folder', '')} placeholder="a folder in the workspace" />
                     <PathBrowse name="folder" root={() => { const chosen = (document.querySelector('[data-form="add-process"] [name="workspace"]') as HTMLInputElement | HTMLSelectElement | null)?.value ?? workspaces[0]?.id; return workspaces.find((w) => w.id === chosen)?.path ?? null; }} />
                 </span>
             </Row>
             <Row label="Restart">
-                <select name="restart" defaultValue="on-failure" className={field}>
+                <select name="restart" defaultValue={start('restart', 'on-failure')} className={field}>
                     <option value="on-failure">Restart on failure</option>
                     <option value="always">Always restart</option>
                     <option value="never">Never restart</option>
                 </select>
             </Row>
             <Row label="Schedule">
-                <select name="schedule" defaultValue="" className={field}>
+                <select name="schedule" defaultValue={start('schedule', '')} className={field}>
                     {PROCESS_SCHEDULE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
             </Row>
-            <Row label="Custom schedule (cron, when Schedule is custom)"><Input name="scheduleCustom" placeholder="0 3 * * *" /></Row>
+            <Row label="Custom schedule (cron, when Schedule is custom)"><Input name="scheduleCustom" defaultValue={start('scheduleCustom', '')} placeholder="0 3 * * *" /></Row>
             <FormRefused reason={refused} />
             <div className="flex justify-end gap-2">
-                <Button type="button" onClick={onCancel}>Cancel</Button>
+                <Button type="button" onClick={() => { kept.drop(); onCancel(); }}>Cancel</Button>
                 <Button type="submit" color="blue" loading={busy} disabled={busy || workspaces.length === 0}>Add process</Button>
             </div>
         </form>

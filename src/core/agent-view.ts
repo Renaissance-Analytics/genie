@@ -149,6 +149,7 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     if (isSleeping(session, now())) return { word: 'Sleeping', elapsed: null, tone: 'muted' };
     if (!running) return { word: ctx.turns === 0 && session.running ? 'No turns yet' : 'Idle', elapsed: null, tone: 'muted' };
 
+    if (session.compactingSince != null) return { word: `Turn ${ctx.turns} · compacting the conversation`, elapsed: clock(session.compactingSince, now()), tone: 'ok' };
     return {
         word: `Turn ${ctx.turns} · running`,
         elapsed: session.startedAt === null ? null : clock(session.startedAt, now()),
