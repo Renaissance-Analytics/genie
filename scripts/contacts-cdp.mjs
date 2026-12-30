@@ -358,7 +358,9 @@ try {
     });
     const byHand = (end) => p.evaluate((x) => { const strip = document.querySelector('[data-dashboard-tabs]'); strip.scrollLeft = x ? strip.scrollWidth : 0; return true; }, end);
     for (const name of ['agents', 'contacts', 'pinned', 'activity', 'contacts']) {
-        await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).click(); return true; }, name);
+        // By the keyboard, and the focus put there without a scroll: what brings it into view is Genie's own doing.
+        await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).focus({ preventScroll: true }); return true; }, name);
+        for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: String.fromCharCode(13) } : {}) });
         const ok = await until(async () => { const c = await chosen(); return c.tab === name && c.whole; }, 5_000);
         const c = await chosen();
         check(ok && c.scrolls, `5d4-the-chosen-tab-is-whole-in-a-bar-too-narrow-${name}`, JSON.stringify(c));
