@@ -73,6 +73,9 @@ writeFileSync(join(wsPath, FILES.short.path), code('bit', FILES.short.last));
 // A file that is changed on disk later on, for a comparison with its last commit.
 const CHANGED = 'notes/changed.ts';
 writeFileSync(join(wsPath, CHANGED), `${code('was', 12)}\n`);
+// Two small files, one on each side of the limit for the marks of changed lines (1,500 lines, core/large-file.ts).
+const MARKED = { 'notes/lines-1400.txt': 1400, 'notes/lines-2000.txt': 2000 };
+for (const [path, n] of Object.entries(MARKED)) writeFileSync(join(wsPath, path), Array.from({ length: n }, (_, i) => `row ${i + 1}`).join('\n'));
 for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a']]) {
     const r = spawnSync('git', args, { cwd: wsPath, encoding: 'utf8' });
     if (r.status !== 0) { console.error(`git ${args[0]}: ${r.stderr}`); process.exit(2); }
@@ -326,6 +329,19 @@ try {
         const at = await both();
         check(`comparison: Genie ${look}, the computer ${computer}: it is ${look}, its words readable on it, also on the lines that changed`, right(at), at);
         await shot(main, `comparison-genie-${look}-computer-${computer}`);
+    }
+
+    // THE MARKS OF CHANGED LINES (Tynn #1528): typed into a file of 1,400 lines the line is marked; in one of 2,000 there are none, and the tab says so.
+    for (const [path, n] of Object.entries(MARKED)) {
+        const tab = `[data-file-column="${path}"]`;
+        await main.evaluate((id, f) => { window.location.hash = `#genie://workspace/${id}?files=${encodeURIComponent(f)}`; return true; }, WS.id, path);
+        await waitOn(main, path, [(sel) => Boolean(document.querySelector(sel)?.querySelector('textarea')?.value), tab], 20_000);
+        await main.evaluate((sel) => { const t = document.querySelector(sel).querySelector('textarea'); t.focus(); t.setSelectionRange(0, 0); return true; }, tab);
+        await main.send('Input.insertText', { text: 'new ' });
+        await sleep(1_000);
+        const at = await main.evaluate((sel) => { const e = document.querySelector(sel); return { typed: e.querySelector('textarea').value.startsWith('new row 1'), marks: e.querySelectorAll('[data-diff]').length, says: document.querySelector('[data-file-large]')?.textContent ?? null }; }, tab);
+        check(`marks: ${n} lines: ${n > 1500 ? 'none, and the tab says so' : 'the changed line has its mark, and the tab says nothing'}`, at.typed && (n > 1500 ? at.marks === 0 && at.says === 'Shown without change marks.' : at.marks > 0 && at.says === null), at);
+        await shot(main, `marks-${n}-lines`);
     }
 
     // THE REPOSITORY PANEL (Tynn #1548): the same file with its last commit, before beside after. Each line stands on its own, what is

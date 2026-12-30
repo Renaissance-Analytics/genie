@@ -21,7 +21,8 @@ export const COMPARE_MAX_CELLS = 9_000_000;
  * 0.33 at 2,900; without marks 0.03 to 0.07 s at 5,000 (Tynn #1528).
  *
  * IT GOES UP AGAIN when fancy-file-commons skips the lines that are equal at the start and the end before it compares (asked 2026-12-30):
- * until then a file between 1,500 and 3,000 lines, which had its marks, has none. Measure again with the release that does it.
+ * until then a file between 1,500 and 3,000 lines, which had its marks, has none. Measure again with the release that does it, and also two
+ * edits far apart, at the top and at the bottom of a long file: everything between them is still compared then, so some limit stays.
  */
 export const MARKS_MAX_CELLS = 2_250_000;
 /**
