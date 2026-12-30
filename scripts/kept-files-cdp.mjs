@@ -331,6 +331,13 @@ try {
     await press(EVERYTHING);
     check('5. Keep everything holds again', await waitOn(main, 'keep everything', [(q) => document.querySelector(q)?.checked === true, EVERYTHING], 20_000), await choices());
 
+    // 5b. THE WAY THERE from a workspace's own Storage tab is a button.
+    await go(`genie://workspace/${WS.id}?view=storage`);
+    check("5b. a workspace's Storage tab has the button", await seen('the button', '[data-action="storage-settings"]') && (await words('[data-action="storage-settings"]')) === 'Open Storage settings', await words('[data-storage]'));
+    await both('3-the-workspace-storage-tab');
+    await press('[data-action="storage-settings"]');
+    check('5b. it opens the page', await seen('the page', '[data-kept-files]'));
+
     // 6. AN ORGANISATION says how long: neither can be chosen, and the page says why.
     const organisation = join(claude, 'remote-settings.json');
     writeFileSync(organisation, JSON.stringify({ cleanupPeriodDays: 30 }));
