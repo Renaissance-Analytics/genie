@@ -34,7 +34,7 @@ const agent = (id: string, chat: string): ReturnType<KeptFilesOptions['agents']>
 
 async function kept(over: Partial<KeptFilesOptions> = {}) {
     const openAgents = new Set<string>(), held = new Map<string, Set<string> | null>(), log: string[] = [];
-    const k = await KeptFiles.open({ file, store: () => store, homes: () => [home], agents: () => [agent('atlas', A), agent('nova', B)], workspaceName: (id) => (id === 'orbit' ? 'Orbit' : 'none'), isOpen: (id) => openAgents.has(id), held: async (id) => (held.has(id) ? held.get(id)! : new Set()), retention: () => [], changed: () => {}, log: (l) => { log.push(l); }, now: () => NOW, gb: 1_000, ...over });
+    const k = await KeptFiles.open({ file, store: () => store, homes: () => [home], agents: () => [agent('atlas', A), agent('nova', B)], workspaceName: (id) => (id === 'orbit' ? 'Orbit' : 'none'), version: async () => '2.1.310 (Claude Code)', running: async () => new Set(), isOpen: (id) => openAgents.has(id), held: async (id) => (held.has(id) ? held.get(id)! : new Set()), retention: () => [], changed: () => {}, log: (l) => { log.push(l); }, now: () => NOW, gb: 1_000, ...over });
     return { k, openAgents, held, log, on: async (rule: unknown = FIRST_RULE) => { await k.plan(rule); await k.confirm(k.view().plan!.id); await k.idle(); } };
 }
 
@@ -133,7 +133,8 @@ describe('only of an agent that is open nowhere', () => {
     it('one of a process that lives and cannot be read may be any chat\'s', () => {
         const sessions = join(home, 'sessions');
         mkdirSync(sessions);
-        expect(chatsOpenElsewhere([home, join(root, 'none')])).toEqual(new Set());
+        expect(chatsOpenElsewhere([home, join(root, 'none')])).toEqual({ chats: new Set(), pids: new Set(), missing: true });
+        expect(chatsOpenElsewhere([home])?.missing).toBe(false);
         writeFileSync(join(sessions, `${process.pid}.json`), '{"sess');
         expect(chatsOpenElsewhere([home])).toBeNull();
     });
@@ -145,6 +146,53 @@ describe('only of an agent that is open nowhere', () => {
         expect(existsSync(old)).toBe(true);
         openAgents.clear(); k.stopped('twin', new Set()); await k.idle();
         expect(existsSync(old)).toBe(false);
+    });
+});
+
+describe('while it cannot be told which chats are open', () => {
+    /** With a limit already set, then what `over` says: nothing goes at a start, at a stop or by a new limit, and the page says why. */
+    async function keepsAll(over: Partial<KeptFilesOptions>, unsure: unknown) {
+        await (await kept()).on();
+        const old = helper(A, 'a1', 9_000, 25), { k } = await kept(over);
+        await k.beforeStarts(); k.stopped('atlas', new Set()); await k.idle();
+        expect([existsSync(old), k.view().rule, k.view().unsure]).toEqual([true, FIRST_RULE, unsure]);
+        await k.plan({ gb: 1, days: 7 });
+        expect([existsSync(old), k.view().plan, k.view().unsure]).toEqual([true, null, unsure]);
+        return { old, k };
+    }
+    it('CONTROL: from the oldest version that says it, the same file goes', async () => {
+        await (await kept()).on();
+        const old = helper(A, 'a1', 9_000, 25), { k } = await kept();
+        await k.beforeStarts(); await k.idle();
+        expect([existsSync(old), k.view().unsure]).toEqual([false, null]);
+    });
+    it('AN OLDER CLAUDE CODE: nothing goes', async () => { await keepsAll({ version: async () => '2.1.309 (Claude Code)' }, { why: 'old', version: '2.1.309' }); });
+    it.each([['not there', async () => null], ['no version in it', async () => 'Claude Code'], ['it failed', async () => { throw new Error('no answer'); }]] as const)('A VERSION THAT CANNOT BE READ (%s): nothing goes', async (_name, version) => { await keepsAll({ version }, { why: 'version' }); });
+    it('ONE RUNS AND THE FOLDER OF THOSE FILES IS MISSING: nothing goes, until it is there or none runs', async () => {
+        let runs: ReadonlySet<number> | null = new Set([process.pid]);
+        const { old, k } = await keepsAll({ running: async () => runs }, { why: 'chats' });
+        runs = null;
+        await k.measure();
+        expect(k.view().unsure).toEqual({ why: 'chats' });
+        runs = new Set();
+        k.stopped('atlas', new Set()); await k.idle();
+        expect([existsSync(old), k.view().unsure]).toEqual([false, null]);
+    });
+    it('one that said it in the folder of another account is accounted for', async () => {
+        await (await kept()).on();
+        const other = join(root, 'account'), old = helper(A, 'a1', 9_000, 25);
+        mkdirSync(join(other, 'sessions'), { recursive: true });
+        writeFileSync(join(other, 'sessions', `${process.pid}.json`), JSON.stringify({ sessionId: STRANGER }));
+        const { k } = await kept({ homes: () => [home, other], running: async () => new Set([process.pid]) });
+        await k.beforeStarts(); await k.idle();
+        expect([existsSync(old), k.view().unsure]).toEqual([false, null]);
+    });
+    it('a file of a process that lives cannot be read: nothing goes', async () => {
+        mkdirSync(join(home, 'sessions'));
+        writeFileSync(join(home, 'sessions', `${process.pid}.json`), '{"sess');
+        const old = helper(A, 'a1', 9_000, 25), { k } = await kept();
+        await k.plan(FIRST_RULE);
+        expect([existsSync(old), k.view().plan, k.view().unsure]).toEqual([true, null, { why: 'chats' }]);
     });
 });
 

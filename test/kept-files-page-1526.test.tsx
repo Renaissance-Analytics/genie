@@ -11,7 +11,7 @@ import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
 /** SETTINGS, STORAGE (Tynn #1526): what is kept beside the agents' chats, and the limit. */
 registerAppIcons();
-const VIEW: KeptView = { at: 1, measuring: false, helpers: 11.8 * GB, results: 0.4 * GB, files: 3164, agents: [{ id: 'a1', name: 'atlas', workspace: 'Orbit', bytes: 6.5 * GB, files: 900, waits: 0, open: true }], rule: null, organisation: null, plan: null, removing: false, last: null, problem: null };
+const VIEW: KeptView = { at: 1, measuring: false, helpers: 11.8 * GB, results: 0.4 * GB, files: 3164, agents: [{ id: 'a1', name: 'atlas', workspace: 'Orbit', bytes: 6.5 * GB, files: 900, waits: 0, open: true }], rule: null, organisation: null, unsure: null, plan: null, removing: false, last: null, problem: null };
 const PLAN: KeptPlan = { id: 'p1', rule: FIRST_RULE, now: { files: 214, bytes: 1.5 * GB, agents: 1, from: Date.parse('2026-10-03T12:00:00Z'), to: Date.parse('2026-12-21T12:00:00Z') }, later: { files: 9, bytes: 4 * GB, agents: ['atlas'] } };
 
 let host: HTMLElement, root: Root, sent: FeatureAction[];
@@ -72,6 +72,22 @@ describe('the page', () => {
         expect(at('[data-kept-organisation]')?.textContent).toContain(words);
         const inputs = [...document.querySelectorAll<HTMLInputElement>('[data-kept-choice] input')];
         expect(inputs.map((i) => [i.disabled, i.checked])).toEqual([[true, true], [true, false]]);
+    });
+    it('while it cannot be told which chats are open: one line says why, no limit can be set, and one that is set can be ended', async () => {
+        await show({ unsure: { why: 'version' }, rule: FIRST_RULE });
+        expect(at('[data-kept-unsure="version"]')?.textContent).toBe('Genie removes nothing now, because it could not read which version of Claude Code this computer has.');
+        expect([...document.querySelectorAll<HTMLInputElement>('[data-kept-choice] input')].map((i) => [i.disabled, i.checked])).toEqual([[false, false], [true, true]]);
+        // The page that opens asks again, once.
+        expect(sent).toEqual([{ kind: 'kept.measure' }]);
+        await show({ unsure: null });
+        expect(at('[data-kept-unsure]')).toBeNull();
+    });
+    it('counted, and it cannot be told: the question closes and the page says why', async () => {
+        await show();
+        await press('[data-kept-choice="limit"] input');
+        expect(at('[data-kept-question]')).not.toBeNull();
+        await show({ unsure: { why: 'chats' } });
+        expect([at('[data-kept-question]') === null, at('[data-kept-unsure="chats"]') !== null]).toEqual([true, true]);
     });
 });
 

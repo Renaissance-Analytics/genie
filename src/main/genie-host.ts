@@ -90,7 +90,7 @@ import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js'
 import { AgentChats } from './agent-chats.js';
 import { CHAT_DATE_LOOK_MS, ChatDates, claudeRetentionFiles } from './chat-dates.js';
 import { KeptFiles } from './kept-files.js';
-import { diskDeckItem } from '../core/kept-files.js';
+import { claudeProcesses, diskDeckItem } from '../core/kept-files.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -2751,6 +2751,8 @@ async function main(): Promise<void> {
         isOpen: (id) => host.isOpen(id as AgentId) || takeOverHost.probe(id as AgentId) !== null,
         held: (id) => host.helpersLeft(id as AgentId),
         retention: () => claudeRetentionFiles(claudeHomes()),
+        version: async () => (providerHealth.latest('claude') ?? await providerHealth.refresh('claude'))?.version ?? null,
+        running: async () => claudeProcesses(await listProcessesAsync()),
         changed: () => { featureChanged(); },
         log: (line) => { say(line); lifecycleLog(line); },
     });

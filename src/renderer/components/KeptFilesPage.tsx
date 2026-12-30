@@ -1,6 +1,6 @@
 import { Button, Icon, Modal, Select } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { amountWords, FIRST_RULE, KEEP_DAYS, laterWords, LIMIT_GB, setWords, type KeepRule, type KeptPlan, type KeptView } from '../../core/kept-files.js';
+import { amountWords, FIRST_RULE, KEEP_DAYS, laterWords, LIMIT_GB, setWords, unsureWords, type KeepRule, type KeptPlan, type KeptView } from '../../core/kept-files.js';
 import { formatBytes } from '../../core/workspace-storage.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
 import { useOnlyLook } from '../only-look.js';
@@ -36,13 +36,16 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
             return true;
         } catch (error) { setRefusal(error instanceof Error ? error.message : String(error)); return false; }
     };
-    // Not measured yet: once, when the page opens. One that may only look reads what there is.
+    // Not measured yet, or it could not be told what is open: once, when the page opens. One that may only look reads what there is.
     const asked = useRef(false);
     useEffect(() => {
-        if (looking || view === null || asked.current || view.at !== null || view.measuring) return;
+        if (looking || view === null || asked.current || (view.at !== null && view.unsure === null) || view.measuring) return;
         asked.current = true;
         void act({ kind: 'kept.measure' });
     });
+    // Counted, and it cannot be told what is open: no question, the page says why.
+    const unsure = view?.unsure ?? null;
+    useEffect(() => { if (unsure !== null) setAsking(null); }, [unsure]);
     if (view === null) return <p data-kept-files="none" className="px-6 py-4 text-sm text-[var(--fg-3)]">This window cannot say what the agents’ helpers and long results take.</p>;
 
     const total = view.helpers + view.results, rule = view.rule, stopped = view.organisation !== null;
@@ -99,8 +102,8 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
                 <h2 id="kept-how-much" className="text-sm font-semibold">How much to keep</h2>
                 <div role="radiogroup" aria-labelledby="kept-how-much" className="flex flex-col gap-2">
                     <Choice name="everything" on={rule === null} off={stopped || view.removing} title="Keep everything" text="Genie removes nothing." onPick={() => { void act({ kind: 'kept.everything' }); }} />
-                    <Choice name="limit" on={rule !== null} off={stopped} title="A limit for each agent" text="Over it, the oldest go first. An agent’s own chat is never removed or shortened." onPick={() => { void ask(FIRST_RULE); }}>
-                        {rule !== null ? <Fields rule={rule} off={stopped || view.measuring || view.removing} onChange={(next) => { void ask(next); }} /> : null}
+                    <Choice name="limit" on={rule !== null} off={stopped || unsure !== null} title="A limit for each agent" text="Over it, the oldest go first. An agent’s own chat is never removed or shortened." onPick={() => { void ask(FIRST_RULE); }}>
+                        {rule !== null ? <Fields rule={rule} off={stopped || unsure !== null || view.measuring || view.removing} onChange={(next) => { void ask(next); }} /> : null}
                     </Choice>
                 </div>
                 {stopped ? (
@@ -109,6 +112,7 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
                         <div className="text-xs text-[var(--fg-3)]">So Genie removes nothing here.</div>
                     </div></div>
                 ) : null}
+                {unsure !== null && !stopped ? <p data-kept-unsure={unsure.why} className={`${NOTE} bg-[var(--bg-2)]`}><Icon name="circle-help" size="sm" className="mt-0.5 shrink-0" />{unsureWords(unsure)}</p> : null}
                 {view.removing ? <p role="status" data-kept-removing="" className={`${NOTE} bg-[var(--bg-2)]`}><Icon name="clock" size="sm" className="mt-0.5 shrink-0" />Removing the oldest files…</p> : null}
                 {view.last && !view.removing ? (
                     <div data-kept-last="" className={`${NOTE} bg-[var(--bg-2)]`}><Icon name="check" size="sm" className="mt-0.5 shrink-0 text-[var(--success)]" /><div>
@@ -116,7 +120,7 @@ export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPagePr
                         <div className="text-xs text-[var(--fg-3)]">{amountWords(view.last)}.</div>
                     </div></div>
                 ) : null}
-                {waits > 0 && !stopped ? (
+                {waits > 0 && !stopped && unsure === null ? (
                     <div data-kept-waits="" className={`${NOTE} bg-[var(--warning)]/10`}><Icon name="clock" size="sm" className="mt-0.5 shrink-0 text-[var(--warning)]" /><div>
                         <b className="font-semibold">{formatBytes(waits)} is still kept because {waiting.length === 1 ? '1 agent is' : `${waiting.length} agents are`} open</b>
                         <div className="text-xs text-[var(--fg-3)]">Genie removes nothing from an agent that is running or open in a window. It does so when the agent stops, or just before its next start.</div>
@@ -149,8 +153,8 @@ function Choice({ name, on, off, title, text, onPick, children }: { name: string
 function Fields({ rule, off, onChange }: { rule: KeepRule; off: boolean; onChange: (rule: KeepRule) => void }) {
     return (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 pl-6 text-sm text-[var(--fg-2)]">
-            <span className="flex items-center gap-2 whitespace-nowrap">At most <Select size="sm" aria-label="At most for each agent" disabled={off} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined && gb !== rule.gb) onChange({ ...rule, gb }); }} /></span>
-            <span className="flex items-center gap-2 whitespace-nowrap">Always keep the last <Select size="sm" aria-label="Always keep the last" disabled={off} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined && days !== rule.days) onChange({ ...rule, days }); }} /></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:shrink-0">At most <Select size="sm" aria-label="At most for each agent" disabled={off} list={LIMIT_GB.map((n) => ({ value: String(n), label: `${n} GB` }))} value={String(rule.gb)} onValueChange={(v: string) => { const gb = LIMIT_GB.find((n) => String(n) === v); if (gb !== undefined && gb !== rule.gb) onChange({ ...rule, gb }); }} /></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap [&>*]:shrink-0">Always keep the last <Select size="sm" aria-label="Always keep the last" disabled={off} list={KEEP_DAYS.map((n) => ({ value: String(n), label: `${n} days` }))} value={String(rule.days)} onValueChange={(v: string) => { const days = KEEP_DAYS.find((n) => String(n) === v); if (days !== undefined && days !== rule.days) onChange({ ...rule, days }); }} /></span>
         </div>
     );
 }

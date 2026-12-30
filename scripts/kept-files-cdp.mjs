@@ -7,7 +7,7 @@
  *
  * The built app, agents with large files beside their chats, one of them running. Every press is a real one: the page as delivered, the
  * question with what goes now and what goes later, the limit, and on the disk only what the question named is gone. The running agent
- * loses nothing until it stops. Then an organisation's setting, and on Linux a disk that is nearly full: one notice, which opens the page.
+ * loses nothing until it stops. Then a Claude Code that runs and does not say which chats it has open, an organisation's setting, and on Linux a disk that is nearly full: one notice, which opens the page.
  *
  * Out: a picture of each in both looks, proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
@@ -17,7 +17,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statfsSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statfsSync, symlinkSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -92,6 +92,31 @@ const FILES = {
 const there = (names) => Object.fromEntries(names.map((n) => [n, existsSync(FILES[n])]));
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
+// THE CLAUDE CODE OF THIS COMPUTER is a stand-in where its own installer puts it, newer than any there is, so that Genie does not update it.
+// Its folder of settings has the place where the real one says which chats are open.
+const SESSIONS = join(claude, 'sessions');
+mkdirSync(SESSIONS, { recursive: true });
+const bin = join(home, '.local', 'bin');
+mkdirSync(join(bin, 'state'), { recursive: true });
+copyFileSync(join(ROOT, 'scripts', 'stub-claude-cli-1067.mjs'), join(bin, 'stub-claude-cli-1067.mjs'));
+writeFileSync(join(bin, 'state', 'version.txt'), '999.0.0');
+writeFileSync(join(bin, 'node-path.txt'), process.execPath);
+if (WIN) {
+    const csc = join(process.env.SystemRoot ?? 'C:/Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+    const built = spawnSync(csc, ['/nologo', '/target:exe', '/platform:x64', `/out:${join(bin, 'claude.exe')}`, join(ROOT, 'scripts', 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
+    if (built.status !== 0) { console.error(`csc could not build the stand-in: ${(built.stdout + built.stderr).slice(-400)}`); process.exit(2); }
+} else {
+    const program = join(home, '.local', 'share', 'claude', 'versions', '999.0.0');
+    mkdirSync(dirname(program), { recursive: true });
+    writeFileSync(program, `#!/bin/sh\nexec "${process.execPath}" "${join(bin, 'stub-claude-cli-1067.mjs')}" "$@"\n`);
+    chmodSync(program, 0o755);
+    symlinkSync(program, join(bin, 'claude'));
+}
+/** One that says nothing: a program of that name, in a folder of its own, that only waits. */
+const SILENT = join(root, 'another', WIN ? 'claude.exe' : 'claude');
+mkdirSync(dirname(SILENT), { recursive: true });
+copyFileSync(process.execPath, SILENT);
+chmodSync(SILENT, 0o755);
 
 class Cdp {
     #socket; #next = 1; #pending = new Map();
@@ -133,9 +158,9 @@ const env = {
     LOCALAPPDATA: join(home, 'AppData', 'Local'),
     XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
     GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
-    PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
+    PATH: `${bin}${delimiter}${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
 };
-for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
+for (const key of ['ANTHROPIC_API_KEY', 'GENIE2_CLAUDE_BINARY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
 const electron = createRequire(import.meta.url)('electron');
 const logFd = openSync(join(OUT, 'electron.log'), 'a');
 const launch = () => spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
@@ -266,8 +291,12 @@ try {
     check('3. the names of the two values stand on one line, and each agent names its workspace', await main.evaluate(() => { const tall = [...document.querySelectorAll('[data-kept-choice="limit"] span.whitespace-nowrap')].map((e) => { const r = document.createRange(); r.selectNode(e.firstChild); return r.getClientRects().length; }); return tall.length === 2 && tall.every((n) => n === 1); }) && (await rows()).every((r) => /orbit-api$/.test(r[0])), await rows());
     check("3. no agent's own chat was touched", [ATLAS, MERIDIAN, BIRCH].every((a, i) => readFileSync(chatOf(a), 'utf8') === chats[i]));
     await both('3-the-limit-on');
+    const values = () => main.evaluate(() => [...document.querySelectorAll('[data-kept-choice="limit"] span.whitespace-nowrap > :last-child')].map((e) => Math.round(e.getBoundingClientRect().width)));
+    const wide = await values();
     await main.send('Emulation.setDeviceMetricsOverride', { width: 480, height: 1000, deviceScaleFactor: 1, mobile: false });
     await both('3-the-limit-on-narrow');
+    const narrow = await values();
+    check('3. in a narrow window the two values are as wide as in a wide one', wide.length === 2 && narrow.every((w, i) => w >= wide[i]), { wide, narrow });
     await main.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
 
     // 4. THE RUNNING AGENT stops: now its part goes.
@@ -276,6 +305,25 @@ try {
     const stopped = there(['open', 'openNewer']);
     check('4. it stopped: its oldest file went, the newer one stays', !stopped.open && stopped.openNewer, stopped);
     check('4. the page has nothing left to wait for', await gone('the line about open agents', '[data-kept-waits]'));
+
+    // 4b. A CLAUDE CODE THAT RUNS AND DOES NOT SAY which chats it has open: nothing goes, and the page says why. Then it ends.
+    renameSync(SESSIONS, `${SESSIONS}-away`);
+    const silent = spawn(SILENT, ['-e', 'setInterval(() => {}, 1000)'], { env, stdio: 'ignore', windowsHide: true });
+    const old = helper(MERIDIAN, 'b0003', 2100, 100);
+    await press('[data-action="kept-measure"]');
+    const said = await seen('why nothing is removed', '[data-kept-unsure="chats"]', 60_000), line = await words('[data-kept-unsure]');
+    check('4b. one runs that does not say what it has open: one line says so, no limit can be set, the one that is set can be ended', said && line === 'Genie removes nothing now, because Claude Code is running and does not say which chats it has open.' && (await choices()).limit?.off && !(await choices()).everything?.off, { line, choices: await choices() });
+    await both('4-which-chats-are-open-is-not-known');
+    await main.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), MERIDIAN.id);
+    const ran = await waitOn(main, 'its session', [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), MERIDIAN.id], 60_000);
+    await main.evaluate((id) => Promise.resolve(window.genieTest.stopAgent(id)).then((r) => JSON.stringify(r ?? null)), MERIDIAN.id);
+    const ended = await waitOn(main, 'its end', [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running !== true), MERIDIAN.id], 30_000);
+    await sleep(5_000);
+    check('4b. the agent ran and stopped, and its oldest file is still there', ran && ended && existsSync(old), { ran, ended });
+    silent.kill('SIGKILL');
+    renameSync(`${SESSIONS}-away`, SESSIONS);
+    await press('[data-action="kept-measure"]');
+    check('4b. it has ended: the line goes, and a limit can be set', await gone('the line', '[data-kept-unsure]', 60_000) && !(await choices()).limit?.off, await choices());
 
     // 5. KEEP EVERYTHING is one press.
     await press(EVERYTHING);

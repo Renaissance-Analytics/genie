@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, unlinkSync, type Stats } from 'node:fs';
 import { lstat, open, readdir, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
-import { amountWords, DAY_MS, dueFiles, helperOf, kindOf, NEARLY_FULL_BYTES, noticeDue, ruleFrom, type KeepRule, type KeptAgentRow, type KeptFile, type KeptPlan, type KeptView } from '../core/kept-files.js';
+import { amountWords, DAY_MS, dueFiles, helperOf, kindOf, NEARLY_FULL_BYTES, noticeDue, ruleFrom, unsureVersion, type KeepRule, type KeptAgentRow, type KeptFile, type KeptPlan, type KeptUnsure, type KeptView } from '../core/kept-files.js';
 import type { AgentRecord } from '../core/identity.js';
 import { organisationSays } from './chat-dates.js';
 import { readJson, writeJsonAtomic } from './store.js';
@@ -16,6 +16,7 @@ import { readJson, writeJsonAtomic } from './store.js';
  *  - Only of a chat on an agent's record; only a helper's chat with its description, or a long result; a plain file with one name, reached
  *    through no link, that is still what was looked at, and whose age, read again, is still past the days kept.
  *  - Never where an organisation says how long chats are kept.
+ *  - Never while it cannot be told which chats are open (core/kept-files.ts, KeptUnsure).
  *
  * The files are looked at when the page asks, when an agent has stopped, and with a limit at most once a day after its turn: one agent
  * after the other, off the host's loop, never all on a timer.
@@ -47,6 +48,10 @@ export interface KeptFilesOptions {
     /** The helpers of its last run that were cut off or are still waited for; `null` = that cannot be told, so no helper's chat goes. */
     readonly held: (agentId: string) => Promise<ReadonlySet<string> | null>;
     readonly retention: () => readonly string[];
+    /** What the Claude Code on this computer says its version is; `null` = that could not be read. */
+    readonly version: () => Promise<string | null>;
+    /** The processes of Claude Code that run here; `null` = they could not be listed. Asked only where a folder of settings has no `sessions`. */
+    readonly running: () => Promise<ReadonlySet<number> | null>;
     readonly changed: () => void;
     readonly log: (line: string) => void;
     readonly now?: () => number;
@@ -104,17 +109,26 @@ async function helperTime(path: string, size: number): Promise<number | null> {
 /** A long result is written once. Where the disk keeps no such date it is unknown. */
 const resultTime = (at: Stats): number | null => (at.birthtimeMs > 0 ? at.birthtimeMs : null);
 
+export interface OpenElsewhere {
+    readonly chats: ReadonlySet<string>;
+    /** The processes that said so. */
+    readonly pids: ReadonlySet<number>;
+    /** One of the folders of settings has no folder of these files. */
+    readonly missing: boolean;
+}
+
 /**
  * WHICH CHATS ANY PROCESS HAS OPEN: Claude Code writes `sessions/<pid>.json` in its folder of settings, with the chat's id, in a terminal and
  * without one (scripts/probes/claude-beside-chat-probe.mjs). One left by a process that is gone says nothing. `null` = one of a process that
  * lives cannot be read, so any chat may be open.
  */
-export function chatsOpenElsewhere(homes: readonly string[]): ReadonlySet<string> | null {
-    const chats = new Set<string>();
+export function chatsOpenElsewhere(homes: readonly string[]): OpenElsewhere | null {
+    const chats = new Set<string>(), pids = new Set<number>();
+    let missing = false;
     for (const home of homes) {
         const dir = join(home, 'sessions');
         let names: string[];
-        try { names = readdirSync(dir); } catch (error) { if (['ENOENT', 'ENOTDIR'].includes(codeOf(error))) continue; return null; }
+        try { names = readdirSync(dir); } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(codeOf(error))) return null; missing = true; continue; }
         for (const name of names) {
             const pid = /^(\d+)\.json$/.exec(name)?.[1];
             if (pid === undefined) continue;
@@ -123,11 +137,15 @@ export function chatsOpenElsewhere(homes: readonly string[]): ReadonlySet<string
                 const id = (JSON.parse(readFileSync(join(dir, name), 'utf8')) as { sessionId?: unknown }).sessionId;
                 if (typeof id !== 'string') return null;
                 chats.add(id.toLowerCase());
+                pids.add(Number(pid));
             } catch (error) { if (codeOf(error) !== 'ENOENT') return null; }
         }
     }
-    return chats;
+    return { chats, pids, missing };
 }
+
+/** How long a listing of the processes is believed: it can take a second, and there can be many files. */
+const RUNNING_MS = 10_000;
 
 const between = (): Promise<void> => new Promise((done) => { setImmediate(done); });
 
@@ -154,6 +172,11 @@ export class KeptFiles {
     #shown: KeptView | null = null;
     #noticeShown = false;
     readonly #onNotice = new Set<() => void>();
+    /** What Claude Code last said its version is, and which of its processes ran: asked before anything is counted or removed ({@link #ask}). */
+    #version: string | null = null;
+    #running: { readonly at: number; readonly pids: ReadonlySet<number> | null } | null = null;
+    /** As it was when last asked, for the page; `null` too before that. */
+    #unsure: KeptUnsure | null = null;
     #line: Promise<void> = Promise.resolve();
 
     private constructor(options: KeptFilesOptions) { this.#o = options; }
@@ -192,7 +215,7 @@ export class KeptFiles {
         const rows = this.#rows(), all = rows.flatMap((r) => r.look.files), sum = (kind: KeptFile['kind']): number => all.reduce((n, f) => n + (f.kind === kind ? f.bytes : 0), 0);
         return {
             at: this.#at, measuring: this.#measuring, helpers: sum('helper'), results: sum('result'), files: all.length, agents: rows.map((r) => r.row),
-            rule: this.#rule, organisation: organisationSays(this.#o.retention()), plan: this.#plan, removing: this.#removing, last: this.#last, problem: this.#problem,
+            rule: this.#rule, organisation: organisationSays(this.#o.retention()), unsure: this.#unsure, plan: this.#plan, removing: this.#removing, last: this.#last, problem: this.#problem,
         };
     }
 
@@ -221,7 +244,31 @@ export class KeptFiles {
     /** Whether files of this chat may go NOW. Whose it is and what is open is asked anew: a record can have changed since. */
     #mayGo(chat: string): boolean {
         const agents = this.#chats().get(chat);
-        return agents !== undefined && !this.#open(agents) && organisationSays(this.#o.retention()) === null && chatsOpenElsewhere(this.#o.homes())?.has(chat) === false;
+        if (agents === undefined || this.#open(agents) || organisationSays(this.#o.retention()) !== null) return false;
+        const elsewhere = chatsOpenElsewhere(this.#o.homes());
+        return this.#cannotTell(elsewhere) === null && elsewhere?.chats.has(chat) === false;
+    }
+
+    /** Why it cannot be told NOW which chats are open; `null` = it can. A process that wrote its file in another folder is accounted for. */
+    #cannotTell(elsewhere: OpenElsewhere | null): KeptUnsure | null {
+        const version = unsureVersion(this.#version);
+        if (version !== null) return version;
+        if (elsewhere === null) return { why: 'chats' };
+        if (!elsewhere.missing) return null;
+        const running = this.#running === null || performance.now() - this.#running.at > RUNNING_MS ? null : this.#running.pids;
+        return running === null || [...running].some((pid) => !elsewhere.pids.has(pid)) ? { why: 'chats' } : null;
+    }
+
+    async #ask(): Promise<void> {
+        this.#version = await this.#o.version().catch(() => null);
+        await this.#askRunning(true);
+        this.#unsure = this.#cannotTell(chatsOpenElsewhere(this.#o.homes()));
+    }
+    async #askRunning(anew = false): Promise<void> {
+        if (chatsOpenElsewhere(this.#o.homes())?.missing !== true) return;
+        if (!anew && this.#running !== null && performance.now() - this.#running.at < RUNNING_MS / 2) return;
+        const pids = await this.#o.running().catch(() => null);
+        this.#running = { at: performance.now(), pids };
     }
 
     /** One after the other, whoever asks. What it throws is told, and does not stop the next. */
@@ -245,6 +292,7 @@ export class KeptFiles {
         const chats = this.#chats();
         for (const chat of this.#looks.keys()) if (!chats.has(chat)) this.#looks.delete(chat);
         for (const chat of chats.keys()) await this.#look(chat);
+        await this.#ask();
         this.#at = this.#now();
     }
 
@@ -303,6 +351,7 @@ export class KeptFiles {
         this.tell();
         return this.#inLine(async () => {
             await this.#lookAtAll();
+            if (this.#unsure !== null) return;
             const frozen: Frozen[] = [], later: { name: string; files: readonly Found[] }[] = [];
             for (const [chat, agents] of this.#chats()) {
                 const files = this.#looks.get(chat)?.files ?? [];
@@ -374,7 +423,7 @@ export class KeptFiles {
             const gone = new Map<string, Found[]>();
             this.#removing = true;
             this.tell();
-            try { await work(gone); } finally { this.#removing = false; await this.#noted(gone); }
+            try { await this.#ask(); if (this.#unsure === null) await work(gone); } finally { this.#removing = false; await this.#noted(gone); }
         }).then(() => { this.tell(); });
     }
 
@@ -390,6 +439,7 @@ export class KeptFiles {
     async #remove(chat: string, files: readonly Found[], rule: KeepRule, turn: number, gone: Map<string, Found[]>): Promise<void> {
         const held = await this.#heldOf(chat);
         for (const file of files) {
+            await this.#askRunning();
             if (turn !== this.#turn || !this.#mayGo(chat)) return;
             if (held === null ? file.kind === 'result' : !held.has(helperOf(file.rel) ?? '')) this.#removeOne(chat, file, rule, gone);
             await between();
@@ -420,7 +470,9 @@ export class KeptFiles {
     /** One chat with the limit: looked at anew, and what is over goes. */
     async #trim(chat: string, turn: number, gone: Map<string, Found[]>): Promise<void> {
         const rule = this.#rule;
-        if (rule === null || !this.#mayGo(chat)) return;
+        if (rule === null) return;
+        await this.#askRunning();
+        if (!this.#mayGo(chat)) return;
         await this.#look(chat);
         const due = this.#due(this.#looks.get(chat)!.files, rule, await this.#heldOf(chat));
         await this.#remove(chat, due, rule, turn, gone);

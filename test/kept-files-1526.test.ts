@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountWords, DAY_MS, dueFiles, FIRST_RULE, GB, KEEP_DAYS, kindOf, laterWords, LIMIT_GB, NEARLY_FULL_BYTES, noticeDue, ruleFrom, setWords, type KeptFile, type KeptPlan } from '../src/core/kept-files.js';
+import { amountWords, claudeProcesses, DAY_MS, dueFiles, FIRST_RULE, GB, KEEP_DAYS, kindOf, laterWords, LIMIT_GB, NEARLY_FULL_BYTES, noticeDue, ruleFrom, setWords, unsureVersion, unsureWords, type KeptFile, type KeptPlan } from '../src/core/kept-files.js';
 
 /** WHICH OF THE FILES BESIDE AN AGENT'S CHAT GO, AND THE WORDS (Tynn #1526). */
 const NOW = Date.parse('2027-01-10T12:00:00Z');
@@ -73,5 +73,23 @@ describe('the notice of a disk that is nearly full', () => {
     it('NEVER WHEN THE LIMIT IS ON AND NOTHING IS LEFT TO REMOVE', () => {
         expect(noticeDue({ ...at, rule: FIRST_RULE, left: 0 })).toBe(false);
         expect(noticeDue({ ...at, rule: FIRST_RULE, left: 1 })).toBe(true);
+    });
+});
+
+describe('which chats are open cannot be told', () => {
+    it('says why in one line', () => {
+        expect([unsureVersion('2.1.310 (Claude Code)'), unsureVersion('2.2.0')]).toEqual([null, null]);
+        expect(unsureWords(unsureVersion('2.1.99 (Claude Code)')!)).toBe('Genie removes nothing now, because Claude Code 2.1.99 does not say which chats it has open. Version 2.1.310 and later do.');
+        expect(unsureWords(unsureVersion(null)!)).toBe('Genie removes nothing now, because it could not read which version of Claude Code this computer has.');
+        expect(unsureWords({ why: 'chats' })).toBe('Genie removes nothing now, because Claude Code is running and does not say which chats it has open.');
+    });
+    it('knows the processes of Claude Code, and not the desktop app or anything else; an empty list is no answer', () => {
+        const mine = [
+            { pid: 1, executable: 'C:\\Users\\p\\.local\\bin\\claude.exe' }, { pid: 2, executable: '/home/p/.local/share/claude/versions/2.1.310' },
+            { pid: 3, executable: '/usr/bin/node', commandLine: 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js' }, { pid: 4, executable: 'C:\\Users\\p\\AppData\\Roaming\\Claude\\claude-code\\2.1.310\\claude.exe' },
+        ];
+        const others = [{ pid: 5, executable: 'C:\\Users\\p\\AppData\\Local\\AnthropicClaude\\app-1.0\\claude.exe' }, { pid: 6, executable: 'C:\\Program Files\\WindowsApps\\Claude_1.0_x64\\app\\Claude.exe' }, { pid: 7, executable: '/usr/bin/node', commandLine: 'node server.js' }];
+        expect(claudeProcesses([...mine, ...others])).toEqual(new Set([1, 2, 3, 4]));
+        expect([claudeProcesses(others), claudeProcesses([])]).toEqual([new Set(), null]);
     });
 });

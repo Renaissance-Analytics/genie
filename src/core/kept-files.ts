@@ -1,4 +1,7 @@
 import type { DeckItem } from './deck.js';
+import { CLAUDE_CLI_MINIMUM } from './claude-cli-version.js';
+import { compareVersions } from './host-version.js';
+import { cliVersion } from './startup-updates.js';
 import { formatBytes } from './workspace-storage.js';
 
 /**
@@ -76,6 +79,36 @@ export interface KeptPlan {
     readonly later: { readonly files: number; readonly bytes: number; readonly agents: readonly string[] };
 }
 
+/**
+ * WHY GENIE CANNOT TELL WHICH CHATS ARE OPEN, and so removes nothing. Claude Code says which in a file of its own (main/kept-files.ts), seen
+ * with {@link CLAUDE_CLI_MINIMUM} and later. An older one can be here: Genie asks for that version only of an agent that asks about its calls.
+ *  - `version`: which Claude Code this computer has could not be read; `old`: it is older than that;
+ *  - `chats`: one runs that has written no such file while a folder for them is missing, or one of these files cannot be read.
+ */
+export type KeptUnsure = { readonly why: 'version' | 'chats' } | { readonly why: 'old'; readonly version: string };
+
+export function unsureVersion(said: string | null): KeptUnsure | null {
+    const version = cliVersion(said);
+    if (version === null) return { why: 'version' };
+    return compareVersions(version, CLAUDE_CLI_MINIMUM) < 0 ? { why: 'old', version } : null;
+}
+
+export const unsureWords = (unsure: KeptUnsure): string => `Genie removes nothing now, because ${
+    unsure.why === 'version' ? 'it could not read which version of Claude Code this computer has'
+    : unsure.why === 'old' ? `Claude Code ${unsure.version} does not say which chats it has open. Version ${CLAUDE_CLI_MINIMUM} and later do`
+    : 'Claude Code is running and does not say which chats it has open'}.`;
+
+/** The processes of Claude Code itself, however it was installed; the Claude desktop app is another program. `null` = none could be listed. */
+export function claudeProcesses(all: readonly { readonly pid: number; readonly executable: string; readonly commandLine?: string | null }[]): ReadonlySet<number> | null {
+    if (all.length === 0) return null;
+    const slashes = (text: string): string => text.replace(/\\/g, '/').toLowerCase();
+    return new Set(all.filter(({ executable, commandLine }) => {
+        const path = slashes(executable), line = slashes(commandLine ?? '');
+        if (path.includes('/anthropicclaude/') || path.includes('/windowsapps/')) return false;
+        return /\/claude(\.exe)?$/.test(path) || path.includes('/claude/versions/') || (/\/(node|bun)(\.exe)?$/.test(path) && line.includes('/claude-code/'));
+    }).map((p) => p.pid));
+}
+
 export interface KeptView {
     /** When it was measured; `null` = not yet. */
     readonly at: number | null;
@@ -89,6 +122,8 @@ export interface KeptView {
     readonly rule: KeepRule | null;
     /** An organisation's own setting says how long chats are kept (`says`), or its file cannot be read (`unread`): Genie removes nothing. */
     readonly organisation: 'says' | 'unread' | null;
+    /** Which chats are open cannot be told: nothing is removed, and no limit can be set. */
+    readonly unsure: KeptUnsure | null;
     readonly plan: KeptPlan | null;
     readonly removing: boolean;
     readonly last: { readonly at: number; readonly files: number; readonly bytes: number; readonly agents: number } | null;
