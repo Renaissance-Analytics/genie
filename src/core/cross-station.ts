@@ -42,6 +42,13 @@ export class DefiniteRefusal extends Error {
         super(message);
     }
 }
+/**
+ * NOT NOW, FOR THIS MESSAGE (Tynn #1556): its agent cannot take it at the moment. The sender keeps it, and goes on with what
+ * waits for others. A Genie from before the word does not read it, and keeps the message as after any other trouble.
+ */
+export class NotNow extends Error {
+    readonly code = 'later';
+}
 
 /** A workspace's shared identity across stations: its Tynn project, as `tynn:<project id>`; `null` = linked to none. */
 export function sharedWorkspaceId(tynnProjectId: string | null): string | null {

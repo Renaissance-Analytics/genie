@@ -275,6 +275,40 @@ export async function launcherNotices({ from, to, platform, arch = 'x64' }) {
     await writeFile(join(to, THIRD_PARTY_FILE), entry.data);
 }
 
+/**
+ * The app's package.json out of the host's package, beside the packages an installer carries: its version is the release a
+ * person knows, which no manifest names. The launcher holds it to that host's signed manifest (native/launcher release.rs).
+ */
+export const HOST_PACKAGE_JSON = 'host-package.json';
+export async function hostPackageJson({ from, to, platform, arch = 'x64' }) {
+    const name = (await readdir(from)).find((n) => n.startsWith('host-') && n.endsWith(`-${platform}-${arch}${platform === 'win32' ? '.zip' : '.tar.zst'}`));
+    const entry = name && (await readArchive(join(from, name))).find((e) => e.path === 'app/package.json');
+    if (!entry) throw new Error(`no host package with app/package.json in it for ${platform}-${arch} in ${from}`);
+    await mkdir(to, { recursive: true });
+    await writeFile(join(to, HOST_PACKAGE_JSON), entry.data);
+}
+
+/** The tracks an installer carries: the launcher's own too, for a Genie that is there already (Tynn #1532). */
+export const INSTALLER_TRACKS = ['client', 'browser', 'host', 'launcher'];
+
+/**
+ * What the Windows installer needs before its packages are unpacked, when a Genie is there already (Tynn #1532;
+ * build/launcher-installer.nsh GENIE_OVER): the launcher, every package's manifest and signature, the release they are of,
+ * and the files that belong beside Genie.exe. `dir` is the folder the installer is built from.
+ */
+export async function layoutOver({ dir, out }) {
+    await rm(out, { recursive: true, force: true });
+    for (const f of [programName('launcher', 'win32'), ...LICENCE_FILES, THIRD_PARTY_FILE]) await copyInto(join(dir, f), join(out, f));
+    let n = 0;
+    for (const name of await readdir(join(dir, 'packages'))) {
+        if (!/[.]manifest[.]json([.]sig)?$/.test(name)) continue;
+        await copyInto(join(dir, 'packages', name), join(out, 'manifests', name));
+        n++;
+    }
+    await copyInto(join(dir, 'packages', HOST_PACKAGE_JSON), join(out, 'manifests', HOST_PACKAGE_JSON));
+    if (n !== INSTALLER_TRACKS.length * 2) throw new Error(`the installer needs a manifest and a signature per track (${INSTALLER_TRACKS.length * 2}); ${dir} gave ${n}`);
+}
+
 /** The launcher's package: the launcher and the licence files (`root`: the repository). */
 export async function layoutLauncher({ program, out, platform, root }) {
     await rm(out, { recursive: true, force: true });

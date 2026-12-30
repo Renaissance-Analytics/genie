@@ -495,6 +495,23 @@ fn a_slow_but_clean_stop_is_waited_for_and_never_ended() {
     assert!(clean, "the host reached its own clean exit: it was not ended, so its next boot reads no crash");
 }
 
+/// Tynn #1577: the copy of the mail may take 30 s on a slow disk, in one step that says nothing more. The launcher's own bounds.
+#[test]
+fn a_stop_that_is_long_at_the_copy_of_the_mail_is_not_ended() {
+    let (base, r, key) = setup("slow-mail");
+    install_fakes(&r, &key, &base);
+    std::fs::write(r.data.join("fake-host-mode.txt"), "slow-mail").unwrap();
+    let started = genie_launcher::host::ensure_host(&r, &[verifying(&key)]).expect("the host starts");
+    let pid = started["pid"].as_u64().unwrap() as u32;
+    let answer = genie_launcher::host::stop_host(&r);
+    let clean = r.data.join("host-clean-exit.txt").exists();
+    if pid_alive(pid) {
+        kill(pid);
+    }
+    assert!(answer.is_ok(), "a slow copy of the mail is not a failure: {answer:?}");
+    assert!(clean, "the host reached its own clean exit");
+}
+
 #[test]
 fn a_stop_whose_progress_stands_still_is_ended_and_said() {
     let (base, r, key) = setup("stall-stop");

@@ -4,6 +4,7 @@ import { MANAGED_BROWSERS, OPTIONAL_MANAGED_BROWSERS, PLAYWRIGHT_NOTICE_DECK_PRE
 import { projectPlaywrightVersion, readManifest, readyOnDisk, type PlaywrightInstallOutcome } from './playwright-browsers.js';
 import type { PlaywrightToolPort } from './mcp-tools-playwright.js';
 import type { PhpVersionsFs } from './php-versions.js';
+import { NOT_DURING_UPDATE_TOLD, NotNow } from './work-lanes.js';
 
 /**
  * GENIE INSTALLS THE PLAYWRIGHT BROWSERS ITSELF (Tynn #846). The owner, 2026-11-17: "agents need to use what is installed.
@@ -25,6 +26,8 @@ export interface PlaywrightInstallerPorts {
     /** A set was installed: point what Genie starts from now on at it (`applyPlaywrightEnv`). */
     readonly onInstalled: (version: string) => void;
     readonly now: () => number;
+    /** Genie is about to stop: nothing is begun, and whoever asks is told so (Tynn #1535). */
+    readonly held?: () => boolean;
     readonly log?: (line: string) => void;
 }
 
@@ -75,6 +78,7 @@ export class PlaywrightInstaller {
         const key = `${version}|${[...browsers].sort().join(',')}`;
         const running = this.#running.get(key);
         if (running) return running.done;
+        if (this.#ports.held?.() === true) return Promise.resolve({ kind: 'refused', reason: NOT_DURING_UPDATE_TOLD });
         const done = this.#line.then(() => this.#install(version, browsers));
         this.#line = done.catch(() => undefined);
         this.#running.set(key, { version, done });
@@ -89,6 +93,8 @@ export class PlaywrightInstaller {
         try {
             outcome = await this.#onItsOwn(() => this.#ports.install(version, browsers));
         } catch (error) {
+            // Not started, so nothing failed: no notice.
+            if (error instanceof NotNow) return { kind: 'refused', reason: error.message };
             outcome = { kind: 'not-installed', reason: error instanceof Error ? error.message : String(error) };
         }
         if (ok(outcome)) {

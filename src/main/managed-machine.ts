@@ -80,6 +80,7 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) return { kind: 'no-answer', reason: tooOld.reason };
             if (res.status === 409 && typeof body?.error === 'string') return { kind: 'refused', error: body.error, message: typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused the sign-in (${body.error})` };
+            if (res.status === 410) return { kind: 'refused', error: 'workstation_removed', message: 'This workstation was removed in Tynn.' };
             // Tynn's one answer for no proof, a wrong one and no such machine.
             if (res.status === 404) return { kind: 'no-answer', reason: 'Tynn did not take this workstation’s key' };
             if (!res.ok) return { kind: 'no-answer', reason: `Tynn answered ${res.status}` };
@@ -178,6 +179,8 @@ const REPORT_RETRY_MS = [15_000, 60_000, 300_000, 3_600_000] as const;
 export class RemoteAccessReport {
     readonly #p: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule };
     #said: string | null = null;
+    /** What Tynn did not take, while it waits to be said again. */
+    #refused: string | null = null;
     #tries = 0;
     #busy = false;
     #cancel: (() => void) | null = null;
@@ -187,16 +190,24 @@ export class RemoteAccessReport {
     stop(): void { this.#stopped = true; this.#cancel?.(); this.#cancel = null; }
     check(): void {
         const id = this.#p.workstationId();
-        if (this.#stopped || this.#busy || this.#cancel || id === null) return;
+        if (this.#stopped || this.#busy || id === null) return;
         const on = this.#p.on(), what = `${id} ${on}`;
+        if (this.#cancel) {
+            if (what === this.#refused) return;
+            this.#cancel(); this.#cancel = null; this.#tries = 0;
+        }
         if (what === this.#said) return;
         this.#busy = true;
         void this.#p.say(id, on).catch(() => false).then((taken) => {
             this.#busy = false;
             if (this.#stopped) return;
             if (taken) { this.#said = what; this.#tries = 0; this.check(); return; }
+            // It may have been taken all the same, with only the answer lost: what Tynn has now is not known.
+            this.#said = null; this.#refused = what;
             this.#cancel = this.#p.schedule(nth(REPORT_RETRY_MS, this.#tries), () => { this.#cancel = null; this.check(); });
             this.#tries += 1;
+            // Changed while it was being said: that does not wait either.
+            this.check();
         });
     }
 }

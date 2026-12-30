@@ -59,6 +59,17 @@ describe('a tool at work', () => {
         await act(async () => { hostSays({ featuresAtWork: [] }); });
         expect([row().querySelector('[data-remove-waits]'), row().querySelector('[data-row-end]')!.className]).toEqual([null, 'contents']);
     });
+    it('held during an update, a card and a removal say that they are not started, in the words and in what the pointer shows (Tynn #1535)', async () => {
+        await act(async () => { hostSays({ featuresAtWork: [{ action: 'feature.once', of: 'git', waits: 'Genie to update', back: true }] }); });
+        await draw({ running });
+        const held = card().querySelector<HTMLElement>('[data-card-held]')!;
+        expect([held.textContent, held.title]).toEqual(['Not started while Genie updatesCancel', 'Not started while Genie updates']);
+        await draw({ node: { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], available: [], system: null } });
+        await act(async () => { box.querySelector<HTMLButtonElement>('[data-select-tool="node"]')!.click(); });
+        await act(async () => { hostSays({ featuresAtWork: [{ ...pressOfFeature({ kind: 'toolchain.removeNode', version: '22.1.0' } as FeatureAction)!, waits: 'Genie to update', back: true }] }); });
+        const line = box.querySelector<HTMLElement>('[data-node-version="22.1.0"] [data-remove-waits]')!;
+        expect([line.textContent, line.title]).toEqual(['Not started while Genie updatesCancel', 'Not started while Genie updates']);
+    });
     it('its panel says so in the place of where it comes from, with no line more', async () => {
         await draw();
         await act(async () => { box.querySelector<HTMLButtonElement>('[data-select-tool="git"]')!.click(); });

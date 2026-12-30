@@ -130,7 +130,7 @@ describe('a command typed to a Codex agent', () => {
 
     it('NOT ADVERTISED: refused in the composer, naming it; nothing reaches the provider', async () => {
         const { record, fake } = await started('codex');
-        const sent = host.promptWith(record.id, '/frobnicate', [], 'you');
+        const sent = await host.promptWith(record.id, '/frobnicate', [], 'you');
         expect(sent.ok).toBe(false);
         expect(sent.ok ? null : sent.reason).toContain('/frobnicate');
         expect(fake.commands).toEqual([]);
@@ -139,7 +139,7 @@ describe('a command typed to a Codex agent', () => {
 
     it('WITH ARGUMENTS: a native command takes none, so it is refused rather than sent as text', async () => {
         const { record, fake } = await started('codex');
-        const sent = host.promptWith(record.id, '/review the auth changes', [], 'you');
+        const sent = await host.promptWith(record.id, '/review the auth changes', [], 'you');
         expect(sent.ok).toBe(false);
         expect(sent.ok ? null : sent.reason).toContain('/review');
         expect(fake.commands).toEqual([]);
@@ -193,7 +193,7 @@ describe('a command typed to a Claude agent (its CLI runs what it advertised)', 
         const { record, fake } = await started('claude', ['compact']);
         expect(host.promptWith(record.id, '/compact', [], 'you')).toEqual({ ok: true });
         expect(fake.prompts).toEqual(['/compact']);
-        const sent = host.promptWith(record.id, '/nope', [], 'you');
+        const sent = await host.promptWith(record.id, '/nope', [], 'you');
         expect(sent.ok).toBe(false);
         expect(fake.prompts).toEqual(['/compact']);
     });

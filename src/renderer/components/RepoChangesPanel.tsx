@@ -64,6 +64,8 @@ export interface RepoChangesViewProps {
 /** The panel as drawn — pure, so it is rendered in a test. */
 export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, error, notice, draft, tagging, on }: RepoChangesViewProps) {
     const [newBranch, setNewBranch] = useState('');
+    /** Before beside after, or one below the other. */
+    const [mode, setMode] = useState<'split' | 'unified'>('split');
     const makeBranch = (): void => { const name = newBranch.trim(); void Promise.resolve(on.branch?.(name)).then((made) => { if (made !== false) setNewBranch((now) => (now.trim() === name ? '' : now)); }); };
     const wt = status ? workingTreeStatusFrom(status) : null;
     return (
@@ -90,15 +92,27 @@ export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, 
             {error ? <p role="alert" data-repo-error="" className="m-2 rounded-md border border-[var(--danger)] p-2 font-mono text-xs">{error}</p> : null}
             {/* What an action did is a Flash, never a line that pushes the panel (the owner, 2026-11-16). */}
             <Flash note={notice && !error ? notice : null} />
-            <div className="flex min-h-0 flex-1">
-                <div className="flex w-[320px] shrink-0 flex-col gap-2 overflow-auto border-r border-[var(--border-1)] p-2">
+            {/* Beside each other where the panel is wide enough for both, else the files first and the changes below them, all in one scroll. */}
+            <div className="@container flex min-h-0 flex-1 flex-col">
+            <div data-repo-body="" className="flex min-h-0 flex-1 flex-col overflow-auto @2xl:flex-row @2xl:overflow-hidden">
+                <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--border-1)] p-2 @2xl:w-[320px] @2xl:overflow-auto @2xl:border-r @2xl:border-b-0">
                     {wt ? <WorkingTree value={wt} selectedPaths={selected} onSelectedPathsChange={(p) => on.select?.(p)} onStage={(p) => on.stage?.(p)} onUnstage={(p) => on.unstage?.(p)} pending={busy} /> : <p className="text-xs text-[var(--fg-3)]">{error ? '' : 'Reading the repository…'}</p>}
                     {wt?.clean ? <p className="text-xs text-[var(--fg-3)]">Nothing to commit — the working tree is clean.</p> : null}
                     <CommitComposer value={draft} onChange={(d) => on.draft?.(d)} onSubmit={() => on.commit?.()} pending={busy} />
                 </div>
-                <div className="min-w-0 flex-1 overflow-auto">
-                    {selected.length === 1 && diff !== null ? <DiffViewer value={diff} mode="split" /> : <p className="p-3 text-xs text-[var(--fg-3)]">{selected.length === 1 ? 'An untracked file has no diff yet — stage it to review.' : 'Select one changed file to review its diff.'}</p>}
+                <div className="min-w-0 shrink-0 p-2 @2xl:flex-1 @2xl:shrink @2xl:overflow-auto">
+                    {selected.length === 1 && diff !== null ? (
+                        <>
+                            {/* In place of the viewer's own line, whose button says how it is and not what it does (styles.css hides that one). */}
+                            <div data-repo-diff-head="" className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                                <strong>Changes</strong>
+                                <Button size="sm" type="button" data-action="repo-diff-mode" onClick={() => setMode(mode === 'split' ? 'unified' : 'split')}>{mode === 'split' ? 'Show one below the other' : 'Show side by side'}</Button>
+                            </div>
+                            <DiffViewer value={diff} mode={mode} />
+                        </>
+                    ) : <p className="p-1 text-xs text-[var(--fg-3)]">{selected.length === 1 ? 'An untracked file has no diff yet — stage it to review.' : 'Select one changed file to review its diff.'}</p>}
                 </div>
+            </div>
             </div>
         </section>
     );

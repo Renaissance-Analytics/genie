@@ -3,12 +3,13 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AttachHost } from '../src/main/attach-host.js';
 import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
 import { relayFetchOver } from '../src/main/host-relay-fetch.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
 import { WorkstationService } from '../src/main/workstation-service.js';
-import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
+import { fakeKeychain, fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
 import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
 
 /*
@@ -285,6 +286,7 @@ describe('what the machine asks Tynn with its key', () => {
     });
     it('409 is Tynn’s refusal in its words; a 404, a fault, silence and another machine’s answer are no answer', async () => {
         expect(await tynn(409, { error: 'signed_out_by_owner', message: 'Its owner signed this workstation out in Tynn.' }).calls.signIn()).toEqual(OUT);
+        expect(await tynn(410, { error: 'gone' }).calls.signIn()).toEqual({ kind: 'refused', error: 'workstation_removed', message: 'This workstation was removed in Tynn.' });
         expect(await tynn(404).calls.signIn()).toMatchObject({ kind: 'no-answer', reason: expect.stringMatching(/did not take this workstation’s key/) });
         expect(await tynn(500).calls.signIn()).toMatchObject({ kind: 'no-answer' });
         expect(await tynn(0).calls.signIn()).toMatchObject({ kind: 'no-answer', reason: expect.stringMatching(/could not be reached/) });
@@ -317,7 +319,11 @@ describe('Tynn knows whether remote access is on at this machine', () => {
     function report(take = true) {
         const c = clock(); const said: string[] = [];
         const s = { id: ID as string | null, on: false, take };
-        return { c, said, s, r: new RemoteAccessReport({ workstationId: () => s.id, on: () => s.on, say: async (id, on) => { said.push(`${id} ${on}`); return s.take; }, schedule: c.schedule }) };
+        return { c, said, s, r: new RemoteAccessReport({ workstationId: () => s.id, on: () => s.on, say: async (id, on) => {
+            said.push(`${id} ${on}`);
+            // Said without end: held here, so that the test's own words say so and not the machine's memory.
+            return said.length > 20 ? new Promise<boolean>(() => {}) : s.take;
+        }, schedule: c.schedule }) };
     }
     it('said once it is registered, and at each change only', async () => {
         const t = report(); t.s.id = null;
@@ -331,6 +337,32 @@ describe('Tynn knows whether remote access is on at this machine', () => {
         t.r.check(); await settle(); await t.c.fire(); t.s.on = true; t.s.take = true; await t.c.fire();
         expect(t.said).toEqual([`${ID} false`, `${ID} false`, `${ID} true`]);
         expect(t.c.waits).toEqual([15_000, 60_000]);
+    });
+    it('changed while it waits to say it again: said at once, and the pauses begin anew; the same keeps waiting', async () => {
+        const t = report(false);
+        t.r.check(); await settle(); await t.c.fire();
+        t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} false`]);
+        t.s.on = true; t.r.check(); await settle();
+        expect(t.said.at(-1)).toBe(`${ID} true`);
+        expect(t.c.waits).toEqual([15_000, 60_000, 15_000]);
+        // The wait for the old one is over: one is left, and it says what is true.
+        t.s.take = true; await t.c.fire();
+        expect(t.said).toEqual([`${ID} false`, `${ID} false`, `${ID} true`, `${ID} true`]);
+        expect(t.c.waiting).toEqual([]);
+    });
+    it('changed and changed back while Tynn does not answer: said again, for the first may have arrived', async () => {
+        const t = report();
+        t.r.check(); await settle();
+        t.s.take = false; t.s.on = true; t.r.check(); await settle();
+        t.s.take = true; t.s.on = false; t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} true`, `${ID} false`]);
+    });
+    it('changed while a try that fails is under way: the change does not wait for the next one', async () => {
+        const t = report(false);
+        t.r.check(); t.s.on = true; t.r.check(); await settle();
+        expect(t.said).toEqual([`${ID} false`, `${ID} true`]);
+        expect(t.c.waits).toEqual([15_000, 15_000]);
     });
     it('changed while it was being said: the change is said too', async () => {
         const t = report();
@@ -360,6 +392,30 @@ describe('it can be reached whether or not it is signed in', () => {
     });
 });
 
+/*
+ * WHAT IT WAS GIVEN IS NOT MISSING. Its key is in a file and its sign-in is asked for by itself, so an empty keychain is no reason to ask
+ * its owner to register it again or to paste a code (seen in the picture of its own window, 2026-12-30).
+ */
+describe('what the host asks its person to put back', () => {
+    const asked = async (managed: boolean) => {
+        const dir = await mkdtemp(join(tmpdir(), 'genie-attach-')); dirs.push(dir);
+        const host = await AttachHost.open({ file: join(dir, 'attach-report.json'), attach: { kind: 'another-machine', notRemoved: [] }, secrets: fakeKeychain(), mailInboxIds: async () => [] });
+        const no = async () => {};
+        await host.wire({
+            managed, tynn: () => ({ onRecord: true, signedIn: false }), githubLogin: () => 'sample-person', agentKeyIds: async () => [], workstation: async () => ({ id: ID, secret: `workstation/${TYNN}` }),
+            deviceUrls: () => [], sites: () => 0, engines: () => 0, tynnWorkstationsUrl: `${TYNN}/account/workstations`,
+            act: { tynnSignIn: no, githubSignIn: no, agentKeys: async () => ({ ok: true, made: 0 }), workstationRegister: async () => ({ ok: false, reason: 'no' }) },
+        });
+        return host.view().map((i) => i.title);
+    };
+    it('a cloud workstation: neither to register it nor to sign it in to Tynn; the rest as anywhere', async () => {
+        const person = await asked(false), cloud = await asked(true);
+        expect(person, 'CONTROL').toEqual(expect.arrayContaining(['Register this machine with Tynn again', 'Sign in to Tynn again', 'Sign in to GitHub again']));
+        expect(cloud).toEqual(person.filter((t) => !/Tynn again$/.test(t)));
+        expect(cloud).toContain('Sign in to GitHub again');
+    });
+});
+
 describe('genie-host is wired to it', () => {
     it('takes the identity before it binds, and gives it to the account, the registration, the relay and the lock', async () => {
         const host = await readFile('src/main/genie-host.ts', 'utf8');
@@ -371,6 +427,7 @@ describe('genie-host is wired to it', () => {
         at('enabled: () => remoteOn()');
         at('new MachineSignIn({');
         at('new RemoteAccessReport({');
+        expect(host.slice(at('attachHost.wire({'), at('attachHost.wire({') + 200)).toContain('managed: managed !== null,');
         at('cloud: () => managed !== null || relayHostService.cloud()');
     });
 });

@@ -41,15 +41,17 @@ SETUP="$OUT/setup"
 ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
-    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still deck-card toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart
+    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     links
+    installer-over
+    installer-over-faults
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
-    actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
+    actions-show actions-everywhere feature-actions long-install machine-pages agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
     toolchain
     client-only-update
     host-update
@@ -572,6 +574,7 @@ row_plan-popover() { need_build && need_display && on_display timeout 420 node s
 # The Dashboard table at 1130 px: twenty stub agents, every name whole, no empty column, no zero count, tooltips where cut (Tynn #769).
 row_dashboard-table() { need_build && need_display && on_display timeout 600 node scripts/dashboard-table-cdp.mjs; }
 row_dashboard-still() { need_build && need_display && on_display timeout 600 node scripts/dashboard-still-cdp.mjs; }
+row_deck-card() { need_build && need_display && on_display timeout 420 node scripts/deck-card-cdp.mjs; }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go.
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
@@ -615,6 +618,7 @@ row_host-update-offer() { need_build && need_display && need_keyring && on_displ
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 row_chat-long-lines() { need_build && need_display && on_display timeout 420 node scripts/chat-long-lines-cdp.mjs; }
 row_chat-end() { need_build && need_display && on_display timeout 420 node scripts/chat-end-cdp.mjs; }
+row_chat-activity() { need_build && need_display && on_display timeout 840 node scripts/chat-activity-cdp.mjs; }
 # An open ForceTheQuestion window survives its agent's restart, and says its agent's removal (Tynn #1085); screenshots.
 row_ftq-survives-restart() { need_build && need_display && on_display timeout 420 node scripts/ftq-survives-restart-cdp.mjs; }
 row_trust-step() { need_build && need_display && on_display timeout 300 node scripts/trust-step-cdp.mjs; }
@@ -636,6 +640,7 @@ row_question-visuals() { need_build && need_display && on_display timeout 420 no
 # Tynn #1104: the question window's text, options, visuals and notes fill the window at small, default, large and maximized sizes.
 row_question-window-fills() { need_build && need_display && on_display timeout 420 node scripts/question-window-fills-cdp.mjs; }
 row_file-at-line() { need_build && need_display && on_display timeout 420 node scripts/file-at-line-cdp.mjs; }
+row_kept-files() { need_build && need_display && on_display timeout 540 node scripts/kept-files-cdp.mjs; }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 row_question-note-images() { need_build && need_display && on_display timeout 420 node scripts/question-note-images-cdp.mjs; }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -791,6 +796,7 @@ row_actions-show() { two_genies 780 actions-show scripts/actions-show-cdp.mjs; }
 row_actions-everywhere() { two_genies 960 actions-everywhere scripts/actions-everywhere-cdp.mjs; }
 row_feature-actions() { two_genies 900 feature-actions scripts/feature-actions-cdp.mjs; }
 row_long-install() { two_genies 1140 long-install scripts/long-install-cdp.mjs; }
+row_machine-pages() { two_genies 900 machine-pages scripts/machine-pages-cdp.mjs; }
 row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent-key-renew-guest-cdp.mjs; }
 row_mail-closed() { two_genies 900 mail-closed scripts/mail-closed-cdp.mjs; }
 row_machine-lock() { two_genies 1260 machine-lock scripts/machine-lock-cdp.mjs; }
@@ -963,6 +969,15 @@ row_migrate-single-install() {
 }
 # GENIE'S OWN ADDRESSES (genie://) through xdg-open, answered by the installed client, with and without a window open.
 row_links() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/links" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9439 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row links; }
+# THE DOWNLOADED APPIMAGE OVER A GENIE THAT IS THERE (Tynn #1532; scripts/installer-over-running-row.mjs says what each case
+# proves): the published version before, installed by its own AppImage, and this tree's over it.
+over_row() {
+    need_build && need_tracks && need_rust && need_webkit && need_display || return 1
+    node scripts/ci/standin-launcher.mjs --commit ba98721912a1eae46e3db146af2e5a12b2a39a40 --build 2026.12.29-1 --key "$SETUP/THROWAWAY-manifest-public-key.txt" --out release/standin/genie || return 1
+    on_display timeout 2820 env OVER_ROW_OUT="$OUT/$1" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9470 OVER_ROW_DEADLINE_MS=2700000 node scripts/installer-over-running-row.mjs --cases "$2"
+}
+row_installer-over() { over_row installer-over person,cancel,closed; }
+row_installer-over-faults() { over_row installer-over-faults older,foreign,swapped,killed,started,started-late; }
 row_version-skew() { need_build && need_tracks && need_display && on_display timeout 1500 env LAUNCHER_ROW_OUT="$OUT/version-skew" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9419 LAUNCHER_ROW_DEADLINE_MS=1380000 node scripts/launcher-updates-row.mjs --row version-skew; }
 row_toolchain() {
     need_build && need_display || return 1
@@ -1008,6 +1023,7 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         dashboard-still) echo 720 ;;
+        deck-card) echo 480 ;;
         toolchain-remove) echo 1200 ;;
         toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
@@ -1021,6 +1037,7 @@ ceiling() {
         host-update-offer) echo 540 ;;
         chat-long-lines) echo 480 ;;
         chat-end) echo 480 ;;
+        chat-activity) echo 900 ;;
         compliance-page) echo 480 ;;
         claude-accounts) echo 300 ;;
         codex-accounts) echo 540 ;;
@@ -1028,6 +1045,7 @@ ceiling() {
         sound-picker|question-maximize) echo 300 ;;
         sound-cues) echo 480 ;;
         question-visuals|question-window-fills|file-at-line|question-note-images|question-draft-kept) echo 480 ;;
+        kept-files) echo 600 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1059,13 +1077,14 @@ ceiling() {
         version-skew) echo 1680 ;;
         link-end-date|title-bar-menus|agent-key-renew-guest) echo 720 ;;
         shared-listed|actions-show) echo 840 ;;
-        who-has-access|browser-workstation|browser-windows|mail-closed|feature-actions) echo 960 ;;
+        who-has-access|browser-workstation|browser-windows|mail-closed|feature-actions|machine-pages) echo 960 ;;
         remote-long-chat|inbox-answers|actions-everywhere) echo 1020 ;;
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key) echo 1080 ;;
         full-control|only-look|long-install) echo 1200 ;;
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;
         links) echo 1500 ;;
+        installer-over|installer-over-faults) echo 3300 ;;
         *) echo 600 ;;
     esac
 }
@@ -1260,7 +1279,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

@@ -63,6 +63,8 @@ export interface FlowRunnerDeps {
     /** Hibernated (§6.1): nothing of the workspace runs. */
     readonly asleep: (workspaceId: string) => boolean;
     readonly now?: () => number;
+    /** `null` = a step may begin; else it waits for this first (Tynn #1535: an update holds every flow). */
+    readonly mayStep?: () => Promise<void> | null;
 }
 
 /**
@@ -70,7 +72,8 @@ export interface FlowRunnerDeps {
  * in flight on disk (a quit mid-run is recorded, never lost) and the canvas can draw it — and each Log node's line.
  */
 export interface RunObserver {
-    readonly nodes?: (outcomes: Record<string, NodeOutcome>) => void;
+    /** `notBegun`: the steps held back before they began (Tynn #1535). */
+    readonly nodes?: (outcomes: Record<string, NodeOutcome>, notBegun?: readonly string[]) => void;
     readonly log?: (nodeId: string, line: string) => void;
     /** The run's step is paused at its agent's provider limit (Tynn #749), or goes again (`null`): kept with the run in flight, shown as Paused. */
     readonly paused?: (info: { resumesAtMs: number | null; agentId: string; agent: string } | null) => void;
@@ -145,7 +148,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
                     paused = info;
                     if (info !== null) observer?.log?.('', `paused: ${info.agent} is at its provider limit${info.resumesAtMs !== null ? `; it resumes at ${new Date(info.resumesAtMs).toISOString()}` : ''}`);
                     observer?.paused?.(info);
-                    observer?.nodes?.(outcomes(false));
+                    observer?.nodes?.(outcomes(false), [...notBegun]);
                     hooks?.paused?.(info);
                 },
             }, options)),
@@ -205,6 +208,15 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
             if (!fallback) continue;
             const prompts = canonicalKind(def?.name ?? declared) === 'genie/agent_prompt';
             const wrapped: NodeExecutor = async (ctx) => {
+                // An update holds every flow (Tynn #1535): a step that has not begun waits, and the new host begins it.
+                const held = deps.mayStep?.() ?? null;
+                if (held !== null) {
+                    notBegun.add(ctx.node.id);
+                    observer?.nodes?.(outcomes(false), [...notBegun]);
+                    await (signal ? Promise.race([held, stopped]) : held);
+                    notBegun.delete(ctx.node.id);
+                    observer?.nodes?.(outcomes(false), [...notBegun]);
+                }
                 // A Genie step runs on ITS node's ports (the map is keyed by kind; the node is known only now).
                 const base = key !== null ? ownWith(portsFor(ctx.node.id))[key]! : fallback;
                 const value = signal ? await Promise.race([base(ctx), stopped]) : await base(ctx);
@@ -229,6 +241,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
         const entry = fired !== null && graph.nodes.some((n) => n.id === fired) ? { entryNodes: [fired] } : {};
         // Each node's last status, from the engine's own events: what a stopped run says it got through (genie#1204).
         const statuses = new Map<string, string>();
+        const notBegun = new Set<string>();
         const skipped = new Set<string>();
         // Every node that takes part in the run (an annotation or a lane never does), each 'not reached' until it is.
         const runnable = graph.nodes.filter((n) => {
@@ -256,7 +269,7 @@ export function createFlowRunner(deps: FlowRunnerDeps): (flow: FlowRecord, trigg
                 else if (event.status === 'error') tell(event.nodeId, { endedAt: at, ...(typeof event.text === 'string' ? { error: event.text } : {}) });
                 statuses.set(event.nodeId, event.status);
                 if (event.status === 'idle' && event.text === 'skipped') skipped.add(event.nodeId);
-                observer?.nodes?.(outcomes(false));
+                observer?.nodes?.(outcomes(false), [...notBegun]);
             }
             if (event.type === 'log' && typeof event.nodeId === 'string' && typeof event.message === 'string' && statuses.get(event.nodeId) === 'running') observer?.log?.(event.nodeId, event.message);
         };

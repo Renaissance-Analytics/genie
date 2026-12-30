@@ -28,6 +28,7 @@ export class WorkstationChannel {
     readonly #ports: WorkstationChannelPorts;
     readonly #listeners = new Map<string, Set<(data: unknown) => void>>();
     readonly #onLive = new Set<() => void>();
+    readonly #onDown = new Set<() => void>();
     #link: PusherLink | null = null;
     #cancelRetry: (() => void) | null = null;
     #failures = 0;
@@ -49,6 +50,12 @@ export class WorkstationChannel {
     onLive(listener: () => void): () => void {
         this.#onLive.add(listener);
         return () => { this.#onLive.delete(listener); };
+    }
+
+    /** It was live and is not any more. A dial that never got through is no such thing. */
+    onDown(listener: () => void): () => void {
+        this.#onDown.add(listener);
+        return () => { this.#onDown.delete(listener); };
     }
 
     /** Also after the workstation became one, or became another. */
@@ -81,17 +88,20 @@ export class WorkstationChannel {
         } catch (error) {
             return this.#retry(generation, `Tynn could not be reached: ${(error as Error).message}`);
         }
+        let live = false;
         const link: PusherLink = new PusherLink(socket, this.#ports.schedule, {
             onEstablished: (socketId) => { void this.#sign(link, channel, socketId); },
             onSubscribed: (subscribed) => {
                 if (subscribed !== channel) return;
                 this.#failures = 0;
+                live = true;
                 this.#ring(this.#onLive, undefined);
             },
             onSubscriptionRefused: (refused, reason) => { if (refused === channel) link.fail(reason); },
             onEvent: (frame) => { if (frame.channel === channel) this.#ring(this.#listeners.get(frame.event) ?? [], frame.data); },
             onEnded: (reason) => {
                 this.#link = null;
+                if (live) this.#ring(this.#onDown, undefined);
                 this.#retry(generation, reason);
             },
         });

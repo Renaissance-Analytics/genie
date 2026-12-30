@@ -37,6 +37,7 @@
  */
 import { existsSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { newHostSince } from './host-record.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { WIN, OS, SYNC_MS, run, step, check, sleep, until, alive, executableOf, commandLine, processesNamed, parents, descends, shot, pressKey, wireCall, testMachineOrRefuse, leftClickLinuxTrayIcon, moveCursor, parsePpm, edgePixels, padEdgePixels, pngOf, quietDesktop, notifierNow, badFramesCause } from './launcher-row-lib.mjs';
 
@@ -520,7 +521,8 @@ const launcherPid = Number(s.launcher?.pid);
 launcherPidNow = launcherPid;
 check(s.launcher?.running === true && alive(launcherPid), 'the launcher runs', `pid ${launcherPid}`);
 check(samePath(executableOf(launcherPid), launcherExe), `the launcher is the installed one (${launcherExe})`, executableOf(launcherPid));
-const hostPid = Number(s.host?.pid);
+const readHost = () => { try { return JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')); } catch { return null; } };
+const hostPid = Number(s.host?.pid), hostRun = readHost();
 check(s.host?.running === true && alive(hostPid), 'the host runs, by the launcher\'s record', `pid ${hostPid}`);
 const hostExe = executableOf(hostPid);
 check(samePath(hostExe, exe('host', 'genie-host')), `genie-host runs from ${join(code, 'host', build)}`, hostExe);
@@ -634,7 +636,7 @@ check(stopped.ok, 'the host was stopped (launcher.stopHost)', stopped.ok ? JSON.
 check(Boolean(await until(() => !alive(hostPid), 60_000, 500)), 'the old host is gone', `pid ${hostPid}`);
 const startedHost = await wireCall(runtime, 'launcher.trayAct', [{ action: 'startHost' }]);
 check(startedHost.ok, 'the tray\'s "Start this computer\'s host" was chosen', startedHost.ok ? JSON.stringify(startedHost.value) : startedHost.reason);
-const fresh = await until(async () => { const st = await wireCall(runtime, 'launcher.status'); const pid = Number(st.ok ? st.value.host?.pid : 0); return st.ok && st.value.host?.running && pid !== hostPid && alive(pid) ? pid : null; }, 120_000, 1_000);
+const fresh = await until(async () => { const st = await wireCall(runtime, 'launcher.status'); const now = newHostSince(hostRun, readHost(), alive); return st.ok && st.value.host?.running && now && Number(st.value.host.pid) === now.pid ? now.pid : null; }, 120_000, 1_000);
 check(Boolean(fresh), 'a new host runs, started by the tray', fresh ? `pid ${fresh}` : 'none within 120 s');
 if (fresh) check(samePath(executableOf(fresh), exe('host', 'genie-host')), `the new host runs from ${join(code, 'host', build)}`, executableOf(fresh));
 const none6 = await clientPrograms();

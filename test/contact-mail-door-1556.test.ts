@@ -3,9 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CROSS_STATION_METHODS } from '../src/core/cross-station.js';
+import { CROSS_STATION_METHODS, NotNow } from '../src/core/cross-station.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { inMemoryPair, parseMessage, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { StationLater, StationRefused } from '../src/main/cross-station-host.js';
+import { stationLinkOver } from '../src/main/cross-station-link.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type ContactMailPort, type HostApi } from '../src/main/remote-host.js';
 import { principalOf, verifyMemberGrant, type HostGrant, type TynnJwk } from '../src/main/relay-grant.js';
@@ -65,7 +67,7 @@ describe('the host behind that door', () => {
         [...CROSS_STATION_METHODS, 'snapshot'].forEach((method, id) => pair.client.send(JSON.stringify({ kind: 'call', id: id + 1, method, args: [{ from: { station: 'ws-desk' } }] })));
         await vi.waitFor(() => expect(heard.filter((m) => m.kind === 'result')).toHaveLength(CROSS_STATION_METHODS.length + 1));
         await rm(dir, { recursive: true, force: true });
-        return { own, results: heard.flatMap((m) => (m.kind === 'result' ? [m] : [])).sort((a, b) => Number(a.id) - Number(b.id)).map((m) => m.ok) };
+        return { own, codes: heard.flatMap((m) => (m.kind === 'result' && !m.ok ? [m.code] : [])), results: heard.flatMap((m) => (m.kind === 'result' ? [m] : [])).sort((a, b) => Number(a.id) - Number(b.id)).map((m) => m.ok) };
     }
 
     it('hands a contact’s mail to the contacts’ half, with what the grant proved, and never to the owner’s', async () => {
@@ -76,7 +78,39 @@ describe('the host behind that door', () => {
         expect(results).toEqual([true, true, true, false]);
     });
     it('takes none while there is no such half', async () => {
-        expect(await calls(null)).toEqual({ own: [], results: [false, false, false, false] });
+        expect(await calls(null)).toMatchObject({ own: [], results: [false, false, false, false] });
+    });
+    it('says "not now, for this message" with a word of its own, and any other trouble with none', async () => {
+        const { codes } = await calls({ handle: async (method) => { if (method === 'xstation.deliver') throw new NotNow('that agent cannot take mail right now'); throw new Error('the disk is full'); } });
+        expect(codes.filter((c) => c !== undefined)).toEqual(['later']);
+    });
+});
+
+describe('what the sending host makes of the answer', () => {
+    /** The other host answers each call with this. */
+    async function answered(answer: object): Promise<unknown> {
+        const pair = inMemoryPair();
+        pair.server.onMessage((t) => {
+            const m = JSON.parse(t) as { kind: string; id: number };
+            if (m.kind === 'hello') pair.server.send(JSON.stringify({ kind: 'welcome', connectionId: 'c', host: 'Harbour PC', isOwner: false, readonly: true, mail: true }));
+            if (m.kind === 'call') pair.server.send(JSON.stringify({ kind: 'result', id: m.id, ok: false, reason: 'x', ...answer }));
+        });
+        const link = await stationLinkOver(pair.client, { label: 'desk', timeoutMs: 5_000 });
+        try { return await link.call('xstation.deliver', {}).then(() => 'taken', (error: unknown) => error); } finally { link.close(); }
+    }
+    it('"later" is for this message alone, and is no refusal for good', async () => {
+        const error = await answered({ code: 'later' });
+        expect(error).toBeInstanceOf(StationLater);
+        expect(error).not.toBeInstanceOf(StationRefused);
+    });
+    // What a Genie from before this word makes of it, too: its reader leaves out a code it does not know.
+    it.each([[{ code: 'a-word-from-a-newer-genie' }], [{}]])('%j: a code it does not know, or none, is kept and tried again', async (answer) => {
+        const error = await answered(answer);
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(StationRefused);
+    });
+    it.each(['no-address', 'scope'])('%s is a refusal for good', async (code) => {
+        expect(await answered({ code })).toBeInstanceOf(StationRefused);
     });
 });
 

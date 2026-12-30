@@ -11,14 +11,21 @@ describe('genie-host.ts', () => {
     it('the idle exit asks hostIdleStep, with the armed flows and scheduled tasks from its own replicas', () => {
         const src = host();
         // A connection with an agent of a contact holds the host as an agent of its own does (Tynn #1556).
-        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count \+ \(hostContactsNow\?\.connections\(\) \?\? 0\), windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), IDLE_MS\)/);
+        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count \+ \(hostContactsNow\?\.connections\(\) \?\? 0\), windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), idleMs\)/);
     });
 
     it('the wait is hostIdleMs of GENIE_HOST_IDLE_MS, and with none (0 = never) no idle clock is started (P10.1c)', () => {
         const src = host();
-        expect(src).toMatch(/const IDLE_MS = hostIdleMs\(process\.env\.GENIE_HOST_IDLE_MS\);/);
+        expect(src).toMatch(/const idleMs = hostIdleMs\(process\.env\.GENIE_HOST_IDLE_MS, managed !== null\);/);
         expect(src).not.toMatch(/Number\(process\.env\.GENIE_HOST_IDLE_MS/);
-        expect(src).toMatch(/if \(IDLE_MS !== null\) \{\s*setInterval\(\(\) => \{\s*const step = hostIdleStep\(/);
+        expect(src).toMatch(/if \(idleMs !== null\) \{\s*setInterval\(\(\) => \{\s*const step = hostIdleStep\(/);
+    });
+
+    it('mail with a contact asks the registry whether an agent is here, away or gone, and looks again when that changes (Tynn #1556)', () => {
+        const src = host().replace(/\s+/g, ' ');
+        expect(src).toContain('new ContactMail({ inbox: own.inbox, agent: (id) => hostRegistry.mailStanding(id),');
+        expect(src).toContain("if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); });");
+        expect(src).toContain('refresh: async () => (await hostContactsNow?.book.refresh()) ?? false');
     });
 
     it('no second reading of the clock is left beside it', () => {
