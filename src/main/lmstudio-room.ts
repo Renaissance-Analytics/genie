@@ -19,10 +19,12 @@ export interface KeptCopy { readonly id: string; readonly model: string; readonl
 export type Copy =
     | { readonly ok: true; readonly name: string; readonly context: number; readonly own: boolean }
     | { readonly ok: false; readonly why: 'server' | 'gone' | 'taken' | 'failed' }
+    /** LM Studio's own program is not on this computer, so Genie can load nothing. `have` as below. */
+    | { readonly ok: false; readonly why: 'program'; readonly have: number | null; readonly want: number }
     /** No room for a copy of Genie's. `have`: the largest the person loaded, `null` when none is. The bytes are `null` when they cannot be told. */
     | { readonly ok: false; readonly why: 'room'; readonly have: number | null; readonly want: number; readonly needsBytes: number | null; readonly freeBytes: number };
-/** LM Studio's own program. `out`: all it wrote. */
-export type Lms = (args: readonly string[]) => Promise<{ readonly code: number | null; readonly out: string }>;
+/** LM Studio's own program. `out`: all it wrote. `code` `null`: cut off, what it did cannot be told; or it is not here (`missing`). */
+export type Lms = (args: readonly string[]) => Promise<{ readonly code: number | null; readonly out: string; readonly missing?: true }>;
 export interface LmStudioRoomOptions {
     readonly address: string;
     readonly file: string;
@@ -88,7 +90,7 @@ export class LmStudioRoom {
             for (const c of theirs) if (plainName(c.id) && (await this.o.lms(['unload', c.id])).code === 0) gone.push(c);
             const made = await this.#load(model, want, []);
             if (!made.ok) for (const c of gone) await this.o.lms(['load', model, '--identifier', c.id, ...(c.context === null ? [] : ['--context-length', String(c.context)]), '--yes']);
-            return made.ok || made.why !== 'room' ? made : { ...made, have: Math.max(0, ...theirs.map((c) => c.context ?? 0)) || null };
+            return made.ok || !('have' in made) ? made : { ...made, have: Math.max(0, ...theirs.map((c) => c.context ?? 0)) || null };
         });
     }
 
@@ -129,13 +131,21 @@ export class LmStudioRoom {
         const id = ownCopyOf(model, want), size = ['--context-length', String(want)];
         // One of its own that is too small is in the way of itself.
         if (loaded.some((c) => c.id === id) && (await this.o.lms(['unload', id])).code !== 0) return { ok: false, why: 'failed' };
-        const estimate = await this.o.lms(['load', model, ...size, '--estimate-only']), needsBytes = estimate.code === 0 ? estimatedBytes(estimate.out) : null, freeBytes = this.#free();
-        if (needsBytes === null || needsBytes + SPARE > freeBytes) return { ok: false, why: 'room', have: Math.max(0, ...loaded.filter((c) => c.id !== id).map((c) => c.context ?? 0)) || null, want, needsBytes, freeBytes };
+        const have = Math.max(0, ...loaded.filter((c) => c.id !== id).map((c) => c.context ?? 0)) || null, estimate = await this.o.lms(['load', model, ...size, '--estimate-only']);
+        if (estimate.missing) return { ok: false, why: 'program', have, want };
+        const needsBytes = estimate.code === 0 ? estimatedBytes(estimate.out) : null, freeBytes = this.#free();
+        if (needsBytes === null || needsBytes + SPARE > freeBytes) return { ok: false, why: 'room', have, want, needsBytes, freeBytes };
         if (!this.#kept.all.some((k) => k.id === id)) await this.#kept.add({ id, model, context: want });
         const done = await this.o.lms(['load', model, '--identifier', id, ...size, '--yes']), at = await this.#look(model);
         if ('ok' in at) return at;
         const there = at.loaded.find((c) => c.id === id);
-        if (!there) { await this.#kept.remove(this.#kept.all.find((k) => k.id === id)!); return { ok: false, why: 'failed' }; }
+        if (!there) {
+            // Loaded, but not at this address: it leads to another LM Studio, and the copy may not stay in this one.
+            const none = done.code !== null && (done.code !== 0 || (await this.o.lms(['unload', id])).code === 0);
+            // A load that was cut off may still arrive: its name stays written down.
+            if (none) await this.#kept.remove(this.#kept.all.find((k) => k.id === id)!);
+            return { ok: false, why: 'failed' };
+        }
         return done.code === 0 && (there.context ?? 0) >= want ? { ok: true, name: id, context: there.context!, own: true } : { ok: false, why: 'failed' };
     }
 
