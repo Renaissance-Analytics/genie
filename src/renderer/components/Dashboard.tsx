@@ -732,9 +732,13 @@ function DismissWords({ words, count, what }: { words: string; count: number; wh
 
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 /** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). Beside genie's chat the row is ~400 px: no icon then, so a signal fits. */
-const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-2 text-[13px] shadow-none @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
+const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-1 rounded-none border-b-2 px-1.5 text-[13px] shadow-none @lg:gap-[7px] @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
-const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
+const TAB_PILL = 'relative rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
+/** Four tabs with every count do not fit a narrow Dashboard: there a count is its number, and its words are its title and a reader's. */
+const TAB_WORDS = 'sr-only @3xl:not-sr-only @3xl:whitespace-nowrap';
+/** ...and while Activity has counts, how many there are of the others waits for room: what is new and what needs the person comes first. */
+const TAB_TOTAL = (crowded: boolean) => (crowded ? `${TAB_PILL} hidden @lg:inline` : TAB_PILL);
 
 /** Something in it the person has not seen. */
 const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
@@ -762,6 +766,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const starting = knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces;
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
+    const crowded = tabCounts.fresh + tabCounts.needs > 0;
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
     // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
@@ -971,32 +976,33 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              * themselves: every row went 43 px down and up again, under a press on its way. This row is always there and has one
              * height, so nothing that comes or goes in it moves a row.
              */}
-            <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end gap-3 border-b border-[var(--border-1)] px-5">
-            <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
+            <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
+            {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
+            <Tabs className="-mb-px min-w-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
                 <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
-                        <Icon name="activity" size="sm" className="hidden @lg:inline-flex" />Activity
-                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} className={TAB_PILL}>{`${tabCounts.fresh} new`}</span> : null}
-                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{`${tabCounts.needs} need you`}</span> : null}
+                        <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" />Activity
+                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={TAB_PILL}>{tabCounts.fresh}<span className={TAB_WORDS}> new</span></span> : null}
+                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{tabCounts.needs}<span className={TAB_WORDS}> need you</span></span> : null}
                     </Tabs.Tab>
                     {pins !== null ? (
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
-                            <Icon name="pin" size="sm" className="hidden @lg:inline-flex" />Pinned
+                            <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" />Pinned
                             {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
                                 : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={`${TAB_PILL} ${pinsFresh(pins) ? PILL_FRESH : ''}`}>{pins.length}</span> : null}
                         </Tabs.Tab>
                     ) : null}
                     {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
-                        <Icon name="contact" size="sm" className="hidden @lg:inline-flex" />Contacts{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_PILL}>{people.view.contacts.length}</span> : null}
+                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" />Contacts{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL(crowded)}>{people.view.contacts.length}</span> : null}
                     </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
             {tab === 'agents' && strip.length > 0 ? (
-                <div data-signal-strip="" className="ml-auto flex min-w-0 items-center gap-2 self-center overflow-x-auto p-0.5 [scrollbar-width:none]">
+                <div data-signal-strip="" className="ml-auto flex min-w-12 shrink-[99] items-center gap-2 self-center overflow-x-auto p-0.5 pl-3 [scrollbar-width:none]">
                     {strip.map((signal) => signal.action ? (
                         <HostButton action={updateAction(signal.action)} size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} run={() => waiting?.onSignalAction?.(signal.action!)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
                             <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
