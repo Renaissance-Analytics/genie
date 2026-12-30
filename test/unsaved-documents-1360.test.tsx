@@ -39,7 +39,7 @@ let renamed: string[][];
 let mounted: Root[];
 beforeEach(() => {
     rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.cannot = false; drawn.written = 0; wrote = []; renamed = []; window.localStorage.clear();
-    disk = { 'note.md': { text: '# Note', sha: 's1' }, '.env': { text: 'KEY=', sha: 's1' } };
+    disk = { 'note.md': { text: '# Note', sha: 's1' }, '.env': { text: 'KEY=', sha: 's1' }, 'plain.txt': { text: '', sha: 's1' } };
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(async () => { for (const root of mounted) await act(async () => root.unmount()); vi.restoreAllMocks(); document.body.innerHTML = ''; act(() => filesOf('')); keepFilesWith(null); });
@@ -54,7 +54,7 @@ const files = (): GenieBridge['files'] => ({
     rename: async (_w: string, from: string, to: string) => { renamed.push([from, to]); disk[to] = disk[from] ?? null; disk[from] = null; return { ok: true, path: to }; },
 }) as unknown as GenieBridge['files'];
 const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
-async function until(what: string, is: () => boolean): Promise<void> { for (let i = 0; i < 150; i += 1) { if (is()) return; await wait(10); } throw new Error(`timed out waiting for ${what}`); }
+async function until(what: string, is: () => boolean): Promise<void> { for (let i = 0; i < 400; i += 1) { if (is()) return; await wait(10); } throw new Error(`timed out waiting for ${what}`); }
 interface Panel { now(): FilesPanelProps; go(): Promise<void>; closed: ReturnType<typeof vi.fn>; editors(list: readonly ClaimingEditor[]): Promise<void> }
 async function panel({ editors = [DOCUMENT], popped = false }: { editors?: readonly ClaimingEditor[]; popped?: boolean } = {}): Promise<Panel> {
     const box = document.createElement('div'); document.body.append(box);
@@ -140,6 +140,24 @@ describe('it is kept', () => {
         await wait(400);
         expect(kept()).toEqual([['note.md', b64('abcd')]]);
         expect(drawn.written).toBeLessThan(4);
+    });
+
+    it('while somebody types or scrolls it is never read out, however long that goes on; once they pause it is', async () => {
+        const p = await panel(); await open(p); await until('the document', () => field() !== null);
+        for (let i = 0; i < 12; i += 1) { await edit(`typed ${i}`); await wait(200); }
+        expect([drawn.written, kept()]).toEqual([0, []]);
+        for (let i = 0; i < 8; i += 1) { await act(async () => { field()!.dispatchEvent(new Event('scroll')); }); await wait(200); }
+        expect([drawn.written, kept()]).toEqual([0, []]);
+        await until('it on disk', () => kept().length === 1);
+        expect([drawn.written, kept()]).toEqual([1, [['note.md', b64('typed 11')]]]);
+    }, 20_000);
+
+    it('a text file that is handed over meanwhile does not read it out either', async () => {
+        const p = await panel(); await open(p); await edit('mine'); await open(p, 'plain.txt');
+        await act(async () => { p.now().edit!.onChange('words'); });
+        await until('the text on disk', () => kept().some(([path]) => path === 'plain.txt'));
+        expect([drawn.written, kept()]).toEqual([0, [['plain.txt', 'words']]]);
+        await until('both on disk', () => kept().length === 2);
     });
 
     it('its window may close, and Dock it back asks nothing: it goes along', async () => {

@@ -30,6 +30,9 @@ const ALL_KEPT: ShelfAnswer = { notKept: {}, others: [] };
 const newer = (f: UnsavedFile, before: ReadonlyMap<string, UnsavedFile>): boolean => { const was = before.get(f.path); return was?.text !== f.text || was.read.sha !== f.read.sha; };
 /** Reading a document out of its editor stops the window for as long as it takes: no more than about a tenth of the time. */
 const DOCUMENT_SHARE = 10;
+/** And only once nobody has typed or scrolled for this long. */
+const DOCUMENT_PAUSE_MS = 1_000;
+const TOUCHES = ['keydown', 'pointerdown', 'wheel', 'scroll'] as const;
 
 /**
  * The file panel's WIRING (§4.3): loads the tree and the attribution state from the bridge, re-reads
@@ -168,6 +171,9 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const [stuck, setStuck] = useState<readonly string[]>([]);
     const stuckNow = useRef(stuck);
     const handing = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Reading a document out holds the window up, so it waits until nobody has typed or scrolled for a while. */
+    const resting = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const touched = useRef(0);
     const here = useRef(true);
     const [standing, setStanding] = useState<ShelfAnswer>(ALL_KEPT);
     const readNow = useRef(read);
@@ -202,9 +208,10 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         for (const f of brought) if (f.editor === undefined) { uncompared.current.add(f.path); void compare(f.path); }
     }, [at, me, single, act, compare]);
     /** All that is unsaved here and can be kept, as it is now. */
-    const unsavedNow = useCallback((): UnsavedFile[] => {
+    const unsavedNow = useCallback((readOut = true): UnsavedFile[] => {
         const w = benchRef.current, started = performance.now(), cannot: string[] = [];
         const documents = unsavedDocuments(w).flatMap((path): UnsavedFile[] => {
+            if (!readOut && edited.current.has(path)) { const handedOver = handed.current.get(path); return handedOver === undefined ? [] : [handedOver]; }
             const tab = w.plugins[path]!, now: DocumentNow = contents.current.get(path)?.() ?? { ok: false, opening: true };
             if (now.ok) return [{ path, text: now.base64, read: { text: '', sha: now.sha }, editor: tab.editor.pluginId }];
             // What was handed over of it before, or what it opens with, is better than nothing; while it opens it is all there is.
@@ -212,8 +219,10 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
             if (before === undefined || !now.opening) cannot.push(path);
             return before === undefined ? [] : [before];
         });
-        if (edited.current.size > 0) readingTook.current = performance.now() - started;
-        edited.current.clear();
+        if (readOut) {
+            if (edited.current.size > 0) readingTook.current = performance.now() - started;
+            edited.current.clear();
+        }
         if (cannot.join('\n') !== stuckNow.current.join('\n')) { stuckNow.current = cannot; setStuck(cannot); }
         return [...unsavedText(w), ...documents];
     }, []);
@@ -228,11 +237,12 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         said.current = now;
         keptFiles()?.notHanded?.(at, me, names);
     }, [at, me]);
-    const handOver = useCallback(async () => {
+    const handOver = useCallback(async (readOut = true) => {
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
+        if (readOut && resting.current !== null) { clearTimeout(resting.current); resting.current = null; }
         const kept = keptFiles();
         if (!kept) return;
-        const mine = unsavedNow(), before = handed.current, still = dirtyPaths(benchRef.current);
+        const mine = unsavedNow(readOut), before = handed.current, still = dirtyPaths(benchRef.current);
         const typed = mine.filter((f) => newer(f, before));
         const gone = [...before.keys()].filter((path) => !still.includes(path));
         if (typed.length === 0 && gone.length === 0) { sayWhatIsHere(); return; }
@@ -259,17 +269,33 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     }, [at, me, takeOver, setConflict, unsavedNow, sayWhatIsHere]);
     const leave = useCallback(() => {
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
+        if (resting.current !== null) { clearTimeout(resting.current); resting.current = null; }
         keptFiles()?.leave(at, me, unsavedNow());
     }, [at, me, unsavedNow]);
-    const handOverSoon = useCallback((ms: number) => { handing.current ??= setTimeout(() => { void handOver(); }, ms); }, [handOver]);
+    const handOverSoon = useCallback((ms: number) => { handing.current ??= setTimeout(() => { void handOver(false); }, ms); }, [handOver]);
+    const handOverAtRest = useCallback(() => {
+        const rest = () => Math.max(DOCUMENT_PAUSE_MS, readingTook.current * DOCUMENT_SHARE);
+        const look = () => {
+            const left = touched.current + rest() - performance.now();
+            resting.current = left > 0 ? setTimeout(look, left) : null;
+            if (left <= 0) void handOver();
+        };
+        resting.current ??= setTimeout(look, rest());
+    }, [handOver]);
+    useEffect(() => {
+        const now = () => { touched.current = performance.now(); };
+        for (const kind of TOUCHES) window.addEventListener(kind, now, { capture: true, passive: true });
+        return () => { for (const kind of TOUCHES) window.removeEventListener(kind, now, { capture: true }); };
+    }, []);
     /** Something was edited in a document, or its editor says that it is saved. */
     const documentChanged = useCallback((path: string, dirty: boolean) => {
         if (dirty) edited.current.add(path); else edited.current.delete(path);
         act({ kind: 'plugin-dirty', path, dirty });
         if (!dirty) return;
+        touched.current = performance.now();
         sayWhatIsHere();
-        handOverSoon(Math.max(pauseAfter(handed.current.get(path)?.text.length ?? 0), readingTook.current * DOCUMENT_SHARE));
-    }, [act, sayWhatIsHere, handOverSoon]);
+        handOverAtRest();
+    }, [act, sayWhatIsHere, handOverAtRest]);
     const saveForClosing = useRef((_path: string): Promise<SavedInWindow> => Promise.resolve('not-here'));
     // Before the one that takes: what that brings is compared there.
     useEffect(() => { if (visible) for (const path of uncompared.current) void compare(path); }, [read, visible, compare]);
