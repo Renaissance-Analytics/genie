@@ -24,7 +24,7 @@ function genie() {
         probe: (id) => { const s = sessions.get(id); return s ? { running: true, turnState: s.inTurn ? 'working' : 'idle', inTurn: s.inTurn } : null; },
     };
     /** The record as the host makes it; `other` is what one test has instead. */
-    const record = (other: (lists: AtQuitLists) => Partial<AtQuitLists> = () => ({})) => () => store.atQuitStep((lists) => recordShutdown({ ...who, ...lists, ...other(lists) }));
+    const record = (other: (lists: AtQuitLists) => Partial<AtQuitLists> = () => ({})) => (givenUp?: () => boolean) => store.atQuitStep((lists) => recordShutdown({ ...who, ...lists, ...other(lists), ...(givenUp ? { givenUp } : {}) }));
     return { store, sessions, record };
 }
 const onDisk = async () => { const next = new Store(dir); return { running: await next.readRunningAtQuit(), interrupted: await next.readInterruptedAtQuit() }; };
@@ -91,6 +91,32 @@ describe("the host's own stop", () => {
         expect(await onDisk()).toEqual({ running: [idle], interrupted: [] });
     });
 
+    it('the same for what is asked for right after the stop began', async () => {
+        const one = genie(), stopping = recordBeforeStop(one.record(), none), listed = one.store.addToAtQuit(working, true);
+        one.sessions.delete(working);
+        await stopping; await listed;
+        expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
+        const two = genie();
+        two.sessions.delete(working);
+        const again = recordBeforeStop(two.record(), none), off = two.store.dropFromAtQuit(working);
+        await again; await off;
+        expect(await onDisk()).toEqual({ running: [idle], interrupted: [] });
+    });
+
+    it('a record that was given up writes nothing when the disk answers after all', async () => {
+        const { store, record, sessions } = genie();
+        await record()();
+        let answers!: () => void;
+        const disk = new Promise<void>((resolve) => { answers = resolve; }), said: string[] = [];
+        await recordBeforeStop(record((lists) => ({ pending: async () => { await disk; await lists.pending(); return { running: [], interrupted: [] }; } })), (error) => { said.push(String(error)); }, 20);
+        expect(said).toEqual(['Error: not written within 20 ms']);
+        sessions.clear();
+        answers();
+        // The next one has its turn when that one is over.
+        await store.addToAtQuit(idle, false);
+        expect(await onDisk()).toEqual({ running: [idle, working], interrupted: [working] });
+    });
+
     it('a record that fails is said, and Genie stops', async () => {
         const said: string[] = [];
         await recordBeforeStop(genie().record(() => ({ markRunningAtQuit: () => Promise.reject(new Error('the disk is full')) })), (error) => { said.push(String(error)); });
@@ -105,14 +131,22 @@ describe("the host's own stop", () => {
         expect(said).toEqual(['Error: not written within 20 ms']);
     });
 
+    it("a Stop of the person's and every start of a session go by who comes back", () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8'), alone = readFileSync('src/main/host-alone-api.ts', 'utf8');
+        expect(host).toMatch(/start: \(record, cwd, how\) => comesBack\.startedHere\(record\.id, how\?\.why, \(\) => host\.start\(record, cwd, how\)\),/);
+        expect(host).toMatch(/if \(action === 'stop'\) comesBack\.stopForPerson\(agentId as AgentId\);/);
+        expect(host).toMatch(/stopForPerson: \(id\) => comesBack\.stopForPerson\(id\),/);
+        expect(alone).toMatch(/stop: \(id\) => ports\.stopForPerson\?\.\(id\) \?\? engine\(\)\.stop\(id\),/);
+    });
+
     it('makes it before anything of Genie ends, and an update makes the same one', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         const stop = host.slice(host.indexOf('async function shutdown(why: string)'));
         const at = stop.indexOf('await recordBeforeStop(recordAtStop,');
         expect(at).toBeGreaterThan(stop.indexOf('shuttingDown = true;'));
         for (const ends of ['mcpRecovery.dispose()', 'marketplaceHost.close()', 'host.stopAll()']) expect(stop.indexOf(ends)).toBeGreaterThan(at);
-        expect(host).toMatch(/const recordAtStop = \(\) => registryStore\.atQuitStep\(\(lists\) => recordShutdown\(\{ agents: \(\) => hostRegistry\.listAgents\(\), probe: probeAtStop, \.\.\.lists \}\)\);/);
+        expect(host).toMatch(/const recordAtStop = \(givenUp\?: \(\) => boolean\) => registryStore\.atQuitStep\(\(lists\) => recordShutdown\(\{ agents: \(\) => hostRegistry\.listAgents\(\), probe: probeAtStop, \.\.\.lists, \.\.\.\(givenUp \? \{ givenUp \} : \{\}\) \}\)\);/);
         expect(host).toMatch(/hostDrainAgents\(\{\s*agents: \(\) => hostRegistry\.listAgents\(\),\s*probe: probeAtStop,/);
-        expect(host).toMatch(/record: recordAtStop,/);
+        expect(host).toMatch(/record: \(\) => recordAtStop\(\),/);
     });
 });

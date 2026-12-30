@@ -10,6 +10,8 @@ export interface ShutdownRecordPorts {
     pending?(): Promise<{ readonly running: readonly string[]; readonly interrupted: readonly string[] }>;
     markRunningAtQuit(ids: readonly AgentId[]): Promise<void>;
     markInterruptedAtQuit(ids: readonly AgentId[]): Promise<void>;
+    /** Nobody waits for this record any more (`recordBeforeStop`). */
+    givenUp?(): boolean;
 }
 
 /** The two lists, as one record reads and writes them (store.ts `atQuitStep`). */
@@ -55,10 +57,10 @@ export async function recordShutdown(ports: ShutdownRecordPorts): Promise<unknow
  * disk before anything is stopped. A Quit or an update may have made it already, and stopped the agents since: the record starts from
  * what stands on disk, so that one is kept. A record that fails, or a disk that does not answer, never keeps Genie from stopping.
  */
-export async function recordBeforeStop(record: () => Promise<unknown>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
-    let late: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<never>((_, reject) => { late = setTimeout(() => { reject(new Error(`not written within ${waitMs} ms`)); }, waitMs); });
-    try { await Promise.race([record(), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
+export async function recordBeforeStop(record: (givenUp: () => boolean) => Promise<unknown>, onError: (error: unknown) => void, waitMs = 5_000): Promise<void> {
+    let late: ReturnType<typeof setTimeout> | undefined, over = false;
+    const waited = new Promise<never>((_, reject) => { late = setTimeout(() => { over = true; reject(new Error(`not written within ${waitMs} ms`)); }, waitMs); });
+    try { await Promise.race([record(() => over), waited]); } catch (error) { onError(error); } finally { clearTimeout(late); }
 }
 
 /**

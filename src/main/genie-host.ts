@@ -1417,7 +1417,7 @@ async function main(): Promise<void> {
     const launcherForUpdates = launcherWire(runtime, 'host', build);
     const probeAtStop = orAboutToStart((id) => host.probe(id), aboutToStart);
     /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
-    const recordAtStop = () => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists }));
+    const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
     const updatesService = new UpdatesService({
         ...(capabilities.window ? {} : { unavailable: NO_UPDATES_HERE }),
         ...(updatesFromLauncher ? {
@@ -1455,7 +1455,7 @@ async function main(): Promise<void> {
                 }); },
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
-                record: recordAtStop,
+                record: () => recordAtStop(),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
                 onRecordError: (error) => { const line = `update: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); },
@@ -2977,7 +2977,7 @@ async function main(): Promise<void> {
     const settingsMoves = new AgentSettingsMoves({ log: say });
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
-        start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
+        start: (record, cwd, how) => comesBack.startedHere(record.id, how?.why, () => host.start(record, cwd, how)), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
             const record = hostRegistry.find(id);
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
@@ -3602,7 +3602,7 @@ async function main(): Promise<void> {
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
-                if (action === 'stop') await host.stop(agentId as AgentId);
+                if (action === 'stop') comesBack.stopForPerson(agentId as AgentId);
                 if (action === 'restart') {
                     if (!phoneApi) throw new Error('Genie’s agents are still starting; try again in a moment');
                     const restarted = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
@@ -3808,6 +3808,7 @@ async function main(): Promise<void> {
         archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         startSession: startAgent,
+        stopForPerson: (id) => comesBack.stopForPerson(id),
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, decide: settingsQueue.decide, startAnew: settingsQueue.startAnew, serve: (put) => { putOnAgent = put; } },
         withConfig,
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.

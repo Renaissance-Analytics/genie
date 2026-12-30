@@ -1,6 +1,7 @@
 import type { AgentShutdownDrain, EndedAgent } from '../core/agent-shutdown-drain.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { StartRefused } from '../core/start-refused.js';
+import type { StartWhy } from '../core/start-why.js';
 import type { SessionHost } from './session-host.js';
 import type { Store } from './store.js';
 
@@ -9,8 +10,8 @@ import type { Store } from './store.js';
  * here when the update is called off. A Stop of the person's in between takes it off again, and a start after that puts it back.
  */
 export interface ComesBackPorts {
-    readonly host: Pick<SessionHost, 'endForShutdown' | 'endedForShutdown' | 'ended' | 'startedIds' | 'deliverKept' | 'notComingBack' | 'setReturns'>;
-    readonly lists: Pick<Store, 'addToAtQuit' | 'dropFromAtQuit'>;
+    readonly host: Pick<SessionHost, 'endForShutdown' | 'endedForShutdown' | 'ended' | 'startedIds' | 'deliverKept' | 'notComingBack' | 'setReturns' | 'stop'>;
+    readonly lists: Pick<Store, 'addToAtQuit' | 'dropFromAtQuit' | 'startedByHand'>;
     readonly drain: () => Pick<AgentShutdownDrain, 'add' | 'drop'>;
     readonly find: (id: string) => AgentRecord | null;
     readonly start: (record: AgentRecord) => Promise<{ ok: true } | StartRefused>;
@@ -44,6 +45,12 @@ export class ComesBack {
 
     /** What was put on the lists so far is on disk. */
     async written(): Promise<void> { await this.#written; }
+
+    /** The person's own Stop, whatever the agent does now. */
+    stopForPerson(id: AgentId): boolean { return this.#ports.host.stop(id); }
+
+    /** A start of its session, by whoever asked. */
+    startedHere<T extends { readonly ok: boolean }>(_id: AgentId, _why: StartWhy | undefined, start: () => T): T { return start(); }
 
     end(id: string, interrupted: boolean): void {
         const { host, lists, log, changed } = this.#ports;

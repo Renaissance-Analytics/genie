@@ -428,6 +428,9 @@ export class Store {
         });
     }
 
+    /** The person started it, and it runs: it is on no list of a restart any more (Tynn #1602). */
+    async startedByHand(_id: string): Promise<void> { /* nothing yet */ }
+
     /**
      * THE RECORD OF A STOP, read and written in one step (Tynn #1602): every change asked for before it is in what it reads, and one asked
      * for meanwhile comes after what it writes. A record ends any restore in flight here, as `writeRunningAtQuit` does.
