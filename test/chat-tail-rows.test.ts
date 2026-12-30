@@ -122,6 +122,19 @@ describe('what an update reads', () => {
         expect(big.reads()).toBeLessThan(small.reads() * 3);
     });
 
+    it.each<[string, object, TimedEvent[]]>([
+        ['works', { turnState: 'working' }, []],
+        ['is between turns', { turnState: 'idle' }, []],
+        ['has a message to answer', { turnState: 'idle' }, [{ id: 'asked', event: { kind: 'message', speaker: 'you', peerName: null, text: 'still there?' }, at: 1_800_000_000_000 }]],
+        ['starts', { running: false, starting: true, turnState: 'stopped' }, []],
+        ['restarts on another account', { running: false, starting: true, turnState: 'stopped', account: { label: 'Work', restarting: true } }, []],
+    ])('FLAT too for what the agent is doing (Tynn #1549): one that %s', (_what, session, last) => {
+        const big = counted([...ledger(100_000, 11), ...last]);
+        const full = { running: true, pendingApproval: null, failure: null, ...session } as unknown as ChatDetail['session'];
+        chatThreadFrom({ ...detailOf(big.rows), session: full }, 'agent_a', [], Date.now, 500);
+        expect(big.reads()).toBeLessThan(5_000);
+    });
+
     it('CONTROL: the full derivation reads every row (the counter can see it)', () => {
         const big = counted(ledger(100_000, 11));
         chatThreadFrom(detailOf(big.rows), 'agent_a', [], Date.now);

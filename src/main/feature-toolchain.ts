@@ -228,6 +228,12 @@ export function refuse(next: FeatureState, tool: string, reason: string, version
     next.toolchainRefusals = [...(next.toolchainRefusals ?? []), { tool, reason, ...(version !== undefined ? { version } : {}), ...(retry !== undefined ? { retry } : {}), ...(systemUpdate !== undefined ? { systemUpdate } : {}) }];
 }
 
+/** The defaults as they are now: what is refused because of one is refused beside a page that shows it (Tynn #1285). */
+function heardDefaults(next: FeatureState, ports: Pick<FeaturePorts, 'toolchain'>): void {
+    const defaults = ports.toolchain?.defaults;
+    if (defaults) next.toolchainDefaults = defaults.list();
+}
+
 const LABELS: Readonly<Record<string, string>> = { php: 'PHP', node: 'Node', python: 'Python', go: 'Go', 'claude-code': 'Claude Code', codex: 'Codex', 'aws-cli': 'AWS CLI', gcloud: 'Google Cloud CLI', 'azure-cli': 'Azure CLI' };
 /** The provider whose agents run each agent CLI (Tynn #1067's drain). */
 const CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
@@ -398,11 +404,13 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
         case 'toolchain.checkUpdates': {
             const tc = ports.toolchain;
             if (!tc?.probeTool) throw new Error('no per-tool check is wired into this Genie; the check cannot run');
+            // Never read yet: read first. An empty list would say that nothing is installed (Tynn #1540).
+            const known = state.toolStatuses ?? (checkControl.running ? [] : await tc.probe());
             if (checkControl.running) break;
             checkControl.running = true;
             checkControl.stop = false;
             const rows: CheckRows = {};
-            let statuses = [...(state.toolStatuses ?? [])];
+            let statuses = [...known];
             const targets = statuses.filter((t) => t.installed !== null && (action.tool === undefined || t.tool === action.tool)).map((t) => t.tool);
             for (const tool of targets) rows[tool] = { state: 'waiting' };
             const publish = (running: boolean) => {
@@ -659,21 +667,25 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             const tc = ports.toolchain;
             const lang = action.lang;
             const label = LANG_LABEL[lang];
-            clearRefusal(next, `${lang}-default`);
+            // Said on the row that was pressed: this version's, or the system's.
+            const pressed = action.version ?? undefined;
+            clearRefusal(next, `${lang}-default`, pressed);
             if (!tc?.defaults) {
-                refuse(next, `${lang}-default`, `no default switch is wired into this Genie; ${label}'s default was not changed`);
+                refuse(next, `${lang}-default`, `no default switch is wired into this Genie; ${label}'s default was not changed`, pressed);
                 break;
             }
             const outcome = await tc.defaults.set(lang, action.version);
-            if (outcome.kind === 'refused') refuse(next, `${lang}-default`, outcome.reason);
-            else next.toolchainResult = outcome.kind === 'set'
-                ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
-                : `${label}'s default is the one on your PATH again.`;
-            next.toolchainDefaults = tc.defaults.list();
             if (outcome.kind === 'set' && tc.older) {
                 await tc.older.chose(lang, outcome.version);
                 next.toolchainKept = tc.older.kept();
             }
+            // Read last: another version may have been chosen while this one was noted, and then nothing is said of this one.
+            const now = tc.defaults.list();
+            next.toolchainDefaults = now;
+            if (outcome.kind === 'refused') refuse(next, `${lang}-default`, outcome.reason, pressed);
+            else if ((now[lang] ?? null) === (outcome.kind === 'set' ? outcome.version : null)) next.toolchainResult = outcome.kind === 'set'
+                ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
+                : `${label}'s default is the one on your PATH again.`;
             break;
         }
         case 'toolchain.installNode': {
@@ -704,6 +716,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['node'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'node', action.version);
                     refuse(next, 'node', `${LANG_LABEL['node']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -749,6 +762,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['go'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'go', action.version);
                     refuse(next, 'go', `${LANG_LABEL['go']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -821,6 +835,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['php'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'php', action.version);
                     refuse(next, 'php', `${LANG_LABEL['php']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -869,6 +884,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['python'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'python', action.version);
                     refuse(next, 'python', `${LANG_LABEL['python']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -914,6 +930,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['dotnet'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'dotnet', action.version);
                     refuse(next, 'dotnet', `${LANG_LABEL['dotnet']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -959,6 +976,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['rust'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'rust', action.version);
                     refuse(next, 'rust', `${LANG_LABEL['rust']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -1004,6 +1022,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['ruby'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'ruby', action.version);
                     refuse(next, 'ruby', `${LANG_LABEL['ruby']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;
@@ -1071,6 +1090,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             {
                 const current = ports.toolchain?.defaults?.list()['java'] ?? null;
                 if (current !== null && current === action.version) {
+                    heardDefaults(next, ports);
                     clearRefusal(next, 'java', action.version);
                     refuse(next, 'java', `${LANG_LABEL['java']} ${action.version} is the default; make another version the default (or use the system's) first, then remove it`, action.version);
                     break;

@@ -104,7 +104,7 @@ async function at(width, height) {
         await p.size(width, height);
         await closeWhatsNew((e) => p.evaluate(e));
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
-        const STALE = `${BOARD} [data-action="deck-dismiss-stale"]`, OLDER = `${BOARD} [data-action="deck-dismiss-older"]`, REFUSED = `${BOARD} [data-deck-refusal="deck:stale"]`;
+        const STALE = `${BOARD} [data-action="deck-dismiss-stale"]`, OLDER = `${BOARD} [data-action="deck-dismiss-older"]`, REFUSED = '[data-page-foot] [data-deck-refusal="deck:stale"]';
         // The agents of this machine have not run yet: "Stopped" lists them, so there are rows to stand still.
         await until(() => press(`${BOARD} [data-dashboard-controls] [data-dashboard-filter="stopped"]`), 30_000);
         const ready = await until(async () => (await there(STALE)) && (await there(OLDER)) && (await p.evaluate((s) => document.querySelectorAll(s).length, WATCHED.row[0])) >= AGENTS.length, 60_000);
@@ -132,7 +132,7 @@ async function at(width, height) {
         await sleep(6_000);
         check(await there(REFUSED), `${as}-2c-and-stays-until-it-is-put-away`);
         await stands(`${as}-2d-no-row-moves-when-it-is-put-away`, ['head', 'tab', 'row'], async () => {
-            const pressed = await press(`${BOARD} [data-action="deck-refusal-dismiss"]`);
+            const pressed = await press('[data-page-foot] [data-action="deck-refusal-dismiss"]');
             return pressed && await until(async () => !(await there(REFUSED)), 5_000, 100) ? true : { pressed };
         });
 

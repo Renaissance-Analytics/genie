@@ -60,7 +60,7 @@ export function olderAsk(value: unknown): OlderAsk | null {
 export function olderLines(event: StreamEvent): number {
     if (event.kind === 'message') return (event.mail?.length ?? 0) > 0 ? 0 : messageLines(event);
     if (event.kind === 'think') return event.text.trim() === '' ? 0 : 1;
-    return event.kind === 'stopped' || event.kind === 'divider' ? 1 : 0;
+    return event.kind === 'stopped' || (event.kind === 'divider' && event.phase === undefined) ? 1 : 0;
 }
 
 /** The lines of messages these rows hold. */
