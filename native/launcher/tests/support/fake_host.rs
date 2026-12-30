@@ -9,7 +9,8 @@
 //! L5 (Tynn #1058): a mode may also be written in `<GENIE_HOME>/fake-host-mode.txt` (one test's host, not every child of
 //! the test process). `slow-stop`: `engine.shutdown` takes ~2.5 s, writing its progress to `<runtime>/host-stopping.json`
 //! every 250 ms as genie-host does (one process fewer each time), then a clean exit. `stall-stop`: it writes its progress
-//! once and then never moves or exits. Every clean exit writes `<GENIE_HOME>/host-clean-exit.txt` last (genie-host's
+//! once and then never moves or exits. `slow-mail` (Tynn #1577): it is in its `mail` step for 30 s, the longest genie-host gives the
+//! copy of the mail (MAIL_COPY_AT_STOP_MS), and says nothing meanwhile; so too after it asked for an update's swap. Every clean exit writes `<GENIE_HOME>/host-clean-exit.txt` last (genie-host's
 //! clean-exit marker: a host ended before it is a crash at the next boot). As a client, `<GENIE_HOME>/fake-client-mode.txt`
 //! = `stay` keeps it running: it attaches to the launcher (`launcher.attach`) and exits only when the launcher says
 //! `launcher.closeUi`, writing `<GENIE_HOME>/client-closed-<pid>.txt` first. Tynn #1364: `fail` exits with 7 at once;
@@ -213,6 +214,9 @@ fn main() {
                         journal(&home, &format!("stop {me}"));
                         let asked = ask_launcher(&home, "launcher.apply", json!([{"track": "host", "afterPid": me}]));
                         journal(&home, &format!("apply-asked {me} {asked}"));
+                        if mode == "slow-mail" {
+                            std::thread::sleep(std::time::Duration::from_secs(30));
+                        }
                         let _ = std::fs::remove_file(runtime.join("host.json"));
                         let _ = std::fs::write(home.join("host-clean-exit.txt"), format!("{me}"));
                         let _ = std::fs::write(runtime.join("clean-exit.json"), json!({"at": 1, "reason": "an update is installing", "pid": me}).to_string());
@@ -290,6 +294,10 @@ fn main() {
                             loop {
                                 std::thread::sleep(std::time::Duration::from_secs(60));
                             }
+                        }
+                        if mode == "slow-mail" {
+                            progress("mail", 0);
+                            std::thread::sleep(std::time::Duration::from_secs(30));
                         }
                         if mode == "slow-stop" {
                             for remaining in (0..10).rev() {

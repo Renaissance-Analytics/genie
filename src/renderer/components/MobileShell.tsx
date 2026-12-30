@@ -28,6 +28,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
+import { ChatActivityLine } from './ChatActivityLine.js';
 import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { PhoneOlder } from '../older-chat.js';
@@ -665,6 +666,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
                             <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
+                            <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}
                 </main>
