@@ -51,7 +51,7 @@ const choice = (label: string): HTMLInputElement => {
 const choose = (label: string) => act(async () => { choice(label).click(); });
 
 type Api = { [K in keyof ContactsApi]: Mock<ContactsApi[K]> };
-async function page(at: ContactsView | (() => ContactsView) = view(), over: Partial<ContactsApi> = {}, props: { agentOpen?: string | null; contacts?: boolean } = {}) {
+async function page(at: ContactsView | (() => ContactsView) = view(), over: Partial<ContactsApi> = {}, props: { agentOpen?: string | null; contacts?: boolean; empty?: boolean } = {}) {
     let changed = (): void => {};
     const api: Api = {
         read: vi.fn(async () => (typeof at === 'function' ? at() : at)), invite: vi.fn(async () => ({ ok: true as const, url: LINK })), withdraw: vi.fn(async () => ({ ok: true as const })),
@@ -59,13 +59,14 @@ async function page(at: ContactsView | (() => ContactsView) = view(), over: Part
         change: vi.fn(async () => ({ ok: true as const })), show: vi.fn(async () => ({ ok: true as const })), cut: vi.fn(async () => ({ ok: true as const, told: true })),
     };
     for (const [name, does] of Object.entries(over)) (api as unknown as Record<string, unknown>)[name] = vi.fn(does as () => unknown);
-    const signIn = vi.fn();
+    const signIn = vi.fn(), addWorkspace = vi.fn();
     const bridge = { ...api, subscribe: (on: () => void) => { changed = on; return () => { changed = () => {}; }; } };
-    await act(async () => {
-        root.render(<Dashboard rows={[]} workspaces={[{ id: 'shop', path: 'C:/shop', name: 'Shop front' }, { id: 'docs', path: 'C:/docs', name: 'Atlas docs' }]} onOpenAgent={() => {}} onAddAgent={undefined}
+    const draw = (empty: boolean) => act(async () => {
+        root.render(<Dashboard rows={[]} onAddWorkspace={addWorkspace} firstRun={<p data-first-steps="">First steps</p>} workspaces={empty ? [] : [{ id: 'shop', path: 'C:/shop', name: 'Shop front' }, { id: 'docs', path: 'C:/docs', name: 'Atlas docs' }]} onOpenAgent={() => {}} onAddAgent={undefined}
             contacts={props.contacts === false ? undefined : { api: bridge, agentOpen: props.agentOpen ?? null, onSignIn: signIn }} />);
     });
-    return { api, signIn, tell: () => act(async () => { changed(); }) };
+    await draw(props.empty === true);
+    return { api, signIn, addWorkspace, draw, tell: () => act(async () => { changed(); }) };
 }
 const open = () => press('[data-dashboard-tab="contacts"]');
 
@@ -242,6 +243,57 @@ describe('"I have an invitation"', () => {
         await press('[data-action="contacts-accept"]');
         expect(words()).toContain('already have a relationship');
         expect(q('[data-invitation-offer]')).not.toBeNull();
+    });
+});
+
+describe('somebody new, with no workspace yet', () => {
+    const NEW = view({ contacts: [], agents: [] });
+    const offered = async (offer: Offer) => {
+        const p = await page(NEW, { open: async () => ({ ok: true, offer }) }, { empty: true });
+        await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+        return p;
+    };
+    it('has the tab beside the first steps, which stay where they are', async () => {
+        await page(NEW, {}, { empty: true });
+        expect(document.body.querySelectorAll('[data-first-steps]')).toHaveLength(1);
+        expect(q('[data-dashboard="first-run"]')).toBeNull();
+        expect(q('[data-dashboard-filter]')).toBeNull();
+        await open();
+        expect(q('[data-first-steps]')).toBeNull();
+        expect(q('[data-action="contacts-answer"]')!.disabled).toBe(false);
+    });
+    it('without contacts of its own it is the first run alone', async () => {
+        await page(NEW, {}, { empty: true, contacts: false });
+        expect(q('[data-dashboard="first-run"]')).not.toBeNull();
+        expect(q('[data-dashboard-tab]')).toBeNull();
+    });
+    it('accepts without an agent: one line says that they see none, with a button that adds a workspace', async () => {
+        const { api, addWorkspace } = await offered(goThere);
+        expect(words(q('[data-agents-none]'))).toBe('You have no agents yet, so they see none of your agents. You can add them later.');
+        await press('[data-action="contacts-add-workspace"]');
+        expect(addWorkspace).toHaveBeenCalledTimes(1);
+        expect(q('[data-invitation-offer]')).not.toBeNull();
+        await press('[data-action="contacts-accept"]');
+        expect(api.accept).toHaveBeenCalledWith({ link: LINK, on: 'theirs', whole: true, workspaces: [], askEachVisit: false, agents: [] });
+    });
+    it('who comes here gets the whole workstation only when the person picks that themselves', async () => {
+        const { api } = await offered(comesHere);
+        expect(choice('The whole of Studio PC').checked).toBe(false);
+        expect(q('[data-action="contacts-accept"]')!.disabled).toBe(true);
+        expect(words(q('[data-may-use]'))).toContain('There is no workspace here yet');
+        expect(q('[data-agents-none]')).not.toBeNull();
+        await choose('The whole of Studio PC');
+        await press('[data-action="contacts-accept"]');
+        expect(api.accept).toHaveBeenCalledWith({ link: LINK, on: 'yours', whole: true, workspaces: [], askEachVisit: false, agents: [] });
+    });
+    it('a workspace added meanwhile is there to choose, with the invitation still open', async () => {
+        let now = NEW; const p = await page(() => now, { open: async () => ({ ok: true, offer: comesHere }) }, { empty: true });
+        await open(); await press('[data-action="contacts-answer"]'); await type('[data-invitation-typed] input', LINK); await press('[data-action="contacts-open-invitation"]');
+        now = view({ contacts: [] });
+        await p.draw(false);
+        expect(p.api.read).toHaveBeenLastCalledWith(false);
+        expect(choice('Shop front').checked).toBe(false);
+        expect(q('[data-agents-none]')).toBeNull();
     });
 });
 
