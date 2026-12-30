@@ -48,7 +48,7 @@ export function DeployRules({ page, start, act, onClose, touch = false }: { page
         const press: Asked = { at: of, rule, to };
         setRefused(null);
         if (words(all, press) !== null) { setAsked(press); return; }
-        setAsked(null); void send(rule, { do: 'rules', for: of, own: after(all.at(-1)!.own, press) });
+        setAsked(null); void send(rule, { do: 'rules', for: of, was: all.at(-1)!.own, own: after(all.at(-1)!.own, press) });
     };
 
     const header = <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-[15px] font-medium">What may be done without you</h2><Button type="button" size={size} variant="ghost" icon="x" data-action="rules-close" aria-label="Close" title="Close" className={thumb} onClick={onClose} /></div>;
@@ -90,7 +90,7 @@ export function DeployRules({ page, start, act, onClose, touch = false }: { page
                         <div className="flex flex-wrap items-center gap-3 text-[13px]">
                             <p className="min-w-52 flex-1">{waits}</p>
                             <span className="flex flex-wrap gap-2">
-                                <Button type="button" size={size} color="red" data-action="rule-allow" loading={works} disabled={off} className={thumb} onClick={() => { void send(rule, { do: 'rules', for: of, own: after(own, mine!) }); }}>Allow it</Button>
+                                <Button type="button" size={size} color="red" data-action="rule-allow" loading={works} disabled={off} className={thumb} onClick={() => { void send(rule, { do: 'rules', for: of, was: own, own: after(own, mine!) }); }}>Allow it</Button>
                                 <Button type="button" size={size} data-action="rule-leave" disabled={off} className={thumb} onClick={() => { setAsked(null); setTyped(null); }}>{typeof holds.now === 'string' ? `Leave it at ${LEAVE_WORDS[now]}` : 'Leave it as it is'}</Button>
                             </span>
                         </div>

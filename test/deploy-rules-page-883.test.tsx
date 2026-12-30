@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Acted, DeployAct, DeployPage, PagePlace, PageRules, RulesOf } from '../src/core/deploy-page.js';
 import { fromWords, looserWords, ownWith, ownWithout, ruleAt, ruleLayers, typedAmount } from '../src/core/deploy-rules-view.js';
-import { DEEDS, LOOSER_WORDS, readOwnRules, USUAL, type OwnRules } from '../src/core/deploy-rules.js';
+import { DEEDS, LOOSER_WORDS, readOwnRules, sameRules, USUAL, type OwnRules } from '../src/core/deploy-rules.js';
 import { DeployRules } from '../src/renderer/components/DeployRules.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
@@ -37,7 +37,8 @@ const chooseFor = (value: string) => act(async () => {
     select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); await flush();
 });
 
-/** A host that keeps what it is told, as the real one does: the page comes back before the answer. `answer`: only when the test says so. */
+const CHANGED = 'These rules were changed somewhere else just now.';
+/** A host that keeps what it is told, as the real one does: only when `was` is what it has, and the page comes back before the answer. `answer`: only when the test says so. */
 function world(first: DeployPage, start: RulesOf, { slow = false, looking = false, no = null as string | null } = {}) {
     let page = first, answer: () => void = () => undefined;
     const draw = () => root.render(<OnlyLookProvider reason={looking ? 'This window only looks.' : null}><DeployRules page={page} start={start} act={onAct} onClose={onClose} /></OnlyLookProvider>);
@@ -45,7 +46,8 @@ function world(first: DeployPage, start: RulesOf, { slow = false, looking = fals
         if (no !== null) return { ok: false, reason: no };
         if (what.do === 'rules' && page.rules) {
             expect(readOwnRules(what.own)).not.toBeNull();
-            const { for: of, own } = what, { rules } = page;
+            const { for: of, was, own } = what, { rules } = page;
+            if (!sameRules(was, (of.of === 'workspace' ? rules.workspace : of.of === 'repo' ? rules.repos[of.repo] : rules.places[of.placeId]) ?? {})) { draw(); return { ok: false, reason: CHANGED }; }
             page = { ...page, rules: of.of === 'workspace' ? { ...rules, workspace: own } : of.of === 'repo' ? { ...rules, repos: { ...rules.repos, [of.repo]: own } } : { ...rules, places: { ...rules.places, [of.placeId]: own } } };
         }
         draw();
@@ -53,7 +55,8 @@ function world(first: DeployPage, start: RulesOf, { slow = false, looking = fals
     };
     const onAct = vi.fn((what: DeployAct): Promise<Acted> => (slow ? new Promise((ok) => { answer = () => ok(keep(what)); }) : Promise.resolve(keep(what)))), onClose = vi.fn();
     act(draw);
-    return { onAct, onClose, sent: () => onAct.mock.calls.map(([what]) => what), answer: () => act(async () => { answer(); await flush(); }), show: (next: DeployPage) => act(() => { page = next; draw(); }) };
+    return { onAct, onClose, /** `was` is the host's to judge, above. */
+        sent: () => onAct.mock.calls.map(([what]) => { if (what.do !== 'rules') return what; const { was: _was, ...rest } = what; return rest; }), elsewhere: (rules: PageRules) => { page = { ...page, rules }; }, answer: () => act(async () => { answer(); await flush(); }), show: (next: DeployPage) => act(() => { page = next; draw(); }) };
 }
 const row = (rule: string) => host.querySelector(`[data-rule="${rule}"]`)!;
 const option = (rule: string, label: string) => [...row(rule).querySelectorAll('[role="radio"]')].find((one) => one.textContent === label);
@@ -159,6 +162,24 @@ describe('the page', () => {
         world(pageOf(), WORKSPACE, { no: 'The disk is full.' });
         await click(option('make', 'Never'));
         expect([shown('make'), row('make').querySelector('[data-rule-refused]')?.textContent]).toEqual(['Ask me', 'Not saved. The disk is full.']);
+    });
+
+    it('changed somewhere else meanwhile: nothing is set, it says so, and shows what holds now', async () => {
+        const w = world(pageOf(), WORKSPACE);
+        w.elsewhere(rulesOf({ workspace: { deeds: { destroy: 'never' } } }));
+        await click(option('make', 'Never'));
+        expect([shown('make'), shown('destroy'), row('make').querySelector('[data-rule-refused]')?.textContent]).toEqual(['Ask me', 'Never', `Not saved. ${CHANGED}`]);
+        await click(option('make', 'Never'));
+        expect([shown('make'), shown('destroy')]).toEqual(['Never', 'Never']);
+    });
+
+    it('what was changed elsewhere and is shown since is kept by "Allow it"', async () => {
+        const w = world(pageOf(), WORKSPACE);
+        await click(option('make', 'Alone'));
+        w.show(pageOf({ rules: rulesOf({ workspace: { deeds: { destroy: 'never' } } }) }));
+        await click(button('rule-allow'));
+        expect(w.sent()).toEqual([{ do: 'rules', for: WORKSPACE, own: { deeds: { destroy: 'never', make: 'alone' } } }]);
+        expect([shown('make'), shown('destroy')]).toEqual(['Alone', 'Never']);
     });
 
     it('a host that does not answer is a refusal, not a save', async () => {
