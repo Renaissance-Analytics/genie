@@ -263,6 +263,8 @@ function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((
     );
 }
 
+/** A thread's name: the agent of a direct one, both of the others. */
+const titleOf = (t: ThreadSummary): string => (t.withHuman ? (t.a === HUMAN ? t.bName : t.aName) : `${t.aName} ⇄ ${t.bName}`);
 const THREAD_PRESS = pressOfFeature({ kind: 'inbox.thread', limit: THREAD_PAGE });
 
 /** Hook-free: everything on screen comes in as props, so a test can render and press it. */
@@ -274,7 +276,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const [a, b] = p.openKey ? (p.openKey.split('|') as [string, string]) : ['', ''];
     const withHuman = p.openKey !== null && (a === HUMAN || b === HUMAN);
     const nameOf = (id: string): string => (id === HUMAN ? 'you' : summary ? (id === summary.a ? summary.aName : summary.bName) : p.peers.find((x) => x.agentId === id)?.name ?? UNNAMED_AGENT);
-    const agentOfThread = p.openKey ? otherOf(a, b) : null;
+    const agentOfThread = p.openKey ? otherOf(a, b) : null, threadName = withHuman ? nameOf(agentOfThread!) : `${nameOf(a)} ⇄ ${nameOf(b)}`;
     const sendsTo = p.peers.find((x) => x.agentId === agentOfThread)?.address ?? agentOfThread ?? '';
     const reachable = p.peers.filter((x) => x.reachable && x.agentId);
     const order: ThreadOrder = p.order ?? 'newest';
@@ -303,8 +305,8 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 data-focus={p.thread?.focus === m.id ? 'true' : undefined}
                 className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${p.thread?.focus === m.id ? 'border-[var(--accent)] bg-[var(--accent)]/5' : 'border-[var(--border-1)]'}`}
             >
-                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
-                    <span className="text-[var(--violet-400)]">{`${nameOf(m.from)} → ${nameOf(m.to)}`}</span>
+                <div className="flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-[var(--fg-3)]">
+                    <span className="min-w-0 break-words text-[var(--violet-400)]">{`${nameOf(m.from)} → ${nameOf(m.to)}`}</span>
                     <span>{ago(Date.parse(m.sentAt), p.now)}</span>
                     {m.to !== HUMAN && m.readAt === null ? <span data-message-waiting="" className="text-[var(--warning)]">not collected yet</span> : null}
                     {m.to !== HUMAN && m.readAt !== null ? <span className="text-[var(--fg-4)]">{`read ${ago(Date.parse(m.readAt), p.now)} ago`}</span> : null}
@@ -422,9 +424,9 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     };
 
     return (
-        <div data-inbox-flyout="" className="flex h-full min-h-0 flex-col">
+        <div data-inbox-flyout="" className="@container flex h-full min-h-0 flex-col">
             <Drawer.Header>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Icon name="mail" size="sm" />
                     <span className="text-[14px] font-semibold">AgentInbox</span>
                     {p.unread > 0 ? <Badge data-inbox-unread={p.unread} color="amber" variant="soft" size="sm">{`${p.unread} unread`}</Badge> : null}
@@ -434,8 +436,8 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 </div>
             </Drawer.Header>
             <div className="flex min-h-0 flex-1">
-                {/* THE THREADS: search, filters, newest activity first. */}
-                <div data-inbox-threads="" className="flex w-[340px] min-w-[260px] shrink-0 flex-col border-r border-[var(--border-1)]">
+                {/* THE THREADS: search, filters, newest activity first. A narrow flyout shows them or the open thread, a wide one both (Tynn #1646). */}
+                <div data-inbox-threads="" className={`${p.openKey === null ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col border-[var(--border-1)] @[740px]:flex @[740px]:w-[340px] @[740px]:flex-none @[740px]:border-r`}>
                     <div className="flex flex-col gap-2 border-b border-[var(--border-1)] p-3">
                         <Input data-inbox-search="" value={p.query} placeholder="Search names and messages…" onValueChange={p.onQuery} aria-label="Search the AgentInbox" />
                         <div className="flex flex-wrap gap-1">
@@ -475,13 +477,13 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                     <span className="flex items-center gap-2 text-[13px]">
                                         {/* Each agent's workspace colour beside its name (genie#1300): whose thread this is. */}
                                         {(t.withHuman ? [t.a === HUMAN ? t.b : t.a] : [t.a, t.b]).map((id) => (readAppSender(id) ? <AppMark key={id} id={id} /> : <WorkspaceSwatch key={id} color={agentColors[id]} />))}
-                                        <span className={t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}>{t.withHuman ? (t.a === HUMAN ? t.bName : t.aName) : `${t.aName} ⇄ ${t.bName}`}</span>
-                                        {t.withHuman || readAppSender(t.a) || readAppSender(t.b) ? null : <span data-thread-lock="" className="inline-flex"><Icon name="lock" size="xs" className="text-[var(--fg-4)]" /></span>}
+                                        <span data-thread-name="" title={titleOf(t)} className={`min-w-0 truncate ${t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>{titleOf(t)}</span>
+                                        {t.withHuman || readAppSender(t.a) || readAppSender(t.b) ? null : <span data-thread-lock="" className="inline-flex shrink-0"><Icon name="lock" size="xs" className="text-[var(--fg-4)]" /></span>}
                                         {t.attachments > 0 ? <Icon name="paperclip" size="xs" className="text-[var(--fg-4)]" /> : null}
-                                        <span className="ml-auto font-mono text-[11px] text-[var(--fg-4)]">{Number.isNaN(t.lastAt) ? '' : ago(t.lastAt, p.now)}</span>
+                                        <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--fg-4)]">{Number.isNaN(t.lastAt) ? '' : ago(t.lastAt, p.now)}</span>
                                     </span>
                                     <span className="truncate text-[12px] text-[var(--fg-3)]">{`${t.lastFrom}: ${personLine(t.lastPreview)}`}</span>
-                                    <span className="flex items-center gap-2 font-mono text-[11px]">
+                                    <span className="flex flex-wrap items-center gap-x-2 font-mono text-[11px]">
                                         {t.unread > 0 ? <span data-thread-unread={t.unread} className="text-[var(--warning)]">{`${t.unread} unread`}</span> : null}
                                         {t.waiting ? <span data-thread-waiting={t.waiting.count} className="text-[var(--violet-400)]">{`waiting on ${t.waiting.agent} · ${ago(t.waiting.since, p.now)}`}</span> : null}
                                     </span>
@@ -492,40 +494,44 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 </div>
 
                 {/* THE OPEN THREAD. */}
-                <div data-inbox-thread-pane="" className="flex min-w-0 flex-1 flex-col">
+                <div data-inbox-thread-pane="" className={`${p.openKey === null ? 'hidden' : 'flex'} min-w-0 flex-1 flex-col @[740px]:flex`}>
                     {p.openKey === null ? (
                         <div className="m-auto max-w-[360px] text-center text-[13px] text-[var(--fg-3)]">Pick a thread, or start one with New message.</div>
                     ) : (
                         <>
-                            <div className="flex items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
-                                <span className="text-[13px] font-semibold">{withHuman ? nameOf(agentOfThread!) : `${nameOf(a)} ⇄ ${nameOf(b)}`}</span>
-                                <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
-                                {summary?.waiting ? <span className="font-mono text-[11px] text-[var(--violet-400)]">{`${summary.waiting.count} not collected by ${summary.waiting.agent} · ${ago(summary.waiting.since, p.now)}`}</span> : null}
-                                <span className="ml-auto" />
-                                <div className="w-[200px]">
-                                    <Input
-                                        data-inbox-thread-search=""
-                                        type="search"
-                                        size="sm"
-                                        value={threadQuery}
-                                        placeholder="Search…"
-                                        aria-label="Search this thread"
-                                        leading={<Icon name="search" size="xs" />}
-                                        onValueChange={(v: string) => p.onThreadQuery?.(v)}
-                                    />
+                            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
+                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className="@[740px]:hidden" />
+                                <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-2">
+                                    <span data-thread-name="" title={threadName} className="max-w-full truncate text-[13px] font-semibold">{threadName}</span>
+                                    <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
+                                    {summary?.waiting ? <span className="font-mono text-[11px] text-[var(--violet-400)]">{`${summary.waiting.count} not collected by ${summary.waiting.agent} · ${ago(summary.waiting.since, p.now)}`}</span> : null}
                                 </div>
-                                <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="ghost"
-                                    icon={ORDER_ICON[order]}
-                                    data-action="inbox-sort"
-                                    data-order={order}
-                                    aria-label={ORDER_LABEL[order]}
-                                    title={`${ORDER_LABEL[order]} · press for ${ORDER_LABEL[order === 'newest' ? 'oldest' : 'newest'].toLowerCase()}`}
-                                    onClick={() => p.onOrder?.(order === 'newest' ? 'oldest' : 'newest')}
-                                />
-                                {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)}>Delete thread</Button> : null}
+                                <div className="flex grow items-center gap-2 @[740px]:grow-0">
+                                    <div className="min-w-0 flex-1 @[740px]:w-[200px] @[740px]:flex-none">
+                                        <Input
+                                            data-inbox-thread-search=""
+                                            type="search"
+                                            size="sm"
+                                            value={threadQuery}
+                                            placeholder="Search…"
+                                            aria-label="Search this thread"
+                                            leading={<Icon name="search" size="xs" />}
+                                            onValueChange={(v: string) => p.onThreadQuery?.(v)}
+                                        />
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="ghost"
+                                        icon={ORDER_ICON[order]}
+                                        data-action="inbox-sort"
+                                        data-order={order}
+                                        aria-label={ORDER_LABEL[order]}
+                                        title={`${ORDER_LABEL[order]} · press for ${ORDER_LABEL[order === 'newest' ? 'oldest' : 'newest'].toLowerCase()}`}
+                                        onClick={() => p.onOrder?.(order === 'newest' ? 'oldest' : 'newest')}
+                                    />
+                                    {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)}>Delete thread</Button> : null}
+                                </div>
                             </div>
                             <div ref={p.scrollRef} data-inbox-messages="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
                                 {searching ? results() : (
@@ -564,7 +570,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                     </div>
                                 </div>
                             ) : (
-                                <div data-inbox-readonly="" className="flex items-center gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
+                                <div data-inbox-readonly="" className="flex flex-wrap items-center gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
                                     <Icon name="lock" size="xs" />
                                     <span>Agent-to-agent thread · read-only. You are observing.</span>
                                     <span className="ml-auto" />
@@ -753,6 +759,16 @@ export function InboxFlyout({ value, inbox, pickFiles, onLater, loadThread, sear
             })
             .catch((e: unknown) => { if (!late()) setError((e as Error).message); });
     }, [stamp, win?.key, openKey, loading, shown]);
+
+    // The keyboard goes on where it was when a narrow flyout changes between the two (Tynn #1646): what had it is not on screen any more.
+    const before = useRef(openKey);
+    useEffect(() => {
+        const left = before.current, at = document.activeElement, flyout = document.querySelector('[data-inbox-flyout]');
+        before.current = openKey;
+        if (left === openKey || (at !== null && at !== document.body && at.getClientRects().length > 0)) return;
+        const to = openKey === null ? [...(flyout?.querySelectorAll('[data-inbox-thread]') ?? [])].find((row) => row.getAttribute('data-inbox-thread') === left) : flyout?.querySelector('[data-inbox-back]');
+        if (to instanceof HTMLElement) to.focus();
+    }, [openKey]);
 
     // A different thread starts without a search; its words are its own.
     useEffect(() => { setError(null); setThreadQuery(''); setSearch(null); }, [openKey]);
