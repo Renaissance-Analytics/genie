@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,12 +33,13 @@ interface Run { agent: string; account: string | undefined; prompts: string[]; e
 
 describe('the words to carry on', { timeout: 60_000 }, () => {
     let dir: string;
+    const copies: string[] = [];
     const hosts: SessionHost[] = [];
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-owed-')); });
     afterEach(async () => {
         vi.restoreAllMocks();
         for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); }
-        await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+        for (const one of [dir, ...copies.splice(0)]) await rm(one, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
     /** The limit on a read of the chat, which is over when the test says so and not before, however slow the machine is. */
@@ -49,6 +50,19 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
             readLater: (ms: number, fire: () => void) => { asked.push(ms); waiting.add(fire); return () => { waiting.delete(fire); }; },
             over: () => { for (const fire of [...waiting]) fire(); },
         };
+    }
+
+    /** The next run's look at what the one before left in the background, its first read of the chat. It takes no work until that is over, which the test says. */
+    function look() {
+        let over!: () => void, held = false;
+        const until = new Promise<void>((resolve) => { over = resolve; }), real = ThreadStore.prototype.activeLinesFromEnd;
+        vi.spyOn(ThreadStore.prototype, 'activeLinesFromEnd').mockImplementation(function (this: ThreadStore, key) {
+            const lines = real.call(this, key);
+            if (held) return lines;
+            held = true;
+            return (async function* () { await until; yield* lines; })();
+        });
+        return { over };
     }
 
     function world(options: Pick<ReturnType<typeof limit>, 'readLater'> | Record<string, never> = {}) {
@@ -240,7 +254,8 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         expect(w.last(id).prompts.join('\n')).toContain('carry on from where you left off');
     });
 
-    it('a move that could not go back either, and Genie closes before the Restart: the next Genie has the words, once', async () => {
+    /** A move that could not go back either, and Genie closed before the Restart. */
+    async function closedOwing() {
         const w = world(), id = await w.working();
         w.state.failOn = [A.label, B.label];
         w.switchTo(B);
@@ -250,14 +265,64 @@ describe('the words to carry on', { timeout: 60_000 }, () => {
         await w.host.drained(0);
         await w.host.settled();
         expect(count(w.told(id), 'carry on from where you left off')).toBe(0);
+        return { id, record: w.records.get(id)! };
+    }
+
+    it('a move that could not go back either, and Genie closes before the Restart: the next Genie has the words, once', async () => {
+        const { id, record } = await closedOwing();
         // Another Genie on the same data: all it knows of the first is what that one wrote down.
-        const next = world();
-        next.start('atlas', w.records.get(id)!);
+        const next = world(), { over } = look();
+        next.start('atlas', record);
         await next.host.deliverOwed(id);
-        expect(count(next.last(id).prompts.join('\n'), 'carry on from where you left off')).toBe(1);
+        // Handed to the run, which takes no work yet: it has them when the look is over.
+        expect(count(next.told(id), 'carry on from where you left off')).toBe(0);
+        over();
+        await vi.waitFor(() => { expect(count(next.told(id), 'carry on from where you left off')).toBe(1); }, { timeout: 20_000 });
         await next.host.settled();
         await next.restart(id);
         expect(count(next.told(id), 'carry on from where you left off')).toBe(1);
+    });
+
+    it('that next Genie closes too, before its run takes work: the one after it has the words, once', async () => {
+        const { id, record } = await closedOwing();
+        const next = world(), { over } = look();
+        next.start('atlas', record);
+        await next.host.deliverOwed(id);
+        next.host.stopAll();
+        over();
+        await next.host.drained(0);
+        await next.host.settled();
+        expect(count(next.told(id), 'carry on from where you left off')).toBe(0);
+        const third = world();
+        third.start('atlas', record);
+        await third.host.deliverOwed(id);
+        await vi.waitFor(() => { expect(count(third.told(id), 'carry on from where you left off')).toBe(1); }, { timeout: 20_000 });
+        await third.host.settled();
+        await third.restart(id);
+        expect(count(third.told(id), 'carry on from where you left off')).toBe(1);
+    });
+
+    it('that next Genie is gone at once, with nothing said, before its run takes work: the one after it has the words, once', async () => {
+        const { id, record } = await closedOwing();
+        const next = world(), { over } = look();
+        next.start('atlas', record);
+        await next.host.deliverOwed(id);
+        // What it wrote down so far is all there is of it: the words are with its run, and it never ends that run.
+        const chat = async (): Promise<string> => (await Promise.all((await readdir(dir, { recursive: true })).filter((f) => f.endsWith('.jsonl')).map((f) => readFile(join(dir, f), 'utf8')))).join('');
+        await vi.waitFor(async () => { expect(await chat()).toContain('"status":"carried"'); }, { timeout: 20_000 });
+        expect(count(next.told(id), 'carry on from where you left off')).toBe(0);
+        const left = await mkdtemp(join(tmpdir(), 'genie-owed-left-'));
+        copies.push(dir);
+        await cp(dir, left, { recursive: true });
+        dir = left;
+        over();
+        const third = world();
+        third.start('atlas', record);
+        await third.host.deliverOwed(id);
+        await vi.waitFor(() => { expect(count(third.told(id), 'carry on from where you left off')).toBe(1); }, { timeout: 20_000 });
+        await third.host.settled();
+        await third.restart(id);
+        expect(count(third.told(id), 'carry on from where you left off')).toBe(1);
     });
 
     describe('what stands before them in the agent\'s line', () => {

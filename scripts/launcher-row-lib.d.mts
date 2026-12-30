@@ -32,6 +32,7 @@ export function identityOf(pid: number): number | null | undefined;
 export class OwnPids implements Iterable<number> {
     constructor(identify?: (pid: number) => number | null | undefined);
     add(pid: number, created?: number | null): this;
+    again(pid: number): this;
     has(pid: number): boolean;
     created(pid: number): number | null | undefined;
     gone(pid: number, isAlive?: (pid: number) => boolean): boolean;

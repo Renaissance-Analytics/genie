@@ -76,7 +76,7 @@ import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
 import { dispatchGapps } from './gapps-api.js';
 import { MarketplaceSession } from './marketplace-session.js';
-import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, type CrossStationMethod } from '../core/cross-station.js';
+import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, NotNow, type CrossStationMethod } from '../core/cross-station.js';
 
 /** Where an admitted `xstation.*` call goes (main/cross-station-host.ts `handle`), with the station the grant proved. */
 export interface CrossStationPort {
@@ -1283,8 +1283,8 @@ export class RemoteHost {
             const take = relationship === undefined ? own && (() => own.handle(method, args[0], { station: station! })) : contacts && (() => contacts.handle(method, args[0], { station: station!, relationship }));
             if (!take) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
             try { return ok(await take()); } catch (error) {
-                // Only a DEFINITE refusal carries its code; anything else (a disk error, too much mail) the sender retries.
-                if (error instanceof DefiniteRefusal) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
+                // Only a DEFINITE refusal, and one for this message alone, carries its code; anything else (a disk error, too much mail) the sender retries.
+                if (error instanceof DefiniteRefusal || error instanceof NotNow) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }
