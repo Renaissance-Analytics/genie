@@ -7,6 +7,7 @@ import { fileMigrationBook, gatherSources, type MigrationBook, type MigrationSta
 import { moveAll } from './helpers/move-secrets.js';
 import { tynnAgentIdentities } from '../src/main/tynn-agent-identities.js';
 import { hostTynnPorts } from '../src/main/host-tynn-account.js';
+import { MACHINE_SCOPE } from '../src/main/managed-machine.js';
 import { settleStaleLegacyPairing, TynnAccount, tynnPairingSource, type TynnAccountPorts } from '../src/main/tynn-account.js';
 import { TynnAccountService } from '../src/main/tynn-account-service.js';
 import type { PrivateCredentialStore } from '../src/main/private-credentials.js';
@@ -82,6 +83,18 @@ function open(keychain: ReturnType<typeof keychainFake>, tynn: ReturnType<typeof
     });
 }
 const disk = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+
+describe('a machine that signs in by itself (Tynn #1567)', () => {
+    it('what genie-host says of it reaches the account: its own sign-in is taken, and a code is not', async () => {
+        const ports = (machine?: true) => ({ ...hostTynnPorts({ file, host: () => HOST, secrets: keychainFake(), fetch: (async () => new Response('{}', { status: 200 })) as never, ...(machine ? { machine } : {}) }), credentials: plainStore });
+        const issued = { token: TOKEN, scopes: [MACHINE_SCOPE], userId: USER.id };
+        const account = await TynnAccount.open(ports(true));
+        expect(await account.machineSignedIn(issued)).toEqual({ ok: true });
+        expect((await account.signIn(CODE)).ok).toBe(false);
+        // CONTROL: a person's computer takes no such sign-in.
+        expect((await (await TynnAccount.open({ ...ports(), file: `${file}.person` })).machineSignedIn(issued)).ok).toBe(false);
+    });
+});
 
 describe('the pairing token is in the keychain', () => {
     it('a sign-in puts it there; the file holds who is signed in and no token, sealed or not', async () => {
