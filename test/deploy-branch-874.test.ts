@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { newestCommitAt, repositoryAt, type GitAsk } from '../src/main/deploy-branch.js';
+import { asReached, newestCommitAt, repositoryAt, type GitAsk } from '../src/main/deploy-branch.js';
 import type { ApplyPorts, ProviderAdapter, ProviderSession, ProviderStep, Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 
@@ -43,6 +43,11 @@ describe('the newest commit of a branch', () => {
         ['https://git.example/team/web.git?token=canary-word#canary-word', 'https://git.example/team/web.git'], ['https://git.example/team/web', 'https://git.example/team/web'],
         ['ssh://git:canary-word@git.example/a', null], ['git@-oProxyCommand=x:a', null], ['ssh://git@-oProxyCommand=x/a', null], ['ext::sh -c x', null], ['/srv/web.git', null],
     ])('%s stands in a plan as %s', (address, stands) => { expect(repositoryAt(address)).toBe(stands); });
+
+    it.each([
+        ['https://git.example/team/web', 'git@git.example:team/web.git', true], ['https://git.example/Team/Web.git', 'ssh://git@git.example:2222/team/web.git', true],
+        ['https://git.example/team/web', 'git@git.example:team/web-2.git', false], ['https://git.example/team/web', 'git@other.example:team/web.git', false], ['https://git.example/team/web', null, false], ['https://git.example/team/web', 'ext::x', false],
+    ])('%s is asked at the person\'s own address %s only when that is the same repository', (named, own, same) => { expect(asReached(named, own)).toBe(same ? own : named); });
 
     it.each(['http://git.example/a', 'ssh://git.example/a', 'git@-oProxyCommand=x:a', 'ext::sh -c x', '--upload-pack=x', 'file:///etc', 'https://name:canary-word@git.example/a', 'https://canary-word@git.example/a'])('%s is not asked, and is not repeated', async (url) => {
         const { calls, ask } = asked(`${COMMIT}\trefs/heads/main\n`);

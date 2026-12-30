@@ -64,6 +64,8 @@ function world(setup: Setup = {}) {
         },
         plan: async (_s, wish) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: wish.kind === 'destroy' ? [...wish.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: wish.kind === 'deploy' ? wish.commit : 'c-2' } })]))(wish) } }),
         apply: async (s, one, ports) => {
+            const { repo } = one.with as { repo?: { url: string; branch: string } };
+            if (repo) await ports.newestCommit(repo);
             const value = one.kind === 'set-env' ? await ports.secret(one.resource.name) : '';
             const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
             if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
@@ -139,6 +141,14 @@ describe('from a wish to what waits', () => {
         newest = { ok: false, why: 'unreachable', reason: 'x' };
         await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, commit: 'c-of-the-asker' } } }));
         expect(seen).toEqual(['c-9', null]);
+    });
+
+    it('a branch the provider names by https is read where the person reaches with a key', async () => {
+        const asked: string[] = [], commit = 'c-2', named = { url: 'https://git.example/team/shop', branch: 'main' };
+        const w = world({ target: { repo: { url: 'git@git.example:team/shop.git', branch: 'main', folder: null } }, steps: () => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit, repo: named } })], ports: { newestCommit: async (repo) => { asked.push(repo.url); return { ok: true, commit }; } } }), runner = await w.start();
+        await runner.propose(ask(again(commit)));
+        await runner.quiet('tgt-1');
+        expect([asked, w.cloud.sent, runner.items()[0]?.state]).toEqual([['git@git.example:team/shop.git'], ['/deploy/shop'], 'done']);
     });
 
     it('the sign-in that the address of a repository holds reaches neither the plan nor the provider nor git', async () => {

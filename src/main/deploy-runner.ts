@@ -6,7 +6,7 @@ import { billChange } from '../core/deploy-estimate.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
-import { repositoryAt } from './deploy-branch.js';
+import { asReached, repositoryAt } from './deploy-branch.js';
 import { keptInBook } from './deploy-connect.js';
 import { approvalClass, canonicalJson, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Wish } from './deploy-provider.js';
@@ -280,6 +280,7 @@ export class DeployRunner {
     async #steps(item: DeployItem, read: Reading, values: Values, approvalId: string | null, actor: AuditActor): Promise<void> {
         const { sessions } = this.#ports, { id } = item, { steps } = item.plan, made = new Map<number, ProviderRef>(), leftovers: ProviderRef[] = [], own: string[] = [];
         const before = canonicalJson([read.plan.live, read.target.service]);
+        const newestCommit: ApplyPorts['newestCommit'] = (repo) => this.#ports.newestCommit({ url: asReached(repo.url, read.target.repo?.url), branch: repo.branch });
         const hidden = secretsIn(item.wish, values, HIDE_FROM);
         const secret: ApplyPorts['secret'] = async (name) => {
             const value = Object.hasOwn(values, name) ? values[name]! : null, wanted = item.wish.kind === 'be' ? item.wish.spec.env.find((e) => e.name === name) : undefined;
@@ -291,7 +292,7 @@ export class DeployRunner {
             const stopped = this.#stop.signal.aborted ? 'Genie was closed before this was sent.' : await this.#sameAccount(read.adapter, read.account, read.whose) ?? (await this.#record(item, actor, `${place}: ${name}`, 'sending', approvalId) ? null : NO_RECORD);
             if (stopped !== null) { this.#step(id, at, { state: 'failed', reason: stopped }); return this.#failed(item, leftovers, own, stopped); }
             this.#step(id, at, { state: 'working' });
-            const done = redactSecrets(await sessions.apply(read.adapter, read.account, step, { secret, newestCommit: this.#ports.newestCommit, operationKey: `${id}/${at}`, made }, this.#stop.signal), hidden) as Applied;
+            const done = redactSecrets(await sessions.apply(read.adapter, read.account, step, { secret, newestCommit, operationKey: `${id}/${at}`, made }, this.#stop.signal), hidden) as Applied;
             if (done.ok && done.made) {
                 made.set(at, done.made);
                 if (step.kind === 'create') { leftovers.push(done.made); this.#isNow(item.targetId, done.made); }
