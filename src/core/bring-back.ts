@@ -101,8 +101,8 @@ function startedIn(rows: readonly TimedEvent[]): Set<string> {
     return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
 }
 
-/** A command's words, without quotes and without what ends a sentence: copied out of one, a command keeps its full stop. */
-const wordsOf = (command: string): string[] => oneLine(command.replace(/["'`]/g, '')).split(' ').filter((w) => !/^[.,;]*$/.test(w));
+/** A command's words, without quotes. */
+const wordsOf = (command: string): string[] => oneLine(command.replace(/["'`]/g, '')).split(' ');
 
 /**
  * The same command written a little differently (Tynn #1627, measured): all the words of the one stand together in the other, and they are
