@@ -305,7 +305,7 @@ interface Put { readonly member: string; readonly tier: 'required' | 'informed';
 /** Whom the last round asked and why, and who was not asked. A round of before Tynn #1442 says neither. */
 export interface AskedFor { readonly seats: readonly { readonly member: string; readonly because: readonly Why[] }[]; readonly not_asked: readonly string[] }
 /** What the members' workspaces make and use, read before the write that asks them. */
-interface Look { readonly because: ReadonlyMap<string, readonly Why[]>; readonly strange: readonly string[]; readonly blind: number }
+interface Look { readonly because: ReadonlyMap<string, readonly Why[]>; readonly strange: readonly string[]; readonly blind: number; /** The packages its members make, by name. */ readonly made: readonly string[] }
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
 /** A proposal's last round for who may see all of it: each member asked, with the vote that counts. No nonce. */
 export interface Standing {
@@ -683,7 +683,7 @@ export class CouncilStore {
 
     /** A draft. Its round is opened by `openRound`, once whoever the workflow asks has let it start. */
     propose(council: string, input: NewProposal): Promise<Proposal> {
-        return this.#log.write((w) => this.#draft(w, council, input));
+        return this.#log.write((w) => this.#draft(w, council, input, null));
     }
 
     /**
@@ -698,7 +698,7 @@ export class CouncilStore {
             const initiation = this.workflow(council, input.project, input.kind)?.initiation;
             const free = initiation === 'all_members' || (typeof initiation === 'object' && initiation.members.includes(input.initiator));
             const members = free ? this.#asked(w, council, input, look) : [];
-            const { ref } = this.#draft(w, council, input);
+            const { ref } = this.#draft(w, council, input, look);
             if (free) this.#open(w, council, ref, { members });
             else w.emit('proposal.awaiting_owner', council, { ref, would: this.#touched(council, input, look).map(({ is, tier, because }) => ({ member: is.member, tier, because })) });
             return this.#proposal(council, ref);
@@ -725,13 +725,13 @@ export class CouncilStore {
         });
     }
 
-    #draft(w: LogWrite, council: string, input: NewProposal): Proposal {
+    #draft(w: LogWrite, council: string, input: NewProposal, look: Look | null): Proposal {
         const { slug, charter } = this.#council(council);
         const person = this.#ports.owner();
         if (!(person.kind === 'person' && person.id === input.initiator && charter.owners.includes(person.id))) this.#standing(w, council, input.initiator);
         if (!this.workflow(council, input.project, input.kind)) throw new CouncilError(`this council has no workflow for ${input.kind} in ${input.project}`);
         this.#knownSubjects(council, input);
-        if (this.#asksOf(council, input) === 'users' && !input.touches) throw new CouncilError('This council asks who uses what a proposal touches: name them in `packages`, those that do not exist yet in `new_packages`, or say `whole_kit`: true when it concerns everyone. Nothing was stored');
+        if (this.#asksOf(council, input) === 'users' && !input.touches) throw new CouncilError(`This council asks who uses what a proposal touches: name them in \`packages\`, those that do not exist yet in \`new_packages\`, or say \`whole_kit\`: true when it concerns everyone.${madeBy(look)} Nothing was stored`);
         const n = this.#all('SELECT 1 FROM proposals WHERE council = ?', council).length + 1;
         const record: Proposal = {
             ...input, schema: 'council/proposal.v1', council, ref: `${slug}-${String(n).padStart(4, '0')}`, state: 'draft',
@@ -1319,11 +1319,12 @@ export class CouncilStore {
      */
     async #look(council: string, { project, kind, touches }: About): Promise<Look | null> {
         const packages = [...(touches?.packages ?? []), ...(touches?.new_packages ?? [])];
-        if (!packages.length || this.#asksOf(council, { project, kind }) !== 'users') return null;
+        if (touches?.whole_kit || this.#asksOf(council, { project, kind }) !== 'users') return null;
         const members = this.members(council).filter((m) => m.state !== 'removed').map((m) => m.member), read = await this.#ports.uses?.(members);
         const readings = new Map(members.map((m): [string, Reading] => [m, read?.get(m) ?? { makes: [], uses: [], unread: [UNSEEN] }]));
         const { strange } = whoUses(readings, packages), { because } = whoUses(readings, touches?.packages ?? []);
-        return { because, strange, blind: [...readings.values()].filter((r) => r.unread.length).length };
+        const all = [...readings.values()];
+        return { because, strange, blind: all.filter((r) => r.unread.length).length, made: [...new Set(all.flatMap((r) => r.makes.map((m) => m.name)))].sort() };
     }
 
     /** The members a proposal touches, and why, whether or not they may vote now. */
@@ -1364,7 +1365,7 @@ export class CouncilStore {
         if (there.length) throw new CouncilError(`Not new: ${quoted(there)}. Members of this council make or use it, so name it in \`packages\`. Nothing was stored`);
         if (!strange.length) return;
         const blind = look.blind ? ` Genie could not read every file of ${look.blind} of them.` : '';
-        throw new CouncilError(`${quoted(strange)}: no manifest or lockfile of this council’s members names it, so nobody would be asked about it.${blind} Check the name; one that does not exist yet goes in \`new_packages\`, and \`whole_kit\`: true asks everyone. Nothing was stored`);
+        throw new CouncilError(`${quoted(strange)}: no manifest or lockfile of this council’s members names it, so nobody would be asked about it.${blind}${madeBy(look)} Check the name; one that does not exist yet goes in \`new_packages\`, and \`whole_kit\`: true asks everyone. Nothing was stored`);
     }
 
     /**
@@ -1446,6 +1447,12 @@ function boundBy({ signature, ...body }: Admission, council: string, member: str
 /** What the rule on who is asked looks at. */
 type About = Pick<Proposal, 'project' | 'kind' | 'subjects' | 'touches'>;
 interface Touched { readonly is: Member; readonly tier: 'required' | 'informed'; readonly because: readonly Why[] }
+/** The names a proposer can pick from, in a line that stays short in a council with hundreds. */
+const madeBy = (look: Look | null): string => {
+    const made = look?.made ?? [], more = made.length - NAMED;
+    return made.length ? ` Its members make: ${made.slice(0, NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}.` : '';
+};
+const NAMED = 40;
 const UNSEEN = { file: 'its workspace', why: 'could not be read' } as const;
 
 function refuseWithoutVote(charter: Charter): void {

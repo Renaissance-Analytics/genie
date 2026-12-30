@@ -59,10 +59,11 @@ async function rig(over: { workflow?: Partial<NewWorkflow>; charter?: Partial<Ne
         return me;
     };
     const genie = start(), store = genie.councils.store();
-    const council = await store.createCouncil({ name: 'Kit', domain: 'the kit', subjects: SUBJECTS, charter: {
+    const charter: NewCharter = {
         owners: [PERSON], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_votes: false,
         owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners', ...over.charter,
-    } });
+    };
+    const council = await store.createCouncil({ name: 'Kit', domain: 'the kit', subjects: SUBJECTS, charter });
     const base: NewWorkflow = { ...PRESETS.find((p) => p.id === 'consent')!.workflow, project: 'kit', kind: 'api', initiation: 'all_members', escalate_to: { persons: [PERSON] } };
     await store.setWorkflow(council.id, { ...base, ...V2, ...over.workflow });
     if (over.second) await store.setWorkflow(council.id, { ...base, kind: 'release', ...over.workflow });
@@ -72,7 +73,7 @@ async function rig(over: { workflow?: Partial<NewWorkflow>; charter?: Partial<Ne
     const propose = (more: Record<string, unknown> = { packages: ['@kit/button'] }, by: Name = 'button') => as(by, { action: 'propose', project: 'kit', kind: 'api', title: 'Rename a prop', summary: 'size becomes scale', approach: 'Rename it.', subjects: ['buttons'], ...more });
     const vote = async (n: Name, ref: string) => { const { proposal } = await as(n, { action: 'get', ref }); return as(n, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict: 'approve' }); };
     const told = async (event: string) => { await genie.notices.tick(); return sent.filter((m) => m.body.event === event); };
-    return { ...genie, store, council, world, sent, write, at, start, as, propose, vote, told, base };
+    return { ...genie, store, council, world, sent, write, at, start, as, propose, vote, told, base, charter };
 }
 
 describe('a proposal that names a package', () => {
@@ -222,8 +223,11 @@ describe('an existing council', () => {
         await ask(r);
         await r.changes.answer(r.changes.items()[0]!.id, 'decline', '');
         expect(r.store.workflow(r.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
-        const strict = await rig({ workflow: old, charter: { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'required', member_change: 'not_required' } } }).catch(() => null);
-        if (strict) expect(await ask(strict)).toMatchObject({ ok: false, error: expect.stringContaining('second check') });
+        const strict = await rig({ workflow: old });
+        await strict.store.amendCharter(strict.council.id, { ...strict.charter, owner_step_up: { ...strict.charter.owner_step_up, rules_change: 'required' } });
+        expect(await ask(strict)).toMatchObject({ ok: false, error: expect.stringContaining('second check') });
+        expect(strict.changes.items()).toEqual([]);
+        expect(strict.store.workflow(strict.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
     });
 
     it('that asks so already is told, and nobody is asked', async () => {
@@ -246,7 +250,25 @@ describe('what the proposer is told', () => {
         const r = await rig(), before = r.store.events().length;
         const { error } = await r.propose({});
         for (const way of ['packages', 'new_packages', 'whole_kit']) expect(error).toContain(way);
+        expect(error).toContain('Its members make: @kit/button, @kit/charts, @kit/dialog, @kit/motion, @kit/print, @kit/tables, docs, kit/mail, lab, shop, site.');
         expect(r.store.events()).toHaveLength(before);
+    });
+    it('of a name nobody knows: the names there are, so the right one can be picked', async () => {
+        const { error } = await (await rig()).propose({ packages: ['@kit/buton'] });
+        expect(error).toContain('Its members make: @kit/button, @kit/charts,');
+    });
+    it('of many names the first ones, and how many more', async () => {
+        const r = await rig();
+        for (let i = 0; i < 60; i++) { const n = String(i).padStart(2, '0'); mkdirSync(join(r.at('lab'), n), { recursive: true }); writeFileSync(join(r.at('lab'), n, 'package.json'), JSON.stringify({ name: `@kit/a${n}` })); }
+        const { error } = await r.propose({});
+        expect(error).toMatch(/@kit\/a39 and 31 more\./);
+        expect(error).not.toContain('@kit/a40');
+    });
+    it('CONTROL: a council of before this rule is refused nothing, and stays as it was signed', async () => {
+        const r = await rig({ workflow: { needs: undefined, asks: undefined, others: undefined, delivery: undefined, closes: undefined, tells: undefined } as never }), p = await r.propose({});
+        expect(p.error).toBeUndefined();
+        expect(p.must_vote).toHaveLength(12);
+        expect(r.store.workflow(r.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
     });
     it('of a name nobody knows, that some files could not be read', async () => {
         const r = await rig();
