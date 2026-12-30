@@ -1704,7 +1704,7 @@ async function main(): Promise<void> {
         onCloud: () => applyCloud(),
     });
     const inMs = (ms: number, fn: () => void): (() => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); };
-    const tynnCallsOf = (workstationId: string) => machineTynnCalls({ tynnHost: TYNN_HOST, workstationId, authHeader: () => workstationService.authHeader(TYNN_HOST), fetch: relayFetch });
+    const tynnCallsOf = (workstationId: string) => machineTynnCalls({ tynnHost: TYNN_HOST, workstationId, authHeader: () => workstationService.authHeader(TYNN_HOST), fetch: relayFetch, log: say });
     // Its owner's list says why it is not connected (Tynn #1574): Tynn is told whether remote access is on here.
     const remoteReport = new RemoteAccessReport({
         workstationId: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
