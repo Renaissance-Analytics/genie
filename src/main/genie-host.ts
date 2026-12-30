@@ -2988,7 +2988,7 @@ async function main(): Promise<void> {
         }, stopping: () => shuttingDown,
         folder: (record) => { const dir = readingFolder(accounts.activeFor(record.provider)); return dir === undefined || cliReadings.wait('claude', dir) === null ? null : cliReadings.clear('claude', dir); },
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
-        changed: (id) => phoneRegistryNow?.touchAgent(id), refused: (id) => { host.startsNoMore(id); },
+        changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
     waitingStarts = sessionStarts;
     host.setWaitingStarts(sessionStarts);
@@ -3990,7 +3990,7 @@ async function main(): Promise<void> {
         recheck: async () => { await hostTynn?.recheck(); },
         host: {
             probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
-            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id),
         },
         record: (id) => hostRegistry.find(id),
         threadOf: (id) => threadsHeard.get(id) ?? null,

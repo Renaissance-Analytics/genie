@@ -30,6 +30,8 @@ export interface CliDrainPorts {
     readonly waitForSafe: (ids: readonly string[]) => Promise<{ readonly interrupted: readonly string[] }>;
     /** Stop one agent and wait for its run to end; `ok: false` when a process of it is still running. */
     readonly stop: (id: string) => Promise<CliDrainStep>;
+    /** Of each agent `stop` was asked for, once, at the very end: it was started again, or is not going to be (Tynn #1542). */
+    readonly over?: (id: string) => void;
     /** Start one agent on its own conversation; `resume` = it was cut mid-turn and is told to carry on. */
     readonly start: (id: string, resume: boolean) => Promise<CliDrainStep>;
     readonly progress: (step: string) => void;
@@ -67,10 +69,11 @@ export async function drainedCliUpdate<T>(provider: string, label: string, ports
     } catch { /* an unreadable wait is no reason to keep the update from its stop; nobody is told to resume */ }
 
     ports.progress(`Stopping ${list(names)}`);
-    const stopped: CliDrainAgent[] = [];
+    const stopped: CliDrainAgent[] = [], asked: string[] = [];
     let refusal: string | null = null;
     for (const agent of targets) {
         let step: CliDrainStep;
+        asked.push(agent.id);
         try { step = await ports.stop(agent.id); } catch (error) { step = { ok: false, reason: why(error) }; }
         if (!step.ok) { refusal = `${agent.name} did not stop (${step.reason})`; break; }
         stopped.push(agent);
@@ -91,27 +94,29 @@ export async function drainedCliUpdate<T>(provider: string, label: string, ports
     const restoredLine = (r: { restarted: string[]; notRestarted: { name: string; reason: string }[] }): string =>
         `restarted=${r.restarted.join(',')}${r.notRestarted.length > 0 ? ` not-restarted=${r.notRestarted.map((n) => `${n.name} (${n.reason})`).join(',')}` : ''}`;
 
-    if (refusal !== null) {
-        const restored = await restore();
-        ports.log(`${tag} refused: ${refusal.replace(/ \(.*$/, '')}; ${restoredLine(restored)}`);
-        return { kind: 'refused', reason: `${refusal}, so ${label} was not updated`, ...restored };
-    }
-
-    const midTurn = stopped.filter((a) => interrupted.has(a.id)).map((a) => a.name);
-    ports.log(`${tag} stopped=${stopped.map((a) => a.name).join(',')}${midTurn.length > 0 ? ` mid-turn=${midTurn.join(',')}` : ''}`);
-    ports.progress(`Updating ${label}`);
-    let outcome: T;
     try {
-        outcome = await update();
-    } catch (error) {
-        ports.log(`${tag} update=failed: ${why(error)}`);
+        if (refusal !== null) {
+            const restored = await restore();
+            ports.log(`${tag} refused: ${refusal.replace(/ \(.*$/, '')}; ${restoredLine(restored)}`);
+            return { kind: 'refused', reason: `${refusal}, so ${label} was not updated`, ...restored };
+        }
+
+        const midTurn = stopped.filter((a) => interrupted.has(a.id)).map((a) => a.name);
+        ports.log(`${tag} stopped=${stopped.map((a) => a.name).join(',')}${midTurn.length > 0 ? ` mid-turn=${midTurn.join(',')}` : ''}`);
+        ports.progress(`Updating ${label}`);
+        let outcome: T;
+        try {
+            outcome = await update();
+        } catch (error) {
+            ports.log(`${tag} update=failed: ${why(error)}`);
+            const restored = await restore();
+            ports.log(`${tag} ${restoredLine(restored)}`);
+            throw error;
+        }
+        const failure = failed(outcome);
+        ports.log(`${tag} update=${failure === null ? 'ok' : `failed: ${failure}`}`);
         const restored = await restore();
         ports.log(`${tag} ${restoredLine(restored)}`);
-        throw error;
-    }
-    const failure = failed(outcome);
-    ports.log(`${tag} update=${failure === null ? 'ok' : `failed: ${failure}`}`);
-    const restored = await restore();
-    ports.log(`${tag} ${restoredLine(restored)}`);
-    return { kind: 'ran', outcome, ...restored };
+        return { kind: 'ran', outcome, ...restored };
+    } finally { for (const id of asked) ports.over?.(id); }
 }

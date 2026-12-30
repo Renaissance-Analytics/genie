@@ -873,7 +873,9 @@ export class SessionEngineClient {
     }
 
     stop(agentId: AgentId, options: { graceful?: boolean; again?: boolean } = {}): Promise<boolean> {
-        return this.#value('engine.stop', [agentId, options], false);
+        // `again` is the host's own word: a window that goes away in between would start nothing (Tynn #1542).
+        const { again: _hosts, ...asked } = options;
+        return this.#value('engine.stop', [agentId, asked], false);
     }
 
     prompt(agentId: AgentId, text: string, by: string | null = null, context: PromptContext = {}): Promise<boolean> {

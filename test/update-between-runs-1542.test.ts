@@ -115,7 +115,7 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
             g.first().events.onTurnEnd?.(END);
             return hostTynnRecovery({
                 names: async () => [atlas.id], waiting: () => false, recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againOver: (id) => { g.host.againOver(id); } },
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id) },
             }).recover();
         },
     },
@@ -264,7 +264,7 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
             const refused = new Promise<void>((resolve) => { done = resolve; });
             void hostTynnRecovery({
                 names: async () => [atlas.id], waiting: () => false, recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againOver: (id) => { g.host.againOver(id); } },
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id) },
             }).recover();
             await refused;
         },
@@ -280,6 +280,29 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect(g.host.endedForShutdown(atlas.id)).toBe(false);
         await g.ends();
         expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+    });
+
+    it('a try that ends late, its agent long up again, takes nothing from the next one: the update finds that', async () => {
+        const g = genie();
+        g.begins();
+        let handed: () => void = () => undefined;
+        const slow = new Promise<number>((resolve) => { handed = () => { resolve(0); }; });
+        const { host } = g;
+        const first = trustRestart({
+            host: { stop: (id, how) => host.stop(id, how), ended: (id) => host.ended(id), cutsTurn: (id) => host.cutsTurn(id), againTry: (id) => host.againTry(id), deliverOwed: () => slow },
+            find: g.find, folderGone: () => null, start: started(g).start,
+        })(atlas.id, 'trust');
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        let go: () => void = () => undefined;
+        const free = new Promise<void>((resolve) => { go = resolve; });
+        const next = cli(g, async () => NO, async () => { await free; return 'done'; });
+        await expect.poll(() => host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        handed();
+        expect(await first).toEqual({ ok: true });
+        void g.drain.begin('upgrade', () => undefined);
+        expect(host.endedForShutdown(atlas.id)).toBe(true);
+        go();
+        await next;
     });
 
     it('two tries at once, and the first is refused: the update still finds the one that goes on', async () => {

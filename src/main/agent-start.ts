@@ -26,8 +26,6 @@ export interface AgentStartPorts {
     folder?(record: AgentRecord): Promise<void> | null;
     /** Why this agent may not start any more, though it could when it was asked for: its workspace was put to sleep. */
     refusal?(record: AgentRecord): string | null;
-    /** It is not started after all, and `start` was not asked: nothing is to bring it back by itself (Tynn #1542). */
-    refused?(id: AgentId): void;
     /** `starting` changed: its page is told. */
     changed?(id: AgentId): void;
 }
@@ -89,13 +87,12 @@ export function agentStart(ports: AgentStartPorts): AgentStarts {
             await left;
         }
         const { record, cwd, how } = w, now = ports.find(id), name = now?.name ?? record.name;
-        const no = (reason: string): Answer => { ports.refused?.(id); return { ok: false, reason }; };
         // Taken off this computer, stopped, or Genie began to close, while Tynn was asked.
-        if (w.was !== null && now === null) return no(`${name} is no longer open on this computer.`);
-        if (w.ended !== null) return no(w.ended(name));
+        if (w.was !== null && now === null) return { ok: false, reason: `${name} is no longer open on this computer.` };
+        if (w.ended !== null) return { ok: false, reason: w.ended(name) };
         if (ports.stopping()) return { ok: false, reason: 'Genie is shutting down; new agent sessions wait for restart.' };
         const refused = ports.refusal?.(now ?? record) ?? null;
-        if (refused !== null) return no(refused);
+        if (refused !== null) return { ok: false, reason: refused };
         if (now === null) return ports.start(record, cwd, how);
         // Another provider has a conversation of its own; else the caller's is the newest known.
         return ports.start({ ...now, threadId: w.anew ? null : now.provider === record.provider ? record.threadId : now.threadId }, cwd, how);
