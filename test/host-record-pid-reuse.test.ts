@@ -52,6 +52,7 @@ describe('a process Genie keeps, started again', () => {
     });
     it('the same run still, one that waits to be started, or none at all: no new run', () => {
         expect(newRunSince(kept, { ...kept })).toBeNull();
+        expect(newRunSince(kept, { state: 'restarting', pid: 1729, since: 2_000 })).toBeNull();
         expect(newRunSince(kept, { state: 'restarting', pid: null, since: 2_000 })).toBeNull();
         expect(newRunSince(kept, { state: 'running', pid: null, since: 2_000 })).toBeNull();
         expect(newRunSince(kept, { state: 'stopped', pid: null, since: 2_000 })).toBeNull();
