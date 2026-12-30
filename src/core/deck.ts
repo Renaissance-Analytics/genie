@@ -127,6 +127,11 @@ export interface DeckItem {
      * `source: 'genie'` item declares it (guarded by test/genie-notice-toasts-1068.test.tsx); see `noticeClass`.
      */
     notice?: NoticeClass | undefined;
+    /**
+     * THE OPTION THAT IS A PIECE OF WORK OF THE HOST (Tynn #1616): drawn as a button that works until the host has answered.
+     * `words`: how far the host is, in every window, whoever pressed. Absent = it is not at it.
+     */
+    press?: { readonly option: string; readonly words?: string | undefined } | undefined;
     /** The page it is about, opened by its Open option (a security alert's GitHub page, Tynn #1118). Absent = none. */
     link?: string | undefined;
     /**
