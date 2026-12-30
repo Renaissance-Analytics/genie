@@ -9,6 +9,7 @@ import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { SecurityNoticeBook, securityAlertOf } from '../src/core/security-notices.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import type { GenieToolParts } from '../src/main/genie-tool-deps.js';
+import type { AllToolsDeps } from '../src/main/mcp-registrations.js';
 import { startHostMcp, type HostMcp, type HostMcpPorts } from '../src/main/host-mcp.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { Caller } from '../src/main/mcp-tools.js';
@@ -20,13 +21,13 @@ import { rmHome } from './helpers/mail.js';
  * not kept in this Genie": the host handed the alerts over, and the step between it and the tools dropped them unseen. The tests before
  * gave them to the tool directly. Here the call goes the agent's own way; and nothing the host hands over may be dropped there again.
  */
-const built = vi.hoisted(() => [] as Array<{ handed: string[]; read: Set<string>; genie: string[] }>);
+const built = vi.hoisted(() => [] as Array<{ handed: string[]; read: Set<string>; deps: AllToolsDeps }>);
 vi.mock('../src/main/genie-tool-deps.js', async (original) => {
     const real = await original<typeof import('../src/main/genie-tool-deps.js')>();
     return { ...real, genieToolDeps: (parts: GenieToolParts) => {
         const read = new Set<string>();
         const deps = real.genieToolDeps(new Proxy(parts, { get: (of, key) => { if (typeof key === 'string') read.add(key); return Reflect.get(of, key) as unknown; } }));
-        built.push({ handed: Object.keys(parts), read, genie: Object.keys(deps.genie) });
+        built.push({ handed: Object.keys(parts), read, deps });
         return deps;
     } };
 });
@@ -103,7 +104,9 @@ describe('what the host hands over for the tools', () => {
     it('each part of it is taken by the step between, and each part Genie’s own tools know of reaches them', async () => {
         await start(Object.fromEntries(EVERYTHING.map((name) => [name, inert])) as Partial<HostMcpPorts>);
         expect(built.length).toBeGreaterThan(0);
-        const { handed, read, genie } = built[0]!, declared = partsOf('genie-tool-deps.ts', 'GenieToolParts'), wanted = partsOf('mcp-tools.ts', 'GenieToolsDeps');
+        const { handed, read, deps } = built[0]!, genie = Object.keys(deps.genie), declared = partsOf('genie-tool-deps.ts', 'GenieToolParts'), wanted = partsOf('mcp-tools.ts', 'GenieToolsDeps');
+        // These two are read when a tool runs, not before.
+        deps.genie.dnd(); await deps.more.approve(caller, 'x' as never, '', undefined);
         expect(declared.length).toBeGreaterThan(30);
         expect(declared.filter((name) => !handed.includes(name)), 'this host has everything, so nothing is left out of the check').toEqual([]);
         expect(handed.filter((name) => !read.has(name)), 'handed over and dropped').toEqual([]);
