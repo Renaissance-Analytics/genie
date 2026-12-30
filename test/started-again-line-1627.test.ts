@@ -115,8 +115,8 @@ describe('the line of a restart, and a command that the helper wrote a little di
         ['only a program in common', 'make', 'make clean'],
         ['part of a word', 'npm run build', 'npm run build-docs'],
         ['of somebody else', 'npm run build', 'npm run build', 'a_other'],
-    ])('CONTROL: %s is another command', (_what, before, now, owner: string = H) => {
-        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again', owner)))]).toEqual([H]);
+    ])('CONTROL: %s is another command', (_what, before, now, owner?: string) => {
+        expect([...backIn(cutOf(before), rows(helper(), ...command('b2', now, 'Again', owner ?? H)))]).toEqual([H]);
     });
 
     it('the same words go first: one that is alike does not take the place of one that is the same', () => {
@@ -126,7 +126,7 @@ describe('the line of a restart, and a command that the helper wrote a little di
 
     it('a helper that ran something else instead is not said to have finished without it: what is known is said', () => {
         expect(lines(cutOf('bash steps.sh one'), command('b2', 'bash steps.sh two', 'Another'), [over()]))
-            .toEqual(['Started again after the restart: 1 helper, 0 of 1 background command. Not started again: Run it in background (its helper started another command in its place).']);
+            .toEqual(['Started again after the restart: 1 helper, 0 of 1 background command. Not started again: Run it in background (its helper started another command).']);
     });
 
     it('CONTROL: a helper that ended with nothing started finished without it', () => {
