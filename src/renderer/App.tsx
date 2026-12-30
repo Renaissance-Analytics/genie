@@ -107,7 +107,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { afterAccessChange, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { afterAccessChange, asksSignIn, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -139,6 +139,7 @@ import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
+import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -1344,6 +1345,8 @@ function DesktopApp({ bridge }: AppProps) {
     // works in internal routes. Derived on every render, so an address resolves as soon as the snapshot can name it.
     const [address, writeAddress] = useRoute();
     const remote = useRemote();
+    // The page of a connection that ended for want of a sign-in HERE starts it (Tynn #1654).
+    const signInHere = useOwnTynnSignIn(ownWindowBridge(), remote.bound !== null && remote.state?.connected !== true && remote.relayConnect.kind === 'failed' && asksSignIn(remote.relayConnect.reason), { open: (url) => { window.open(url, '_blank', 'noopener'); }, connect: remote.reconnect });
     // This window may only look at the machine it shows (Tynn #1265): the pages take it from Shell, what is over them from here.
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, remote.state?.host ?? null);
@@ -2709,7 +2712,7 @@ function DesktopApp({ bridge }: AppProps) {
                     </div>
                 ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
-                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} />
+                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} signIn={signInHere} />
                 ) : remote.lockedOut ? (
                     <LockedOutPanel lockedOut={remote.lockedOut} device="computer" />
                 ) : (
