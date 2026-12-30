@@ -222,7 +222,7 @@ describe('a deploy hook', () => {
     const LINK = 'https://api.cloud.example/hooks/canary-5eed5eed5eed', OTHER = 'https://api.cloud.example/hooks/canary-of-another';
     const step = (over: Partial<ProviderStep> = {}): ProviderStep => ({ kind: 'deploy', resource: { kind: 'environment', name: 'web', providerId: 'env-1' }, with: { commit: '4f2a91c' }, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' }, ...over });
     const handle = { accountId: 'a', how: 'key' as const, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
-    const ports: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map() };
+    const ports: ApplyPorts = { newestCommit: async () => ({ ok: false, why: 'refused', reason: 'x' }), secret: async () => '', operationKey: 'k', made: new Map() };
     const target = (a: Asked) => (a.url.endsWith('/near') ? json({ data: { hook_url: OTHER } }) : a.url.endsWith('/env-1?all=1') ? json({ data: { hook_url: LINK, others: [{ hook_url: OTHER }] } }) : json(a.url.endsWith('/env-2') ? { data: { name: 'other', hook_url: OTHER } } : { data: { name: 'web', hook_url: LINK } }));
     const answers = (hook: () => Response = () => json({})) => (a: Asked) => (a.method === 'POST' ? hook() : target(a));
     const read = async (s: ProviderSession, id: string): Promise<string | null> => (JSON.parse((await s.http({ method: 'GET', url: `https://api.cloud.example/v2/envs/${id}` })).text) as { data: { hook_url: string | null } }).data.hook_url;

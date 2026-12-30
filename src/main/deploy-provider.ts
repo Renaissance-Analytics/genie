@@ -154,6 +154,12 @@ export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What
 export interface ApplyPorts {
     /** The value of an env var of this plan, for the one request that sends it. Never kept, never logged, never in a reason. */
     secret(name: string): Promise<string>;
+    /**
+     * The newest commit of a branch at the repository itself, read now, in full length. For a provider that takes no commit: its deploy step
+     * has `with.repo: { url, branch }`, and the host sends no change of such a step before this was asked and gave the approved
+     * `with.commit`. Never `sign-in-again`: that is the cloud account's.
+     */
+    newestCommit(repo: { readonly url: string; readonly branch: string }): Promise<Reply<{ readonly commit: string }>>;
     /** The same for every try of the same step: sent where the provider takes such a key. */
     readonly operationKey: string;
     /** What earlier steps of this plan made, by their place. */

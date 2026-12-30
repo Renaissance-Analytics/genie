@@ -81,6 +81,17 @@ async function textOf(answer: Response): Promise<string> {
     return Buffer.concat(parts).toString('utf8');
 }
 
+/** What one call has seen. `branchAt`: the newest commit of the approved branch, once it was asked. */
+interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
+
+/** The repository and branch of an approved deploy at a provider that takes no commit. */
+function branchOf(step: ProviderStep | null): { readonly url: string; readonly branch: string } | null | 'not-understood' {
+    const wanted = step?.with;
+    if (wanted === null || typeof wanted !== 'object' || !('repo' in wanted)) return null;
+    const repo = wanted.repo as { url?: unknown; branch?: unknown } | null;
+    return typeof repo?.url === 'string' && typeof repo.branch === 'string' && repo.branch !== '' ? { url: repo.url, branch: repo.branch } : 'not-understood';
+}
+
 /** The answer without the hook's link, and the links that were in it. What is not JSON holds no field. */
 function withoutHook(answer: HttpAnswer, field: string): { readonly answer: HttpAnswer; readonly links: readonly string[] } {
     if (!answer.text.includes(field)) return { answer, links: [] };
@@ -138,7 +149,7 @@ export class ProviderSessions {
     }
 
     /** For one call. `step`: the person approved exactly this one; null: nothing may be changed. */
-    #session(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep | null, signal: AbortSignal, seen: { readonly links: Set<string>; wrote: boolean }): ProviderSession {
+    #session(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep | null, signal: AbortSignal, seen: Seen): ProviderSession {
         const id = step?.resource.providerId, wanted = step?.with, commit = step?.kind === 'deploy' && wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined;
         let hookSent = false;
         const isOwn = (request: HttpRequest): boolean => id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
@@ -154,6 +165,7 @@ export class ProviderSessions {
                     if (!hook || hookSent || typeof commit !== 'string' || ![...seen.links].some((link) => hookFits(request, link, hook.commitIn, commit))) return stop('refused', 'Genie did not send this: it is not the deploy that was approved.');
                     hookSent = true;
                 }
+                if (!reads && request.read === undefined && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');
                 const signed = request.ownRight ? {} : await (await this.#signedIn(adapter, account)).sign(request);
                 if (!reads && request.read === undefined) seen.wrote = true;
                 const answer = await this.#send(request, signed, signal);
@@ -174,7 +186,7 @@ export class ProviderSessions {
      */
     async call<T extends object>(adapter: ProviderAdapter, account: AccountHandle, ask: (session: ProviderSession) => Promise<Reply<T>>, signal?: AbortSignal): Promise<Reply<T>> {
         let reply: Reply<T>;
-        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, { links: new Set(), wrote: false })); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.'); }
+        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, { links: new Set(), wrote: false, branchAt: null })); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.'); }
         if (reply.ok) return reply;
         if (reply.why === 'sign-in-again') this.forget(account.accountId);
         return { ...reply, reason: String(redactSecrets(reply.reason, await this.#secrets(account))) };
@@ -185,9 +197,16 @@ export class ProviderSessions {
      * the adapter fails on the way and something had been sent, nobody knows what was made, and it says so.
      */
     async apply(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep, ports: ApplyPorts, signal: AbortSignal): Promise<Applied> {
-        const seen = { links: new Set<string>(), wrote: false };
+        const seen: Seen = { links: new Set<string>(), wrote: false, branchAt: null }, branch = branchOf(step);
+        const newestCommit: ApplyPorts['newestCommit'] = async (repo) => {
+            if (branch === null || branch === 'not-understood' || repo.url !== branch.url || repo.branch !== branch.branch) return failure('refused', 'This is not the branch that was approved.');
+            seen.branchAt = null;
+            const now = await ports.newestCommit(branch);
+            if (now.ok) seen.branchAt = now.commit;
+            return !now.ok && now.why === 'sign-in-again' ? failure('refused', 'Genie could not read the branch at the repository.') : now;
+        };
         let done: Applied;
-        try { done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, ports); } catch (error) {
+        try { done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, { ...ports, newestCommit }); } catch (error) {
             done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', 'The answer was not understood.')), made: seen.wrote ? 'unknown' : 'nothing' };
         }
         if (!done.ok && done.why === 'sign-in-again') this.forget(account.accountId);
