@@ -32,7 +32,11 @@ describe('a message held for a move', () => {
         const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onRestartAndSend={() => {}} />);
         expect(html).toContain('data-chat-activity="Switching to Account 2"');
         expect(html).toMatch(/data-chat-queued="r2"[^>]*><span>Waiting<[/]span>/);
-        expect(html.split('Account 2')).toHaveLength(html.split('Switching to Account 2').length);
+        // Named once: by the last line. The bar above the chat keeps its own words of the agent's account.
+        const bar = /<span data-chat-account=""[^>]*>[^<]*<[/]span>/;
+        expect(html).toMatch(bar);
+        const chat = html.replace(bar, '');
+        expect(chat.split('Account 2')).toHaveLength(chat.split('Switching to Account 2').length);
         expect(html).not.toContain('Not delivered');
     });
 

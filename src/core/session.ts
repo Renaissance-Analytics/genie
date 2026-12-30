@@ -2421,7 +2421,6 @@ export class AgentSession {
         this.#approval = null;
         this.#parkedAt = null;
         this.#turnState = 'stopped';
-        this.#compacting = null;
         this.#inTurn = false;
         this.#queued = [];
         this.#stopAskedBy = null;

@@ -223,6 +223,9 @@ describe('a compaction is one line, there from its beginning', () => {
         it('one that did nothing asks nothing of the turn after it', () => {
             const rows = [...ran.slice(0, 2), turn('t2', 4, 9_005), row('c2', update('in_progress', 'c-2'), 9_100), row('x2', update('cancelled', 'c-2'), 9_200), says('m2', 'I stopped.', 9_500)];
             expect(lines(rows, working)).toEqual(['Compacting was stopped', 'I stopped.']);
+            // The person's own message, and a turn that ended with nothing in it.
+            const empty = [you('q', '/compact', 0), turn('t', 3, 5), row('f', { kind: 'finished', n: 3 }, 20), ...rows.slice(2)];
+            expect(lines(empty, working)).toEqual(['/compact', 'Compacting was stopped', 'I stopped.']);
         });
 
         it('one that waited behind a turn is asked when it is handed over: a compaction of the turn before is not it', () => {

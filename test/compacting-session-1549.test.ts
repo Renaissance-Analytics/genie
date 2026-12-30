@@ -6,7 +6,8 @@ import { statusOf } from '../src/core/dashboard-view.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { agentRowFor } from '../src/core/roster.js';
-import type { DriverEvents, SessionDriverFactory } from '../src/core/session.js';
+import { AgentSession, type DriverEvents, type SessionDriver, type SessionDriverFactory } from '../src/core/session.js';
+import { openDurableStore } from '../src/core/thread-store.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
 /** THE HOST SAYS SINCE WHEN AN AGENT COMPACTS (Tynn #1549), from the updates of its provider, and never longer than its turn or its run. */
@@ -60,9 +61,20 @@ it('its turn ends without a word of it: it does not compact any more', () => {
     expect(word()).toBe('Working');
 });
 
-it('its process ends, or it is stopped: the same', () => {
-    say('in_progress');
-    expect(since()).not.toBeNull();
-    host.stop(record.id);
-    expect(since()).toBeNull();
+it.each<[string, (s: AgentSession, e: DriverEvents) => void]>([
+    ['its process ends', (_s, e) => e.onExit?.(1, null)],
+    ['it is stopped', (s) => { void s.stop('SIGTERM'); }],
+])('%s: the same, asked of the session itself', async (_how, end) => {
+    let own: DriverEvents = {};
+    const driverFactory: SessionDriverFactory = (options) => { own = options.events; return { start: () => {}, prompt: () => 'p1', kill: () => {}, cancel: () => {}, running: true, cliSessionId: null } as unknown as SessionDriver; };
+    const session = new AgentSession({ agentId: record.id, cwd: dir, store: openDurableStore(dir), driverFactory, processTree: noProcessTree, turnsBefore: 0, onEvent: () => {} });
+    session.start();
+    session.prompt('go', 'you');
+    own.onUpdate?.({ sessionUpdate: 'compaction_update', compactionId: 'c-1', status: 'in_progress' });
+    expect(session.compactingSince).toEqual(expect.any(Number));
+    end(session, own);
+    expect(session.compactingSince).toBeNull();
+    vi.useRealTimers();
+    await session.stop('SIGTERM');
+    await session.settled();
 });
