@@ -5,6 +5,7 @@ import {
     CATEGORY_LABEL, CLEANUP_GROUPS, STORAGE_CATEGORIES, WORKTREE_STATE_LABEL, approvalFor, cleanupGroup, formatBytes, itemKind, originLabel, suggestedCleanup, uniqueItems,
     type StorageCategory, type StorageView,
 } from '../../core/workspace-storage.js';
+import { STORAGE_ROUTE } from '../../core/kept-files.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
 
 /**
@@ -56,6 +57,7 @@ export function StoragePanel({ workspaceId, view, onAction: send }: { workspaceI
                 <Acts><Button size="xs" type="button" icon="refresh-cw" data-action="storage-measure" className={`${button} justify-start`} disabled={view?.measuring === true} onClick={() => onAction({ kind: 'storage.measure', workspaceId })}>Measure again</Button></Acts>
             </div>
             <OnlyLookLine />
+            <p className="text-xs text-[var(--fg-3)]">What the agents’ helpers and long results take is in <a href={STORAGE_ROUTE} data-nav-target={STORAGE_ROUTE} className="text-[var(--primary)] hover:underline" onClick={(e) => { e.preventDefault(); window.location.hash = `#${STORAGE_ROUTE}`; }}>Settings, Storage</a>.</p>
             {/* What the host is doing and what it did, kept in view above a list that can be hundreds of rows (Tynn #947). */}
             {view?.error || refusal || progress || view?.outcome || failures.length > 0 ? (
                 <div data-storage-status="" aria-live="polite" className="sticky top-0 z-10 flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3">

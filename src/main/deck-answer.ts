@@ -46,6 +46,8 @@ export interface DeckAnswerPorts {
     readonly syncHosts?: () => Promise<HostsSyncResult>;
     /** The hosts-file ask's Not now (Tynn #753). */
     readonly deferHosts?: () => void;
+    /** The notice of a nearly full disk was answered (Tynn #1526). */
+    readonly deferDiskNotice?: () => Promise<void>;
     /** The person's normal browser, in the window that answered: "Open <name> in your browser" ends there (Tynn #743). */
     readonly openExternal?: (url: string) => Promise<void>;
     /** `retryHostCopy`, `openLog` (Tynn #693): the window's. `openLog` answers why it could not open, or `null`. */
@@ -209,6 +211,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if ('error' in r) throw new Error(r.error);
             break;
         }
+        case 'defer-disk-notice':
+            if (!ports.deferDiskNotice) throw new Error('this Genie cannot put that away from here; nothing was done');
+            await ports.deferDiskNotice();
+            break;
         case 'defer-hosts':
             if (!ports.deferHosts) throw new Error(NEEDS_WINDOW('putting the hosts file off'));
             ports.deferHosts();

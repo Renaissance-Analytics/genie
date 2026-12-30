@@ -1,6 +1,7 @@
 import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
+import { KEPT_DISK_DECK_ID } from './kept-files.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
 import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
 import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
@@ -50,6 +51,8 @@ export type DeckCommand =
     | { kind: 'sync-hosts' }
     /** The hosts-file ask's Not now (core/hosts-approval.ts): put away until the names change. */
     | { kind: 'defer-hosts' }
+    /** The disk of the agents' chats is nearly full (core/kept-files.ts, Tynn #1526): said, and not again for a day. */
+    | { kind: 'defer-disk-notice' }
     /** "Open <name> in your browser" (core/site-reach.ts, Tynn #743): everything due in one prompt, then the normal browser opens `url`. */
     | { kind: 'open-site'; url: string }
     /** Its Not now: the certificate and the hosts write are both put away. */
@@ -223,6 +226,8 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         case 'genie':
             // Genie's own asks, by id; one it does not know is refused, never guessed.
             if (item.id === TRUST_DECK_ID) return optionId === 'trust' ? { kind: 'trust-certificate' } : { kind: 'defer-trust-certificate' };
+            // Open Storage is this too: the window that was pressed in opens the page.
+            if (item.id === KEPT_DISK_DECK_ID) return { kind: 'defer-disk-notice' };
             if (item.id === ELEVATION_WAITING_DECK_ID) return { kind: 'sync-hosts' };
             // THE HOSTS FILE ASKS FIRST (Tynn #753): Approve is the person's click, and only it raises the OS prompt.
             if (item.id === HOSTS_APPROVAL_DECK_ID) {

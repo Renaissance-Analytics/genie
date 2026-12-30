@@ -7,6 +7,8 @@
 //
 //   node scripts/probes/claude-beside-chat-probe.mjs <out-dir> <claude-program>
 //
+// It also asks how a chat that is open in ANY process can be seen: Claude Code keeps `sessions/<pid>.json` in its settings folder.
+//
 // Six runs, all with the same words: the files are kept (the control), gone, or half gone, and the process stays open or is started
 // again. `FACT` is something seen; `PASS`/`FAIL` is what the design hangs on. A run is judged against its control.
 import { spawn } from 'node:child_process';
@@ -108,6 +110,18 @@ function shape(body) {
 
 const walk = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])) : []);
 
+/** The processes that say in their settings folder that they have this chat open: the file's pid, and whether that process is there. */
+function openIn(config, session) {
+    const dir = join(config, 'sessions');
+    return (existsSync(dir) ? readdirSync(dir) : []).filter((f) => /^\d+\.json$/.test(f)).flatMap((f) => {
+        const pid = Number(f.slice(0, -5));
+        let at = null, alive = true;
+        try { at = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { /* being written */ }
+        try { process.kill(pid, 0); } catch (error) { alive = error.code === 'EPERM'; }
+        return at?.sessionId === session ? [{ pid, alive, keys: Object.keys(at).join(',') }] : [];
+    });
+}
+
 async function run(name, { files, restart }) {
     const dir = join(root, name), work = join(dir, 'work'), config = join(dir, 'config');
     mkdirSync(work, { recursive: true }); mkdirSync(config);
@@ -174,6 +188,12 @@ async function run(name, { files, restart }) {
     const after = left();
     if (restart) start();
 
+    // The chat is named by a process that lives, before a word is said in it when it is gone on with.
+    await until(() => openIn(config, session).some((o) => o.alive), 15_000);
+    const open = openIn(config, session);
+    fact(`${name}: the process that has the chat open says so`, open.map((o) => `${o.alive ? 'alive' : 'GONE'} ${o.keys}`).join(' | ') || 'NOTHING');
+    check(`${name}: a process that has the chat open is seen`, open.some((o) => o.alive));
+
     const said = {};
     said.on = await turn('goes on', 'GO_ON_ONE');
     await sleep(5_000);
@@ -191,6 +211,21 @@ async function run(name, { files, restart }) {
     await end(); start();
     await turn('started again', 'GO_ON_THREE');
     await end();
+    check(`${name}: once it has ended, no process that lives names the chat`, !openIn(config, session).some((o) => o.alive));
+    // Somebody's own terminal, with the same chat: `script` gives it one, so this is Linux's.
+    if (process.platform === 'linux' && files === 'kept') {
+        const tui = spawn('script', ['-qec', `${JSON.stringify(claude)} --resume ${session}`, '/dev/null'], { cwd: work, env: { ...env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+        let drawn = '';
+        tui.stdout.on('data', (d) => { drawn += d; appendFileSync(join(out, `${name}.terminal.txt`), d); });
+        await until(() => openIn(config, session).some((o) => o.alive), 30_000);
+        const own = openIn(config, session);
+        fact(`${name}: open in a terminal`, own.map((o) => `${o.alive ? 'alive' : 'GONE'} ${o.keys}`).join(' | ') || `NOTHING, ${drawn.length} characters drawn`);
+        check(`${name}: a chat open in a terminal is seen`, own.some((o) => o.alive));
+        try { process.kill(-tui.pid, 'SIGKILL'); } catch { /* ended */ }
+        for (const o of own) try { process.kill(o.pid, 'SIGKILL'); } catch { /* ended */ }
+        await sleep(1_000);
+        check(`${name}: killed, its file may stay, and no process that lives is in it`, !openIn(config, session).some((o) => o.alive));
+    }
     server.close();
 
     for (const [what, results] of Object.entries(said)) if (what !== 'on') fact(`${name}: ${what}`, results.map((r) => `${r.error ? 'ERROR ' : ''}${r.text.replaceAll(/\s+/g, ' ').slice(0, 420)}`).join(' || ') || 'no tool result');
