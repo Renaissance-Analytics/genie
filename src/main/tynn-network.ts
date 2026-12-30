@@ -121,7 +121,7 @@ const LINK_OVER: Readonly<Record<string, string>> = {
  * base64). The member checks the host against it and nothing else (relay-e2e.ts); `null` = Tynn named none, and the
  * member then refuses, in words, before it dials.
  */
-export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true; /** Tynn knows this person, and their access there reaches nothing any more. */ accessEnded?: true }> {
+export async function mintConnectGrant(request: SessionRequest, workstationId: string, popJwk: PopJwk): Promise<{ ok: true; token: string; relayEndpoint: string; hostPublicKey: string | null } | { ok: false; reason: string; refusedByTynn?: true; /** Tynn knows this person, and their access there reaches nothing any more. */ accessEnded?: true; /** It was busy or faulty: not a no (Tynn #1587). */ unanswered?: true }> {
     let res: Awaited<ReturnType<SessionRequest>>;
     try {
         res = await request(`/api/v1/workstations/${encodeURIComponent(workstationId)}/connect-grant`, { method: 'POST', body: { pop_jwk: popJwk } });
@@ -137,7 +137,8 @@ export async function mintConnectGrant(request: SessionRequest, workstationId: s
         // A share link that is over (Tynn #1319) is said as what became of it, and ends here as access that is taken away does.
         const over = res.status === 410 && typeof said?.error === 'string' ? LINK_OVER[said.error] : undefined;
         const ended = over !== undefined || (res.status === 403 && said?.error === 'workspace_out_of_scope');
-        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}) };
+        const unanswered = res.status === 408 || res.status === 429 || res.status >= 500;
+        return { ok: false, reason: over ?? await tynnSays({ status: res.status, json: async () => said }, 'Tynn refused a connection'), ...(ended ? { accessEnded: true as const } : {}), ...(unanswered ? { unanswered: true as const } : {}) };
     }
     const body = (await res.json().catch(() => null)) as { token?: unknown; relay_endpoint?: unknown; host_public_key?: unknown } | null;
     if (typeof body?.token !== 'string' || typeof body.relay_endpoint !== 'string' || body.relay_endpoint === '') return { ok: false, reason: 'Tynn answered without a grant and a relay' };

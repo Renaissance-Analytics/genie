@@ -74,6 +74,8 @@ const ME_RECHECK_PER_PATH_MS = 10 * 60 * 1000;
  * Waking the computer and an agent asking IssueWatch ask again too (`recheck`).
  */
 export const TYNN_RETRY_MS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
+/** Tynn's first no signs out at once; that Tynn ended the sign-in is said only when it still says no after this (Tynn #1587). */
+export const TYNN_SECOND_LOOK_MS = 5_000;
 /**
  * While Genie is too old for Tynn (Tynn #1106), how often it asks /me again by itself: a FIXED slow interval, never a
  * backoff, so a Tynn rolled back (or one that never switched) is found without a restart. The first 200 ends the state.
@@ -211,6 +213,8 @@ export class TynnAccount implements TynnAccountPort {
     #through: string | null = null;
     /** Which sign-in Tynn ended (Tynn #1587). Its no has no reason, so none is known. */
     #ended: string | null = null;
+    /** The sign-in Tynn said no to, until it says yes: `due` once the second look has come. */
+    #no: { readonly credential: Credential; due: boolean; cancel: () => void } | null = null;
     /** "This Genie needs a matching Tynn …" while Tynn does not serve the API date Genie speaks (PM GC-1); null when it does. */
     #mismatch: TynnMismatch | null = null;
     #metaAt = Number.NEGATIVE_INFINITY;
@@ -366,7 +370,7 @@ export class TynnAccount implements TynnAccountPort {
 
     async #forget(credential: Credential): Promise<void> {
         if (this.#credential !== credential) return;
-        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#set(null, this.host(), endedId(credential));
+        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#settled(); this.#set(null, this.host(), endedId(credential));
         await this.#persist(null);
     }
 
@@ -381,7 +385,20 @@ export class TynnAccount implements TynnAccountPort {
      * 401/419 (Tynn never sends them; an explicit auth refusal if anything ever does) still forget at once: the account
      * stays signed out until it is paired again, which is what a revocation means.
      */
-    #unconfirmed(credential: Credential): void { this.#set(null, this.host(), endedId(credential)); }
+    #unconfirmed(credential: Credential): void {
+        const held = this.#no?.credential === credential ? this.#no : null;
+        this.#set(null, this.host(), held?.due ? endedId(credential) : this.#ended);
+        if (held || !this.#ports.schedule) return;
+        this.#settled();
+        const no = { credential, due: false, cancel: () => {} };
+        this.#no = no;
+        // Beside the backoff, not part of it: a recheck meanwhile neither puts it off nor counts as it.
+        no.cancel = this.#ports.schedule(TYNN_SECOND_LOOK_MS, () => {
+            no.due = true;
+            void this.#whoami().then(() => { if (this.status().signedIn) { this.#retry?.cancel(); this.#retry = null; } }, () => {});
+        });
+    }
+    #settled(): void { this.#no?.cancel(); this.#no = null; }
 
     ended(): string | null { return this.#ended; }
 
@@ -402,6 +419,7 @@ export class TynnAccount implements TynnAccountPort {
         if (!me || me.id !== credential.userId) { await this.#forget(credential); return; }
         // Tynn serves this Genie again (it was updated, or Tynn rolled back).
         this.#tooOldLatch.clear();
+        this.#settled();
         this.#set(me, credential.host, null);
         await this.#checkMeta(signal);
     }
@@ -501,7 +519,7 @@ export class TynnAccount implements TynnAccountPort {
             await this.#ports.cookies.clear(host);
             this.#usedCodes = [...this.#usedCodes, hash].slice(-8);
             await this.#persist(issued);
-            this.#credential = issued; this.#savedUser = issued.userId; this.#set(me, host, null); accepted = true;
+            this.#credential = issued; this.#savedUser = issued.userId; this.#settled(); this.#set(me, host, null); accepted = true;
             await this.#checkMeta();
             return { ok: true, user: me!.user };
         } catch (error) { return { ok: false, reason: whyNot(error) }; }
@@ -518,7 +536,7 @@ export class TynnAccount implements TynnAccountPort {
 
     signOut(): Promise<SignOutResult> { return this.#serial<SignOutResult>(async () => {
         const credential = this.#credential;
-        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#set(null, this.host(), null);
+        this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#settled(); this.#set(null, this.host(), null);
         await this.#persist(null);
         await this.#ports.cookies.clear(this.host());
         if (!credential) return { ok: true, revoked: true };

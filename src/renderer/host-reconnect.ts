@@ -12,17 +12,21 @@ import { reconnectDelay } from '../core/mobile.js';
  *   the host is dialled again until it answers on a new enough build: updating it restarts it, and nothing tells this
  *   window when that is done. Never given up on while the window is open, and backed off (`skewDelay`: 20 s, 40 s, 80 s…
  *   capped at 5 min) because each dial asks Tynn for a way in: every 20 s, a window left open was ~4,300 Tynn calls a day.
+ * - `accessChanged()`: Tynn took the access back, which a changed role does too (Tynn #1587). The hold is `changed`, and the host
+ *   is dialled once, a new way in asked of Tynn as ever. Whatever comes of it, no dial follows by itself; and the connection it
+ *   gave being taken back within a minute is not asked about again, so nothing goes round in a circle.
  * - `retryNow()`: the person pressed Retry. One dial now, the backoff started over; its outcome decides as above.
  *
  * `dial` says how a dial went: `connected`, `skew` (an older host), `failed`, or `over` (Tynn #1320: Tynn says the way in is
  * gone, a share link cancelled or expired; the hold lifts at once and the window shows that, with Retry). One run at a time; `stop()` ends it.
  */
-export type HostHold = 'restarting' | 'skew' | null;
+export type HostHold = 'restarting' | 'changed' | 'skew' | null;
 export type DialOutcome = 'connected' | 'skew' | 'failed' | 'over';
 
 export interface HostReconnect {
     dropped(): void;
     skewed(): void;
+    accessChanged(): void;
     retryNow(): void;
     /** The person disconnected: the run ends and the hold lifts; a later drop starts a new one. */
     cancel(): void;
@@ -32,6 +36,8 @@ export interface HostReconnect {
 export const HOST_GIVE_UP_MS = 5 * 60_000;
 export const HOST_SKEW_FIRST_MS = 20_000;
 export const HOST_SKEW_MAX_MS = 5 * 60_000;
+/** A connection got by asking again that is taken back within this is not asked about a second time. */
+export const ACCESS_SETTLES_MS = 60_000;
 
 /** How long before older-host dial `attempt` (0-based): 20 s doubling, capped at 5 min. */
 export function skewDelay(attempt: number): number {
@@ -55,6 +61,8 @@ export function hostReconnect(input: {
     let attempt = 0;
     let skewAttempt = 0;
     let since = 0;
+    /** When the last connection got by asking again came up. */
+    let regainedAt = Number.NEGATIVE_INFINITY;
     // Each run has its own number: a dial that settles after a stop, a Retry or a new run decides nothing.
     let run = 0;
     let cancel: () => void = () => {};
@@ -65,6 +73,7 @@ export function hostReconnect(input: {
 
     const settle = (mine: number, outcome: DialOutcome): void => {
         if (stopped || mine !== run) return;
+        if (outcome === 'connected' && hold === 'changed') regainedAt = input.now();
         if (outcome === 'connected' || outcome === 'over') { end(); setHold(null); return; }
         if (outcome === 'skew') {
             if (hold !== 'skew') { setHold('skew'); skewAttempt = 0; } else skewAttempt += 1;
@@ -79,8 +88,9 @@ export function hostReconnect(input: {
         }
         // Still too old, or not answering mid-update: dialled again, the update sentence kept.
         if (hold === 'skew') { skewAttempt += 1; later(mine, skewWait(skewAttempt)); return; }
-        // A Retry that failed: said with Retry, as before.
+        // A Retry that failed, or the one question after the access changed: said with Retry.
         end();
+        if (hold !== null) setHold(null);
     };
     const dialNow = (mine: number): void => {
         void input.dial().then((o) => o, () => 'failed' as const).then((o) => settle(mine, o));
@@ -104,6 +114,13 @@ export function hostReconnect(input: {
             setHold('skew');
             skewAttempt = 0;
             later(run, skewWait(skewAttempt));
+        },
+        accessChanged: () => {
+            if (stopped) return;
+            end();
+            if (input.now() - regainedAt < ACCESS_SETTLES_MS) { if (hold !== null) setHold(null); return; }
+            setHold('changed');
+            dialNow(run);
         },
         retryNow: () => {
             if (stopped) return;

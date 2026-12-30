@@ -24,7 +24,9 @@ export type RelayConnect =
      */
     | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
-    | { readonly kind: 'reconnecting' };
+    | { readonly kind: 'reconnecting' }
+    /** Tynn took the access back, and is asked once for a new one (Tynn #1587). */
+    | { readonly kind: 'reconnecting'; readonly because: 'access'; readonly step: RelayStep };
 export interface RelayConnectView {
     readonly title: string;
     readonly steps: ReadonlyArray<{ readonly step: RelayStep; readonly label: string; readonly status: 'done' | 'working' | 'failed' | 'waiting' }>;
@@ -46,11 +48,18 @@ export function notLetIn(reason: string): string | null {
 export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
 export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 
-/**
- * Not dialled again by itself: said at once, with Retry. As the machine says it, and as Tynn answers a removed device. Any clear no
- * of Tynn is one: it may give a new way in the next moment (a changed role), but nothing restarted, and the person decides.
- */
+/** Not dialled again as a restart is: said, with Retry. As the machine says it, and as Tynn does. */
 export const overForGood = (reason: string): boolean => reason === NOT_ALLOWED || notLetIn(reason) !== null || /^This device was removed\b/.test(reason);
+
+/**
+ * Why there is no connection after Tynn took the access back and was asked once for a new one: its no is that sentence, where it says
+ * no more than no; without an answer nobody knows, and it is said that Tynn could not be reached.
+ */
+export function afterAccessChange(o: { readonly reason: string; readonly over?: boolean; readonly refused?: boolean; readonly unanswered?: boolean }): string {
+    if (o.over === true || overForGood(o.reason)) return o.reason;
+    if (o.refused === true) return NOT_ALLOWED;
+    return o.unanswered === true ? `Tynn could not be reached (${o.reason.replace(/[.]$/, '')})` : o.reason;
+}
 
 /** Whether a window that says why it is not connected dials again when its person signs in to Tynn on this device (Tynn #1587). */
 export const dialsOnSignIn = (w: { readonly failed: boolean; readonly connected: boolean; /** It dials by itself already. */ readonly dialling: boolean; readonly left: boolean; readonly takeOver: boolean }): boolean =>
@@ -81,6 +90,9 @@ export function relayConnectView(name: string | null, state: RelayConnect): Rela
         relay: `Reach ${who}`,
         host: `Open ${who}’s Genie`,
     };
+    if (state.kind === 'reconnecting' && 'because' in state) {
+        return { ...relayConnectView(name, { kind: 'working', step: state.step }), notice: 'Your access changed, connecting again…' };
+    }
     if (state.kind === 'reconnecting') {
         return {
             title: `Connecting to ${who}`,

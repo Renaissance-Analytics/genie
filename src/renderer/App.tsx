@@ -104,7 +104,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { dialsOnSignIn, overForGood, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { afterAccessChange, dialsOnSignIn, NOT_ALLOWED, overForGood, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -554,10 +554,11 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                 return net.open(workstationId).then((opened) => {
                     offStep?.();
                     if (!opened.ok) {
+                        const reason = hostHoldNow.current === 'changed' ? afterAccessChange(opened) : opened.reason;
                         wayInOver.current = opened.over === true;
-                        if (overForGood(opened.reason)) wayInOver.current = true;
-                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
-                        setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
+                        if (overForGood(reason)) wayInOver.current = true;
+                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
+                        setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         return false;
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
@@ -758,7 +759,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
     useEffect(() => () => hostRedial.stop(), [hostRedial]);
     // It says why its connection is over: this Genie being signed out must not take that away (Tynn #1587).
     // Taken back only when it is connected again, not while it dials: Tynn's no to that dial may be what signs this Genie out.
-    const over = state?.connected === true ? false : relayConnect.kind === 'failed' && overForGood(relayConnect.reason) ? true : null;
+    const over = state?.connected === true ? false : hostHold === 'changed' || (relayConnect.kind === 'failed' && overForGood(relayConnect.reason)) ? true : null;
     useEffect(() => { if (over !== null) window.genie?.remoteWindows?.connectionOver?.(over); }, [over]);
     // Signed in to Tynn again on this device: a window that was cut off connects without a restart (Tynn #1587).
     onSignedIn.current = () => {
@@ -781,14 +782,18 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         if (state?.skew) { hostSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
         const why = endedBecause.current ?? state?.lastRefusal ?? 'The connection dropped.';
         setRelayConnect({ kind: 'failed', step: 'host', reason: why });
-        // Over for good is said, with Retry; anything else is dialled again.
-        if (leaving.current || companionTicket.current !== null || overForGood(why)) return;
+        if (leaving.current || companionTicket.current !== null) return;
+        // Tynn's no may be a changed role: asked once for a new way in (Tynn #1587). Over for good is said; anything else is dialled again.
+        if (why === NOT_ALLOWED) { hostRedial.accessChanged(); return; }
+        if (overForGood(why)) return;
         hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
     // One function per connection: the button starts over with each (AgentMailButton).
     const agentMail = useMemo<AskAgentMail | undefined>(() => (visiting !== null && net?.agentMail ? (change) => net.agentMail!(visiting, change) : undefined), [visiting]); // eslint-disable-line react-hooks/exhaustive-deps
-    const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
+    const asked = withAsking(relayConnect, state?.pairing);
+    const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView
+        : hostHold === 'changed' && asked.kind === 'working' && asked.asking !== true ? { kind: 'reconnecting', because: 'access', step: asked.step } : asked;
     return {
         client,
         state,
