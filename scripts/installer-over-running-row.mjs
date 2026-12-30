@@ -46,6 +46,7 @@ import {
 } from './launcher-row-lib.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { newHostSince } from './host-record.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { signManifestBytes } from './sign-manifest.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -266,7 +267,7 @@ async function atWork() {
         agents.push({ id: added.id, name: `over-${i}` });
     }
     for (const a of agents) if (!await until(async () => (await ticksOf(session.cdp, a.id)).max >= 4, 40_000)) throw new Error(`${a.name} does not stream`);
-    const was = { launcher: launcherPid(), host: hostRecord()?.pid, providers: await providers(), mine: mine(), programs: programs() };
+    const was = { launcher: launcherPid(), host: hostRecord()?.pid, hostRun: hostRecord(), providers: await providers(), mine: mine(), programs: programs() };
     was.keys = await keysOf(was.launcher, was.host);
     check(was.keys.length === 2, `${CASE}.2 CONTROL: launcher and host are known by number and start`, was.keys.join(' '));
     check(alive(was.launcher) && alive(was.host) && was.providers.length === AGENTS, `${CASE}.2 CONTROL: a live launcher and host, ${AGENTS} agents each with its own provider`, `launcher ${was.launcher}, host ${was.host}, providers ${was.providers.join(' ')}`);
@@ -402,7 +403,7 @@ async function isNew(was, { running = true } = {}) {
     const hello = await wireHello(RUNTIME, 10_000);
     check(hello.ok && hello.welcome?.build === NEW, `${id} the launcher that answers is ${NEW}`, JSON.stringify(hello.welcome ?? hello.reason).slice(0, 200));
     const host = hostRecord();
-    check(alive(host?.pid) && host?.build === NEW && !(await keysOf(host.pid)).some((key) => was.keys.includes(key)) && executableOf(host.pid).includes(NEW), `${id} the host that runs is ${NEW}`, `${host?.pid} ${host?.build} ${executableOf(host?.pid ?? 0)}`);
+    check(newHostSince(was.hostRun, host, alive) !== null && host.build === NEW && executableOf(host.pid).includes(NEW), `${id} the host that runs is ${NEW}`, `${host?.pid} ${host?.build} ${executableOf(host?.pid ?? 0)}`);
     let left = null;
     await until(async () => (left = await ofBefore(was)).length === 0, 10_000, 1_000);
     check(left?.length === 0, `${id} the launcher and the host of before have ended`, left?.join('; ') ?? 'not read');
@@ -681,7 +682,7 @@ const RUNS = {
         const done = await updatePressed(was, it, async () => {
             check(await unpacking() === true, 'started.4 CONTROL: it was in the middle of unpacking');
             await openedAgain();
-            Object.assign(was, { open: true, launcher: launcherPid(), host: hostRecord()?.pid, providers: await providers() });
+            Object.assign(was, { open: true, launcher: launcherPid(), host: hostRecord()?.pid, hostRun: hostRecord(), providers: await providers() });
             was.keys = await keysOf(was.launcher, was.host);
             check(was.keys.length === 2 && alive(was.launcher) && alive(was.host) && hostRecord()?.build === BEFORE, 'started.4 CONTROL: the Genie of before was started', JSON.stringify(hostRecord()).slice(0, 200));
         });
