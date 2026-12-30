@@ -119,6 +119,6 @@ describe('every file of Genie’s the host starts is in its identity', () => {
     // the process check, which run the install's program; and the plugins' and providers' programs, which are not Genie's files.
     it('nobody new starts the host’s own program', () => {
         const users = [...sources].filter(([, text]) => text.split('\n').some((line) => /process\.execPath/.test(line) && !/^\s*(?:\*|\/\/|\/\*)/.test(line))).map(([file]) => file).sort();
-        expect(users).toEqual(['src/main/genie-host.ts', 'src/main/plugin-runner.ts', 'src/main/prism-supervisor.ts', 'src/main/review-session.ts', 'src/main/session-host.ts']);
+        expect(users).toEqual(['src/main/codex-review.ts', 'src/main/genie-host.ts', 'src/main/plugin-runner.ts', 'src/main/prism-supervisor.ts', 'src/main/review-session.ts', 'src/main/session-host.ts']);
     });
 });

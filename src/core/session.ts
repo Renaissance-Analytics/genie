@@ -1458,6 +1458,7 @@ export class AgentSession {
                 if (!this.#inTurn) throw error;
             }
         }
+        this.#noteTold(text, by, context);
         const id = this.#queuePrompt(text, by, sent, context);
         this.#options.onQueuedBehind?.();
         this.#steerIntoTurn(id);
@@ -1626,6 +1627,7 @@ export class AgentSession {
         if (!this.running) throw new Error('session is not running');
         // Withdrawn by the person while the record that owes it was being read (Tynn #843): never handed over.
         if (this.hasQueuedPrompt(id) || this.#withdrawn.has(id)) return;
+        this.#noteTold(text, by, context);
         this.#afterTurn.push({ id, text, by, sent, context, ...(options.unwritten ? { unwritten: true as const } : {}) });
         // WAITING IN THIS RUN (Tynn #1089): handed over, it is no longer "undelivered" — the owner's message read "Not
         // delivered. Kept for you to send again." while it waited here. `sent` follows when it goes.
@@ -2136,6 +2138,7 @@ export class AgentSession {
     prompt(text: string, by: string | null = null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null = null, context: PromptContext = {}): string | null {
         if (!this.#driver) throw new Error('session is not started');
         if (by === 'you') this.resumeAfterStop();
+        this.#noteTold(text, by, context);
         this.#stalled = null;
         if (this.#held || this.#starting || this.#options.mayTakeWork?.() === false) return this.#queuePrompt(text, by, sent, context);
         this.#send(text, by, sent, true, context);
@@ -2249,6 +2252,17 @@ export class AgentSession {
     /** What the next prompt carries above its words, when it is known only after the start (Tynn #1244); as `carryOver` in the options. */
     carry(carryOver: CarryOver): void {
         this.#carryOver = carryOver;
+    }
+
+    /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, nor what stands folded in the chat. */
+    get toldByGenie(): boolean {
+        return this.#toldByGenie;
+    }
+    #toldByGenie = false;
+    #noteTold(text: string, by: string | null, context: PromptContext): void {
+        // Told to continue after a limit or an overload: that is a turn of this run, not what it did before.
+        if (text.startsWith(LIMIT_RESUME_PROMPT) || text.startsWith(OVERLOAD_RESUME_PROMPT)) return;
+        if (by === 'genie' && context.retold !== true && context.foldedAs === undefined && !context.mail?.length) this.#toldByGenie = true;
     }
 
     /** Work is held (`mayTakeWork`, a limit, a start). */
@@ -3782,6 +3796,8 @@ export interface PromptContext {
     readonly alone?: true | undefined;
     /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
     readonly foldedAs?: string | undefined;
+    /** The same, in the chat's line that says the agent goes on (Tynn #1537): this line only where there is none. */
+    readonly behind?: string | undefined;
 }
 
 /**
@@ -3820,7 +3836,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = id === undefined ? {} : { promptId: id };
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments, ...own }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }), ...(context.behind === undefined ? {} : { behind: context.behind }) };
 }
 
 /**

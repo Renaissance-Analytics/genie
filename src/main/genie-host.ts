@@ -274,7 +274,7 @@ import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
-import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
+import { reviewSessionFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
@@ -3981,7 +3981,7 @@ async function main(): Promise<void> {
                 driver: async (record, cwd, id) => {
                     const account = accounts.activeFor(record.provider), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
                     if (read?.ok === false) throw new Error(read.reason);
-                    return reviewDriverFor(record, cwd, id, { account, accountKey: read?.key, ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) });
+                    return reviewSessionFor(record, cwd, id, account, hostRegistry.listAgents().filter((a) => a.workspaceId === record.workspaceId && a.id !== record.id), read?.key, say);
                 },
             });
             void reviews.sweep();

@@ -219,7 +219,8 @@ export interface RemoteSection {
     readonly machineLock?: MachineLockView | undefined;
     /** genie-host can ask Tynn about it at once (Tynn #1355); absent from an older one, which this window then never asks. */
     readonly asksLock?: boolean | undefined;
-    readonly pin: { code: string; expiresAt: number } | null;
+    /** `replaces`: the paired device it is for (Tynn #1547); absent = a new one, or an older host. */
+    readonly pin: { code: string; expiresAt: number; replaces?: string | undefined } | null;
     /** Why the last PIN went without pairing (Tynn #751): the desktop says so and offers a new one. */
     readonly pinEnded?: PinEnded | null | undefined;
     readonly devices: readonly Device[];
