@@ -52,6 +52,8 @@ export interface GenieToolParts {
     readonly thumbsUp: (caller: Caller, reason: string) => void;
     /** IssueWatch (Tynn #806): what is open on GitHub for a workspace, as last heard from Tynn. Absent = none (doctor mode). */
     readonly issueWatch?: { forWorkspace(workspaceId: string): IssueWatchSummary; refresh?(workspaceId: string): Promise<IssueWatchRefreshAnswer>; recheckSignIn?(): void };
+    /** The security alerts this Genie keeps (Tynn #1118): an agent's `checkIssues` handled goes on its alert. Absent = none (the window, doctor mode), and the tool says so. */
+    readonly securityNotices?: GenieToolsDeps['securityNotices'];
     /** A workspace's folder (the registry's): where a decided question writes on the ArtBoard (Tynn #835). Absent = where its agent was seen. */
     readonly workspacePath?: (workspaceId: string) => string | null;
     /** openFileForUser (genie#922): the caller's workspace and the path relative to it — main opens Genie's file panel there. */
@@ -121,6 +123,10 @@ export const findAgentFor = (p: Pick<GenieToolParts, 'roster' | 'workspaceSlugs'
     return { id: record.id, name: record.name };
 };
 
+/** Parts {@link genieToolDeps} does not know. A call that hands one does not compile: TypeScript lets it by in a `...(x ? { part: x } : {})`, and it was dropped without a word (Tynn #1590). */
+type Dropped<P> = Exclude<keyof P, keyof GenieToolParts>;
+
+export function genieToolDeps<P extends GenieToolParts>(parts: P, ..._dropped: [Dropped<P>] extends [never] ? [] : [dropped: Dropped<P>]): AllToolsDeps;
 export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
     const values = () => p.settings.snapshot();
     return {
@@ -138,6 +144,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             thumbsUp: p.thumbsUp,
             dnd: () => ({ on: values().do_not_disturb === true, reply: String(values().dnd_reply ?? '') }),
             ...(p.issueWatch ? { issueWatch: p.issueWatch } : {}),
+            ...(p.securityNotices ? { securityNotices: p.securityNotices } : {}),
             ...(p.workspacePath ? { workspacePath: p.workspacePath } : {}),
         },
         more: {
