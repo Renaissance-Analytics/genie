@@ -123,6 +123,12 @@ describe('what an agent may do as the person set it', () => {
             expect(approvalClass(doing('destroy'), rules({ tidy: 'alone' }), 'genie', false)).toEqual({ cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' });
             expect(approvalClass(doing('update'), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('approval');
         });
+        it.each([['once', { monthly: null, once: { amount: '4.20', currency: 'USD' } }], ['each month', { monthly: { amount: '0.05', currency: 'USD' }, once: null }]])('a deletion that itself costs something %s waits, and says so', (_when, cost) => {
+            const priced = (price: object) => makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name: 'orders' }, price } as PlanInput['steps'][number]] }));
+            const known = { known: true, usage: false, how: 'exact', source: 'the provider', asOf: '2026-12-30' };
+            expect(approvalClass(priced({ ...known, ...cost }), rules({ tidy: 'alone' }), 'genie', true)).toEqual({ cls: 'approval', why: 'Cleaning this up costs something itself.' });
+            expect(approvalClass(priced({ ...known, monthly: { amount: '-15', currency: 'USD' }, once: null }), rules({ tidy: 'alone' }), 'genie', true).cls).toBe('alone');
+        });
         it('it lets no agent destroy anything', () => {
             expect(agent(doing('destroy'), rules({ tidy: 'alone' })).cls).toBe('approval');
         });

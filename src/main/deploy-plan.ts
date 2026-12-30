@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { moneyWords, type BillChange } from '../core/deploy-estimate.js';
+import { costsMore, moneyWords, type BillChange, type StepPrice } from '../core/deploy-estimate.js';
 import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
 
 /**
@@ -117,8 +117,9 @@ export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'ag
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     if (plan.target.adopted && !plan.target.managed) return { cls: 'refused', why: 'This service was found at the provider and is read-only: Genie may not change it until the person lets Genie manage it.' };
     if (by === 'genie') {
-        // Its price is no matter: the bill is as it was before that deploy.
+        // The rules on prices do not hold it back: the bill is as it was before that deploy. What the deletion itself costs does.
         if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
+        if (plan.steps.some((step: PlanStep & { readonly price?: StepPrice }) => step.price !== undefined && costsMore(step.price))) return { cls: 'approval', why: 'Cleaning this up costs something itself.' };
         return ownOnly && plan.steps.every((step) => step.kind === 'destroy') ? { cls: 'alone', why: 'The rules let this go without asking.' } : { cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' };
     }
     const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);

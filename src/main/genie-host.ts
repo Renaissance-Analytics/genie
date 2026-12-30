@@ -239,6 +239,7 @@ import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
+import { deployHost } from './deploy-host.js';
 import { hostLegacyAdopt } from './host-legacy-adopt.js';
 import { fileMigrationBook, hostVault } from './keychain-migration.js';
 import { podApproval, startProofOfDone } from './proof-of-done-host.js';
@@ -3282,6 +3283,15 @@ async function main(): Promise<void> {
         remove: (council, member) => councils.desk.remove(council, member),
         log: say,
     });
+    // DEPLOYMENT (Tynn #874): the plans that wait are on the Deck, and its `answer` is handed to the features' deck alone, as the councils' is.
+    const deployment = deployHost({
+        home, keychain, adapters: [], log: say,
+        agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
+        tell: async (to, { key, subject, level, text }) => {
+            const source = { kind: 'genie', id: 'deployment', name: 'Deployment', workspaceId: hostRegistry.anyAgent(to)?.workspaceId ?? '' } as const;
+            await own.inbox.send({ from: appSenderId(source), to: to as AgentId, text, key, app: { source, label: appSenderLabel(source, hostRegistry.workspaceSlugs().get(source.workspaceId) ?? source.workspaceId), subject, level } });
+        },
+    });
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
     const chatsNotSaved = () => host.chatsNotSaved().flatMap(({ agentId, state }) => {
         const agent = hostRegistry.find(agentId);
@@ -3295,7 +3305,7 @@ async function main(): Promise<void> {
     const featureDeckItems = () => assembleDeckItems({
         workspaces: hostRegistry.listWorkspaces(),
         workspaceName: workspaceNameFor,
-        approvals: [...approvals.deckItems(), ...tynnApprovals.items(), ...councilNotices.items()],
+        approvals: [...approvals.deckItems(), ...tynnApprovals.items(), ...councilNotices.items(), ...deployment.deck.items()],
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
@@ -3321,6 +3331,7 @@ async function main(): Promise<void> {
     host.subscribe((id) => { void tynnApprovals.seen(hostRegistry.find(id)?.name); });
     complianceHeld.onChange(() => phoneRegistry.touch());
     councilNotices.onChange(() => phoneRegistry.touch());
+    deployment.onChange(() => phoneRegistry.touch());
     councilPageNow = new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => councilOwner(tynnAccountNow),
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
@@ -3612,7 +3623,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), deployment.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -3646,7 +3657,7 @@ async function main(): Promise<void> {
         } : null; },
         system: { safeMode: { leave: async () => { safeMode.leave(); return { ok: true }; } }, hangNotice: {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
-        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, complianceDoor, councilNotices,
+        deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, complianceDoor, councilNotices, deployments: deployment.deck,
             limitNotices,
             accountStays,
             agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
@@ -4111,7 +4122,7 @@ async function main(): Promise<void> {
     let flowStoreNow: FlowStore | null = null;
     let processBookNow: ProcessBook | null = null;
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
-    const clocks: Array<{ stop(): void }> = [marketplacePlugins];
+    const clocks: Array<{ stop(): void }> = [marketplacePlugins, deployment];
     // This machine slept: Tynn may have changes from the time it was away (Tynn #1277).
     clocks.push({ stop: wallClockJumps(() => { void settingsQueue.look('back'); }) });
     void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});

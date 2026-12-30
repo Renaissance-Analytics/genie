@@ -97,6 +97,9 @@ export function billChange(prices: readonly StepPrice[]): BillChange {
     };
 }
 
+/** Whether the provider says that something is to be paid for it: a snapshot, a term that is not over. What only gets less is no cost. */
+export const costsMore = (price: StepPrice): boolean => isPrice(price) && [price.monthly, price.once].some((money) => size(money) !== null && !money!.amount.startsWith('-'));
+
 /** Whether it is more than `most`, a month or once. Another currency cannot be compared, so it is more. */
 export function exceeds(bill: BillChange, most: Money): boolean {
     return [...bill.monthly, ...bill.once].some(({ amount, currency }) => {
@@ -111,6 +114,27 @@ export function moneyWords(money: Money): string {
     const value = Number(money.amount);
     if (isZero(money)) return show(0);
     return show(Math.abs(value) < 0.01 ? Math.sign(value) * 0.01 : value);
+}
+
+/** More or less, in words: a sign is easily missed. */
+const changeWords = (money: Money): string => `${moneyWords({ ...money, amount: money.amount.replace('-', '') })} ${money.amount.startsWith('-') ? 'less' : 'more'} a month`;
+
+/** What one step does to the bill. What is worked out or rounded says "about", also when it is nothing. */
+export function stepPriceWords(price: StepPrice): string {
+    if (!isPrice(price)) return 'Price not known';
+    const { monthly, once, usage, how } = price, about = how === 'exact' ? '' : 'About ';
+    const parts = [...(isZero(monthly) ? [] : [changeWords(monthly!)]), ...(isZero(once) ? [] : [`${moneyWords(once!)} once`])];
+    if (parts.length === 0) return usage ? 'By use' : how === 'exact' ? 'No cost' : `About ${moneyWords(monthly ?? once!)}`;
+    return `${about}${parts.join(', ')}${usage ? ', plus use' : ''}`;
+}
+
+/** What all of it does to the bill. The sum of what is known is never shown as if it were all. */
+export function planPriceWords(prices: readonly StepPrice[]): string {
+    const { monthly, once, usage, notKnown } = estimateOf(prices, 0), about = prices.some((p) => p.known && p.how !== 'exact') ? 'About ' : '';
+    const parts = [...monthly.filter((m) => !isZero(m)).map(changeWords), ...once.filter((m) => !isZero(m)).map((m) => `${moneyWords(m)} once`)];
+    const known = parts.length > 0 ? `${about}${parts.join(', ')}` : '';
+    if (notKnown > 0) return known === '' ? 'Price not known' : `${known}, and ${notKnown} ${notKnown === 1 ? 'price' : 'prices'} not known`;
+    return known === '' ? (usage ? 'Costs by use' : about === '' ? 'Nothing more a month' : 'About nothing more a month') : `${known}${usage ? ', plus use' : ''}`;
 }
 
 /** The one line: "≈ $12.00 / month (+ $5.00 once) + usage". */
