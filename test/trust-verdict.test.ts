@@ -66,7 +66,9 @@ function rig(startUntrusted: boolean, options: { launchGate?: Promise<void>; res
         const factory: SessionDriverFactory = (o) => {
             const fake: Fake = { events: o.events, prompts: [] };
             fakes.push(fake);
-            return { start: () => {}, prompt: (content: unknown) => { fake.prompts.push(String(content)); }, kill: () => {}, cancel: () => {}, cliSessionId: null };
+            let up = true;
+            // Its exit is told right after, as a real one's is: the next run's rows wait for it (Tynn #1575).
+            return { start: () => {}, prompt: (content: unknown) => { fake.prompts.push(String(content)); }, kill: () => { if (up) { up = false; setImmediate(() => { o.events.onExit?.(null, 'SIGTERM'); }); } }, cancel: () => {}, cliSessionId: null };
         };
         return factory;
     };

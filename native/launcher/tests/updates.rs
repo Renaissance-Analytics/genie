@@ -727,6 +727,24 @@ fn a_host_update_drains_stops_waits_for_the_pid_points_starts_and_restores_once(
     assert_eq!(updates["hostUpdate"]["to"], NEW, "{updates}");
 }
 
+/// Tynn #1577: the host that goes takes 30 s for the copy of the mail. It ends by itself, and the update goes on: no going back.
+#[test]
+fn an_update_waits_for_a_host_that_is_long_at_the_copy_of_the_mail() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-slow-mail", &[], None);
+    // Read at each request: the running host is the one that is slow.
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "slow-mail").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("the new host runs", 120, || host_build(&r).as_deref() == Some(NEW));
+    let j = journal(&r);
+    assert!(j.iter().any(|(v, pid, _)| v == "exit" && *pid == old), "the old host ended by itself, it was not ended: {j:?}");
+    assert!(j.iter().any(|(v, _, rest)| v == "boot" && rest.starts_with(&format!("{NEW} ")) && rest.ends_with("prev-alive=false")), "{j:?}");
+    wait_for("the swap said it is done", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] != "starting");
+    let updates = ok(&w.call("launcher.updates", json!([]))).clone();
+    assert_eq!(updates["hostUpdate"]["phase"], "done", "{updates}");
+    assert_eq!(current(&r, "host"), NEW);
+}
+
 #[test]
 fn a_new_host_that_never_answers_is_ended_and_the_old_one_comes_back_with_the_agents() {
     let _one = one_at_a_time();
