@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { NotHanded, ShelfAnswer, ShelfTaken, TakeWhich, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { AskedOfWindow, SavedInWindow, UnsavedFile } from '../core/unsaved-files.js';
-import type { GenieBridge } from './bridge.js';
+import type { GenieBridge, GenieSnapshot } from './bridge.js';
 
 /**
  * WHERE A FILE PANEL KEEPS WHAT IS TYPED IN IT AND NOT SAVED (Tynn #1360): on this device, whichever machine the files are on
@@ -16,6 +16,8 @@ export interface UnsavedFilesPort {
     /** The files with unsaved edits on a machine, or in one workspace of it. */
     unsaved(machine: string, workspaceId?: string): Promise<readonly string[]>;
     letGo(machine: string, workspaceId?: string): Promise<void>;
+    /** All the workspaces of a machine (core/unsaved-shelf.ts `workspaces`). */
+    workspaces?(machine: string, there: readonly string[]): void;
     /** A panel elsewhere let go of something the panel in this window is to show. */
     onFree(listener: (at: UnsavedPlace) => void): () => void;
     /** What a panel has that it has not handed over, each time that changes. These three are Genie's own windows': a browser has nobody to ask before it closes. */
@@ -44,8 +46,19 @@ const panels = new Set<PanelOnScreen>();
 
 export function keepFilesWith(device: UnsavedFilesPort | null): void {
     offAsked?.();
+    listed = '';
     port = device;
     offAsked = device?.onAsked?.(answerAsked);
+}
+/** The list that was said last. */
+let listed = '';
+/** A machine's list as this window reads it, which must be all of it: with a workspace missing, that one's edits would go in time. */
+export function workspacesIn(which: string, { workspaces, hibernatedWorkspaces }: Pick<GenieSnapshot, 'workspaces' | 'hibernatedWorkspaces'>): void {
+    if (workspaces === null) return;
+    const there = [...new Set([...workspaces, ...(hibernatedWorkspaces ?? [])].map((w) => w.id))].sort(), now = JSON.stringify([which, there]);
+    if (now === listed) return;
+    listed = now;
+    port?.workspaces?.(which, there);
 }
 export const keptFiles = (): UnsavedFilesPort | null => port;
 

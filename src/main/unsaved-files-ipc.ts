@@ -69,6 +69,10 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         if (at === null || panel === null || typeof raw !== 'object' || raw === null) return;
         shelf.notHanded(at, panel, Object.fromEntries(Object.entries(raw).filter((one): one is [string, NotHanded] => one[0] !== '' && (one[1] === 'late' || one[1] === 'document'))));
     });
+    ipcMain.on('genie:unsaved-files-workspaces', (_event, machine, there) => {
+        // Taken whole or not at all: one that is missing here counts as gone.
+        if (isText(machine) && Array.isArray(there) && there.every(isText)) shelf.workspaces(machine, there);
+    });
     ipcMain.handle('genie:unsaved-files-list', (_event, machine, workspaceId) => (isText(machine) ? shelf.unsaved(machine, isText(workspaceId) ? workspaceId : undefined) : []));
     ipcMain.handle('genie:unsaved-files-let-go', (_event, machine, workspaceId) => {
         // A workspace that is not named rightly is never taken for the whole machine.

@@ -26,7 +26,7 @@ function genie() {
     const asked: CloseQuestionWords[] = [], told: string[] = [], log: string[] = [];
     let press: (words: CloseQuestionWords, gone: AbortSignal) => Promise<number> = () => Promise.resolve(2);
     const question = new CloseQuestion(closePorts({
-        windows, shelf, notSaved: (words) => told.push(words), log: (line) => log.push(line),
+        windows, shelf, notSaved: (words) => told.push(words), goneWithout: () => {}, log: (line) => log.push(line),
         // As Electron's: taken away, it answers with its cancel button.
         show: (o) => { asked.push(o); return Promise.race([press(o, o.signal), new Promise<number>((r) => { o.signal.addEventListener('abort', () => r(o.cancelId)); })]).then((response) => ({ response })); },
     }));

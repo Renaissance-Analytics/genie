@@ -40,7 +40,7 @@ import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
 import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
 import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
-import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
+import { chatSubjectInScope, routeInScope, seesAll, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { FilesWindow } from './components/FilesWindow.js';
@@ -145,7 +145,7 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
 import { deviceForms } from './kept-forms-device.js';
-import { filesOf, keepFilesWith, letFilesGo, unsavedIn } from './kept-files.js';
+import { filesOf, keepFilesWith, letFilesGo, unsavedIn, workspacesIn } from './kept-files.js';
 import { deviceFiles } from './kept-files-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
@@ -1349,7 +1349,7 @@ function DesktopApp({ bridge }: AppProps) {
         (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null }));
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
     const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
-    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
+    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem, (s) => { if (shownAt === '' || seesAll(remote.client?.state())) workspacesIn(shownAt, s); });
     const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot, shownAt);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.

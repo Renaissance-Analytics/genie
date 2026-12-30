@@ -96,6 +96,7 @@ import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
+import { LostEdits } from './lost-edits.js';
 import { openUnsavedFiles } from './unsaved-file-store.js';
 import { registerUnsavedFiles } from './unsaved-files-ipc.js';
 import { AskWindows, closePorts, windowOf } from './close-windows.js';
@@ -349,6 +350,8 @@ let mainClosedByPerson = false;
 
 /** The question about what is typed in files and goes with Genie (Tynn #1360, core/close-question.ts); `null` until boot has the shelf. */
 let closing: CloseQuestion | null = null;
+/** The files whose edits were lost at the last close, until the person closes that line. Set with it. */
+let lostEdits: LostEdits | null = null;
 /** It was answered, and this is the quit that follows. */
 let unsavedAnswered = false;
 
@@ -1691,9 +1694,14 @@ async function boot(): Promise<void> {
     }, (from, id, value) => { unsavedWindows.answered(from, id, value); });
     const overWindow = (): BrowserWindow | null => BrowserWindow.getFocusedWindow() ?? (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() ? window : null);
     const message = (options: Electron.MessageBoxOptions) => { const over = overWindow(); return over ? dialog.showMessageBox(over, options) : dialog.showMessageBox(options); };
+    const lost = new LostEdits(join(app.getPath('userData'), 'lost-edits.json'));
+    lostEdits = lost;
+    const lostBefore = lost.before();
+    if (lostBefore !== null) mainErrors.editsLost(lostBefore);
     closing = new CloseQuestion(closePorts({
         windows: unsavedWindows, shelf: unsavedFiles, show: message,
         notSaved: (words) => { void message({ type: 'warning', title: 'Not saved', message: words, buttons: ['OK'], noLink: true }); },
+        goneWithout: (paths) => { lost.goneWithout(paths); },
         log: (line) => { rendererErrorLog?.(line); },
     }));
     // An update that closes Genie, asked about before it starts: its agents are stopped by the time Genie closes. One that lets the window stay asks nothing.
@@ -2015,7 +2023,7 @@ async function boot(): Promise<void> {
         },
         mainErrors: {
             deckItems: () => mainErrors.deckItems(),
-            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at)),
+            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at), () => { lostEdits?.dismiss(); }),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
             openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {

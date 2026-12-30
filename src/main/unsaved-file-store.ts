@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { renameOver, renameOverSync } from '../core/atomic-rename.js';
-import { UnsavedShelf, readUnsavedEdit, type ShelfOptions, type UnsavedEdit } from '../core/unsaved-shelf.js';
+import { LEFT_OVER_MS, UnsavedShelf, readUnsavedEdit, type ShelfOptions, type UnsavedEdit } from '../core/unsaved-shelf.js';
 
 /**
  * WHAT IS TYPED IN FILES AND NOT SAVED, ON DISK (Tynn #1360): Genie closed, updated or killed, it is there when Genie opens again.
@@ -12,14 +12,16 @@ import { UnsavedShelf, readUnsavedEdit, type ShelfOptions, type UnsavedEdit } fr
  *
  * `unsaved-files/<id>.json`, one per edit, so a key typed in one file writes only that one. While the windows go on it is written
  * without holding them up, and at once when a window or Genie goes. A file that cannot be read is
- * set aside, never written over, and costs none of the others.
+ * set aside for LEFT_OVER_MS, never written over, and costs none of the others.
  */
 const FORMAT = 1;
 const NAME = /^([0-9a-f-]{36})[.]json$/;
+const ASIDE = /[.]unreadable-([0-9]+)$/;
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function openUnsavedFiles(home: string, options: Partial<ShelfOptions> & { readonly log?: (line: string) => void } = {}): UnsavedShelf {
     const dir = join(home, 'unsaved-files');
+    const now = options.now ?? Date.now;
     const log = options.log ?? ((line: string) => console.error(line));
     const fileOf = (id: string): string => join(dir, `${id}.json`);
     let parts = 0;
@@ -59,10 +61,10 @@ export function openUnsavedFiles(home: string, options: Partial<ShelfOptions> & 
             catch (error) { log(`[genie] an edit that is saved or discarded could not be removed, and comes back once: ${why(error)}`); }
         },
     };
-    return new UnsavedShelf(readAll(dir, log), disk, { newId: randomUUID, ...options });
+    return new UnsavedShelf(readAll(dir, log, now()), disk, { newId: randomUUID, ...options });
 }
 
-function readAll(dir: string, log: (line: string) => void): UnsavedEdit[] {
+function readAll(dir: string, log: (line: string) => void, now: number): UnsavedEdit[] {
     let names: string[];
     try { names = readdirSync(dir); }
     catch (error) {
@@ -73,6 +75,8 @@ function readAll(dir: string, log: (line: string) => void): UnsavedEdit[] {
         const file = join(dir, name);
         // Genie was killed while it wrote this one: the edit's own file has what was there before.
         if (name.endsWith('.tmp')) { try { rmSync(file, { force: true }); } catch { /* It is only in the way. */ } return []; }
+        const since = ASIDE.exec(name)?.[1];
+        if (since !== undefined && now - Number(since) >= LEFT_OVER_MS) { try { rmSync(file, { force: true }); } catch { /* The next start tries again. */ } return []; }
         const id = NAME.exec(name)?.[1];
         if (id === undefined) return [];
         try {
@@ -81,7 +85,7 @@ function readAll(dir: string, log: (line: string) => void): UnsavedEdit[] {
             if (edit === null) throw new Error('not a file this Genie knows');
             return [edit];
         } catch (error) {
-            const aside = `${file}.unreadable-${Date.now()}`;
+            const aside = `${file}.unreadable-${now}`;
             log(`[genie] what was typed in a file could not be read (${why(error)}); it is kept as ${aside}`);
             try { renameOverSync(file, aside); } catch (failed) { log(`[genie] and it could not be set aside: ${why(failed)}`); }
             return [];

@@ -22,7 +22,8 @@ export type NotHanded = 'late' | 'document';
 /** The machine by its address ('' = this one), and the workspace on it. */
 export interface UnsavedPlace { readonly machine: string; readonly workspaceId: string }
 
-export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number }
+/** `goneSince`: its workspace was not in the machine's list then, nor since. */
+export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number; readonly goneSince?: number }
 
 /** How it stands with a panel's files: which are not on disk and why, and which have another unsaved version waiting. */
 export interface ShelfAnswer {
@@ -38,6 +39,9 @@ export interface ShelfTaken extends ShelfAnswer { readonly files: readonly Unsav
 export const UNSAVED_DELAY_MS = 300;
 const CHARS_A_PAUSE = 1_000_000;
 export const pauseAfter = (chars: number): number => Math.round(UNSAVED_DELAY_MS * Math.max(1, chars / CHARS_A_PAUSE));
+
+/** How long the edits of a workspace that is gone are kept, and a file of the shelf that could not be read. */
+export const LEFT_OVER_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Edits that go when Genie does. One name on one machine is one, whatever is held of it. */
 export interface LostEdit extends UnsavedPlace {
@@ -200,6 +204,22 @@ export class UnsavedShelf {
         }
     }
 
+    /**
+     * All the workspaces a machine has, from a list that was read whole. The edits of one that is not among them are kept for LEFT_OVER_MS,
+     * should it come back; those of one that is there have no limit. Time alone removes nothing.
+     */
+    workspaces(machine: string, there: readonly string[]): void {
+        const now = this.#now();
+        for (const held of this.#of(machine)) {
+            const { goneSince, ...edit } = held.edit;
+            if (there.includes(edit.workspaceId)) { if (goneSince !== undefined) this.#dated(held, edit); continue; }
+            // A page shows it, or it is on its way to the disk.
+            if (held.panel !== null || held.writing !== null) continue;
+            if (goneSince === undefined || goneSince > now) this.#dated(held, { ...edit, goneSince: now });
+            else if (now - goneSince >= LEFT_OVER_MS) this.#remove(held);
+        }
+    }
+
     /** Genie goes: what is still on its way, or was refused, is written now. */
     flush(): void {
         for (const held of this.#held.values()) this.#store(held);
@@ -259,6 +279,14 @@ export class UnsavedShelf {
         } finally { held.writing = null; }
     }
 
+    /** The same text with another date. A disk that refuses it has the edit as it was. */
+    #dated(held: Held, edit: UnsavedEdit): void {
+        const kept = held.written === held.edit;
+        if (held.writing !== null || (kept && !this.#disk.write(edit))) return;
+        held.edit = edit;
+        if (kept) held.written = edit;
+    }
+
     #rename(held: Held): void {
         if (held.written !== held.edit) return;
         const was = held.edit, edit = { ...was, id: this.#options.newId() };
@@ -309,8 +337,8 @@ export function readUnsavedFile(raw: unknown): UnsavedFile | null {
 /** One edit as it was written down. */
 export function readUnsavedEdit(id: string, raw: unknown): UnsavedEdit | null {
     const file = readUnsavedFile(raw);
-    const { machine, workspaceId, at } = (file === null ? {} : raw) as { machine?: unknown; workspaceId?: unknown; at?: unknown };
-    return file === null || !isText(machine) || !isText(workspaceId) || typeof at !== 'number' ? null : { ...file, id, machine, workspaceId, at };
+    const { machine, workspaceId, at, goneSince } = (file === null ? {} : raw) as { machine?: unknown; workspaceId?: unknown; at?: unknown; goneSince?: unknown };
+    return file === null || !isText(machine) || !isText(workspaceId) || typeof at !== 'number' ? null : { ...file, id, machine, workspaceId, at, ...(typeof goneSince === 'number' ? { goneSince } : {}) };
 }
 
 /** Why an edit is not on disk: one short line in the file's tab. */

@@ -85,6 +85,7 @@ export function closePorts(input: {
     readonly shelf: Pick<UnsavedShelf, 'flush' | 'lost' | 'saved'>;
     readonly show: MessageBox;
     readonly notSaved: (words: string) => void;
+    readonly goneWithout: (paths: readonly string[]) => void;
     readonly log: (line: string) => void;
 }): ClosePorts {
     const { windows, shelf } = input;
@@ -95,6 +96,7 @@ export function closePorts(input: {
         ask: (words, gone) => askInDialog(input.show, words, gone),
         save: (edit, ms) => saveThrough(windows, shelf, edit, ms),
         notSaved: input.notSaved,
+        goneWithout: input.goneWithout,
         log: input.log,
     };
 }

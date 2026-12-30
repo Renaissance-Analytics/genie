@@ -60,6 +60,8 @@ export interface ClosePorts {
     /** `null` once it is in its file, or why not. Settles within `ms`. */
     save(edit: LostEdit, ms: number): Promise<string | null>;
     notSaved(words: string): void;
+    /** Edits in these files go with Genie and nobody chose that: said at the next start. None: Genie stays after all. */
+    goneWithout(paths: readonly string[]): void;
     log(line: string): void;
 }
 
@@ -103,18 +105,18 @@ export class CloseQuestion {
                 }
                 const answer = await this.#answer(lost, times.answerMs, out.signal);
                 if (out.signal.aborted || answer === 'cancel') return false;
-                if (answer === null) { this.#ports.log(`closing without an answer: ${namesOf(lost.map((l) => l.path))} not saved`); return true; }
+                if (answer === null) { this.#ports.log(`closing without an answer: ${namesOf(lost.map((l) => l.path))} not saved`); this.#ports.goneWithout(lost.map((l) => l.path)); return true; }
                 if (answer === 'close') { for (const l of lost) given.add(keyOf(l)); continue; }
                 const failed = (await Promise.all(lost.map((l) => this.#save(l, times.saveMs)))).filter((f) => f !== null);
                 if (out.signal.aborted) return false;
-                if (hurried) { for (const f of failed) this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); return true; }
+                if (hurried) { for (const f of failed) this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); this.#ports.goneWithout(failed.map((f) => f.path)); return true; }
                 if (failed.length > 0) { this.#ports.notSaved(notSavedWords(failed)); return false; }
             }
         } finally { if (this.#out === out) this.#out = null; }
     }
 
     /** Genie did not go after all: what was given up counts again. */
-    stays(): void { this.#givenUp = new Set(); }
+    stays(): void { this.#givenUp = new Set(); this.#ports.goneWithout([]); }
 
     /** How the update stands, each time it says so: one that is over with Genie still here did not close it. */
     updating(on: boolean): void {

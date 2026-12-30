@@ -30,6 +30,9 @@ export function windowScopeOf(state: WelcomeReading | null | undefined): WindowS
     return { kind: 'workspace', workspaceId: state.workspaceId, readonly: state.readonly === true };
 }
 
+/** Whether the list of workspaces this window reads is all the machine has: its owner's, not one workspace's guest's. */
+export const seesAll = (state: WelcomeReading | null | undefined): boolean => state?.connected === true && state.isOwner && state.workspaceId === null;
+
 /** Where a workspace window lands: its workspace's own page. */
 export function workspaceHome(workspaceId: string): string {
     return `genie://workspace/${encodeURIComponent(workspaceId)}`;

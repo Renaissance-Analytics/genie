@@ -93,6 +93,7 @@ const bridge: PreloadBridge = {
         put: (at, panel, files, gone) => ipcRenderer.invoke('genie:unsaved-files-put', at, panel, files, gone) as Promise<ShelfAnswer>,
         unsaved: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-list', machine, workspaceId) as Promise<readonly string[]>,
         letGo: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-let-go', machine, workspaceId) as Promise<void>,
+        workspaces: (machine, there) => { ipcRenderer.send('genie:unsaved-files-workspaces', machine, there); },
         onFree: (listener) => {
             const handler = (_e: unknown, at: UnsavedPlace) => listener(at);
             ipcRenderer.on('genie:unsaved-files-free', handler);

@@ -33,6 +33,7 @@ export function browserFiles(storage: Storage): UnsavedFilesPort {
         put: async (at, panel, files, gone) => shelf.put(at, panel, files, gone),
         unsaved: async (machine, workspaceId) => shelf.unsaved(machine, workspaceId),
         letGo: async (machine, workspaceId) => { shelf.letGo(machine, workspaceId); },
+        workspaces: (machine, there) => { shelf.workspaces(machine, there); },
         // A browser has no files window.
         onFree: () => () => {},
     };

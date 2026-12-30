@@ -1,4 +1,5 @@
 import type { DeckItem } from './deck.js';
+import { namesOf } from './unsaved-shelf.js';
 import type { UpdateFailedRecord } from './update-failed.js';
 
 /**
@@ -53,7 +54,7 @@ import type { UpdateFailedRecord } from './update-failed.js';
  * `stop-unverified`: an agent's stop could not be verified — a process of its run is still running, or the machine could
  * not be read (hosting plan 1.1/1.3). Not a crash: a Deck item, because "Stop" must never quietly mean "probably".
  */
-export type MainErrorKind = 'uncaught-exception' | 'unhandled-rejection' | 'stop-unverified' | 'containment-unready' | 'agent-host' | 'update-failed' | 'host-copy';
+export type MainErrorKind = 'uncaught-exception' | 'unhandled-rejection' | 'stop-unverified' | 'containment-unready' | 'agent-host' | 'update-failed' | 'host-copy' | 'edits-lost';
 
 export const MAIN_ERROR_DECK_PREFIX = 'genie:main-error:';
 /** The Deck item that says how many distinct errors were replaced to keep the list bounded. */
@@ -76,6 +77,8 @@ export interface MainError {
     readonly settled?: boolean;
     /** `update-failed` only: the record it was made from, which Dismiss clears. */
     readonly update?: UpdateFailedRecord;
+    /** `edits-lost` only: every file. */
+    readonly files?: readonly string[];
 }
 
 export interface Recorded {
@@ -94,6 +97,7 @@ const KIND_LABEL: Record<MainErrorKind, string> = {
     'agent-host': 'agent host problem',
     'update-failed': 'update not installed',
     'host-copy': 'host copy not made',
+    'edits-lost': 'unsaved edits lost',
 };
 
 /** The most of a message and of a stack that is kept: they are compared, logged and held for as long as Genie runs. */
@@ -167,6 +171,7 @@ export function mainErrorTitle(e: MainError): string {
     if (e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection') return 'Genie recovered from an internal error.';
     if (e.kind === 'host-copy') return (e.settled ? [HOST_COPY_WORDS.madeTitle, ...HOST_COPY_WORDS.madeText] : [HOST_COPY_WORDS.title, ...HOST_COPY_WORDS.text]).join('\n');
     if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', e.update?.from ? `Genie still runs ${e.update.from}.` : 'Genie still runs the version it had.'].join('\n');
+    if (e.kind === 'edits-lost') return `Your edits in ${e.message} were not saved when Genie closed, and are lost.`;
     const times = e.count === 1 ? '' : ` — ${e.count} times`;
     // prism-acp 0.21's supervisor could not be built or verified: its drivers refuse to start rather than run uncontained.
     if (e.kind === 'containment-unready') return `Agents cannot start contained: ${e.message.replace(/\.$/, '')}${times}. Until this is fixed an agent will not start, so none is left running uncontained. Each step is in ~/.genie/runtime/lifecycle.log.`;
@@ -270,6 +275,13 @@ export class MainErrorBook {
         this.#changed();
     }
 
+    /** Edits that were lost when Genie closed (Tynn #1360): their files by name, until the person closes it. */
+    editsLost({ paths, at }: { readonly paths: readonly string[]; readonly at: number }): void {
+        const { error } = this.#keep('edits-lost', namesOf(paths));
+        this.#errors = this.#errors.map((e) => (e.id === error.id ? { ...e, firstAt: at, count: 1, files: paths } : e));
+        this.#changed();
+    }
+
     list(): readonly MainError[] {
         return this.#errors;
     }
@@ -321,7 +333,7 @@ export class MainErrorBook {
             // Actions that do something (Tynn #693): the copy made now, the log opened; then Dismiss.
             answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...(e.update.launcher ? [OPEN_UPDATES] : []), ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
             forwardedFrom: null,
-            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message, detailAs: 'output' as const } : e.kind === 'update-failed' ? { detail: e.message } : {}),
+            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message, detailAs: 'output' as const } : e.kind === 'update-failed' ? { detail: e.message } : e.files && namesOf(e.files) !== e.files.join(', ') ? { detail: e.files.join('\n') } : {}),
             ...(e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? { detail: `Genie kept running, but an operation may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} Open the log for technical details. If this affected your work, choose Report to describe what happened.` } : {}),
         }));
         if (this.#replaced > 0) {
@@ -358,10 +370,11 @@ export class MainErrorBook {
 
 /**
  * THE PERSON'S DISMISS. A failed update is kept on the machine until then (Tynn #1361), so its record is cleared first: when that
- * fails, `clearUpdate` throws why, and the item stays.
+ * fails, `clearUpdate` throws why, and the item stays. `clearLost`: the same for the edits that were lost.
  */
-export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>): Promise<boolean> {
-    const record = book.list().find((e) => e.id === id)?.update;
+export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>, clearLost: () => void = () => {}): Promise<boolean> {
+    const known = book.list().find((e) => e.id === id), record = known?.update;
+    if (known?.kind === 'edits-lost') clearLost();
     if (!record) return book.dismiss(id);
     await clearUpdate(record);
     // A later failure may have come meanwhile: that one has not been read.
