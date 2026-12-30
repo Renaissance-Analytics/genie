@@ -124,8 +124,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const active = activeAccountOf(view);
     /** What there is to say of the way back (Tynn #1428): everything that is not that the active account ran out. */
     const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
-    /** Beside the chip stands only what asks for something, or that nothing goes on; news is in the panel alone (Tynn #1643). */
-    const beside = view.activeOut?.calm ? undefined : view.activeOut;
+    // A LINE BESIDE THE CHIP ONLY WHERE IT HAS A BUTTON THAT DECIDES SOMETHING (Tynn #1643). The panel says all there is to say.
+    const news = view.activeOut, beside = news?.switchTo && perform ? { ...news, switchTo: news.switchTo } : null;
+    /** Agents wait and there is nothing to press: the pill says that something is wrong. */
+    const stuck = news !== undefined && !news.switchTo && !news.calm && !news.moveNow;
     // Those that follow are named there already.
     const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
     /** Those that do nothing now: they move with their next work, and nothing is wrong (Tynn #1480). */
@@ -155,7 +157,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const provider = view.provider;
     const name = providerName(provider);
     const tight = tightest(active);
-    const level: LimitLevel = tight ? limitLevel(tight) : 'ok';
+    const level: LimitLevel = stuck ? 'danger' : tight ? limitLevel(tight) : 'ok';
     // The switch opens the provider's login in a window of its own; the popover stays as it is under it.
     const switchTo = (choose?: string) => onSwitch?.(provider, choose);
     // The offer's Switch names its first suggestion (Tynn #483): the person chooses it in the provider's login.
@@ -191,11 +193,11 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const checkKey = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'check-key', id: a.id }) : undefined);
     const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} />;
     const notices = asTheyCame(noticesThere, {
-        wayBack: wayBack ? (
-            // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
-            <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">
-                <p>{wayBack.words}</p>
-                {wayBack.moveNow && onAccountsAct ? (
+        news: news ? (
+            // Whole here (Tynn #1428): beside the chip it may be cut short. Going back is a warning only when it failed, in all three places.
+            <Callout color={wayBack && !wayBack.failed ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-news="" {...(wayBack ? { 'data-accounts-way-back': '' } : {})}>
+                <p>{news.words}</p>
+                {news.moveNow && onAccountsAct ? (
                     <Acts><div className="mt-1.5 flex flex-wrap gap-1.5">
                         <HostButton action="accounts.move-now" of={provider} type="button" size="xs" icon="rotate-cw" data-action="switch-now"
                             title={`Restart them on ${active.label} now: what they run is stopped, and each is told what was cut`}
@@ -253,16 +255,16 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {...(offer ? { 'data-offer': offer.id } : {})}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${offer ? '. A switch is offered' : ''}`}
+                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${stuck ? '. Agents wait for room' : ''}${offer ? '. A switch is offered' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
-                    className={`max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
+                    className={`max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${stuck ? 'ring-1 ring-[var(--danger)]' : offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
                 >
                     {/* ONE SPACED ROW (Tynn #789). react-fancy's Button puts its children in one inline label span, so the
                         Button's own gap never reached them: the pill read "<email>15% used7d", and the email's max width (on an
                         inline span, where it does not apply) never cut it, so the text ran over the logo. */}
                     <span data-account-chip-parts="" className="flex min-w-0 items-center gap-1.5">
                         <ProviderLogo provider={provider} size="xs" className="text-[var(--fg-3)]" quiet={open} />
-                        <span data-account-chip-label="" title={open ? undefined : active.email ?? active.label} className="min-w-0 max-w-[10rem] truncate text-[var(--fg-2)]">{active.label}</span>
+                        <span data-account-chip-label="" title={open ? undefined : active.email ?? active.label} className={`min-w-0 max-w-[10rem] truncate ${stuck && !tight ? LEVEL_TEXT.danger : 'text-[var(--fg-2)]'}`}>{active.label}</span>
                         {active.perUse ? <PerUseBadge perUse={active.perUse} /> : null}
                         {tight ? <span data-account-chip-used="" className={`shrink-0 tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(tight)}</span> : null}
                         {tight ? <span data-account-chip-window="" className="shrink-0 text-[11px] text-[var(--fg-4)]">{tight.window}</span> : null}
@@ -325,17 +327,15 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
             </Popover.Content>
         </Popover>
         {beside ? (
-            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch. The way back to
+            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): asked beside the chip, open or not, with one click to switch. The way back to
             // the account that was left is offered in the same place (Tynn #1428), and is a warning only when it failed.
             <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className="max-w-[26rem] truncate" title={beside.words}>{beside.words}</span>
-                {beside.switchTo && onAccountsAct ? (
-                    <HostButton action="accounts.switch" of={beside.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
-                        title={`Make ${beside.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                        run={() => onAccountsAct({ kind: 'switch', id: beside.switchTo!.id, ...(beside.back ? { way: 'back' as const } : {}) })}>
-                        {beside.back ? 'Switch back' : `Switch to ${beside.switchTo.label}`}
-                    </HostButton>
-                ) : null}
+                <HostButton action="accounts.switch" of={beside.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
+                    title={`Make ${beside.switchTo.label} the active account: every agent continues on it, on its own conversation`}
+                    run={() => onAccountsAct?.({ kind: 'switch', id: beside.switchTo.id, ...(beside.back ? { way: 'back' as const } : {}) })}>
+                    {beside.back ? 'Switch back' : `Switch to ${beside.switchTo.label}`}
+                </HostButton>
             </span>
         ) : null}
         </span>

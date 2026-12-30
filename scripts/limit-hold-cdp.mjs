@@ -27,6 +27,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { callFunction } from './cdp-call.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/limit-hold-1089'), PORT = 9393, INSPECT = 9394, sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -122,6 +123,13 @@ try {
     await page.send('Page.enable');
     const shot = async (name) => { const s = await page.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, 'base64')); console.log(`SHOT ${name}.png`); };
     const press = (selector) => page.evaluate(`(() => { const el = document.querySelector(${q(selector)}); if (!el || el.disabled) return false; el.scrollIntoView({ block: 'nearest' }); el.click(); return true; })()`);
+    /** A fixed function whose values come in as arguments (scripts/cdp-call.mjs). */
+    const call = async (fn, ...args) => {
+        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+        if (frame?.error) throw new Error(frame.error.message);
+        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
+        return frame?.result?.result?.value;
+    };
     const text = (selector) => page.evaluate(`document.querySelector(${q(selector)})?.textContent ?? null`);
     await closeWhatsNew((expression) => page.evaluate(expression));
 
@@ -207,20 +215,21 @@ try {
     check('L4b', Boolean(queued), 'both wait while it is held');
     await shot('05-no-room-messages-wait');
     // Nothing to decide, so no line in the title bar: the pill is red, and one click on it gives the reason (Tynn #1643).
-    const PILL = '[data-title-bar] [data-account-chip="claude"]', PANEL = '[data-account-popover="claude"]', there = (sel) => page.evaluate(`Boolean(document.querySelector(${q(sel)}))`);
-    const looks = async (look) => { await page.evaluate(`document.documentElement.classList.toggle('dark', ${look === 'dark'}); document.documentElement.setAttribute('data-theme', ${q(look)}); true`); await sleep(700); };
+    const PILL = '[data-title-bar] [data-account-chip="claude"]', PANEL = '[data-account-popover="claude"]', 
+        there = (sel) => call((x) => Boolean(document.querySelector(x)), sel);
+    const looks = async (look) => { await call((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(700); };
     for (const width of [1440, 480]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
-        const pill = await page.evaluate(`(() => {
-            const el = document.querySelector(${q(PILL)}), used = el.querySelector('[data-account-chip-used]') ?? el.querySelector('[data-account-chip-label]'), probe = document.createElement('span');
+        const pill = await call((sel) => {
+            const el = document.querySelector(sel), used = el.querySelector('[data-account-chip-used]') ?? el.querySelector('[data-account-chip-label]'), probe = document.createElement('span');
             probe.style.color = 'var(--danger)'; document.body.append(probe); const red = getComputedStyle(probe).color; probe.remove();
             const r = el.getBoundingClientRect(), s = used.getBoundingClientRect();
             return { level: el.getAttribute('data-level'), text: used.textContent, color: getComputedStyle(used).color, red, ring: getComputedStyle(el).boxShadow.includes(red), seen: r.left >= 0 && r.right <= innerWidth && s.width > 0 && s.right <= r.right + 1 };
-        })()`);
+        }, PILL);
         check(`L4k-${width}`, !(await there('[data-accounts-active-out]')) && pill.level === 'danger' && pill.color === pill.red && pill.seen, 'no line in the title bar; its pill is there, and red', pill);
         for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-title-bar-${width}-${look}`); }
         await press(PILL); await maybe('its panel', () => there(PANEL), 10_000); await sleep(600);
-        const why = await page.evaluate(`(() => { const el = document.querySelector(${q(`${PANEL} [data-accounts-news]`)}); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; })()`);
+        const why = await call((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; }, `${PANEL} [data-accounts-news]`);
         check(`L4l-${width}`, /^No Claude account has room: Roomy is out until .+[.] What you send waits and goes then[.]/.test(why?.words ?? '') && why.whole, 'one click on it says why, whole', why);
         for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-panel-${width}-${look}`); }
         await press(PILL); await maybe('its panel closed', async () => !(await there(PANEL)), 10_000);

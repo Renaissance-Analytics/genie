@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountsAction, AccountsActResult } from '../src/core/account-settings.js';
 import { accountsView } from '../src/core/accounts-view.js';
 import type { ActiveOutView } from '../src/core/active-out.js';
-import type { AccountHeadroom } from '../src/core/headroom.js';
+import type { AccountHeadroom } from '../src/core/headroom-board.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
@@ -106,9 +106,9 @@ describe('what asks for a decision', () => {
 describe('no account has room', () => {
     const at = (leftPct: number): AccountHeadroom[] => {
         const w = { window: '7d', usedPct: 100 - leftPct, leftPct, resetsAtMs: NOW + 72 * 3_600_000, over: false };
-        return [{ provider: 'claude', accountId: A, room: { plan: null, ...w, windows: [w] } } as unknown as AccountHeadroom];
+        return [{ provider: 'claude', accountId: A, runId: 'r1', room: { plan: null, ...w, windows: [w] }, windows: [{ ...w, refreshed: false }] }];
     };
-    const pill = () => host.querySelector<HTMLElement>('[data-account-chip="claude"]')!, red = () => [pill().getAttribute('data-level'), /ring-\[var\(--danger\)\]/.test(pill().className), /No account has room/.test(pill().getAttribute('aria-label')!)];
+    const pill = () => host.querySelector<HTMLElement>('[data-account-chip="claude"]')!, red = () => [pill().getAttribute('data-level'), /ring-\[var\(--danger\)\]/.test(pill().className), /Agents wait for room/.test(pill().getAttribute('aria-label')!)];
 
     it('is no line in the title bar, and its panel says it, as a warning, with whose limit resets first', async () => {
         await draw(NO_ROOM);
