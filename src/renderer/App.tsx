@@ -2876,7 +2876,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
             refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             // What is not an approval says that it is under way at its button, until this is over (Tynn #1285).
-            onAnswerDeckItem={(item, optionId, note): unknown => {
+            onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
@@ -2893,7 +2893,7 @@ function DesktopApp({ bridge }: AppProps) {
                     case 'feature':
                         setDeckFormRefusal(null);
                         // The host's own work: the button that asked shows it, and why not (Tynn #1616).
-                        if (item.press?.option === optionId) return shownHost.act({ kind: 'deck.answer', item, optionId });
+                        if (item.press?.option === optionId) return shownHost.act({ kind: 'deck.answer', item, optionId }).then(() => undefined);
                         if (item.source === 'agent-question') {
                             // An approval leaves on the press, and comes back only with the host's refusal (Tynn #1255).
                             sendAnswer(item, note ?? '', shownHost.act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(() => null, (error: unknown) => {
