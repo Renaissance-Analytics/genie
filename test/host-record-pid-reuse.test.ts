@@ -80,6 +80,7 @@ describe('the checks that wait for a program started again', () => {
         ['scripts/migrate-single-install-row.mjs', /newHostSince\(/], ['scripts/published-host-update-row.mjs', /newHostSince\([\s\S]*newRunSince\(/],
         ['scripts/dashboard-notices-cdp.mjs', /newHostSince\(/], ['scripts/launcher-updates-row.mjs', /newHostSince\([\s\S]*newRunSince\(/],
         ['scripts/launcher-launch-check.mjs', /newHostSince\(/], ['scripts/safe-mode-cdp.mjs', /newHostSince\(/], ['scripts/rebuilt-machine-row.ts', /!sameHost\(/],
+        ['scripts/installer-over-running-row.mjs', /newHostSince\(/],
         ['scripts/hang-cdp.mjs', /windowRun !== runBefore/], ['scripts/quit-keeps-host-cdp.mjs', /b\.windowRun !== a\.windowRun/],
         ['scripts/typed-text-cdp.mjs', /evaluate\(WHICH_RUN\)\) !== run/], ['scripts/question-draft-kept-cdp.mjs', /app !== was/],
         ['scripts/crash-cdp-lib.mjs', /windowRun: await inspector\.evaluate\(WHICH_RUN/], ['scripts/upgrade-acceptance-mint-cdp.mjs', /records\(\)\.slice\(seenOld\)/],
