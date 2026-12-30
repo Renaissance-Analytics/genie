@@ -268,14 +268,13 @@ describe('the window wires it (read from the source: App is not mounted in a uni
         expect(app).toMatch(/const faultKey = [^\n]*w\.path[^\n]*w\.missing === true/);
     });
 
-    it('App opens the window’s folder picker, asks the host, and gives the button its answer', () => {
+    it('App\'s handler opens the window\'s folder picker, calls the bridge, and hands the button its answer (Tynn #1285)', () => {
         const app = source('src/renderer/App.tsx');
         const handler = app.slice(app.indexOf('const locateFolder = '), app.indexOf('const [wsSettings, setWsSettings]'));
         expect(handler).toContain('const locateFolder = (workspaceId: string, theirs: Theirs) =>');
-        expect(handler).toContain('return theirs(pickFolder(');
-        expect(handler).toContain('workspaces.relocate?.(workspaceId, path)');
-        // The button says a refusal (HostButton), so it is not said a second time.
-        expect(handler).toContain('return r;');
+        expect(handler).toMatch(/return theirs\(pickFolder\(/);
+        expect(handler).toMatch(/workspaces\.relocate\?\.\(workspaceId, path\)/);
+        expect(handler).toMatch(/if \(r\.ok\) setFaultsTick\(\(t\) => t \+ 1\);\s*return r;/);
         expect(handler).not.toContain('showAlert');
         expect(app).toContain('onLocateFolder={locateFolder}');
     });
