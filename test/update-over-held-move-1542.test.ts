@@ -24,6 +24,8 @@ const acct = (n: string): AccountRecord => ({
 });
 const A = acct('1'), B = acct('2');
 const HELPER = 'a336841d170a4a15b';
+/** The conversation both runs are of: helpers live in it, so an agent without one is not asked for any. */
+const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
 const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': { taskId: HELPER, toolUseId: 'toolu_sub', ...payload } } });
 const begins = task({ event: 'started', taskType: 'local_agent', description: 'Fix the links', ambient: false });
 const done = task({ event: 'ended', status: 'completed', summary: 'Done.' });
@@ -33,7 +35,7 @@ const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], atlas: AgentRecord, busy: AgentRecord;
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-1542-update-')); hosts = []; drains = [];
-    atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
+    atlas = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' }), threadId: THREAD };
     busy = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'busy', provider: 'claude' });
 });
 afterEach(async () => {
@@ -60,7 +62,7 @@ function genie(first: AccountRecord) {
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' }); },
                 prompt: (content) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, cancel: () => Promise.resolve(),
-                kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
+                kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return THREAD; },
             };
             return driver;
         },
