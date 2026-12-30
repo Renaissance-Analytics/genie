@@ -6,8 +6,10 @@ import { BRING_BACK_MS } from '../src/core/bring-back.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import { RateLimitGate } from '../src/core/rate-limit-gate.js';
 import { QUIET_MS, type DriverEvents, type SessionDriver, type SessionDriverFactory, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
+import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
 import { deferredDriverFactory } from '../src/main/deferred-driver.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -22,6 +24,8 @@ const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
 const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
 const CANCELLED: TurnOutcomeLike = { stopReason: 'cancelled', isError: false, raw: 'cancelled' };
 const FAILED = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'unknown', reason: 'server_error' } } as TurnOutcomeLike;
+
+const OVERLOADED = { stopReason: null, isError: true, raw: 'error', failure: { reason: 'server_error', kind: 'overloaded', retryable: true, resumable: true } } as TurnOutcomeLike;
 
 const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
 const helper = (id: string, description: string, parent?: string) => task({ event: 'started', taskId: id, toolUseId: `toolu_${id}`, taskType: 'local_agent', description, isBackgrounded: true, ...(parent ? { parentTaskId: parent } : {}) });
@@ -45,6 +49,7 @@ const textOf = (content: unknown): string => (Array.isArray(content) ? content.m
 describe('a new process and the background work of the one before (Tynn #1119)', { timeout: 30_000 }, () => {
     let dir: string;
     const hosts: SessionHost[] = [];
+    /** The agent has a question of its own open for the person. */
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1119b-')); });
     const end = async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } };
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
@@ -54,7 +59,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     function world(answers: boolean | 'prepared' | 'held' = false) {
         const gates: ((there: boolean) => void)[] = [];
         const drivers: Driver[] = [];
-        const timers: { ms: number; fire: () => void }[] = [];
+        const timers: { ms: number; fire: () => void }[] = [], retries: { ms: number; fire: () => void }[] = [], resets: { ms: number; fire: () => void }[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
             snapshot: () => [...processes],
@@ -86,11 +91,17 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const prepare = () => (answers === 'held' ? new Promise<SessionDriverFactory>((yes, no) => { gates.push((there) => { if (there) yes(made); else no(new Error('no connection')); }); }) : Promise.resolve(made));
         const driverFor: DriverFor = () => ((answers === 'prepared' || answers === 'held') && drivers.length > 0 ? deferredDriverFactory(prepare) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater,
+            retryLater: (ms, fire) => { const t = { ms, fire }; retries.push(t); return () => { const at = retries.indexOf(t); if (at >= 0) retries.splice(at, 1); }; },
+            rateLimit: { gate: new RateLimitGate({ marginMs: 0 }), schedule: (ms, fire) => { const t = { ms, fire }; resets.push(t); return () => { const at = resets.indexOf(t); if (at >= 0) resets.splice(at, 1); }; } } });
         hosts.push(host);
         const last = () => drivers.at(-1)!;
         return {
             host, drivers, last, gates,
+            /** The provider is asked again after an overload. */
+            retry: () => { retries.splice(0).at(-1)!.fire(); },
+            /** The person's Resume, before the limit resets by itself. */
+            limitOver: () => { host.resumeLimit('claude'); },
             say: (...updates: Record<string, unknown>[]) => { for (const u of updates) last().events.onUpdate?.(u); },
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
             crash: () => { last().dead = true; last().gone(); },
@@ -146,8 +157,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.quiet();
         expect(await asked(w)).toContain(H1);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('what the old process left is reported long before the turns that come of it: it is not asked until the first of those has begun', async () => {
@@ -199,8 +210,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
         all(w); w.say(nested('bnest2', H1, 'again'), says('Both run again.'));
         w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('a process that does not answer is asked anyway, and so is one that never goes quiet', async () => {
@@ -232,9 +243,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(await asked(w)).toContain(H1);
         expect(w.chat()).toEqual([]);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         w.endTurn();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('a provider that never gets there: the message is not delivered and says so, no line comes, and the next restart asks for all of it', async () => {
@@ -301,9 +312,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
         all(w); w.say(nested('bnest2', H1, 'Restart the wait'));
         w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         expect(w.host.probe(record.id)?.bringsBack).toBeUndefined();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
         // The line belongs to that turn: it is there before the message's own begins.
         const events = w.host.rowsFor(record.id).map((r) => r.event);
         expect(events.findIndex((e) => e.kind === 'notice' && e.chat === true)).toBeLessThan(events.findLastIndex((e) => e.kind === 'turn'));
@@ -326,7 +337,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(seen.map((m) => [m.who, m.text])).toEqual([
             ['you', 'what is new?'],
             ['system', 'Genie asked atlas to start its background work again'],
-            ['system', 'Started again after the restart: 2 helpers, 2 background commands.'],
+            ['system', 'Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.'],
             ['agent', 'Nothing is new.'],
         ]);
         expect(seen[1]!.carried).toContain(words);
@@ -350,7 +361,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         const seen = read(w);
-        expect(seen.filter((m) => m.carried !== undefined).map((m) => m.text)).toEqual(['Genie asked atlas to start its background work again', 'Genie asked atlas once more to start its background work again']);
+        expect(seen.filter((m) => m.carried !== undefined).map((m) => m.text)).toEqual(['Genie asked atlas to start its background work again', 'Genie asked atlas once more to start its background work again', w.chat()[0]]);
         expect(seen.filter((m) => m.who === 'agent').map((m) => m.text)).toEqual(['Nothing is new.']);
     });
 
@@ -365,8 +376,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(second.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2).split(':')[0])).toEqual([H2, 'bwait']);
         w.say(helper(H2, 'Read the log'), says('- bwait: the build is over'));
         w.endTurn();
-        expect(await asked(w, 3)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: Wait for the build (the build is over).']);
+        expect(await asked(w, 3)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: Wait for the build (the build is over). The agent goes on with its work.']);
     });
 
     it('asked twice and still nothing: said so, and never a third time', async () => {
@@ -374,10 +385,12 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await w.restart();
         await asked(w); w.say(says('On it.')); w.endTurn();
         await asked(w, 2); w.say(says('Yes.')); w.endTurn();
+        expect(await asked(w, 3)).toMatch(/^Go on now /);
+        w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         expect(w.chat()[0]).toContain('Fix the links (the agent did not say why)');
         expect(w.chat()[0]).toContain('wait for the build of the links (its helper did not come back)');
-        expect(w.last().prompts).toHaveLength(2);
+        expect(w.last().prompts).toHaveLength(3);
     });
 
     it('a helper\'s own command is waited for a moment, then named; the person\'s message is not held for it', async () => {
@@ -386,10 +399,10 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await asked(w);
         w.host.prompt(record.id, 'what is new?', 'you');
         all(w); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         expect(w.chat()).toEqual([]);
         w.minute();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: wait for the build of the links (its helper has not started it yet).']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: wait for the build of the links (its helper has not started it yet). The agent goes on with its work.']);
     });
 
     it('a turn that hangs: a minute later the message goes into it anyway, and there is no second ask', async () => {
@@ -403,7 +416,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.say(says('Nothing.'));
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
-        expect(w.last().prompts).toHaveLength(2);
+        expect(w.last().prompts[2]).toMatch(/^Go on now /);
+        expect(w.last().prompts).toHaveLength(3);
     });
 
     it('a turn that fails: the message goes anyway, once', async () => {
@@ -528,7 +542,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const words = await asked(w);
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         // Done with: the start after this one is asked for what runs now, not for what ran then.
         w.say(over(H1), over(H2), over('bwait2'), over('bnest2'));
         await end();
@@ -562,6 +576,250 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
     });
 
+    /**
+     * IT GOES ON WITH ITS WORK (Tynn #1537; the owner, 2026-12-29: "this should never happen"). An agent whose turn was over and that only
+     * waited for its background work was asked to start that again and nothing else. It answered that what it waited for was gone, and
+     * stood still with work open: nothing came after. Only one cut in the middle of a turn was told to continue.
+     */
+    describe('and then it goes on with its work (Tynn #1537)', () => {
+        const GO_ON = /Go on now with the work you had open before the restart/;
+        const GOES_ON = 'The agent goes on with its work.';
+        const told = (w: World) => w.last().prompts.filter((p) => GO_ON.test(p)).length;
+        /** What the agent answers when all it waited for is gone. */
+        const gone = [H1, H2, 'bwait', 'bnest'].map((id) => `- ${id}: what it waited for is gone`).join('\n');
+        const later = async () => { await new Promise((r) => { setTimeout(r, 50); }); };
+
+        it.each(['boot-restore', 'restart', 'cli-update'] as const)('%s: its wait is gone, so it starts nothing again: told to go on, once, with nobody writing to it', async (why) => {
+            let w = busy();
+            if (why === 'boot-restore') { await end(); w = world(); expect(w.host.start(record, dir, { why })).toEqual({ ok: true }); }
+            else await w.restart(why);
+            expect(await asked(w)).not.toMatch(GO_ON);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]).toContain('Wait for the build (what it waited for is gone)');
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+            w.say(says('I pushed it again.'));
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+        });
+
+        it('those words are for the agent: the chat has them inside the line that says it goes on, and its answer below', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            await asked(w, 2);
+            w.say(says('I pushed it again.'));
+            w.endTurn();
+            const seen = read(w);
+            expect(seen.map((m) => [m.who, m.text])).toEqual([
+                ['system', 'Genie asked atlas to start its background work again'], ['system', w.chat()[0]], ['agent', 'I pushed it again.'],
+            ]);
+            expect(seen[1]!.carried).toMatch(GO_ON);
+        });
+
+        it('told before that line is there: a line of its own until then, and never two', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            all(w); w.endTurn();
+            await asked(w, 2);
+            const system = () => read(w).filter((m) => m.who !== 'agent').slice(1);
+            expect(system().map((m) => [m.who, m.text])).toEqual([['system', 'Genie told atlas to go on with its work']]);
+            expect(system()[0]!.carried).toMatch(GO_ON);
+            w.minute();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            expect(system().map((m) => m.text)).toEqual(w.chat());
+            expect(system()[0]!.carried).toMatch(GO_ON);
+        });
+
+        it('all of it runs again: told once too', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(w.chat()).toEqual([`Started again after the restart: 2 helpers, 2 background commands. ${GOES_ON}`]);
+        });
+
+        it.each(['as Genie starts it', 'as a restart does'] as const)('one cut in the middle of a turn is told that, %s, and nothing more', async (how) => {
+            const w = busy();
+            await w.restart();
+            if (how === 'as Genie starts it') expect(w.host.prompt(record.id, RESUME_AFTER_RESTART, 'genie')).toBe(true);
+            else await w.host.deliverOwed(record.id, { text: RESUME_AFTER_RESTART, by: 'genie', turn: true });
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toContain(RESUME_AFTER_RESTART);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(told(w)).toBe(0);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('the same when that went into the first turn, because it took more than a minute', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.host.prompt(record.id, RESUME_AFTER_RESTART, 'genie');
+            w.minute();
+            expect(w.last().prompts).toHaveLength(2);
+            w.say(says(gone));
+            w.endTurn();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(told(w)).toBe(0);
+        });
+
+        it('a first turn of more than a minute, with nobody writing: told when it is over', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.minute();
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+        });
+
+        it.each([['the person', 'you', {}], ['a mail', 'genie', { retold: true }]] as const)('what waits from %s goes in the same turn, below it', async (_who, by, context) => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.host.handOff(record.id, 'what is new?', by, context);
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next.endsWith('\n\nwhat is new?')).toBe(true);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+        });
+
+        it('the first turn fails: it is told after the next turn that works, and not before', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.endTurn(FAILED);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            expect(w.chat()[0]).not.toContain(GOES_ON);
+            w.host.prompt(record.id, 'still there?', 'you');
+            w.endTurn(FAILED);
+            await later();
+            expect(told(w)).toBe(0);
+            w.host.prompt(record.id, 'and now?', 'you');
+            w.say(says('Yes.'));
+            w.endTurn();
+            expect(await asked(w, 4)).toMatch(/^Go on now /);
+            // The line of the turn that failed said nothing of it.
+            expect(read(w).at(-1)).toMatchObject({ who: 'system', text: 'Genie told atlas to go on with its work', carried: expect.stringMatching(GO_ON) });
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(4);
+        });
+
+        it('the first turn fails, and the person stops the next one: not told', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.endTurn(FAILED);
+            w.host.prompt(record.id, 'still there?', 'you');
+            expect(w.host.cancel(record.id)).toEqual({ ok: true });
+            w.endTurn(CANCELLED);
+            w.host.prompt(record.id, 'what is new?', 'you');
+            w.say(says('Nothing.'));
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(0);
+        });
+
+        it('the provider is overloaded in the first turn: that goes again by itself, is answered once, and then it is told', async () => {
+            const w = busy();
+            await w.restart();
+            const words = await asked(w);
+            w.endTurn(OVERLOADED);
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            w.retry();
+            expect(await asked(w, 2)).toBe(words);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 3)).toMatch(/^Go on now /);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(3);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('the limit is reached in the first turn: asked again after it, and then told', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            const resetsAtMs = Date.now() + 3_600_000;
+            w.say({ sessionUpdate: 'notice', notice: { level: 'info', message: 'You have hit your limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'five_hour', resetsAtMs, windows: { five_hour: { utilization: 1, resetsAtMs } }, raw: {} } } });
+            w.endTurn({ stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike);
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            w.limitOver();
+            expect(await asked(w, 2)).toContain(WAIT);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 3)).toMatch(GO_ON);
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(1);
+            expect(w.last().prompts).toHaveLength(3);
+        });
+
+        it('CONTROL: one that had nothing in the background is told nothing', async () => {
+            const w = busy();
+            w.say(over(H1), over(H2), over('bwait'), over('bnest'));
+            await w.restart();
+            await later();
+            expect(w.last().prompts).toEqual([]);
+        });
+
+        it('the person stopped it: not told, and not said', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            expect(w.host.cancel(record.id)).toEqual({ ok: true });
+            w.endTurn(CANCELLED);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            expect(w.chat()[0]).not.toContain(GOES_ON);
+        });
+
+        it('it has a question open with the person: told once all the same, to go on with what does not depend on the answer, and not to ask it again', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next).toMatch(/A question you have open with the person stays open: do not ask it again, and go on with what does not depend on the answer/);
+            w.say(says('Done.'));
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(1);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            expect(w.chat()[0]).toContain(GOES_ON);
+        });
+    });
+
     const HELPERS = ['a1', 'a2', 'a3'].map((x) => `${x}0000000000000ff`);
     /** Three helpers and ten commands, as one switch cut them on 2026-12-28. */
     function thirteen(): World {
@@ -585,8 +843,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         for (let i = 0; i < 8; i += 1) w.say(...command(`c${i}`, `bash chain.sh ${i}`, `again ${i}`));
         w.say(says('- b8: its run is over\n- b9: the same as b7'));
         w.endTurn();
-        await vi.waitFor(() => expect(w.chat()).toEqual(['Started again after the restart: 3 helpers, 8 of 10 background commands. Not started again: chain 8 (its run is over); chain 9 (the same as b7).']));
-        expect(w.last().prompts).toHaveLength(1);
+        await vi.waitFor(() => expect(w.chat()).toEqual(['Started again after the restart: 3 helpers, 8 of 10 background commands. Not started again: chain 8 (its run is over); chain 9 (the same as b7). The agent goes on with its work.']));
+        expect(w.last().prompts).toHaveLength(2);
     });
 
     it.each([['here', false], ['with Genie itself', true]] as const)('the same, restarted again (%s) half-way through the first turn: every one is asked for once more, none twice, none lost', async (_what, whole) => {

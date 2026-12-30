@@ -18,7 +18,7 @@ import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../co
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { askedLine, askWords, backIn, BringBack, GO_ON, lostWords, mergeCut, nothingToAsk, toldLine } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -3294,6 +3294,8 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { entry.intoTurn = true; this.#releaseWork(entry); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
+                    goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
@@ -3319,6 +3321,16 @@ export class SessionHost {
         this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
+    }
+
+    /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
+    #tellToGoOn(agentId: AgentId, entry: Running, name: string): void {
+        const { session } = entry;
+        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
+        // A provider's command goes alone, so nothing can go above it.
+        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
+        try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); }
+        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); }
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
