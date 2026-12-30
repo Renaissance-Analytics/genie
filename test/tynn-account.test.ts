@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRIVATE_CREDENTIAL_STORE } from '../src/main/private-credentials.js';
 import { chmod, mkdir, readFile, rename, stat, symlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
+import { TynnTooOldLatch } from '../src/core/tynn-too-old.js';
+import { hostTynnPorts } from '../src/main/host-tynn-account.js';
+import { TynnAccount, TYNN_TOO_OLD_RECHECK_MS, type TynnAccountPorts } from '../src/main/tynn-account.js';
 
 import { fakeTynnStorage, PAIRING_SCOPES, PAIRING_TOKEN, plainCredentialStore } from './helpers/tynn-storage.js';
 import { isTynnMetaCall, matchingTynnMeta } from './helpers/tynn-meta.js';
@@ -404,7 +406,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(other.signInLost()).toBeNull();
         expect((await TynnAccount.open(u.ports)).signInLost()).toBeNull();
     });
-    it('Tynn not reached since the start: said as that, asked again while the backoff lasts, and it says when that is over; a network that goes later is not', async () => {
+    it('Tynn not reached since the start: said as that and that Genie asks again, for as long as it does; a network that goes later is not', async () => {
         const t = fakeTynn(), s = retries();
         const account = await TynnAccount.open({ ...t.ports, schedule: s.schedule });
         await account.signIn(CODE);
@@ -416,14 +418,10 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(next.signInLost()).toEqual(AWAY);
         const told: unknown[] = [];
         next.onChange(() => told.push(next.signInLost()));
-        for (let i = 0; i < 3; i++) expect(await r.fire()).toBe(true);
-        expect([next.signInLost(), told], 'one try is left').toEqual([AWAY, []]);
-        expect(await r.fire()).toBe(true);
-        expect(await r.fire(), 'never a poll').toBe(false);
-        expect(next.signInLost()).toEqual({ ...AWAY, retries: false });
-        expect(told, 'and its listeners hear it').toEqual([{ ...AWAY, retries: false }]);
-        await next.recheck();
-        expect(next.signInLost(), 'asked for again, the backoff begins again').toEqual(AWAY);
+        for (let i = 0; i < 8; i++) expect(await r.fire()).toBe(true);
+        expect([next.signInLost(), told], 'and nobody is told the same again').toEqual([AWAY, []]);
+        const alone = await TynnAccount.open(t.ports);
+        expect(alone.signInLost(), 'with no timer nothing asks again, and it does not say so').toEqual({ ...AWAY, retries: false });
         t.state.reachable = true;
         await r.fire();
         expect(next.status().signedIn).toBe(true);
@@ -538,8 +536,8 @@ describe('TynnAccount.projects — Genie 1’s GET /api/v1/projects', () => {
  * UNREACHABLE AT LAUNCH IS NOT SIGNED OUT FOR GOOD (the owner, 2026-10-21: an issue was filed and no agent was told).
  * MEASURED: Genie checks the session once at launch; if Tynn cannot be reached then, it shows signed out and keeps the
  * cookies "for recheck" — and nothing ever called `recheck`, so IssueWatch stayed signed-out until a fresh sign-in.
- * Now an unreachable check is retried on a short backoff (30 s, 2 min, 10 min, 30 min — then it stops: no poll), and a
- * Tynn that ANSWERS "not you" is final and never retried.
+ * Now an unreachable check is retried on a short backoff (30 s, 2 min, 10 min, 30 min) and then every half hour for as long as
+ * Tynn is unreachable (Tynn #1574): it cannot push that it is back. A Tynn that ANSWERS ends that, whatever it says.
  */
 describe('TynnAccount — a launch with Tynn unreachable', () => {
     function scheduler() {
@@ -573,13 +571,153 @@ describe('TynnAccount — a launch with Tynn unreachable', () => {
         expect(changed).toBe(1);
     });
 
-    it('backs off 30 s, 2 min, 10 min, 30 min while still unreachable — then stops (COUNTED: four tries, no poll)', async () => {
-        const t = await signedInSession();
+    /** Unreachable since the start; every /me asked for is counted. `slow`: the four tries of the backoff have been, and the slow ones have begun. */
+    async function away({ slow = true, random = [0], fetch = null as TynnAccountPorts['fetch'] | null } = {}) {
+        const t = await signedInSession(), s = scheduler(), lines: string[] = [], asked: string[] = [];
         t.state.reachable = false;
-        const s = scheduler();
-        await TynnAccount.open({ ...t.ports, schedule: s.schedule });
-        while (await s.fire()) { /* time passes */ }
+        let n = 0;
+        const say: { answer: TynnAccountPorts['fetch'] | null } = { answer: fetch };
+        const account = await TynnAccount.open({
+            ...t.ports, tooOld: new TynnTooOldLatch(), schedule: s.schedule, random: () => random[n++ % random.length]!, log: (line) => lines.push(line),
+            fetch: (url, init) => { if (url.endsWith('/api/v1/me')) asked.push(url); return (say.answer ?? t.ports.fetch)(url, init); },
+        });
+        if (slow) for (let i = 0; i < 4; i++) await s.fire();
+        return { t, s, lines, asked, account, say, live: () => s.timers.filter((x) => x.live).map((x) => x.ms) };
+    }
+    const answers = (status: number, body: unknown): TynnAccountPorts['fetch'] => async () => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+
+    it('asks after 30 s, 2, 10 and 30 minutes, then every half hour and a little, at random, for as long as Tynn is unreachable: one timer, one request a try', async () => {
+        const a = await away({ slow: false, random: [0, 0.5, 0.999] });
+        expect(a.asked).toHaveLength(1);
+        for (let i = 0; i < 9; i++) {
+            expect(a.live(), 'one timer').toHaveLength(1);
+            await a.s.fire();
+            expect(a.asked, 'one request').toHaveLength(i + 2);
+        }
+        expect(a.s.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000, 1_800_000, 1_950_000, 2_099_700, 1_800_000, 1_950_000, 2_099_700]);
+    });
+
+    it('one log line when it goes over to the slow tries and one when Tynn has answered, none for a try', async () => {
+        const a = await away({ slow: false });
+        for (let i = 0; i < 3; i++) await a.s.fire();
+        expect(a.lines).toEqual([]);
+        for (let i = 0; i < 5; i++) await a.s.fire();
+        await a.account.recheck();
+        for (let i = 0; i < 6; i++) await a.s.fire();
+        expect(a.lines, 'also when somebody asked in between').toEqual([expect.stringContaining('still not reached')]);
+        a.t.state.reachable = true;
+        await a.s.fire();
+        expect(a.lines).toEqual([expect.stringContaining('still not reached'), expect.stringContaining('Tynn answered')]);
+    });
+
+    it('the host hands the account its log', () => {
+        const log = () => {};
+        expect(hostTynnPorts({ file: 'x', host: () => HOST, secrets: fakeTynnStorage().secrets, log }).log).toBe(log);
+    });
+
+    it('a yes ends the slow tries', async () => {
+        const a = await away();
+        expect(a.live()).toEqual([1_800_000]);
+        a.t.state.reachable = true;
+        await a.s.fire();
+        expect(a.account.status().signedIn).toBe(true);
+        expect(a.live()).toEqual([]);
+    });
+
+    it('a no ends them: it is asked again on the backoff, which ends', async () => {
+        const a = await away();
+        a.say.answer = answers(404, {});
+        await a.s.fire();
+        expect(a.lines.at(-1)).toContain('Tynn answered');
+        const from = a.s.timers.length - 1;
+        for (let i = 0; i < 10 && await a.s.fire(); i++) { /* time passes */ }
+        expect(a.s.timers.slice(from).map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000]);
+        expect(a.live()).toEqual([]);
+    });
+
+    it('a no in so many words, "too old" and "another version" end them, and nothing says that Genie tries again', async () => {
+        for (const [status, body, left] of [[401, {}, []], [426, { code: 'update_genie' }, [TYNN_TOO_OLD_RECHECK_MS]], [400, { code: 'version', supported: ['2020-01-01'] }, []]] as const) {
+            const a = await away();
+            expect(a.account.signInLost()?.retries, 'CONTROL').toBe(true);
+            a.say.answer = answers(status, body);
+            await a.s.fire();
+            expect(a.live(), String(status)).toEqual(left);
+            expect(a.lines.at(-1), String(status)).toContain('Tynn answered');
+            expect(a.account.signInLost()?.retries ?? false, String(status)).toBe(false);
+        }
+    });
+
+    it('the versions match again: the sign-in that was never confirmed is asked for', async () => {
+        const a = await away();
+        a.say.answer = answers(400, { code: 'version', supported: ['2020-01-01'] });
+        await a.s.fire();
+        expect(a.live(), 'CONTROL').toEqual([]);
+        a.say.answer = null;
+        a.t.state.reachable = true;
+        await a.account.request('/api/v1/projects', { method: 'GET' });
+        expect(a.live()).toEqual([30_000]);
+        await a.s.fire();
+        expect(a.account.status().signedIn).toBe(true);
+    });
+
+    it('a no to something else ends them, too', async () => {
+        const a = await away();
+        a.say.answer = answers(404, {});
+        await a.account.request('/api/v1/projects', { method: 'GET' });
+        expect(a.live()).toEqual([30_000]);
+    });
+
+    it('signing out ends them', async () => {
+        const a = await away();
+        await a.account.signOut();
+        expect(a.live()).toEqual([]);
+        expect(a.lines.at(-1)).toContain('signed out here');
+        expect(a.account.signInLost()).toBeNull();
+    });
+
+    it('a sign-in that Tynn had confirmed does not go over to them: nothing is cut off', async () => {
+        const t = fakeTynn(), s = scheduler(), account = await TynnAccount.open({ ...t.ports, schedule: s.schedule });
+        await account.signIn(CODE);
+        t.state.reachable = false;
+        await account.recheck();
+        for (let i = 0; i < 10 && await s.fire(); i++) { /* time passes */ }
         expect(s.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000]);
+        expect(account.status().signedIn).toBe(true);
+    });
+
+    it('never two at once: whoever asks while Tynn is being asked waits for that answer, and one timer is left', async () => {
+        const a = await away();
+        let fail!: () => void;
+        a.say.answer = () => new Promise((_resolve, reject) => { fail = () => reject(new Error('timed out')); });
+        const before = a.asked.length;
+        await a.s.fire();
+        const woke = a.account.recheck(), agent = a.account.recheck();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(a.asked).toHaveLength(before + 1);
+        fail();
+        await Promise.all([woke, agent]);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(a.live()).toEqual([30_000]);
+        // And it is over with that one: the next is asked.
+        a.say.answer = null;
+        await a.s.fire();
+        expect(a.asked).toHaveLength(before + 2);
+    });
+
+    it('asked for (the computer woke, an agent asks): the timer moves, no second one', async () => {
+        const a = await away();
+        await a.account.recheck();
+        expect(a.live()).toEqual([30_000]);
+    });
+
+    it('a sign-in that does not work leaves the kept one asked for', async () => {
+        const a = await away();
+        expect((await a.account.signIn('zZ9'.repeat(21) + 'y')).ok).toBe(false);
+        expect(a.live()).toEqual([30_000]);
+        expect(a.account.signInLost()).toEqual({ reason: 'Tynn could not be reached.', signIn: false, retries: true });
+        a.t.state.reachable = true;
+        await a.s.fire();
+        expect(a.account.status().signedIn).toBe(true);
     });
 
     it('CONTROL: Tynn answered "not you" — signed out, and nothing is scheduled', async () => {

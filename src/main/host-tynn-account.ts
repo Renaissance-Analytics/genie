@@ -38,6 +38,7 @@ export function hostTynnPorts(options: HostTynnOptions): TynnAccountPorts {
         secrets: options.secrets,
         ...(options.machine ? { machine: true } : {}),
         ...(options.schedule ? { schedule: options.schedule } : {}),
+        ...(options.log ? { log: options.log } : {}),
         // Held to Tynn's min_genie (PM GC-1); with none to say, the API date alone decides.
         ...(options.genieVersion ? { genieVersion: options.genieVersion } : {}),
         cookies: {
