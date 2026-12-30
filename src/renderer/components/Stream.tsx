@@ -165,14 +165,14 @@ export function Stream({ rows, prepared: given, range = null, lanes, only = null
                           open: calls ? openCallState(row, calls, turnAt) : undefined,
                       }
                     : row.event.kind === 'divider'
-                      ? { summarisedTurns: summarised.get(row.id), agentName }
+                      ? { summarisedTurns: summarised.get(row.id), agentName, ...(row.event.phase === 'running' && !live ? { over: true } : {}) }
                       : row.event.kind === 'usage'
                         ? { agentName, onPlan }
                         : { agentName };
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, at, following, extra]);
+    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, at, following, extra, live]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;
