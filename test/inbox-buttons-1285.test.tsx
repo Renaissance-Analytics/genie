@@ -99,6 +99,12 @@ describe('what is read, saved and shown', () => {
         const i = await searched(); await click(i.hit(1)); await click(i.hit(2)); await i.load.yes(i.answer({ key: i.atlas, limit: 50 }), 1); await i.load.yes(i.answer({ key: i.atlas, limit: 50 }));
         expect(find('[data-focus="true"]')?.getAttribute('data-inbox-message')).toBe(i.note(2));
     });
+    it('and so when the one pressed first answers first: it is not shown in between', async () => {
+        const i = await searched(); await click(i.hit(1)); await click(i.hit(2)); await i.load.yes(i.answer({ key: i.atlas, limit: 50 }));
+        expect(find('[data-focus="true"]')).toBeNull();
+        await i.load.yes(i.answer({ key: i.atlas, limit: 50 }), 1);
+        expect(find('[data-focus="true"]')?.getAttribute('data-inbox-message')).toBe(i.note(2));
+    });
     it('a note that comes while Newest is asked for is read again after it', async () => {
         const i = await inbox({}, { newer: true }); i.hold(); const before = i.answer({ key: i.atlas, limit: 50 }); await click(NEWEST);
         i.comes(i.ATLAS, 'The third note'); await i.draw(); const at = i.asked.length; await i.load.yes({ ...before, newer: false });
@@ -108,7 +114,7 @@ describe('what is read, saved and shown', () => {
 
 describe('a message', () => {
     it('works until it is sent, by the button and by the key alike, and takes one press', async () => {
-        const i = await inbox(); await type(DRAFT, 'go on'); await enter(); await enter(); await click(SEND);
+        const i = await inbox(); await type(DRAFT, 'go on'); await enter(); expect(i.send.asked).toHaveLength(1); await enter(); await click(SEND);
         expect([i.send.asked, works(SEND), text(SEND), field(DRAFT).value]).toEqual([[[i.to, 'go on', []]], ['true', true], 'Sending…', 'go on']);
         await i.send.yes(); expect([field(DRAFT).value, find(SEND)?.getAttribute('aria-busy') ?? null]).toEqual(['', null]);
     });
