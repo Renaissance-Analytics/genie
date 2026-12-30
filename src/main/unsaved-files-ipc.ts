@@ -42,25 +42,23 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
     ipcMain.on('genie:unsaved-files-here', (event) => { knows(event.sender); });
     ipcMain.on('genie:unsaved-files-answer', (event, id, value) => { answered(event.sender.id, id, value); });
     // The window waits for these two, and Electron sends the FIRST `returnValue` that is set: it is set once, at the end, whatever was sent.
-    const answers = (channel: string, none: unknown, answer: (sender: Sender, ...args: unknown[]) => unknown): void => {
-        ipcMain.on(channel, (event, ...args) => {
-            let said = none;
-            try { said = answer(event.sender, ...args); } finally { event.returnValue = said; }
-        });
+    const answers = (none: unknown, answer: (sender: Sender, ...args: unknown[]) => unknown) => (event: { readonly sender: Sender; returnValue: unknown }, ...args: unknown[]): void => {
+        let said = none;
+        try { said = answer(event.sender, ...args); } finally { event.returnValue = said; }
     };
-    answers('genie:unsaved-files-take', NOTHING, (sender, rawAt, rawPanel, rawWhich) => {
+    ipcMain.on('genie:unsaved-files-take', answers(NOTHING, (sender, rawAt, rawPanel, rawWhich) => {
         const at = placeOf(rawAt), panel = panelOf(sender, rawPanel);
         if (at === null || panel === null) return NOTHING;
         const { only, without, documents } = (typeof rawWhich === 'object' && rawWhich !== null ? rawWhich : {}) as { only?: unknown; without?: unknown; documents?: unknown };
         return shelf.take(at, panel, { only: isText(only) ? only : undefined, without: texts(without), documents: texts(documents) });
-    });
-    answers('genie:unsaved-files-leave', null, (sender, rawAt, rawPanel, rawFiles) => {
+    }));
+    ipcMain.on('genie:unsaved-files-leave', answers(null, (sender, rawAt, rawPanel, rawFiles) => {
         const at = placeOf(rawAt), panel = panelOf(sender, rawPanel);
         if (at === null || panel === null) return null;
         shelf.leave(at, panel, files(rawFiles));
         freed(at, sender.id);
         return null;
-    });
+    }));
     ipcMain.handle('genie:unsaved-files-put', (event, rawAt, rawPanel, rawFiles, rawGone) => {
         const at = placeOf(rawAt), panel = panelOf(event.sender, rawPanel);
         if (at === null || panel === null) throw new Error('that is no file panel');

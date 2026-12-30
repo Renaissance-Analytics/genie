@@ -46,7 +46,7 @@ afterEach(async () => { for (const root of mounted) await act(async () => root.u
 
 const files = (): GenieBridge['files'] => ({
     ...NO_FILES, windows: rig.port,
-    open: async (_w, path) => ({ ok: true, path, ...disk[path]! }),
+    open: async (_w: string, path: string) => ({ ok: true, path, ...disk[path]! }),
     readBytes: async (_w: string, _p: string, path: string) => { const at = disk[path]; return at ? { ok: true, path, base64: b64(at.text), sha: at.sha } : { ok: false, path, error: 'ENOENT' }; },
     write: async (...a: unknown[]) => { wrote.push(a); return { ok: true, sha: 's9' }; },
     writeBytes: async (...a: unknown[]) => { wrote.push(a); return { ok: true, sha: 's9' }; },

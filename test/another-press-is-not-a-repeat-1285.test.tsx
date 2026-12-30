@@ -6,6 +6,7 @@ import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.
 import { HostingSurface, KnowledgeSurface, RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
 import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonInbox.js';
 import { EMPTY_FEATURES, newestSnapshot, type FeatureAction, type FeatureData, type RemoteSection } from '../src/renderer/features.js';
+import { whenDeleted } from '../src/renderer/kept-forms.js';
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
@@ -163,10 +164,13 @@ describe('a form', () => {
         expect(why()).toBeNull();
     });
     const TYPED: Record<string, string> = { 'a site': 'name', 'an engine': 'major' };
-    type Opened = ReactElement<{ adding: object }>;
-    const opens = (name: string, workspaceId: string) => { const one = FORMS[name]![1] as Opened; return cloneElement(one, { adding: { ...one.props.adding, workspaceId, repoPath: `/${workspaceId}` } }); };
+    type Opened = ReactElement<{ adding: { defaults: object } }>;
+    const opens = (name: string, workspaceId: string) => { const one = FORMS[name]![1] as Opened; return cloneElement(one, { adding: { ...one.props.adding, workspaceId, repoPath: `/${workspaceId}`, defaults: { ...one.props.adding.defaults, workspaceId } } }); };
     const field = (name: string) => seen(FORMS[name]![0])?.elements.namedItem(TYPED[name]!) as HTMLInputElement;
     const type = (name: string, text: string) => act(async () => { const el = field(name); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); await settle(); });
+    const cancel = (name: string) => act(async () => { [...seen(FORMS[name]![0])!.querySelectorAll('button')].find((el) => el.textContent === 'Cancel')!.click(); await settle(); });
+    // What is typed is kept by the window, beyond the form: each test begins without it.
+    beforeEach(() => { for (const workspace of ['w', 'v']) whenDeleted({ workspace })(); });
     const no = (name: string) => seen(FORMS[name]![0])?.querySelector('[data-form-refused]')?.textContent ?? null;
     it.each(Object.keys(TYPED))('for %s: refused in one workspace and then opened for another, it says nothing of the first', async (name) => {
         const [form, , , kind] = FORMS[name]!;
@@ -182,8 +186,11 @@ describe('a form', () => {
         await type(name, 'other');
         await show(opens(name, 'w')); expect([field(name).value, no(name)]).toEqual(['mine', 'not now']);
         await show(opens(name, 'v')); expect(field(name).value).toBe('other');
-        // Closed: that one begins anew, and the one put aside is not touched by it.
+        // Not there any more, as when the page is left: nothing is lost (Tynn #1360).
         await show(closed); expect(seen(form)).toBeNull();
+        await show(opens(name, 'v')); expect(field(name).value).toBe('other');
+        // Cancelled: that one begins anew, and the one put aside is not touched by it.
+        await cancel(name); await show(closed); expect(seen(form)).toBeNull();
         await show(opens(name, 'v')); expect(field(name).value).toBe(offered);
         await show(opens(name, 'w')); expect(field(name).value).toBe('mine');
     });
@@ -192,8 +199,9 @@ describe('a form', () => {
         await show(opens('a site', 'w')); expect([seen('add-service'), seen('add-site') === null]).toEqual([null, false]);
         const offered = field('a site').value; await type('a site', 'made');
         await show(opens('an engine', 'w')); expect(field('an engine').value).toBe('16');
-        // The site's own is closed by then: it begins anew.
-        await show(opens('a site', 'w')); expect(field('a site').value).toBe(offered);
+        // And so is the site's own (Tynn #1360), until it is cancelled.
+        await show(opens('a site', 'w')); expect(field('a site').value).toBe('made');
+        await cancel('a site'); await show(FORMS['a site']![2]); await show(opens('a site', 'w')); expect(field('a site').value).toBe(offered);
     });
     it('CONTROL: the no of a site is not said at an engine', async () => {
         refuses = 'docs.gen is taken';
