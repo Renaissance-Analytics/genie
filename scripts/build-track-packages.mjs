@@ -19,7 +19,7 @@
  *     then names the host the bridge brings (scripts/feed-host-identity.mjs: the one beside dist/main/host.js, or --host-script).
  *
  *   node scripts/build-track-packages.mjs installer --build <track build> --launcher <Genie.exe> [--from <packages>]
- *     Windows: the NSIS installer from a folder of Genie.exe and packages\ (this OS's client, browser and host packages,
+ *     Windows: the NSIS installer from a folder of Genie.exe and packages\ (this OS's client, browser, host and launcher packages,
  *     manifests and signatures), electron-builder --prepackaged: release/tracks/installer/Genie-<semver>-launcher-setup.exe
  *
  * The dist/ of `npm run build` and build/runtime's Caddy (scripts/fetch-caddy.ts) must be there first.
@@ -33,7 +33,7 @@ import { readHostIdentity } from './host-identity.mjs';
 import { packTrack } from './pack-track.mjs';
 import { leftOut } from './program-parts.mjs';
 import { APP_NOTICES, LAUNCHER_NOTICES, refuse, unlisted, writeLauncherNotices } from './third-party-notices.mjs';
-import { bridgeConfig, clientBuilderConfig, copyLicences, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
+import { bridgeConfig, clientBuilderConfig, copyLicences, hostPackageJson, INSTALLER_TRACKS, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutOver, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -207,14 +207,16 @@ async function installer(a) {
     await copyFile(resolve(a.launcher), join(dir, 'Genie.exe'));
     await copyLicences(ROOT, dir);
     await launcherNotices({ from, to: dir, platform, arch });
+    await hostPackageJson({ from, to: join(dir, 'packages'), platform, arch });
     let n = 0;
     for (const name of await readdir(from)) {
-        // This OS's client, browser and host: the launcher is the folder's Genie.exe.
-        if (!/^(client|browser|host)-.*-win32-x64\.(zip|manifest\.json|manifest\.json\.sig)$/.test(name)) continue;
+        // This OS's packages. The launcher is the folder's Genie.exe, and its package is for a Genie that is there already.
+        if (!/^(client|browser|host|launcher)-.*-win32-x64\.(zip|manifest\.json|manifest\.json\.sig)$/.test(name)) continue;
         await copyFile(join(from, name), join(dir, 'packages', name));
         n++;
     }
-    if (n !== 9) throw new Error(`the installer carries a package, a manifest and a signature per track (9 files); ${from} gave ${n}`);
+    if (n !== INSTALLER_TRACKS.length * 3) throw new Error(`the installer carries a package, a manifest and a signature per track (${INSTALLER_TRACKS.length * 3} files); ${from} gave ${n}`);
+    await layoutOver({ dir, out: join(ROOT, 'release', 'tracks', 'over') });
     const { build, Platform, Arch } = require('electron-builder');
     const config = launcherInstallerConfig(baseConfig(), { version: semverOf(a.build) });
     if (!a.signed) config.win = { ...config.win, signExecutable: false };
@@ -232,9 +234,9 @@ async function bridge(a) {
     await rm(dir, { recursive: true, force: true });
     await rm(join(ROOT, 'release', 'tracks', 'bridge'), { recursive: true, force: true });
     await mkdir(join(dir, 'packages'), { recursive: true });
-    // On Windows the installer puts the launcher at Genie.exe and carries the other three; on Linux the AppImage carries
-    // the launcher's own package too, which `install --from` puts in its track's folder.
-    const tracks = os === 'win' ? ['client', 'browser', 'host'] : ['client', 'browser', 'host', 'launcher'];
+    // The launcher's own package too: on Linux `install --from` puts it in its track's folder; on Windows, where the installer
+    // puts the launcher at Genie.exe, it is what a Genie that is there already updates its launcher from (Tynn #1532).
+    const tracks = INSTALLER_TRACKS;
     const ext = os === 'win' ? 'zip' : 'tar\\.zst';
     const wanted = new RegExp(`^(${tracks.join('|')})-.*-${platform}-${arch}\\.(${ext}|manifest\\.json|manifest\\.json\\.sig)$`);
     let n = 0;
@@ -249,6 +251,8 @@ async function bridge(a) {
     if (os === 'linux') await chmod(program, 0o755);
     await copyLicences(ROOT, dir);
     await launcherNotices({ from, to: dir, platform, arch });
+    await hostPackageJson({ from, to: join(dir, 'packages'), platform, arch });
+    if (os === 'win') await layoutOver({ dir, out: join(ROOT, 'release', 'tracks', 'over') });
     const { build, Platform, Arch } = require('electron-builder');
     const config = bridgeConfig(baseConfig(), { version: a.version, os, ...(a.feed ? { feed: a.feed } : {}) });
     if (os === 'win' && !a.signed) config.win = { ...config.win, signExecutable: false };

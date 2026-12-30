@@ -62,6 +62,8 @@ $Rows = @(
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
     'links',
+    'installer-over',
+    'installer-over-faults',
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
@@ -675,6 +677,18 @@ function Row-links {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'links' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'links'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9439'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
 }
+# THE DOWNLOADED INSTALLER OVER A GENIE THAT IS THERE (Tynn #1532; scripts/installer-over-running-row.mjs says what each
+# case proves): the published version before, installed by its own installer, and this tree's installer over it. Two rows,
+# as one machine has no time for all: what a person does, and what may go wrong.
+function Invoke-OverRow([string]$row, [string]$cases, [string]$port) {
+    Need-Build; Need-Tracks; Need-Rust; Need-TestMachine
+    Run 'the stand-in launcher' { node scripts/ci/standin-launcher.mjs --commit ba98721912a1eae46e3db146af2e5a12b2a39a40 --build 2026.12.29-1 --key (Join-Path $Setup 'THROWAWAY-manifest-public-key.txt') --out release/standin/Genie.exe }
+    $env:OVER_ROW_OUT = Join-Path $Out $row; $env:LAUNCHER_ROW_KEY_DIR = $Setup; $env:CDP_PORT = $port; $env:OVER_ROW_DEADLINE_MS = '2700000'
+    try { Run "installer-over-running-row $row" { node scripts/installer-over-running-row.mjs --cases $cases } }
+    finally { foreach ($k in 'OVER_ROW_OUT', 'LAUNCHER_ROW_KEY_DIR', 'CDP_PORT', 'OVER_ROW_DEADLINE_MS') { Remove-Item "Env:$k" -ErrorAction SilentlyContinue } }
+}
+function Row-installer-over { Invoke-OverRow 'installer-over' 'person,one-drive,silent,cancel,same,closed' '9470' }
+function Row-installer-over-faults { Invoke-OverRow 'installer-over-faults' 'older,foreign,swapped,killed,damaged,damaged-same' '9470' }
 function Row-version-skew {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'version-skew' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'version-skew'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9419'; LAUNCHER_ROW_DEADLINE_MS = '1800000' }
@@ -892,6 +906,8 @@ function Ceiling([string]$name) {
         { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         'links' { return 1800 }
+        'installer-over' { return 3300 }
+        'installer-over-faults' { return 3300 }
         default { return 600 }
     }
 }
