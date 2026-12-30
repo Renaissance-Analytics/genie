@@ -410,8 +410,16 @@ async function onlyItsUsers() {
         await sleep(500);
     };
     const project = (await ev(`window.genieTest.councils.overview()`)).projects[0];
-    const made = await ev((council) => window.genieTest.councils.act({ kind: 'create', council }), { name: 'Example Kit', domain: 'The packages every project here builds on', subjects: FOURTEEN, project, kind: 'convention', members: all, preset: 'majority', start: 'owner_gate' });
-    check(made?.ok === true, 'u0-a-council-of-twelve-with-fourteen-subjects', JSON.stringify(made));
+    // MADE BY HAND: who must vote is chosen by what it looks after, and said before it is made.
+    await goTo('genie://councils');
+    await press('[data-council-new]');
+    await fill('input[name="council-name"]', 'Example Kit'); await fill('input[name="council-domain"]', 'The packages every project here builds on'); await fill('input[name="council-subjects"]', FOURTEEN.join(', ')); await fill('input[name="council-kind"]', 'convention');
+    if (await has('[name="council-project"]')) await ev((to) => { const el = document.querySelector('select[name="council-project"]'); if (el) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, to); el.dispatchEvent(new Event('change', { bubbles: true })); } return true; }, project);
+    for (const one of all) await press(`[data-council-agent="${one}"]`);
+    await press('[data-council-pick="preset/majority"]'); await press('[data-council-pick="start/owner_gate"]');
+    check(Boolean(await says('[data-council-asks-why]', MAIL)) && (await ev(`document.querySelector('[data-council-pick="asks/users"]').getAttribute('aria-checked')`)) === 'true', 'u0a-about-a-package-its-users-are-chosen-and-it-says-why', await textOf('[data-council-asks-why]'));
+    await pictures('u0-a-new-council', '[data-council-pick^="asks/"]');
+    check(await press('[data-council-make]') && Boolean(await seen('[data-council-member]', 60_000)), 'u0-a-council-of-twelve-with-fourteen-subjects', (await textOf('[data-council-missing]')) ?? '');
     const { slug } = (await ev(`window.genieTest.councils.overview()`)).councils[0];
     for (const name of [maker, direct, unread, bystander]) await startAgent(name);
     const mailOf = async (name) => ((await tool(name, 'agentinbox', { action: 'receive', limit: 100, acknowledge: false })).messages ?? []).length;
@@ -509,6 +517,7 @@ try {
     await fill('input[name="council-name"]', 'UI kit'); await fill('input[name="council-domain"]', 'How the UI kit is written'); await fill('input[name="council-subjects"]', 'style'); await fill('input[name="council-kind"]', 'convention');
     for (const id of Object.values(AGENTS)) await press(`[data-council-agent="${id}"]`);
     await press('[data-council-pick="preset/consent"]'); await press('[data-council-pick="start/owner_gate"]');
+    check(Boolean(await seen('[data-council-asks-why]')) && (await ev(`document.querySelector('[data-council-pick="asks/subject"]').getAttribute('aria-checked')`)) === 'true', '2-about-a-convention-it-asks-by-subject-and-says-why', await textOf('[data-council-asks-why]'));
     check(Boolean(await says('[data-council-rules]', 'Time to vote')) && !(await off('[data-council-make]')), '2a-every-rule-is-shown-before-it-is-made', await textOf('[data-council-rules]'));
     await shot('2-new-council-filled');
     await press('[data-council-make]');

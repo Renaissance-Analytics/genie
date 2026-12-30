@@ -14,7 +14,7 @@ export interface Preset {
     readonly workflow: Omit<Workflow, 'schema' | 'project' | 'kind' | 'version' | 'initiation' | 'escalate_to' | 'key_id' | 'signature'>;
 }
 
-/** What a new council's votes cost its members (Tynn #1442): who uses the package is asked, and nobody else hears of it. */
-export const COST_RULES = { needs: 'vote', asks: 'users', others: 'nothing', delivery: 'at_once', closes: 'deadline', tells: 'each_vote' } as const satisfies Required<Pick<Workflow, (typeof COST_KEYS)[number]>>;
+/** What a new council's votes cost its members (Tynn #1442). `asks` is this unless it looks after a package (council-uses.ts `asksFit`) or somebody chose. */
+export const COST_RULES = { needs: 'vote', asks: 'subject', others: 'nothing', delivery: 'at_once', closes: 'deadline', tells: 'each_vote' } as const satisfies Required<Pick<Workflow, (typeof COST_KEYS)[number]>>;
 
 export const PRESETS: readonly Preset[] = [consent as Preset, majority as Preset, unanimous as Preset];

@@ -65,7 +65,7 @@ export function draftOf(w: WorkflowEdit): WorkflowDraft {
     return { project: w.project, kind: w.kind, start: typeof w.initiation === 'string' ? w.initiation : 'named', named: typeof w.initiation === 'string' ? [] : w.initiation.members, asks: w.asks ?? 'subject', ...decidesOf(w) };
 }
 /** A preset says how it is decided; for which proposals, and who starts them, stays the person's. */
-export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => ({ ...draft, asks: draft.asks ?? COST_RULES.asks, ...decidesOf(preset.workflow) });
+export const withPreset = (draft: WorkflowDraft, preset: Preset): WorkflowDraft => ({ ...draft, ...decidesOf(preset.workflow) });
 
 /** A whole number from `min`, or null. */
 export function whole(text: string, min: number, max = 1_000_000): number | null {

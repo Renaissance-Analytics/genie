@@ -244,6 +244,30 @@ function meant(named: string): (p: PackageId) => boolean {
 }
 
 /** For each member: why these packages concern it, or nothing. `strange`: names no reading knows. */
+/** A name as the words in it, each without a plural's s: `Date fields`, `@kit/date-field`. */
+const wordsIn = (name: string): string[] => name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+
+/**
+ * THE PACKAGES A COUNCIL LOOKS AFTER, before it is there: one member makes them, another uses them, and what its proposals touch
+ * names them. A council about a convention has none, whatever else its members share.
+ */
+export function looksAfter(readings: ReadonlyMap<string, Reading>, subjects: readonly string[]): readonly string[] {
+    const all = [...readings], said = subjects.map((s) => ({ name: s.trim().toLowerCase(), words: wordsIn(s) })).filter((s) => s.words.length);
+    const shared = all.flatMap(([maker, r]) => r.makes.filter((p) => all.some(([user, o]) => user !== maker && o.uses.some((u) => u.ecosystem === p.ecosystem && u.name === p.name))).map((p) => p.name));
+    return [...new Set(shared)].filter((name) => {
+        // Without its family: every package of a kit has that in its name.
+        const own = wordsIn(name.slice(name.lastIndexOf('/') + 1));
+        return said.some((s) => s.name === name.toLowerCase() || s.words.every((w) => own.includes(w)));
+    }).sort();
+}
+
+/** Who must vote in a council that is made now, unless somebody chooses: the users where it looks after a package, else by subject. */
+export function asksFit(readings: ReadonlyMap<string, Reading>, subjects: readonly string[]): { readonly asks: 'users' | 'subject'; readonly because: string } {
+    const names = looksAfter(readings, subjects), more = names.length - 3;
+    return names.length ? { asks: 'users', because: `Its members share ${names.slice(0, 3).join(', ')}${more > 0 ? ` and ${more} more` : ''}, which its proposals touch.` }
+        : { asks: 'subject', because: 'Its proposals touch no package that one member makes and another uses.' };
+}
+
 export function whoUses(readings: ReadonlyMap<string, Reading>, packages: readonly string[]): { readonly because: ReadonlyMap<string, readonly Because[]>; readonly strange: readonly string[] } {
     const all = [...readings.values()], made = new Map<string, Set<string>>(), key = (p: PackageId): string => `${p.ecosystem}:${p.name}`;
     for (const r of all) for (const m of r.makes) { const has = made.get(key(m)) ?? new Set<string>(); for (const n of m.needs) has.add(key(n)); made.set(key(m), has); }

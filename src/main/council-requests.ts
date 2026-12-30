@@ -10,6 +10,7 @@ import type { DeckItem } from '../core/deck.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import { AskedList } from './asked-list.js';
 import { flagsIn, heldBack, type Me } from './council-desk.js';
+import { asksFit, type Reading } from '../core/council-uses.js';
 import { councilSlug, type CouncilOwner } from './council-store.js';
 import type { CouncilPlan } from './council-maker.js';
 import { noteRefusal } from './council-notices.js';
@@ -32,6 +33,8 @@ export interface CouncilRequestPorts {
     /** The workspaces by the name in their address. */
     slugs(): ReadonlyMap<string, string>;
     env(workspaceId: string): Promise<EnvValues>;
+    /** What the manifests and lockfiles of these agents' workspaces say (Tynn #1442). */
+    uses(agents: readonly string[]): Promise<ReadonlyMap<string, Reading>>;
     /** Why the councils stand still, or null. */
     stopped(): string | null;
     /** What this agent asked for already in a council that is there, by its name (council-changes.ts). */
@@ -91,7 +94,8 @@ export class CouncilRequests {
     async ask(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }> {
         const project = input.project ?? this.#p.slugs().get(me.workspaceId) ?? '';
         if (![...this.#p.slugs().values()].includes(project)) throw new CouncilError(`There is no workspace ${JSON.stringify(project.slice(0, 80))} here for \`project\`. Nothing was asked`);
-        const ask = councilAskOf(input, project, (named) => this.#p.find(named));
+        const asked = councilAskOf(input, project, (named) => this.#p.find(named)), read = await this.#p.uses(asked.members.map((m) => m.id));
+        const ask: CouncilAsk = { ...asked, asks: asksFit(read, asked.subjects).asks };
         const rule = secretIn(ask, await this.#p.env(me.workspaceId));
         if (rule !== null) throw new CouncilError(`This holds what looks like ${rule}, and the person and other agents would read it. Nothing was asked`);
         // Signed with a key nobody keeps: whether the records would be taken, before a person is asked.

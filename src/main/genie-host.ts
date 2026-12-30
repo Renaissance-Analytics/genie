@@ -1201,11 +1201,11 @@ async function main(): Promise<void> {
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
     const councilChanges = new Set<() => void>();
-    const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
+    // Who uses a package (Tynn #1442): what each member's own workspace says. A hibernated one is on this computer too.
+    const packagesOf = councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; });
+    const councils = new HostCouncils({ home, keychain, uses: packagesOf, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
         // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
         ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
-        // Who uses a package (Tynn #1442): what each member's own workspace says. A hibernated one is on this computer too.
-        uses: councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; }),
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });
@@ -3259,7 +3259,7 @@ async function main(): Promise<void> {
         slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(), send: councilMail, log: say,
     };
     const councilRequests: CouncilRequests = new CouncilRequests({
-        ...councilAsks, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
+        ...councilAsks, uses: packagesOf, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
     });
     councils.asks = (me, input) => councilRequests.ask(me, input);
     // Other members in a council that is there (Tynn #1394), on the same Deck and by the same owner.
@@ -3323,7 +3323,7 @@ async function main(): Promise<void> {
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => councilOwner(tynnAccountNow),
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
-        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
+        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId), uses: packagesOf,
         weigh: (...args) => councilNotices.weigh(...args),
     });
     const councilsChanged = (): void => { for (const listener of [...councilChanges]) listener(); };

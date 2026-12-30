@@ -22,6 +22,8 @@ export interface CouncilsState {
     /** Which action that was, by its name. */
     readonly refusedBy: string | null;
     act(action: CouncilAction): Promise<CouncilAnswer>;
+    /** Who should vote in a new council of these: a question, so nothing is busy, said or refused by it. */
+    fit(members: readonly string[], subjects: readonly string[]): Promise<CouncilAnswer>;
     again(): void;
     /** Older finished proposals of the council that is open: they are being read, and to ask for them. */
     readonly reading: boolean;
@@ -85,7 +87,11 @@ export function useCouncils(bridge: CouncilsBridge | undefined, council: string 
         setBusy(null);
         return answer;
     }, [bridge, page]);
-    return { view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, refusedBy: refused?.page === page ? refused.by : null, act, again: () => { void reader.current(); },
+    const fit = useCallback(async (members: readonly string[], subjects: readonly string[]): Promise<CouncilAnswer> => {
+        if (!bridge) return { ok: false, reason: NO_HOST };
+        try { return await bridge.act({ kind: 'suggest-asks', members, subjects }); } catch (error) { return { ok: false, reason: words(error) }; }
+    }, [bridge]);
+    return { fit, view, proposal: read !== null && read.key === key ? read.proposal : undefined, failed, busy, said: said?.page === page ? said.text : null, refused: refused?.page === page ? refused.reason : null, refusedBy: refused?.page === page ? refused.by : null, act, again: () => { void reader.current(); },
         reading: finished !== null && finished !== shownBack && failed === null, older: () => { if (council !== null) setMore({ council, finished: (finished ?? FINISHED) + FINISHED }); },
         forget: () => setRefused(null) };
 }

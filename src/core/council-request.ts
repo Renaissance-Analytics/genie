@@ -1,4 +1,4 @@
-import { canonicalize, CouncilError, digest, PRESETS, type Preset } from './council/index.js';
+import { canonicalize, CouncilError, digest, PRESETS, type Asks, type Preset } from './council/index.js';
 import { COUNCIL_APPROVE, COUNCIL_ASK_PREFIX, oneLine } from './council-deck.js';
 import { weightsSaid, type Chosen } from './council-weights.js';
 import { ruleLines, rulesFor, type CharterRules, type RuleLine, type StartRule, type WorkflowRules } from './council-page.js';
@@ -30,6 +30,8 @@ export interface CouncilAsk {
     readonly name: string; readonly domain: string; readonly subjects: readonly string[]; readonly project: string; readonly kind: string; readonly why: string | null;
     readonly members: readonly PlanMember[]; readonly steward: string | null;
     readonly preset: Preset['id']; readonly start: StartRule; readonly rules: Readonly<Record<string, unknown>>;
+    /** Who must vote by what it looks after (Tynn #1442); one asked for before that has none. `rules` may say another. */
+    readonly asks?: Asks;
 }
 
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max;

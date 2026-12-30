@@ -31,7 +31,7 @@ async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
         send: async (mail) => { sent.push(mail); },
     };
     const start = () => {
-        const requests = new CouncilRequests({ ...ports, make: async (plan) => { await now.before?.(); return makeCouncil(r.councils.store(), r.councils.desk, plan, name); } });
+        const requests = new CouncilRequests({ ...ports, uses: async () => new Map(), make: async (plan) => { await now.before?.(); return makeCouncil(r.councils.store(), r.councils.desk, plan, name); } });
         const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), desk: { change: async (...args) => { await now.before?.(); return r.councils.desk.change(...args); } } });
         r.councils.asks = (me, input) => requests.ask(me, input);
         r.councils.asksChange = (me, input) => changes.ask(me, input);
