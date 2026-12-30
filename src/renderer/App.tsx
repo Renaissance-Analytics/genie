@@ -181,6 +181,7 @@ import { ShownComputerContext, useAlertFrom, useAtComputer, useReadHere } from '
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
+import { openYours } from '../core/feature-press.js';
 import { useComposerFocusLog } from './composer-focus-log.js';
 import type { AppInboxCardProps, AppInboxCardState } from './components/AppInboxCard.js';
 import type { AppSourceKind } from '../core/app-inbox.js';
@@ -1102,7 +1103,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What a phone that may only look says on every page (Tynn #1265).
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, host);
-    const answer = (item: DeckItem, optionId: string, answerNote?: string): void => {
+    const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
         switch (route.kind) {
@@ -1116,6 +1117,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note, route.request ?? null).then((r) => (r.ok ? null : { reason: refusalWords(r), ...(r.waiting ? { next: r.waiting } : {}) }), (error: unknown) => (error as Error).message));
                 return;
             case 'feature': {
+                // The host's own work: the button that asked shows it, and why not (Tynn #1616).
+                if (item.press?.option === optionId) return bridge.features.act({ kind: 'deck.answer', item, optionId });
                 const answered = bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).then(() => null, (error: unknown) => (error as Error).message);
                 // An approval leaves on the press, and says itself why it came back (Tynn #1255); anything else says it is going.
                 if (item.source === 'agent-question') { sendAnswer(item, answerNote ?? '', answered); return; }
@@ -2920,6 +2923,8 @@ function DesktopApp({ bridge }: AppProps) {
                         return;
                     case 'feature':
                         setDeckFormRefusal(null);
+                        // The host's own work: the button that asked shows it, and why not (Tynn #1616).
+                        if (item.press?.option === optionId) return shownHost.act({ kind: 'deck.answer', item, optionId }).then(() => undefined);
                         if (item.source === 'agent-question') {
                             // An approval leaves on the press, and comes back only with the host's refusal (Tynn #1255).
                             sendAnswer(item, note ?? '', shownHost.act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(() => null, (error: unknown) => {
@@ -2988,7 +2993,7 @@ function DesktopApp({ bridge }: AppProps) {
             // Live site panels — this machine's only (a remote bridge has none).
             sitePanels={resolvedBridge?.sitePanels}
             // Tynn #1103: a site panel's "Open in your browser" goes to this window's host, like a site row's.
-            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act({ kind: 'hosting.openInYourBrowser', host }).then(
+            onOpenSiteInYourBrowser={resolvedBridge?.sitePanels ? (host: string) => resolvedBridge.features.act(openYours(features.hosting?.sites ?? [], host)).then(
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}
@@ -3023,6 +3028,7 @@ function DesktopApp({ bridge }: AppProps) {
             onResumeAgent={(agent, path) => tellAgent(agent, resumeMessage(path))}
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
+            onLater={showAlert}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
             onTynnRecheck={resolvedBridge?.tynnRecheck ? () => resolvedBridge.tynnRecheck?.() : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
