@@ -452,9 +452,9 @@ describe('what the host asks its person to put back', () => {
         const host = await AttachHost.open({ file: join(dir, 'attach-report.json'), attach: { kind: 'another-machine', notRemoved: [] }, secrets: fakeKeychain(), mailInboxIds: async () => [] });
         const no = async () => {};
         await host.wire({
-            managed, tynn: () => ({ onRecord: true, signedIn: false }), githubLogin: () => 'sample-person', agentKeyIds: async () => [], workstation: async () => ({ id: ID, secret: `workstation/${TYNN}` }),
+            managed, tynn: () => ({ onRecord: true, signedIn: false }), githubLogin: () => 'sample-person', agentKeys: async () => [], workstation: async () => ({ id: ID, secret: `workstation/${TYNN}` }),
             deviceUrls: () => [], sites: () => 0, engines: () => 0, tynnWorkstationsUrl: `${TYNN}/account/workstations`,
-            act: { tynnSignIn: no, githubSignIn: no, agentKeys: async () => ({ ok: true, made: 0 }), workstationRegister: async () => ({ ok: false, reason: 'no' }) },
+            act: { tynnSignIn: no, githubSignIn: no, agentKey: async () => ({ ok: false, reason: 'no' }), workstationRegister: async () => ({ ok: false, reason: 'no' }) },
         });
         return host.view().map((i) => i.title);
     };
