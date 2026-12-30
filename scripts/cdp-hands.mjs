@@ -24,6 +24,8 @@ export async function click(p, selector, ms = 20_000) {
 }
 export const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.innerText?.replace(/\s+/g, ' ').trim() ?? null, sel);
 export const has = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) !== null, sel), ms);
+/** There, and drawn: a bubble at a button is there one frame before that, unseen and outside the window, to be measured. */
+export const drawn = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => { const e = document.querySelector(s); return e !== null && getComputedStyle(e).visibility === 'visible' && e.getBoundingClientRect().width > 0; }, sel), ms);
 export const gone = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) === null, sel), ms);
 /**
  * Windows PowerShell: whether process $at is $root or was started under it. Windows gives a number out again once its process has

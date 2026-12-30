@@ -193,6 +193,8 @@ function limitsScript() {
  * it another version. Launched without a profile nothing below changes.
  */
 const REVIEW = process.argv.map((a) => /^default_permissions="(genie-review-.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
+/** What its launch says of the tools, `name=value` as in Codex's settings: it is told back, never made up. */
+const TOOLS = process.argv.map((a) => /^(web_search|features[.][a-z0-9_]+)=(.*)$/.exec(a)).filter(Boolean).map(([, name, value]) => [name, JSON.parse(value)]);
 if (REVIEW !== null && process.argv.includes('--version')) {
     let version = '0.180.0';
     try { const s = JSON.parse(readFileSync(join(tmpdir(), 'genie-stub-codex-review'), 'utf8')); process.kill(s.owner, 0); version = s.version; } catch { /* the usual one */ }
@@ -469,7 +471,12 @@ function handle(frame) {
 
         case 'config/read':
             // This fixture has no inherited MCP servers or shell-policy overrides.
-            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {}, ...(REVIEW === null ? {} : { default_permissions: REVIEW }) } });
+            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {}, ...(REVIEW === null ? {} : { default_permissions: REVIEW, ...Object.fromEntries(TOOLS.filter(([name]) => !name.includes('.'))) }) } });
+            return;
+
+        case 'experimentalFeature/list':
+            if (REVIEW === null) { recordMethod(method, true); note(`unhandled request ${method}`); respond(id, {}); return; }
+            respond(id, { data: TOOLS.filter(([name]) => name.includes('.')).map(([name, enabled]) => ({ name: name.split('.')[1], enabled })), nextCursor: null });
             return;
 
         case 'command/exec':
