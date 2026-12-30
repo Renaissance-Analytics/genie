@@ -49,6 +49,12 @@ describe.each(Object.keys(ROWS))('%s', (name) => {
     });
 });
 
+describe('the system’s own', () => {
+    it('is as high from the start as with a Cancel in it, like the rows of the versions: it does not grow as it waits', () => {
+        expect(drawn(ROWS['the system’s own']![0]()).querySelector('[data-node-system-row]')!.className.split(' ')).toContain('min-h-11');
+    });
+});
+
 describe('a version', () => {
     const update = { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], system: null, available: [{ version: '24.1.1', installed: false }, { version: '22.1.1', installed: false }] };
     const row = '[data-node-version="22.1.0"]', draw = page('node', { node: update, defaults: { node: '24.1.0' } });
