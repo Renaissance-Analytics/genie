@@ -1,13 +1,18 @@
+import { connect } from 'node:net';
 import { Worker } from 'node:worker_threads';
 import { ToolDefinition, type JsonObject } from '@particle-academy/prism-mcp-server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Registration } from '../src/main/mcp-tools.js';
+import { LONG_HOLD_MS, LoopHold } from '../src/main/loop-hold.js';
 import { genieMcpServer, type GenieMcpServer } from '../src/main/mcp-server.js';
 
 /**
  * A TOOL CALL WHOSE CALLER HAS GONE BEFORE IT BEGAN DOES NOT RUN (Tynn #1629). While the host was busy with something long, calls came in
  * and their callers gave up. Once it went on, it read those calls and ran them all, up to twenty minutes late: the word that the caller is
  * gone comes just after the call itself.
+ *
+ * ONLY AFTER A LONG HOLD is that looked at. Without one every call begins at once, as ever: a caller that has ended its own side and still
+ * reads gets the answer it always got, which no wait before the call would leave it.
  */
 const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
 /** A client in a thread of its own, so it goes on while this one is held: it sends its calls, and leaves or stays. */
@@ -17,9 +22,9 @@ const net = require('node:net');
 parentPort.on('message', () => {
     let open = d.calls.length;
     for (const c of d.calls) {
-        const s = net.connect(d.port, '127.0.0.1', () => s.write(c.text, () => setTimeout(() => {
-            if (c.leaves === 'closes') s.destroy(); else if (c.leaves === 'resets') s.resetAndDestroy();
-            if (--open === 0) setTimeout(() => { Atomics.store(d.flag, 0, 1); Atomics.notify(d.flag, 0); }, 100);
+        const s = net.connect({ port: d.port, host: '127.0.0.1', allowHalfOpen: true }, () => s.write(c.text, () => setTimeout(() => {
+            if (c.leaves === 'closes') s.destroy(); else if (c.leaves === 'resets') s.resetAndDestroy(); else if (c.leaves === 'half') s.end();
+            if (--open === 0) setTimeout(() => { Atomics.store(d.flag, 0, 1); Atomics.notify(d.flag, 0); }, 1_000);
         }, 50)));
         let got = '';
         s.on('error', () => {});
@@ -31,9 +36,9 @@ parentPort.postMessage('ready');
 let server: GenieMcpServer | null = null, worker: Worker | null = null;
 afterEach(async () => { await worker?.terminate(); worker = null; await server?.stop(); server = null; });
 
-type Leaves = 'closes' | 'resets' | 'stays';
+type Leaves = 'closes' | 'resets' | 'half' | 'stays';
 /** The calls arrive while this thread is held; it goes on once each client has left or stays on. */
-async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string) {
+async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string, longHoldMs = 500) {
     const began: string[] = [], log: string[] = [];
     const tool = (name: string): Registration => ({
         definition: new ToolDefinition(name, 'Does something', { type: 'object', properties: { name: { type: 'string' }, handoff: { type: 'string' }, terminalId: { type: 'string', 'x-mcp-header': 'TerminalId' } } }),
@@ -42,7 +47,7 @@ async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: 
             return { text: `ran ${String(args.name)}`, isError: false };
         },
     });
-    server = genieMcpServer({ registrations: [tool('act'), tool('imDone')], port: 0, log: (line: string) => { log.push(line); } });
+    server = genieMcpServer({ registrations: [tool('act'), tool('imDone')], port: 0, longHoldMs, log: (line: string) => { log.push(line); } });
     const { url, token } = await server.start(), at = new URL(url), flag = new Int32Array(new SharedArrayBuffer(4));
     const text = ({ name, tool: which = 'act', args = {}, headers = [] }: (typeof calls)[number], id: number): string => {
         const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: which, arguments: { name, ...args }, _meta: META } });
@@ -72,6 +77,102 @@ describe('calls that came in while the host was held', () => {
             expect(r.answered).toEqual(['here']);
         });
     }
+});
+
+describe('what is looked at, and what is not', () => {
+    const accept = 'application/json, text/event-stream';
+
+    it('a caller that ended only its own side is not told apart from one that has gone: after a long hold its call is not begun', async () => {
+        const r = await held([{ name: 'half', leaves: 'half' }, { name: 'here', leaves: 'stays' }], accept);
+        expect(r.began).toEqual(['here']);
+        expect(r.log).toEqual(['tool call not begun, its caller had gone: act']);
+    });
+
+    it('a hold that is not long changes nothing: the calls begin, whoever has gone', async () => {
+        const r = await held([{ name: 'one', leaves: 'closes' }, { name: 'half', leaves: 'half' }, { name: 'here', leaves: 'stays' }], accept, 15_000);
+        expect([...r.began].sort()).toEqual(['half', 'here', 'one']);
+        expect(r.answered.sort()).toEqual(['half', 'here']);
+        expect(r.log).toEqual([]);
+    });
+
+    /** One call after the other, 15 ms apart, each ending its own side in its own way. This thread is never held. */
+    async function apart(ends: ReadonlyArray<'together' | 'after' | 'later'>) {
+        const at = new URL(server!.endpoint()!.url), token = server!.endpoint()!.token, answers: string[] = [];
+        await Promise.all(ends.map(async (end, i) => {
+            await new Promise((r) => setTimeout(r, i * 15));
+            const body = JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'act', arguments: { name: `${end}-${i}` }, _meta: META } });
+            const text = `POST ${at.pathname} HTTP/1.1\r\nHost: ${at.host}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nAccept: ${accept}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+            await new Promise<void>((over) => {
+                let got = '';
+                const s = connect({ port: Number(at.port), host: '127.0.0.1', allowHalfOpen: true }, () => {
+                    if (end === 'together') s.end(text); else s.write(text, () => { if (end === 'after') s.end(); else setTimeout(() => s.end(), 5); });
+                });
+                s.on('data', (part) => { got += String(part); });
+                s.on('error', () => over());
+                s.on('close', () => { if (got.includes(`ran ${end}-${i}`)) answers.push(`${end}-${i}`); over(); });
+            });
+        }));
+        return answers.sort();
+    }
+    const KINDS = Array.from({ length: 24 }, (_, i) => (['together', 'after', 'later'] as const)[i % 3]!);
+    const NAMES = KINDS.map((k, i) => `${k}-${i}`).sort();
+
+    it('WITHOUT A HOLD every call begins at once and is answered, however its caller ended its own side', async () => {
+        const began: string[] = [];
+        server = genieMcpServer({ port: 0, longHoldMs: 500, registrations: [{ definition: new ToolDefinition('act', 'Does something', { type: 'object', properties: { name: { type: 'string' } } }), handler: (args: JsonObject) => { began.push(String(args.name)); return { text: `ran ${String(args.name)}`, isError: false }; } }] });
+        await server.start();
+        expect(await apart(KINDS)).toEqual(NAMES);
+        expect(began.sort()).toEqual(NAMES);
+    });
+
+    it('and the same once the calls of a long hold have been read', async () => {
+        const r = await held([{ name: 'gone', leaves: 'closes' }], accept);
+        expect(r.began).toEqual([]);
+        expect(await apart(KINDS)).toEqual(NAMES);
+        expect(r.began.sort()).toEqual(NAMES);
+    });
+});
+
+describe('whether the loop is still at what came in during a long hold', () => {
+    const loop = () => {
+        let now = 0, idle = 0;
+        const hold = new LoopHold({ longMs: 1_000, now: () => now, idle: () => idle });
+        hold.start();
+        return { hold, held: (ms: number) => { now += 200 + ms; }, waits: (ms: number) => { now += ms; idle += ms; } };
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('from the end of a long hold until it waits for something to do, whichever comes first: the timer or a call', () => {
+        vi.useFakeTimers();
+        for (const timerFirst of [true, false]) {
+            const l = loop();
+            expect(l.hold.catchingUp()).toBe(false);
+            l.held(1_000);
+            if (timerFirst) l.hold.beat();
+            expect(l.hold.catchingUp()).toBe(true);
+            l.waits(0.02);
+            expect(l.hold.catchingUp(), 'asking what is there is not waiting').toBe(true);
+            l.waits(5);
+            expect(l.hold.catchingUp()).toBe(false);
+            expect(l.hold.catchingUp()).toBe(false);
+            l.hold.stop();
+        }
+    });
+
+    it('not after a shorter one, and not once it is stopped', () => {
+        vi.useFakeTimers();
+        const l = loop();
+        l.held(999);
+        expect(l.hold.catchingUp()).toBe(false);
+        l.hold.beat();
+        l.held(5_000);
+        l.hold.stop();
+        expect(l.hold.catchingUp()).toBe(false);
+    });
+
+    it('a long hold is longer than any that ordinary work was seen to make', () => {
+        expect(LONG_HOLD_MS).toBeGreaterThan(17_227);
+    });
 });
 
 describe('who sends once and never looks at the answer', () => {
