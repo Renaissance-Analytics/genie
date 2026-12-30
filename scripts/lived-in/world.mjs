@@ -57,6 +57,9 @@ const LONG_WORDS = [
 ].join('\n');
 
 /** Writes it all before Genie starts, and says what Genie is started with. */
+/** An id in the form Genie gives an account: its host does not start with another (main/accounts-host.ts). */
+export const SECOND_ID = 'account_5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e';
+
 export function seedLivedIn(home) {
     const runtime = join(home.genie, 'runtime'), shop = join(home.root, 'riverside-print-works-storefront'), notes = join(home.root, 'field-notes'), bin = join(home.root, 'bin');
     for (const [file, text] of Object.entries(FILES)) { mkdirSync(dirname(join(shop, file)), { recursive: true }); writeFileSync(join(shop, file), text); }
@@ -86,7 +89,7 @@ export function seedLivedIn(home) {
     const account = (accountId, provider, label, email, folder, legacy) => ({ id: accountId, provider, legacy, label, labelEdited: true, home: folder, identity: { name: null, email, plan: 'max' }, createdAt });
     writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude: 'account_legacy_claude' }, accounts: [
         account('account_legacy_claude', 'claude', LONG_ACCOUNT, 'storefront-team@example.invalid', join(home.home, '.claude'), true),
-        account('account_weekend', 'claude', SECOND_ACCOUNT, 'weekend-and-holiday-shift@example.invalid', join(home.genie, 'accounts', 'claude', 'account_weekend'), false),
+        account(SECOND_ID, 'claude', SECOND_ACCOUNT, 'weekend-and-holiday-shift@example.invalid', join(home.genie, 'accounts', 'claude', SECOND_ID), false),
         account('account_legacy_codex', 'codex', 'Account 1', null, join(home.home, '.codex'), true),
     ] }, null, 2));
     writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], finished: [], questions: [{

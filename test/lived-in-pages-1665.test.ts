@@ -1,11 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PAGE_WORDS } from '../src/core/address.js';
 import { parseRoute, WORKSPACE_VIEWS } from '../src/core/route.js';
 import { NAV_GROUPS } from '../src/core/settings-nav.js';
 import { parseTabs } from '../src/core/workspace-tabs.js';
+import { AccountsHost } from '../src/main/accounts-host.js';
 import { NO_PAGE, PAGES, WIDTHS } from '../scripts/lived-in/pages.mjs';
-import { AGENTS, SHOP, TABS } from '../scripts/lived-in/world.mjs';
+import { AGENTS, SECOND_ID, seedLivedIn, SHOP, TABS } from '../scripts/lived-in/world.mjs';
 
 /** The walk shows every page Genie has (Tynn #1665): one that is not in its list is looked at by nobody. */
 const routes = PAGES.map((p) => parseRoute(p.route));
@@ -41,5 +44,14 @@ describe('the workspace it walks through', () => {
         expect(parseTabs(JSON.stringify(TABS))).toEqual(TABS);
         expect(Object.values(AGENTS)).toHaveLength(10);
         expect(PAGES.filter((p) => p.route.includes(`workspace/${SHOP}`)).length).toBeGreaterThan(8);
+    });
+    it('has accounts Genie reads: its host does not start with one it cannot', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'lived-in-')), home = join(root, 'home'), genie = join(home, '.genie');
+        try {
+            mkdirSync(join(genie, 'runtime'), { recursive: true });
+            seedLivedIn({ root, home, genie, env: {} });
+            const host = await AccountsHost.open({ root: genie, legacyHomes: { claude: join(home, '.claude'), codex: join(home, '.codex') } });
+            expect(host.get(SECOND_ID)?.provider).toBe('claude');
+        } finally { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
     });
 });
