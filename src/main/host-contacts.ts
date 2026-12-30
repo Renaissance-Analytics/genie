@@ -188,7 +188,7 @@ export class HostContacts {
 
     /**
      * The person picks which agents here a contact sees, where they are the one who visits: `agents` are ticked, `off` were just
-     * taken off. One of the contact's that is neither and is not found here now was never asked about: it waits like any other.
+     * taken off. One of the contact's that is not found here now was never asked about: it waits like any other.
      */
     async show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> {
         const contact = this.book.contacts().find((c) => c.id === id);
@@ -197,7 +197,8 @@ export class HostContacts {
         if (contact.rights.on === 'yours') return { ok: false, reason: 'They see the agents of the workspaces you gave them.' };
         if (own === null) return { ok: false, reason: 'Genie cannot read your agents right now. Nothing was changed.' };
         const picked = shownAgents({ ...contact, ours: own.filter((o) => agents.includes(o.id)) }, own);
-        const waits = this.#waits(contact, contact.ours.filter((a) => !off.includes(a.id) && !own.some((o) => sameAgent(a, o))), this.#gone);
+        const kept = (a: ContactAgent): boolean => !off.includes(a.id) && (agents.includes(a.id) || !own.some((o) => sameAgent(a, o)));
+        const waits = this.#waits(contact, contact.ours.filter((a) => kept(a) && !picked.some((b) => sameAgent(a, b))), this.#gone);
         return this.book.show(id, [...waits, ...picked].slice(0, SHOWN_MAX));
     }
 
