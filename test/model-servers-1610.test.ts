@@ -48,7 +48,7 @@ describe('adding one', () => {
         ['too little room', { name: 'Two', address: OTHER, context: 100 }, /room/i], ['none at once', { name: 'Two', address: OTHER, atOnce: 0 }, /at once/i], ['a key with a line break', { name: 'Two', address: OTHER, key: 'a\nb' }, /one word/],
     ])('refused: %s', async (_what, more, says) => {
         const s = servers(); await added(s);
-        const r = await s.add({ name: 'Studio machine', address: STUDIO, ...more });
+        const r = await s.add({ ...{ name: 'Studio machine', address: STUDIO }, ...more });
         expect(r.ok === false && r.reason).toMatch(says);
         expect(s.all).toHaveLength(1);
         expect(secrets.size).toBe(0);
@@ -125,4 +125,7 @@ it('two changes at once do not lose one', async () => {
     const s = servers();
     await Promise.all([s.add({ name: 'One', address: STUDIO }), s.add({ name: 'Two', address: OTHER })]);
     expect(servers().all.map((x) => x.name)).toEqual(['One', 'Two']);
+    // The keychain takes its time: the second is judged when the first is there.
+    const twice = await Promise.all([s.add({ name: 'Three', address: 'http://192.168.1.30:1234', key: KEY }), s.add({ name: 'Three', address: 'http://192.168.1.31:1234', key: KEY })]);
+    expect(twice.map((r) => r.ok)).toEqual([true, false]);
 });
