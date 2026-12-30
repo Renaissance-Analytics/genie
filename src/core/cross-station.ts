@@ -136,7 +136,9 @@ export function opensFrom(entry: RosterEntry, senderShared: string | null): bool
 }
 
 /** Why a connection may not hand this host mail, or `null` when it may. */
-export function deliveryAdmission(c: { readonly isOwner: boolean; readonly readonly: boolean; readonly station?: string | null | undefined }): string | null {
+export function deliveryAdmission(c: { readonly isOwner: boolean; readonly readonly: boolean; readonly station?: string | null | undefined; readonly mail?: boolean }): string | null {
+    // A mail grant is made for exactly this (Tynn #426).
+    if (c.mail === true && c.station) return null;
     if (!c.isOwner) return "this workstation takes agent mail only from its owner's own workstations";
     if (c.readonly) return 'a read-only connection cannot hand this workstation mail';
     if (!c.station) return 'this connection does not say which of your workstations it comes from, so no mail is taken from it';
