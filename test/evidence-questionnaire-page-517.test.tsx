@@ -53,6 +53,18 @@ const draw = async (bridge: ComplianceBridge = complianceBridge(g.host, g.runs),
 const replies = async (...said: object[]) => { for (const [i, one] of said.entries()) { await until(`step ${i + 1}`, () => g.prompts.length === i + 1); await act(async () => { g.reply('wren', JSON.stringify(one)); }); } };
 const cell = (row: string, column: string) => at(`[data-table-row="${row}"] [data-table-cell="${column}"]`)?.textContent ?? null;
 
+describe('an agent that can do no review on this system (Tynn #1551)', () => {
+    it('Codex on Windows: no form is offered that could only be refused, and each card says who can', async () => {
+        await g.stop();
+        g = await reviews(dir, { provider: 'codex' });
+        await draw();
+        await until('the reviews are read', () => at(card(ASKED)) !== null);
+        expect(box.querySelectorAll('[data-review]').length).toBe(4);
+        expect(box.querySelectorAll('[data-review] [data-action]').length).toBe(0);
+        for (const c of box.querySelectorAll('[data-review]')) expect(c.textContent).toContain('Ask lark in this workspace, who can run it.');
+    });
+});
+
 describe('the customer questionnaire', () => {
     it('a person pastes the questions, answers what they know, and reads implemented, planned and unverified apart', async () => {
         await draw();

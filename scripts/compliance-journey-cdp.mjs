@@ -11,7 +11,8 @@
  * review on Linux only.
  *
  *   0  on Linux, first with a Codex too old for a review: the page says why it did not start and which agent can, and Retry runs it
- *      once Codex is new enough (Tynn #1461).
+ *      once Codex is new enough (Tynn #1461). On Windows, in a repo of its own whose agent is a Codex: each review says from the start
+ *      why that agent cannot do it and which one can, with no button that could only be refused (Tynn #1551).
  *   1  a person runs all four Flows from the page, in a repo that leaves the files out of git, and opens each result.
  *      After each one every file of the repo is compared: only its report, or the answers, may have changed.
  *   2  an agent starts the gap review with the `compliance` tool, over MCP with the key Genie gave it, and hears by mail.
@@ -59,7 +60,7 @@ const APPLY = 'builtin:which-obligations-apply', GAP = 'builtin:repo-gap-review'
 
 // ── TWO REPOS, an agent each: one leaves the files out of git, the other is on GitHub and leaves nothing out ──
 const h = makeHome('compliance-journey');
-const folders = { shop: join(h.root, 'shop'), storefront: join(h.root, 'storefront') };
+const folders = { shop: join(h.root, 'shop'), storefront: join(h.root, 'storefront'), ...(WIN ? { kiosk: join(h.root, 'kiosk') } : {}) };
 const AGENTS = { shop: { id: `agent_${'c1d2e3f4'.repeat(4)}`, name: 'atlas' }, storefront: { id: `agent_${'d1e2f3a4'.repeat(4)}`, name: 'meridian' } };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const FILES = {
@@ -77,9 +78,9 @@ for (const [name, at] of Object.entries(folders)) {
 writeFileSync(join(folders.shop, '.gitignore'), '.ai/compliance/\n');
 git(folders.storefront, 'remote', 'add', 'origin', 'https://github.com/example/storefront.git');
 writeFileSync(join(h.genie, 'runtime', 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
-/** The one in shop that gets a review everywhere, beside the Codex that is asked. */
+/** The one that gets a review everywhere, beside the Codex that is asked. */
 const CAN = { id: `agent_${'e1f2a3b4'.repeat(4)}`, name: 'juniper', provider: 'claude' };
-writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+writeFileSync(join(h.genie, 'runtime', 'agents.json'), JSON.stringify([...Object.entries(AGENTS), ...(WIN ? [['kiosk', { id: `agent_${'f1a2b3c4'.repeat(4)}`, name: 'cedar', provider: 'codex' }], ['kiosk', CAN]] : [['shop', CAN]])].map(([workspaceId, a]) => ({ provider: WIN ? 'claude' : 'codex', ...a, workspaceId, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 
 /** Every file of a repo by what is in it, git's own aside. */
 const filesOf = (workspace) => {
@@ -278,6 +279,30 @@ try {
     };
     await openTab('shop');
     check(await waitFor('[data-compliance-panel="workspace"]'), '1-the-tab-opens-on-what-applies', await text('main'));
+
+    if (WIN) {
+        await openTab('kiosk');
+        await runsTab();
+        const cards = await page(() => [...document.querySelectorAll('[data-review]')].map((c) => ({ id: c.getAttribute('data-review'), says: c.querySelector('[data-review-cannot]')?.textContent ?? null, buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()) })));
+        const WHY = 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ask juniper in this workspace, who can run it.';
+        check(cards.length === 4 && cards.every((c) => c.says === WHY && c.buttons.length === 0), '0e-a-codex-on-windows-each-review-says-why-not-and-who-can-with-no-button', JSON.stringify(cards));
+        check((await runsNow()).length === 0 && !(await has('[data-review-refused]')), '0f-nobody-pressed-and-nothing-was-run');
+        for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            await page((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); }, look);
+            await sleep(500);
+            await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), card(APPLY));
+            const wide = await page(() => [...document.querySelectorAll('[data-review-cannot]')].filter((p) => p.scrollWidth > p.clientWidth + 1 || p.getBoundingClientRect().right > innerWidth).length);
+            check(wide === 0, `0g-the-words-fit-${width}-${look}`, wide);
+            await shot(`00-a-codex-on-windows-${width}-${look}`);
+        }
+        await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+        await openTab('shop');
+        await runsTab();
+        const can = await page(() => [...document.querySelectorAll('[data-review]')].map((c) => ({ says: c.querySelector('[data-review-cannot]') !== null, button: c.querySelector('[data-action="run-review"], [data-action="fill-review"]') !== null })));
+        check(can.length === 4 && can.every((c) => !c.says && c.button), '0h-CONTROL-where-the-agent-can-every-review-has-its-button', JSON.stringify(can));
+    }
 
     if (!WIN) {
         writeFileSync(REVIEW, JSON.stringify({ owner: process.pid, version: '0.163.0' }));

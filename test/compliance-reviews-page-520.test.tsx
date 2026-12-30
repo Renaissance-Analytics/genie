@@ -67,6 +67,45 @@ const LIST = { id: 'CTRL-GOV-01', state: 'seen', text: 'A list is kept in docs/s
 const one = findings('gap-review', LIST);
 const reports = (...found: Parameters<typeof findings>[1][][]) => async (g: Reviews) => { for (const f of found) expect(await g.host.writeReport('shop', JSON.parse(findings('gap-review', ...f)))).toMatchObject({ ok: true }); };
 
+describe('an agent that can do no review on this system (Tynn #1551)', () => {
+    const WHY = 'A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ask lark in this workspace, who can run it.';
+    const said = (id: string) => at(`${card(id)} [data-review-cannot]`)?.textContent ?? null;
+    const buttons = () => all('[data-review] [data-action]').map((b) => b.getAttribute('data-action'));
+
+    it('Codex on Windows: each card says from the start why, and who can, and none has a button that could only be refused', async () => {
+        const g = await genie({ provider: 'codex' });
+        await runs(g);
+        const cards = all('[data-review]').map((c) => c.getAttribute('data-review')!);
+        expect(cards.length).toBeGreaterThan(1);
+        for (const id of cards) expect(said(id), id).toBe(WHY);
+        expect(buttons()).toEqual([]);
+        // Nobody pressed anything, and the host still refuses it itself.
+        expect(at('[data-review-refused]')).toBeNull();
+        expect(await g.host.runAsPerson('shop', GAP, 'person')).toMatchObject({ ok: false, reason: expect.stringContaining(WHY) });
+        expect(g.prompts).toEqual([]);
+    });
+
+    it.each([['claude', 'win32'], ['codex', 'linux'], ['claude', 'linux']] as const)('%s on %s can: nothing is said, and every card has its button', async (provider, platform) => {
+        const g = await genie({ provider, platform });
+        await runs(g);
+        const cards = all('[data-review]');
+        expect(cards.length).toBeGreaterThan(1);
+        for (const c of cards) expect(c.querySelector('[data-action="run-review"], [data-action="fill-review"]'), c.getAttribute('data-review')!).not.toBeNull();
+        expect(at('[data-review-cannot]')).toBeNull();
+    });
+
+    it('a window that only looks has no button there either, so it is told nothing', async () => {
+        const g = await genie({ provider: 'codex' });
+        await runs(g, { readOnly: true });
+        expect([at('[data-review-cannot]'), buttons()]).toEqual([null, []]);
+    });
+
+    it('Genie asks the same rule as the session does, of the agent that would be asked', () => {
+        const host = readFileSync(join(__dirname, '..', 'src/main/genie-host.ts'), 'utf8');
+        expect(host).toMatch(/agentFor: \(workspaceId\) => \{[^\n]*\n?[^\n]*cannot: reviewRefusal\(agent\.provider, process\.platform, hostRegistry\.listAgents\(\)\.filter\(\(a\) => a\.workspaceId === workspaceId && a\.id !== agent\.id\)\)/);
+    });
+});
+
 describe('four tabs, and the first is this workspace', () => {
     it('This workspace, Runs, Findings, Guides; it opens on what applies, never on the guides, and each workspace is on the one the person left it on', async () => {
         const g = await genie();

@@ -6,6 +6,7 @@ import type { BuiltinFlowsDeps } from '../../src/main/builtin-flows.js';
 import { ComplianceFiles, type ComplianceFilePorts } from '../../src/main/compliance-files.js';
 import { ComplianceHeld } from '../../src/main/compliance-held.js';
 import { ComplianceHost } from '../../src/main/compliance-host.js';
+import { reviewRefusal } from '../../src/core/compliance/review-rules.js';
 import { HeldMail } from '../../src/main/compliance-mail.js';
 import { ComplianceRuns } from '../../src/main/compliance-runs.js';
 import { FlowStore } from '../../src/main/flow-store.js';
@@ -33,6 +34,10 @@ export interface ReviewsOver {
     /** Who a person's review goes to. */
     readonly agent?: string | null;
     readonly today?: () => string;
+    /** Whose agent wren is; Claude Code, when a test says nothing. */
+    readonly provider?: 'claude' | 'codex';
+    /** The system Genie is on; Windows, when a test says nothing. */
+    readonly platform?: string;
     /** In place of the look at the files. */
     readonly look?: BuiltinFlowsDeps['look'];
     /** Where a run's answers go; a test of reports has none. */
@@ -56,15 +61,16 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
     const runs = new ComplianceRuns({ file: join(dir, 'home', 'compliance-runs.json'), log: (line) => { logs.push(line); }, now: () => Date.parse(`${today()}T10:00:00.000Z`) });
     const service = new FlowsService();
     const name = over.agent === undefined ? 'wren' : over.agent;
+    const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop'), platform = over.platform ?? 'win32';
+    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: n === 'wren' ? over.provider ?? 'claude' : 'claude', name: n }));
+    const refusalOf = (id: string): string | null => { const a = agents.find((x) => x.id === id); return a ? reviewRefusal(a.provider, platform, agents.filter((x) => x.workspaceId === a.workspaceId && x.id !== a.id)) : null; };
     const host = new ComplianceHost({
         folderOf: (id) => (['shop', 'other'].includes(id) ? join(dir, id) : null), files: door, today, flows: () => service.builtins(), runs,
-        agentFor: (id) => (name === null ? null : id === 'shop' ? { id: `agent-${name}`, name } : { id: 'agent-finch', name: 'finch' }),
+        agentFor: (id) => (name === null ? null : id === 'shop' ? { id: `agent-${name}`, name, cannot: refusalOf(`agent-${name}`) } : { id: 'agent-finch', name: 'finch', cannot: null }),
     });
-    const workspaceOf = (id: string) => (id === 'agent-finch' ? 'other' : 'shop');
-    const agents = ['wren', 'lark', 'finch'].map((n) => agentRecord({ id: `agent-${n}` as AgentId, workspaceId: workspaceOf(`agent-${n}`), provider: 'claude', name: n }));
     const sessions: { readonly agent: string; readonly events: DriverEvents }[] = [];
     const review = new ReviewSessions({
-        file: null, platform: 'win32', trusted: () => true, folder: (id) => join(dir, id),
+        file: null, platform, trusted: () => true, folder: (id) => join(dir, id),
         agent: (id) => agents.find((a) => a.id === id) ?? null, agentsIn: (ws) => agents.filter((a) => a.workspaceId === ws),
         driver: over.driver ?? ((r) => ({ events }) => { sessions.push({ agent: r.id, events }); return { cliSessionId: null, start: () => undefined, prompt: (text) => { prompts.push({ to: r.id, text: text as string }); }, kill: () => undefined, stop: async () => undefined }; }),
     });
