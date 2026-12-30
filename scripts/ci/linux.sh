@@ -45,7 +45,7 @@ ROWS=(
     trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
-    package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
+    package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host stop-remembers
     links
     installer-over
     installer-over-faults
@@ -686,6 +686,8 @@ row_move-workspace() { need_build && need_display && on_display timeout 1200 env
 # shared app (QUIT_CDP_OWN_HOME), its logs under ci-out/quit-keeps-host; its own watchdog (360 s) and cleanup end first.
 # Since Tynn #1058 L5 through the launcher (the package-tracks row's signed packages): after package-tracks in ROWS.
 row_quit-keeps-host() { need_build && need_tracks && need_display && on_display timeout 600 env QUIT_CDP_OWN_HOME=1 QUIT_CDP_OUT="$OUT/quit-keeps-host" CDP_PORT=9414 QUIT_CDP_INSPECT=9415 QUIT_CDP_DEADLINE_MS=540000 node scripts/quit-keeps-host-cdp.mjs; }
+# AFTER EVERY WAY OF STOPPING GENIE THE AGENTS THAT RAN COME BACK (Tynn #1602): Quit, the tray, `genie shut-down`, the host alone.
+row_stop-remembers() { need_build && need_tracks && need_display && on_display timeout 1260 node scripts/stop-remembers-cdp.mjs "$OUT/stop-remembers"; }
 # A data root attached to a rebuilt machine (host split P7.3, Tynn #419): a real genie-host on a real Secret Service, no window.
 row_rebuilt-machine() { need_install && need_keyring && timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/rebuilt-machine.mjs; }
 
@@ -1070,6 +1072,7 @@ ceiling() {
         site-open-in-your-browser) echo 480 ;;
         safe-mode|hang) echo 600 ;;
         quit-keeps-host) echo 660 ;;
+        stop-remembers) echo 1320 ;;
         cli-drain) echo 1560 ;;
         move-workspace) echo 1260 ;;
         flows|zip64) echo 1200 ;;
@@ -1289,7 +1292,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

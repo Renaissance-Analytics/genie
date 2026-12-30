@@ -43,7 +43,7 @@ describe('wired: trustRestart refuses before it stops anything', () => {
         // By the one start that asks Tynn first (main/agent-start.ts, Tynn #1277).
         expect(body).toMatch(/const started = await ports\.start\(record, /);
         expect(src).toMatch(/trustRestartOf\(\{[\s\S]{0,240}start: \(record, how\) => startAgent\(record, /);
-        expect(src).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => host\.start\(record, cwd, how\)/);
+        expect(src).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => comesBack\.startedHere\(record\.id, how\?\.why, \(\) => host\.start\(record, cwd, how\)\)/);
         expect(body, 'nothing is started, or asked of Tynn, before the refusal').not.toMatch(/ports\.start\([\s\S]*folderGone/);
     });
 
