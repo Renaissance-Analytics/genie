@@ -2821,9 +2821,10 @@ export class AgentSession {
         if (result.refused && result.killed === 0) return { ok: false, reason: 'the machine refused to end the call’s processes' };
         const ended = result.killed;
         const at = this.#now();
-        void this.#emitRow({ kind: 'notice', level: 'warning', message: callEndedNotice(call, cause, ended, at) });
-        // The agent is told in the turn it is in: a typed message reaches it mid-turn the same way.
-        try { this.deliver(callEndedText(call, cause, at), 'genie', null, { aside: true }); } catch { /* not running: there is no one to tell */ }
+        // The agent is told in the turn it is in: a typed message reaches it mid-turn the same way. The line comes after, and says what came of it.
+        let told: 'now' | 'later' | 'no';
+        try { told = this.deliver(callEndedText(call, cause, at), 'genie', null, { aside: true }) === null ? 'now' : 'later'; } catch { told = 'no'; }
+        void this.#emitRow({ kind: 'notice', level: 'warning', message: callEndedNotice(call, cause, ended, at, told) });
         this.#changed();
         return { ok: true, ended };
     }
