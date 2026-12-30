@@ -43,6 +43,8 @@ export type ReviewsReply = {
     readonly ok: true;
     /** The agent that does a review a person starts; null when the workspace has none. */
     readonly agent: string | null;
+    /** Why that agent can do none on this system, and who can (Tynn #1551); null when it can. An older host does not say it. */
+    readonly cannot?: string | null;
     readonly reviews: readonly SeenReview[];
     /** The newest first. */
     readonly history: readonly HistoryRow[];

@@ -44,8 +44,8 @@ export interface ComplianceHostPorts {
     readonly today?: () => IsoDate;
     /** Every run on this host (Tynn #520). */
     readonly runs?: ComplianceRuns;
-    /** Who does a review that a person starts. */
-    readonly agentFor?: (workspaceId: string) => { readonly id: string; readonly name: string } | null;
+    /** Who does a review that a person starts. `cannot`: why it can do none on this system, and who can. */
+    readonly agentFor?: (workspaceId: string) => { readonly id: string; readonly name: string; readonly cannot?: string | null } | null;
     /** Null while the flows are opening. */
     readonly flows?: () => ReviewFlows | null;
 }
@@ -142,9 +142,10 @@ export class ComplianceHost {
         const flows = await this.flows(workspaceId);
         if (!flows.ok) return flows;
         const [found, kept] = [await this.runs(workspaceId), await this.#runs.of(workspaceId)];
+        const agent = this.#agentFor(workspaceId);
         const history = historyOf(kept, found.ok ? found.reports : null, new Map(flows.flows.map((f) => [f.id, f.title])));
         return {
-            ok: true, agent: this.#agentFor(workspaceId)?.name ?? null,
+            ok: true, agent: agent?.name ?? null, cannot: agent?.cannot ?? null,
             reviews: flows.flows.map(({ id, title, says, needs }): SeenReview => {
                 const now = kept.find((r) => r.flow === id && r.end === null), report = found.ok ? found.reports.find((r) => r.review === reviewOf(id)) : undefined;
                 return {
