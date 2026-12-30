@@ -75,6 +75,10 @@ export interface RowProps {
     stacked?: boolean | undefined;
 }
 
+/** The room a title always has in its line; with less left beside the rest, the rest goes to the next line. */
+const TITLE_ROOM = 'min-w-[min(100%,10rem)] flex-1';
+/** Open, Answer and Dismiss stand side by side: one height, one shape. */
+const HEAD_BUTTON = 'shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 
 export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, onTell, formRefusal, refusedAnswer: refused, focusId, focusRef, onDismiss, now, initiallyExpanded, onTrustWorkspace, toastIds, stacked = false }: RowProps & { item: DeckItem }) {
     // A stale question's form is folded away until the person chooses to answer it anyway — its agent is not waiting.
@@ -91,6 +95,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const looking = useOnlyLook() !== null;
     const dismissable = !looking && onDismiss !== undefined && isDismissable(item);
     const focused = item.id === focusId;
+    const opens = Boolean(item.agentId) && item.source !== 'genie';
     const showForm = !looking && item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
@@ -133,7 +138,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             data-priority={item.priority}
             className={`${stacked ? 'flex min-h-0 flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
-            <div className="flex shrink-0 items-center gap-2 text-[13px]">
+            {/* What has no room beside the title goes on in the next line (Tynn #1536): never cut off, and the title is never squeezed away. */}
+            <div data-deck-head="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
                 {/* Blocking is the most important bit on the item, so it is the first thing on the row. An agent has
                     STOPPED — unless it no longer waits, and then the row says that instead. */}
                 {item.blocking && !stale ? <span data-blocking-dot className="size-2 shrink-0 rounded-full bg-[var(--warning)]" /> : null}
@@ -141,8 +147,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* The provider an item is about, as its logo (Tynn issue #770): a rate-limit notice names no account. */}
                 {item.provider ? <span data-deck-provider={item.provider} className="shrink-0 text-[var(--fg-3)]"><ProviderLogo provider={item.provider} size="sm" /></span> : null}
 
-                {item.agentName ? (
-                    <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} className="shrink-0 font-medium">
+                {/* A pop-up names the agent above, and its Open is the same door. */}
+                {item.agentName && !(stacked && opens) ? (
+                    <Button size="xs" type="button" data-deck-agent={item.agentId} onClick={() => onOpenItem(item)} title={item.agentName} className="max-w-full shrink-0 truncate font-medium">
                         {item.agentName}
                     </Button>
                 ) : null}
@@ -150,15 +157,15 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {/* An agent's question is titled by its header — short, plain — and set like a title. */}
                 {/* Anything else (a to-do, a message) is its own text: it wraps, read whole — the row is where it is read. */}
                 {onCard ? <span className="flex-1" /> : questions ? (
-                    <span data-deck-title={item.id} className="min-w-0 flex-1 truncate font-semibold text-[var(--fg-1)]">{title}</span>
+                    <span data-deck-title={item.id} className={`${stacked ? 'basis-full [overflow-wrap:anywhere]' : `${TITLE_ROOM} truncate`} font-semibold text-[var(--fg-1)]`}>{title}</span>
                 ) : (() => {
                     // A short bold title (Tynn #602): the item's first line, and all the closed row shows.
                     // The folded detail (Tynn #693) is something to open too, even under a title that fits.
                     const { preview, more: longer } = deckPreview(title);
                     const more = longer || Boolean(item.detail);
-                    if (!more) return <span data-deck-title={item.id} className="min-w-0 flex-1 break-words font-semibold text-[var(--fg-1)]">{preview}</span>;
+                    if (!more) return <span data-deck-title={item.id} className={`${TITLE_ROOM} break-words font-semibold text-[var(--fg-1)]`}>{preview}</span>;
                     return (
-                        <span data-deck-title={item.id} className="flex min-w-0 flex-1 items-baseline gap-2">
+                        <span data-deck-title={item.id} className={`flex ${TITLE_ROOM} items-baseline gap-2`}>
                             {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : stacked ? (
                                 // A pop-up is narrow: its title goes on in a second line (Tynn #1363). It is plain words: beside the
                                 // pop-up's own buttons a title in a button's frame was one more of them (Tynn #1435).
@@ -181,8 +188,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     <time data-deck-age={item.id} dateTime={new Date(item.at).toISOString()} className="shrink-0 text-[12px] text-[var(--fg-4)]">{ageLabel(item.at, now)}</time>
                 ) : null}
                 {/* Open: the agent it is about — a door, for when the answer needs its context. */}
-                {item.agentId && item.source !== 'genie' ? (
-                    <Button size="xs" type="button" data-action="deck-open" data-deck-open={item.id} onClick={() => onOpenItem(item)} className="shrink-0 rounded px-1.5 text-[12px] text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
+                {opens ? (
+                    <Button size="xs" type="button" data-action="deck-open" data-deck-open={item.id} onClick={() => onOpenItem(item)} className={HEAD_BUTTON}>
                         Open
                     </Button>
                 ) : null}
@@ -190,9 +197,15 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 {item.answer.kind === 'inline' && item.source !== 'agent-question' && !stacked ? (
                     <InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inRow />
                 ) : null}
+                {/* A stale question's form is folded: opened from here, answered all the same. */}
+                {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
+                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className={HEAD_BUTTON}>
+                        Answer
+                    </Button>
+                ) : null}
                 {/* A stale question goes in one click (its form is folded; once opened, its own Dismiss carries the notes). */}
                 {stale && dismissable && !showForm ? (
-                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className="shrink-0 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
+                    <HostButton {...dismissing} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={formGoing} run={() => onDismiss?.(item, [])} title="Put this question aside; the agent is told" className={HEAD_BUTTON}>
                         Dismiss
                     </HostButton>
                 ) : null}
@@ -225,13 +238,6 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * note, Answer and Dismiss (which carries the notes too). Keyed by the question, never its revision: one its
              * agent updated keeps the form and what is typed in it (Tynn #1250). A stale one is folded behind "Answer anyway".
              */}
-            {item.answer.kind === 'form' && questions && stale && !showForm && !looking ? (
-                <div className="mt-2">
-                    <Button size="xs" type="button" data-action="deck-answer-anyway" data-deck-answer-anyway={item.id} onClick={() => setOpened(true)} className="rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
-                        Answer
-                    </Button>
-                </div>
-            ) : null}
             {/* A refused action on this row is said here (Tynn #600); an open form says it beside its own buttons. */}
             {formRefusal?.itemId === item.id && !showForm ? (
                 <p data-deck-refusal={item.id} role="alert" className="mt-2 text-xs text-[var(--danger)]">{formRefusal.reason}</p>
@@ -337,7 +343,7 @@ function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { 
     useEffect(() => { if (!busy) setPressed(null); }, [busy]);
     if (looking) return null;
     return (
-        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex shrink-0 items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
+        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
             {options.map((option) => (
                 <Button size="xs"
                     key={option.id}
