@@ -14,6 +14,10 @@
  *
  * The very first boot of a Genie that writes the marker finds neither the marker nor this record: there was no run of it
  * to end, and it is not safe mode (an upgrade from a Genie before this one would otherwise always start in it).
+ *
+ * A CLOUD WORKSTATION IS UNATTENDED (Tynn #1618): nobody sits there to start its agents again, so ONE unclean end is a normal
+ * start, and who ran goes on ({@link BootDecision.comingBack}). Safe mode is for the crash loop only, and its machine going
+ * down counts as an end like any other: nothing else would see one that takes its machine with it again and again.
  */
 
 /** Written LAST by genie-host's own clean end, removed at its boot (`<genieRoot>/runtime/clean-exit.json`). */
@@ -43,7 +47,12 @@ export interface Alive {
     readonly at: number;
     readonly pid: number;
     readonly agents: readonly string[];
+    /** Those of them with a turn in flight. Only an unattended host writes it; absent = not known. */
+    readonly midTurn?: readonly string[];
 }
+
+/** Who an unattended host's sudden end cut off: to be started again, those mid-turn told to go on. */
+export interface ComingBack { readonly running: readonly string[]; readonly midTurn: readonly string[] }
 
 export interface SafeModeRecord {
     /** When each recent unclean end happened (its run's last sign of life), oldest first. */
@@ -99,7 +108,8 @@ export function parseAlive(raw: string | null): Alive | null {
     const o = objectOf(raw);
     // A sign of life without its list is a partial one: not believed (the one before it is read instead).
     if (!o || !isNumber(o.at) || !Array.isArray(o.agents)) return null;
-    return { at: o.at, pid: isNumber(o.pid) ? o.pid : 0, agents: o.agents.filter((a): a is string => typeof a === 'string') };
+    const texts = (v: readonly unknown[]): string[] => v.filter((a): a is string => typeof a === 'string');
+    return { at: o.at, pid: isNumber(o.pid) ? o.pid : 0, agents: texts(o.agents), ...(Array.isArray(o.midTurn) ? { midTurn: texts(o.midTurn) } : {}) };
 }
 
 /** `absent` = no record (the first boot of this Genie); `unreadable` = there is one, and it is not believed. */
@@ -117,6 +127,8 @@ export interface BootDecision {
     readonly crashLoop: boolean;
     readonly agents: readonly string[];
     readonly record: SafeModeRecord;
+    /** Set after one sudden end of an unattended host, which is no safe mode. */
+    readonly comingBack?: ComingBack;
 }
 
 /** What this boot is: from the marker, the record and the last run's last sign of life. */
@@ -126,6 +138,8 @@ export function bootDecision(input: {
     readonly machineBootedAt?: number;
     /** Whether the last run left a crash record of its own (a hang, an exit code): asked only when it matters. */
     readonly leftATrace?: () => boolean;
+    /** Nobody sits at this machine (a cloud workstation). */
+    readonly unattended?: boolean;
 }): BootDecision {
     const { cleanExit, alive, now } = input;
     if (input.record === 'absent' && cleanExit === null) {
@@ -138,19 +152,17 @@ export function bootDecision(input: {
     }
     // THE MACHINE WENT DOWN, NOT GENIE (Tynn #598): the last run's last sign of life is from before this machine booted, and
     // it left no crash record of its own. A restart, a shutdown or a power cut ended it, as it ended everything else.
-    if (alive !== null && input.machineBootedAt !== undefined && alive.at < input.machineBootedAt && input.leftATrace?.() === false) {
+    if (input.unattended !== true && alive !== null && input.machineBootedAt !== undefined && alive.at < input.machineBootedAt && input.leftATrace?.() === false) {
         return { active: record.kept, at: record.kept ? (record.uncleanEnds.at(-1) ?? null) : null, crashLoop: record.kept, agents: [], record };
     }
     const end = alive?.at ?? now;
     const previous = record.uncleanEnds.at(-1);
     const loop = record.kept || (previous !== undefined && Math.abs(end - previous) <= CRASH_LOOP_MS);
-    return {
-        active: true,
-        at: end,
-        crashLoop: loop,
-        agents: alive?.agents ?? [],
-        record: { uncleanEnds: [...record.uncleanEnds, end].slice(-KEPT_ENDS), kept: loop },
-    };
+    const seen: SafeModeRecord = { uncleanEnds: [...record.uncleanEnds, end].slice(-KEPT_ENDS), kept: loop };
+    if (input.unattended === true && !loop) {
+        return { active: false, at: null, crashLoop: false, agents: [], record: seen, comingBack: { running: alive?.agents ?? [], midTurn: alive?.midTurn ?? [] } };
+    }
+    return { active: true, at: end, crashLoop: loop, agents: alive?.agents ?? [], record: seen };
 }
 
 /** The banner's first line: "Genie didn't shut down cleanly at 11:12 PM (unknown). Nothing was started." */

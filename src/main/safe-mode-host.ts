@@ -6,8 +6,10 @@ import { crashCause } from '../core/crash-record.js';
 import {
     ALIVE_FILE, ALIVE_PREV_FILE, CLEAN_EXIT_FILE, NOT_SAFE, SAFE_MODE_FILE, UNKNOWN_CAUSE,
     bootDecision, parseAlive, parseCleanExit, parseRecord,
-    type SafeModeItem, type SafeModeRecord, type SafeModeView,
+    type ComingBack, type SafeModeItem, type SafeModeRecord, type SafeModeView,
 } from '../core/safe-mode.js';
+
+type Beat = { at: number; pid: number; agents: string[]; midTurn?: string[] };
 
 /**
  * SAFE MODE, GENIE-HOST'S (Tynn #386; core/safe-mode.ts has the rules). Opened ONCE by the host at its boot, right after
@@ -39,7 +41,7 @@ export class SafeMode {
         this.#view = view;
     }
 
-    static open(runtimeDir: string, options: { readonly now?: () => number; readonly pid?: number; readonly log?: (line: string) => void; readonly cause?: () => string; readonly asyncBeat?: boolean; readonly machineBootedAt?: () => number; readonly untilServed?: string } = {}): SafeMode {
+    static open(runtimeDir: string, options: { readonly now?: () => number; readonly pid?: number; readonly log?: (line: string) => void; readonly cause?: () => string; readonly asyncBeat?: boolean; readonly machineBootedAt?: () => number; readonly untilServed?: string; readonly unattended?: boolean } = {}): SafeMode {
         const now = options.now ?? Date.now;
         const log = options.log ?? (() => {});
         mkdirSync(runtimeDir, { recursive: true });
@@ -60,6 +62,7 @@ export class SafeMode {
             record: parseRecord(read(SAFE_MODE_FILE)),
             alive: parseAlive(read(ALIVE_FILE)) ?? parseAlive(read(ALIVE_PREV_FILE)),
             now: now(),
+            ...(options.unattended === true ? { unattended: true } : {}),
             ...(bootedAt !== undefined ? { machineBootedAt: bootedAt } : {}),
             // Only a run that ended with no record of its own: a hang or an exit code is a crash whatever followed it.
             ...(options.cause ? { leftATrace: () => { const c = causeOf(); return c !== crashCause(null) && c !== UNKNOWN_CAUSE; } } : {}),
@@ -73,6 +76,7 @@ export class SafeMode {
             : NOT_SAFE;
         const mode = new SafeMode(runtimeDir, now, options.pid ?? process.pid, log, decision.record, view);
         mode.#asyncBeat = options.asyncBeat === true;
+        mode.#comingBack = decision.comingBack ?? null;
         // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
         // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
         // the build before it finds that build's clean end still there.
@@ -82,8 +86,13 @@ export class SafeMode {
         } else rmSync(join(runtimeDir, CLEAN_EXIT_FILE), { force: true });
         mode.#writeRecord();
         if (view.active) log(`safe mode: the last run did not end cleanly${decision.crashLoop ? ' (a crash loop: kept until the person leaves it)' : ''}; nothing starts by itself`);
+        if (mode.#comingBack) log(`the last run did not end cleanly; its ${mode.#comingBack.running.length} agents go on by themselves (${mode.#comingBack.midTurn.length} mid-turn)`);
         return mode;
     }
+
+    #comingBack: ComingBack | null = null;
+    /** Who one sudden end of a cloud workstation cut off (Tynn #1618); `null` = there was none, or safe mode holds them. */
+    comingBack(): ComingBack | null { return this.#comingBack; }
 
     /** The run before this one's marker, kept until this host serves. */
     #holdsMarker = false;
@@ -144,8 +153,8 @@ export class SafeMode {
      * The host's sign of life: when, and which agents have a session. What the next start reads if this run dies. The one
      * before it is kept beside it (written first, atomically too), so a kill that cuts this write leaves a good one to read.
      */
-    beat(agents: readonly string[]): void {
-        const now = { at: this.#now(), pid: this.#pid, agents: [...agents] };
+    beat(agents: readonly string[], midTurn?: readonly string[]): void {
+        const now: Beat = { at: this.#now(), pid: this.#pid, agents: [...agents], ...(midTurn ? { midTurn: [...midTurn] } : {}) };
         if (this.#asyncBeat) {
             // OFF THE THREAD (Tynn #538): the latest beat waits for the one being written; beats meanwhile fold into it.
             this.#pendingBeat = now;
@@ -156,8 +165,8 @@ export class SafeMode {
         this.#writeAtomic(ALIVE_FILE, now);
         this.#lastAlive = now;
     }
-    #lastAlive: { at: number; pid: number; agents: string[] } | null = null;
-    #pendingBeat: { at: number; pid: number; agents: string[] } | null = null;
+    #lastAlive: Beat | null = null;
+    #pendingBeat: Beat | null = null;
     #draining: Promise<void> | null = null;
     #temp = 0;
 
