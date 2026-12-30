@@ -3511,6 +3511,14 @@ export class SessionHost {
         return result;
     }
 
+    /** Resolves when nothing is left in any agent's line (`#inOrder`), or after `ms`, whichever is first. */
+    async #decidedWithin(ms: number): Promise<void> {
+        let late = false, timer: ReturnType<typeof setTimeout> | undefined;
+        const over = new Promise<void>((resolve) => { timer = setTimeout(() => { late = true; resolve(); }, ms); });
+        while (this.#promptActions.size > 0 && !late) await Promise.race([Promise.all(this.#promptActions.values()), over]);
+        clearTimeout(timer);
+    }
+
     /** The panel's "still on / stays on" count changed: its windows read the accounts again. A listener's failure is its own. */
     #movesChanged(): void {
         try { this.#onMovesChanged?.(); } catch { /* not the move's */ }
@@ -4371,12 +4379,16 @@ export class SessionHost {
      * after the stop returns; a wait that begins right after the stop has already looked, and the reply is lost with
      * the process. Measured in Electron on omarchy-test (2026-10-21): a thread write not awaited before the quit
      * proceeded reached the file 0 times in 20, and left the thread's lock file behind every time.
+     *
+     * And for what is still being decided about a stopped agent's messages (`#inOrder`, Tynn #1578): that is written after
+     * the stop too, by no session, so `settled()` does not know of it. It may read a chat that does not answer: bounded the
+     * same, and the next start decides it then.
      */
     async drained(exitWithinMs: number): Promise<void> {
         // Stops still reading, reaping or verifying (Genie's asynchronous tree, genie#1201): a quit before their kill would
         // leave the provider behind. Bounded by the caller's own wait.
         await Promise.all([...this.#ending.values()].map((e) => e.catch(() => undefined)));
-        await Promise.all([...this.#stopped].filter((s) => s.exit === null).map((s) => s.exitedWithin(exitWithinMs)));
+        await Promise.all([this.#decidedWithin(exitWithinMs), ...[...this.#stopped].filter((s) => s.exit === null).map((s) => s.exitedWithin(exitWithinMs))]);
         await this.settled();
     }
 

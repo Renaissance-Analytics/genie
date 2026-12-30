@@ -16,6 +16,8 @@ export interface Press {
     readonly work?: { readonly action: string; readonly of: string };
     /** Whether the host shows its outcome now, and did not before. */
     readonly over?: (before: HostSays | null, now: HostSays) => boolean;
+    /** The key its refusal is kept under, where a button's own changes with what is picked (Tynn #1547); its own when absent. */
+    readonly refusedAs?: string;
     /** The computer it was asked of: only what that one says ends it. */
     readonly at?: string;
 }
@@ -47,13 +49,13 @@ export class Working {
         const run: Press & { late: boolean; listed: 'never' | 'now' | 'before'; readonly wait: () => void } = { ...press, late: false, listed: 'never', wait };
         this.#on.set(key, run);
         wait();
-        this.#failed.delete(key);
+        this.#failed.delete(press.refusedAs ?? key);
         this.#emit();
         const end = (reason: string | null) => {
             clearTimeout(waited);
             // One that was started anew meanwhile answers for itself, and one that is over says no more.
             if (this.#on.get(key) !== run) return;
-            this.#on.delete(key); if (reason !== null) this.#failed.set(key, { ...press, reason });
+            this.#on.delete(key); if (reason !== null) this.#failed.set(press.refusedAs ?? key, { ...press, reason });
             this.#emit();
         };
         const theirs: Theirs = (choice) => { clearTimeout(waited); return choice.finally(wait); };

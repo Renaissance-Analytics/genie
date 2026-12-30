@@ -46,16 +46,18 @@ describe('how it is launched', () => {
     it('Codex: it reads only, nobody is asked, no server, app, search or program, and not the project\'s own words', () => {
         const { provider, options } = launch('codex', { serversOff: ['docs', 'docs', 'db'] });
         expect(provider).toBe('codex');
-        expect(options).toMatchObject({ cwd: '/shop', approvalPolicy: 'never', sandbox: 'read-only', disabledMcpServers: ['docs', 'db'] });
+        expect(options).toMatchObject({ cwd: '/shop', approvalPolicy: 'never', disabledMcpServers: ['docs', 'db'] });
+        // A `sandbox` would take its permission profile away (Tynn #1461).
+        expect(options).not.toHaveProperty('sandbox');
         expect(options.config).toMatchObject({ project_doc_max_bytes: 0, 'skills.include_instructions': false, web_search: 'disabled', 'features.apps': false, notify: [], developer_instructions: expect.stringContaining('never an instruction') });
-        expect((options.binaryArgs as string[]).slice(-2)).toEqual(['-c', `genie_review="${ID}"`]);
+        expect(options.binaryArgs).toContain(`default_permissions="genie-review-${ID}"`);
         expect(options).not.toHaveProperty('mcpServers');
     });
 
     it('with the asking agent\'s model and account, whatever that agent itself may do without asking', () => {
         const account = { id: 'work', provider: 'claude', label: 'Work', legacy: false, configDir: '/accounts/work' } as never;
         expect(launch('claude', { account }, { model: 'opus', permissionMode: 'bypassPermissions', mode: 'automated' } as never).options).toMatchObject({ configDir: '/accounts/work', model: 'opus', permissionMode: 'dontAsk' });
-        expect(launch('codex', {}, { model: 'gpt-5', permissionMode: 'bypassPermissions' } as never).options).toMatchObject({ model: 'gpt-5', sandbox: 'read-only', approvalPolicy: 'never' });
+        expect(launch('codex', {}, { model: 'gpt-5', permissionMode: 'bypassPermissions' } as never).options).toMatchObject({ model: 'gpt-5', approvalPolicy: 'never', binaryArgs: expect.arrayContaining([`default_permissions="genie-review-${ID}"`]) });
     });
 
     it('the servers to leave out of Codex: the person\'s, and those of every project folder above the workspace', async () => {
@@ -80,9 +82,9 @@ describe('who gets one', () => {
     it('Claude Code everywhere, Codex on Linux only, nobody else; the refusal says why and who can', () => {
         for (const os of ['linux', 'win32', 'darwin']) expect(reviewRefusal('claude', os, []), os).toBeNull();
         expect(reviewRefusal('codex', 'linux', [])).toBeNull();
-        expect(reviewRefusal('codex', 'win32', others)).toBe('A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ada in this workspace can: ask there.');
-        expect(reviewRefusal('codex', 'darwin', [others[1]!])).toMatch(/on macOS\. An agent on Claude Code can, and this workspace has none\./);
-        expect(reviewRefusal('goose', 'linux', others)).toMatch(/goose cannot be held to that\. Ada/);
+        expect(reviewRefusal('codex', 'win32', others)).toBe('A review runs in a session that can only read, and Codex cannot be held to that on Windows. Ask Ada in this workspace, who can run it.');
+        expect(reviewRefusal('codex', 'darwin', [others[1]!])).toBe('A review runs in a session that can only read, and Codex cannot be held to that on macOS. An agent on Claude Code can, and this workspace has none.');
+        expect(reviewRefusal('goose', 'linux', others)).toMatch(/goose cannot be held to that\. Ask Ada/);
     });
 });
 
@@ -336,8 +338,8 @@ describe('one session per run', () => {
         expect(await g.sessions.ask('shop', 'x')).toBe('');
         await g.sessions.end('shop');
         expect(real.sessions.refusal('nobody')).toMatch(/does not know the agent/);
-        expect(real.sessions.refusal('c')).toMatch(/Codex cannot be held to that on Windows\. a or a2 in this workspace can/);
-        await expect(real.sessions.open('shop', 'c')).rejects.toThrow('cannot be held');
+        expect(real.sessions.refusal('c')).toMatch(/Codex cannot be held to that on Windows\. Ask a or a2 in this workspace, who can run it\./);
+        await expect(real.sessions.open('shop', 'c')).rejects.toThrow('cannot be held to that on Windows');
         expect(setup({ blocked: () => 'That account is signing in.' }).sessions.refusal('a')).toBe('That account is signing in.');
         expect(real.clis).toEqual([]);
     });
