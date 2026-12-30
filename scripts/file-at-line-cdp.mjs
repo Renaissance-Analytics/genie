@@ -70,6 +70,13 @@ writeFileSync(join(wsPath, FILES.large.path), plain(12_000));
 // A question shows files up to 512 KB (main/question-files.ts); this one is just under it.
 writeFileSync(join(wsPath, FILES.mid.path), plain(5_600));
 writeFileSync(join(wsPath, FILES.short.path), code('bit', FILES.short.last));
+// A file that is changed on disk later on, for a comparison with its last commit.
+const CHANGED = 'notes/changed.ts';
+writeFileSync(join(wsPath, CHANGED), `${code('was', 12)}\n`);
+for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a']]) {
+    const r = spawnSync('git', args, { cwd: wsPath, encoding: 'utf8' });
+    if (r.status !== 0) { console.error(`git ${args[0]}: ${r.stderr}`); process.exit(2); }
+}
 const named = Object.values(FILES).map((f) => `${f.path}:${f.line}`);
 const REPLY = `Look at these: ${named.map((n) => `[file:${n}|${n}]`).join(', ')}.`;
 const QUESTIONS = [{ header: 'Parts', question: `Which of these is right? ${named.map((n) => `\`${n}\``).join(', ')}`, options: [{ label: 'The first' }, { label: 'The second' }] }];
@@ -292,6 +299,102 @@ try {
         check(`look: Genie ${look}, the computer ${computer}: the open window and the file in it are ${look}`, at.computer === computer && at.window === look && at.file === look, at);
         await shot(ask, `look-genie-${look}-computer-${computer}`);
     }
+
+    // A COMPARISON, in Genie's own window (Tynn #1548): the file with its last commit, asked for with Show diff.
+    const column = `[data-file-column="${CHANGED}"]`, compared = '[data-blind-diff] [data-fancy-diff]';
+    await main.evaluate((id, f) => { window.location.hash = `#genie://workspace/${id}?files=${encodeURIComponent(f)}`; return true; }, WS.id, CHANGED);
+    await waitOn(main, 'the file to compare', [(sel) => Boolean(document.querySelector(sel)?.querySelector('textarea')?.value), column], 20_000);
+    writeFileSync(join(wsPath, CHANGED), `${code('was', 4)}\n${code('now', 5)}\n`);
+    await waitOn(main, 'Show diff', `Boolean(document.querySelector('[data-action="show-diff"]'))`, 30_000);
+    const asked = await click(main, '[data-action="show-diff"]');
+    check('comparison: Show diff shows one', await waitOn(main, 'the comparison', [(sel) => document.querySelector(sel) !== null, compared], 20_000) && asked);
+    for (const [look, computer] of [['light', 'dark'], ['dark', 'light']]) {
+        await main.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: computer }] });
+        await main.evaluate((v) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true), look);
+        const both = () => main.evaluate((sel) => {
+            const bright = (colour) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = colour; c.fillRect(0, 0, 1, 1); const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data; return a < 128 ? null : (r + g + b) / 3 > 127; };
+            const ground = (e) => { for (; e; e = e.parentElement) { const is = bright(getComputedStyle(e).backgroundColor); if (is !== null) return is ? 'light' : 'dark'; } return null; };
+            // What a person sees behind it: every ground up to the window's, laid over each other.
+            const over = (e) => { const all = []; for (; e; e = e.parentElement) all.unshift(getComputedStyle(e).backgroundColor); const c = document.createElement('canvas').getContext('2d'); for (const colour of ['#fff', ...all]) { c.fillStyle = colour; c.fillRect(0, 0, 1, 1); } const [r, g, b] = c.getImageData(0, 0, 1, 1).data; return (r + g + b) / 3 > 127 ? 'light' : 'dark'; };
+            const diff = document.querySelector(sel);
+            // The lines that were removed and added: their own ground, and the words on it.
+            const changed = [...diff?.querySelectorAll('[data-fancy-diff-hunk-type]:not([data-fancy-diff-hunk-type="equal"]) [role="row"]') ?? []].map((e) => ({ own: getComputedStyle(e).backgroundColor, ground: over(e), words: bright(getComputedStyle(e).color) ? 'light' : 'dark' }));
+            return { lines: changed.length, unlike: changed.filter((l) => l.ground !== (document.documentElement.classList.contains('dark') ? 'dark' : 'light') || l.words === l.ground || l.own === 'rgba(0, 0, 0, 0)').slice(0, 2), computer: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', window: document.documentElement.classList.contains('dark') ? 'dark' : 'light', ground: ground(diff), words: diff && bright(getComputedStyle(diff).color) ? 'light' : 'dark' };
+        }, compared);
+        const right = (at) => at.computer === computer && at.window === look && at.ground === look && at.words !== look && at.lines > 0 && at.unlike.length === 0;
+        for (const until = Date.now() + 8_000; Date.now() < until && !right(await both());) await sleep(250);
+        const at = await both();
+        check(`comparison: Genie ${look}, the computer ${computer}: it is ${look}, its words readable on it, also on the lines that changed`, right(at), at);
+        await shot(main, `comparison-genie-${look}-computer-${computer}`);
+    }
+
+    // THE REPOSITORY PANEL (Tynn #1548): the same file with its last commit, before beside after. Each line stands on its own, what is
+    // new has a green ground and what is gone a red one, on the window's own ground in both looks. And a button elsewhere in Genie keeps
+    // its own frame when it is reached with the keys: the panel's sheet is loaded for the whole window.
+    const file = `[data-git-path="${CHANGED}"]`, lines = '[data-repo-panel] [data-git-diff-lines="split"]';
+    await main.evaluate((id) => { window.location.hash = `#genie://workspace/${id}?view=terminals`; return true; }, WS.id);
+    const presses = async (label, sel) => { for (const until = Date.now() + 20_000; Date.now() < until; await sleep(250)) if (await click(main, sel)) return true; check(`repository: ${label}`, false); return false; };
+    await presses('the menu of panels', '[data-action="add-plugin-pane"]');
+    await presses('its line in the menu', '[data-plugin-panel="ai.genie.repository/changes"]');
+    await presses('the changed file', `${file} label`);
+    check('repository: the changed file shows its lines', await waitOn(main, 'its lines', [(sel) => document.querySelector(sel) !== null, lines], 20_000));
+    /** The panel as it is drawn now: its colours, and what stands beside what. */
+    function panelNow() {
+        const $ = (sel) => document.querySelector(`[data-repo-panel] ${sel}`), $$ = (sel) => [...document.querySelectorAll(`[data-repo-panel] ${sel}`)];
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const paint = (colours) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 1, 1); for (const colour of colours) { c.fillStyle = colour; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const at = (e) => { const over = []; for (; e; e = e.parentElement) over.unshift(getComputedStyle(e).backgroundColor); return paint(over); };
+        const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, middle: r.top + r.height / 2, height: r.height }; };
+        const words = (e) => { const r = document.createRange(); r.selectNodeContents(e); return box(r); };
+        const [added, gone, same] = ['addition', 'deletion', 'context'].map((kind) => $$(`[data-git-diff-line][data-kind="${kind}"]`));
+        const all = $$('[data-git-diff-lines]').flatMap((h) => { const right = h.querySelector('[data-git-diff-side="after"]'); return [...(right ?? h).querySelectorAll('[data-git-diff-line]')]; });
+        const sides = ['before', 'after'].map((side) => $(`[data-git-diff-side="${side}"]`)).map((e) => (e ? box(e) : null));
+        const files = $$('li[data-git-path]').map((e) => { const [name, label] = [words(e.querySelector('label')), box(e.lastElementChild)]; return { sameLine: Math.abs(name.middle - label.middle) < 4, apart: Math.round(label.left - name.right), inside: label.right <= box(e).right + 1 }; });
+        const head = $('[data-git-working-tree] header'), list = $('[data-git-working-tree]'), button = $('[data-action="repo-diff-mode"]'), changes = $('[data-repo-diff-head] strong'), edge = getComputedStyle(button);
+        return {
+            added: at(added[0]), gone: at(gone[0]), same: at(same[0]), words: paint([getComputedStyle(added[0]).color]), list: at(list), listWords: paint([getComputedStyle(list).color]),
+            lines: all.length, rows: new Set(all.map((e) => Math.round(e.getBoundingClientRect().top))).size, beside: Boolean(sides[0] && sides[1] && sides[1].left >= sides[0].right - 1),
+            files: files.length, filesWrong: files.filter((f) => !f.sameLine || f.apart < 4 || !f.inside).length,
+            branch: Math.round(box(head.lastElementChild).left - words(head.firstElementChild).right), changes: Math.round(box(button).left - words(changes).right),
+            button: { says: button.innerText.trim(), edge: `${edge.borderTopWidth} ${edge.borderTopColor}`, ground: edge.backgroundColor, height: Math.round(box(button).height), onlyOne: $$('[data-git-diff-mode-toggle]').every((e) => e.offsetParent === null) },
+        };
+    }
+    for (const width of [1440, 480]) {
+        await main.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await sleep(700);
+        for (const look of ['light', 'dark']) {
+            await main.evaluate((v) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true), look);
+            await waitOn(main, `Genie ${look}`, [(v) => document.documentElement.classList.contains('dark') === (v === 'dark'), look], 10_000);
+            for (const way of ['side-by-side', 'one-below-the-other']) {
+                const name = `repository, ${width}, Genie ${look}, ${way}`;
+                await sleep(500);
+                const drawn = await main.evaluate(panelNow), dark = look === 'dark', split = way === 'side-by-side';
+                const mean = (c) => (c[0] + c[1] + c[2]) / 3, ground = (c) => (dark ? mean(c) < 90 : mean(c) > 165);
+                check(`${name}: what is new is green and what is gone is red`, drawn.added[1] > drawn.added[0] + 12 && drawn.gone[0] > drawn.gone[1] + 12, drawn);
+                check(`${name}: each line on its own${split ? ', before beside after' : ''}`, drawn.lines === (split ? 8 : 16) && drawn.rows === drawn.lines && drawn.beside === split, drawn);
+                check(`${name}: the ground is ${look}, its words readable on it`, ground(drawn.same) && ground(drawn.list) && !ground(drawn.words) && !ground(drawn.listWords), drawn);
+                check(`${name}: each file has its label beside it, and nothing runs together`, drawn.files > 2 && drawn.filesWrong === 0 && drawn.branch >= 8 && drawn.changes >= 8, drawn);
+                check(`${name}: one button, which says what it does`, drawn.button.says === (split ? 'Show one below the other' : 'Show side by side') && drawn.button.onlyOne && drawn.button.height >= 24, drawn.button);
+                await main.evaluate(() => { document.querySelector('[data-repo-diff-head]').scrollIntoView({ block: 'nearest' }); return true; });
+                await shot(main, `repository-${width}-genie-${look}-${way}`);
+                if (width === 480) { await main.evaluate(() => { document.querySelector('[data-repo-body]').scrollTop = 0; return true; }); await shot(main, `repository-${width}-genie-${look}-${way}-its-files`); }
+                await presses('the button over the changes', '[data-action="repo-diff-mode"]');
+            }
+        }
+    }
+    await main.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    // Reached with Tab, for only then a frame is drawn; the button is outside the panel.
+    await main.evaluate(() => { document.querySelector('[data-action="add-plugin-pane"]').focus(); return true; });
+    for (const [type, modifiers] of [['rawKeyDown', 8], ['keyUp', 8], ['rawKeyDown', 0], ['keyUp', 0]]) await main.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers });
+    const framed = await main.evaluate(() => {
+        const e = document.activeElement, css = getComputedStyle(e), bare = document.body.appendChild(document.createElement('button'));
+        bare.focus();
+        const own = getComputedStyle(bare), of = (s) => ({ style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset });
+        const read = { at: e.getAttribute('data-action') ?? e.tagName, keys: e !== document.body && css !== null, button: of(css), bare: { ...of(own), byKeys: bare.matches(':focus-visible') } };
+        bare.remove();
+        return read;
+    });
+    check('a button elsewhere keeps the frame it had', framed.bare.byKeys && framed.bare.style === 'auto' && framed.bare.offset === '0px', framed);
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

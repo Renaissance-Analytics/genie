@@ -4,10 +4,10 @@ import { fileMenuItems, type FileMenuAction, type FileMenuTarget } from '../../c
 import { CodeEditor, FileViewer, resolveFileKind } from '@particle-academy/fancy-code';
 import type { Activity, ChangedGroup, FileAttribution, TreeNode } from '../../core/files-panel.js';
 import { fileCrumb, statusBarFor } from '../../core/files-panel.js';
-import { FancyDiff } from '@particle-academy/fancy-diff';
 import { conflictBody, conflictHunks, conflictWords, takeLabel } from '../../core/conflict-words.js';
 import type { Pause } from '../../core/files-popout.js';
 import type { PanelPrefs } from '../../core/files-panel-prefs.js';
+import { Comparison } from './Comparison.js';
 import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
@@ -152,7 +152,7 @@ function changedCount(state: FilesPanelState | null): number {
 function Compared({ before, after }: { before: string; after: string }) {
     return !canCompare(before, after)
         ? <p data-too-large-to-compare="" className="px-4 py-2 text-xs text-[var(--fg-3)]">This file is too large to compare here.</p>
-        : <FancyDiff source={{ before, after }} variant="compare" mode="inline" />;
+        : <Comparison source={{ before, after }} />;
 }
 /** Whether two texts are small enough to be compared. */
 const canCompare = (before: string, after: string): boolean => comparisonCells(before, after) <= COMPARE_MAX_CELLS;
@@ -276,7 +276,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     // A large file is shown without what makes each key slow (Tynn #1488).
     const openKind = open?.ok ? resolveFileKind({ filename: open.path }) : null;
     const ownLanguage = openKind?.kind === 'text' ? filesLanguage(openKind.language) : PLAIN;
-    const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline, ownLanguage);
+    const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline, ownLanguage, wordWrap);
     const opening = useOpening(open?.ok && openKind?.kind === 'text' ? open.path : null, open?.ok ? open.text : '');
     // The tab in front: the container's word when it gives one (a plugin tab has no `open`), else the open text file.
     const activePath = activeProp !== undefined ? activeProp : (open?.path ?? null);

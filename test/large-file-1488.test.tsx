@@ -3,7 +3,7 @@ import { getLanguage, registerLanguage } from '@particle-academy/fancy-code';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, COMPARE_MAX_CELLS, SLOW_ABOVE_CHARS } from '../src/core/large-file.js';
+import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, COMPARE_MAX_CELLS, MARKS_MAX_CELLS, SLOW_ABOVE_CHARS, SLOW_WRAPPED_ABOVE_CHARS } from '../src/core/large-file.js';
 import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
@@ -100,7 +100,7 @@ describe('what is left out above a size, and the line that says so', () => {
     });
 
     it('THE MARKS GO BY OLD LINES TIMES NEW LINES, not by one side alone', async () => {
-        const side = sideOver(COMPARE_MAX_CELLS);
+        const side = sideOver(MARKS_MAX_CELLS);
         const p = await panel({ path: 'a.txt', baseline: lines(side), text: `b${NL}${lines(side)}` });
         expect(p.marks()).toBe(0);
         expect(p.line()).toBe('Shown without change marks.');
@@ -110,8 +110,20 @@ describe('what is left out above a size, and the line that says so', () => {
         expect(few.line()).toBeNull();
     });
 
+    it('A SMALL FILE OF MANY LINES HAS NO MARKS, and is compared all the same (CONTROL: at 1,500 lines each it has them)', async () => {
+        const old = lines(2_000), text = `b${NL}${old}`;
+        expect(text.length).toBeLessThan(50_000);
+        expect(sideOver(MARKS_MAX_CELLS) * 1.9).toBeLessThan(sideOver(COMPARE_MAX_CELLS));
+        const p = await panel({ path: 'a.txt', baseline: old, text, blindDiff: { path: 'a.txt', before: old } });
+        expect([p.marks(), p.line()]).toEqual([0, 'Shown without change marks.']);
+        expect(p.at('[data-blind-diff]')).not.toBeNull();
+        expect(p.at('[data-blind-diff]')?.textContent).not.toContain('too large');
+        const at = await panel({ path: 'a.txt', baseline: lines(1_490), text: `b${NL}${lines(1_490)}` });
+        expect([at.marks() > 0, at.line()]).toEqual([true, null]);
+    });
+
     it('both missing: one line names both', async () => {
-        const long = `${'x'.repeat(Math.ceil(COLOURS_MAX_CHARS / 1000))}`, text = lines(sideOver(COMPARE_MAX_CELLS), long);
+        const long = `${'x'.repeat(Math.ceil(COLOURS_MAX_CHARS / 1000))}`, text = lines(sideOver(MARKS_MAX_CELLS), long);
         const p = await panel({ baseline: text, text });
         expect(p.line()).toBe('Shown without colours and change marks.');
     });
@@ -130,6 +142,38 @@ describe('what is left out above a size, and the line that says so', () => {
         expect(slow.line()).toBe('Typing is slow in a file this large.');
         const quick = await panel({ path: 'a.txt', text: 'x'.repeat(2_000_000) });
         expect(quick.line()).toBeNull();
+    });
+});
+
+describe('word wrap (Tynn #1528)', () => {
+    const wrap = { wordWrap: true } as FilesPanelProps['prefs'], plain = { wordWrap: false } as FilesPanelProps['prefs'];
+    const SLOW = 'Typing is slow in a file this large.';
+
+    it('TYPING IS SLOW FROM A SMALLER SIZE WITH IT, and the line says so before anything is typed', async () => {
+        const text = 'x'.repeat(SLOW_WRAPPED_ABOVE_CHARS + 1);
+        const p = await panel({ path: 'a.txt', text, prefs: wrap });
+        expect([p.said, p.line()]).toEqual([[], SLOW]);
+        expect((await panel({ path: 'a.txt', text, prefs: plain })).line()).toBeNull();
+        expect((await panel({ path: 'a.txt', text: text.slice(1), prefs: wrap })).line()).toBeNull();
+    });
+
+    it('SWITCHED OFF THE LINE GOES, switched on it comes, and the text is the same', async () => {
+        for (const chars of [SLOW_WRAPPED_ABOVE_CHARS + 1, SLOW_ABOVE_CHARS * BACK_BELOW + 1_000]) {
+            const text = 'x'.repeat(chars), p = await panel({ path: 'a.txt', text, prefs: plain });
+            expect(p.line()).toBeNull();
+            await p.show({ path: 'a.txt', text, prefs: wrap });
+            expect(p.line()).toBe(SLOW);
+            await p.show({ path: 'a.txt', text, prefs: plain });
+            expect([p.line(), p.area().value === text]).toEqual([null, true]);
+        }
+    });
+
+    it('does not come and go at the limit while somebody types', async () => {
+        const p = await panel({ path: 'a.txt', text: 'x'.repeat(SLOW_WRAPPED_ABOVE_CHARS + 1), prefs: wrap });
+        await p.type('x'.repeat(SLOW_WRAPPED_ABOVE_CHARS), 0);
+        expect(p.line()).toBe(SLOW);
+        await p.type('x'.repeat(SLOW_WRAPPED_ABOVE_CHARS * BACK_BELOW - 1), 0);
+        expect(p.line()).toBeNull();
     });
 });
 
@@ -171,7 +215,7 @@ describe('a file that grows over a limit while somebody types', () => {
     });
 
     it('the marks do not flip either', async () => {
-        const side = sideOver(COMPARE_MAX_CELLS), old = lines(side - 1), p = await panel({ path: 'a.txt', baseline: old, text: old });
+        const side = sideOver(MARKS_MAX_CELLS), old = lines(side - 1), p = await panel({ path: 'a.txt', baseline: old, text: old });
         await p.type(`b${NL}${lines(side)}`, 0);
         expect(p.marks()).toBe(0);
         await p.type(`b${NL}${lines(side - 3)}`, 0);

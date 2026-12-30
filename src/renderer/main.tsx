@@ -12,8 +12,11 @@ import '@particle-academy/fancy-flow/styles.css';
 // The editors' own sheets (each package's README): fancy-code's editor metrics, and the official plugins' sheet and slide
 // editors (beta.33 item 14). Tailwind scans their classes through styles.css's @source lines.
 import '@particle-academy/fancy-code/styles.css';
+import '@particle-academy/fancy-diff/styles.css';
 import '@particle-academy/fancy-sheets/styles.css';
 import '@particle-academy/fancy-slides/styles.css';
+// The Repository panel's lists and its before beside after (Tynn #1548). Its one rule about every button is taken back in styles.css.
+import '@particle-academy/fancy-git-ui/styles.css';
 
 /**
  * THE RENDERER'S ENTRY POINT. Four statements, in an order that matters.
