@@ -69,6 +69,7 @@ import { SessionEngineServer } from './session-engine-server.js';
 import { readTynnPage } from './tynn-page-client.js';
 import type { TynnBoardPorts } from './tynn-board-client.js';
 import { StallWatchdog } from './stall-watchdog.js';
+import { watchHolds } from './hold-stack.js';
 import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
@@ -1522,7 +1523,9 @@ async function main(): Promise<void> {
     // WHERE A SLOW ANSWER WAITS (genie-test-windows, job Q0): the window's watchdog, on the host's own loop and on every call
     // a window makes. Its lines go to the shared lifecycle log marked as the host's. No stack profiler here: its own start
     // cost seconds on that machine (stall-profile.ts).
-    const hostWatchdog = new StallWatchdog({ log: (line) => lifecycleLog(`host ${line}`), routeOf: () => null });
+    // What held it for five seconds or more is read from a second thread, which asks nothing of this one before that (Tynn #1629).
+    const holds = watchHolds({ file: join(runtime, 'lifecycle.log') });
+    const hostWatchdog = new StallWatchdog({ log: (line) => lifecycleLog(`host ${line}`), routeOf: () => null, onBeat: () => holds.beat() });
     hostWatchdog.start();
     /*
      * THE HANG WATCHDOG (Tynn #386: hang-watchdog.ts). Window main beats here every second; 30 s of silence from a window

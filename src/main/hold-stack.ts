@@ -1,0 +1,95 @@
+import { appendFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+
+/**
+ * WHAT GENIE-HOST WAS AT WHILE ITS LOOP WAS HELD (Tynn #1629). The host's log said that the loop had been held, and for how
+ * long, never by what: a hold of 17 s in ordinary work could not be traced to anything.
+ *
+ * The profiler of `stall-profile.ts` samples all the time and its own start has held a thread for seconds, so the host does
+ * without it. This looks from a second thread instead, and asks the first one NOTHING until it is held: the loop counts up a
+ * number in shared memory with every beat of its watchdog; the thread reads that number, and only when it has stood still for
+ * {@link HELD_MS} does it ask, once, for the stack of what is running. Asked again when the hold is twice as long, and so on.
+ *
+ * - It counts its OWN ticks, not the clock: a computer that slept stops both threads, and is no hold.
+ * - It writes the line itself. The host cannot while it is held, and one ended for hanging would never have.
+ * - Function names and file:line only, never a value.
+ * - A stack is read where the engine can stop: between two steps of a program. Work inside Node or the system (a program waited
+ *   for, a very large JSON) is read when it returns; `answered_after_ms` says how long that took.
+ */
+export const HELD_MS = 5_000;
+export const TICK_MS = 500;
+const FRAMES = 12;
+
+/** The thread's source as text, for the reason `files-watch-worker.ts` gives: the bundler rewrites a function's own text. */
+export const HOLD_WORKER_SOURCE = [
+    "const { workerData } = require('node:worker_threads');",
+    "const { appendFileSync } = require('node:fs');",
+    'const { count, file, heldMs, tickMs, frames } = workerData;',
+    'let seen = Atomics.load(count, 0), still = 0, next = heldMs, asking = false, off = false;',
+    "const write = (line) => { try { appendFileSync(file, new Date().toISOString() + ' host ' + line.replace(/[\\r\\n]+/g, ' ').slice(0, 1500) + '\\n'); } catch { /* the hold itself is logged by the host */ } };",
+    "const EXPRESSION = '(() => { const was = Error.stackTraceLimit; Error.stackTraceLimit = 40; const text = String(new Error().stack); Error.stackTraceLimit = was; return text; })()';",
+    'const read = (text) => {',
+    '    const out = [];',
+    "    for (const line of String(text).split('\\n').slice(1)) {",
+    '        const at = /^\\s*at (?:(.*) \\()?(.*?)(?::(\\d+):\\d+)?\\)?$/.exec(line);',
+    // What asked for the stack is on top of it, and is not the work.
+    "        if (!at || (at[2] === '<anonymous>' && at[3] !== undefined)) continue;",
+    "        const name = (at[1] || '(anonymous)').replace(/[^\\w$.<>()#[\\] ]/g, '').slice(0, 80);",
+    "        const where = at[2] === '<anonymous>' ? '' : at[2].split(/[\\\\/]/).pop().replace(/[^\\w$.:-]/g, '').slice(0, 60);",
+    "        out.push(where === '' ? name : name + ' ' + where + (at[3] === undefined ? '' : ':' + at[3]));",
+    '        if (out.length === frames) break;',
+    '    }',
+    '    return out;',
+    '};',
+    'const ask = () => {',
+    '    const ms = still, from = performance.now();',
+    '    let session = null;',
+    '    const end = () => { asking = false; try { session?.disconnect(); } catch { /* gone */ } };',
+    "    const never = (error) => { off = true; end(); write('stall main stack not available: ' + String(error?.message ?? error)); };",
+    '    asking = true;',
+    '    try {',
+    "        const { Session } = require('node:inspector');",
+    '        session = new Session(); session.connectToMainThread();',
+    "        session.post('Runtime.evaluate', { expression: EXPRESSION, returnByValue: true }, (error, answer) => {",
+    '            if (error) { never(error); return; }',
+    '            const took = Math.round(performance.now() - from), stack = read(answer?.result?.value);',
+    '            end();',
+    "            const late = took >= tickMs ? ' answered_after_ms=' + took : '';",
+    "            write('stall main stack ms=' + ms + late + ' top=' + (stack[0] ?? '?') + ' stack=' + (stack.join(' < ') || '(work inside Node or the system: nothing to read)'));",
+    '        });',
+    '    } catch (error) { never(error); }',
+    '};',
+    'setInterval(() => {',
+    '    const now = Atomics.load(count, 0);',
+    '    if (now !== seen) { seen = now; still = 0; next = heldMs; return; }',
+    '    still += tickMs;',
+    '    if (off || asking || still < next) return;',
+    '    next = still * 2;',
+    '    ask();',
+    '}, tickMs);',
+].join('\n');
+
+export interface HoldStack {
+    /** The loop goes on: called with every beat of the watchdog. */
+    beat(): void;
+    stop(): void;
+}
+
+/** Never throws: without the second thread the host runs as before, and the log says so once. */
+export function watchHolds({ file, heldMs = HELD_MS, tickMs = TICK_MS }: { readonly file: string; readonly heldMs?: number; readonly tickMs?: number }): HoldStack {
+    const count = new Int32Array(new SharedArrayBuffer(4));
+    const off = (error: unknown): void => {
+        const why = error instanceof Error ? error.message.replace(/[\r\n]+/g, ' ') : 'its thread did not start';
+        try { appendFileSync(file, `${new Date().toISOString()} host stall main stack not available: ${why}\n`); } catch { /* no log to say it in */ }
+    };
+    let worker: Worker | null = null;
+    try {
+        worker = new Worker(HOLD_WORKER_SOURCE, { eval: true, workerData: { count, file, heldMs, tickMs, frames: FRAMES } });
+        worker.on('error', off);
+        worker.unref();
+    } catch (error) { off(error); }
+    return {
+        beat() { Atomics.add(count, 0, 1); },
+        stop() { void worker?.terminate(); worker = null; },
+    };
+}
