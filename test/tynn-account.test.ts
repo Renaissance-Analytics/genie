@@ -348,7 +348,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
     });
 
     /* WHY A KEPT SIGN-IN DOES NOT COUNT (Tynn #1574): said when it ended by itself or Tynn was not reached, never of a person who signed out. */
-    const ENDED = { reason: 'Signed out of Tynn.', signIn: true }, AWAY = { reason: 'Tynn could not be reached.', signIn: false };
+    const ENDED = { reason: 'Signed out of Tynn.', signIn: true, retries: false }, AWAY = { reason: 'Tynn could not be reached.', signIn: false, retries: true };
     it('ended elsewhere: said once Tynn has refused it twice, not for one 404 that may be a deploy; also after a restart; over once signed in', async () => {
         const t = fakeTynn({ authFail: 404 }), s = retries();
         let clock = 1_000_000;
@@ -404,7 +404,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(other.signInLost()).toBeNull();
         expect((await TynnAccount.open(u.ports)).signInLost()).toBeNull();
     });
-    it('Tynn not reached since the start: said as that, and asked until it is; a network that goes later is not', async () => {
+    it('Tynn not reached since the start: said as that, asked again while the backoff lasts, and it says when that is over; a network that goes later is not', async () => {
         const t = fakeTynn(), s = retries();
         const account = await TynnAccount.open({ ...t.ports, schedule: s.schedule });
         await account.signIn(CODE);
@@ -414,8 +414,16 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(account.signInLost()).toBeNull();
         const r = retries(), next = await TynnAccount.open({ ...t.ports, schedule: r.schedule });
         expect(next.signInLost()).toEqual(AWAY);
-        for (let i = 0; i < 6; i++) expect(await r.fire()).toBe(true);
-        expect(r.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000, 1_800_000, 1_800_000, 1_800_000]);
+        const told: unknown[] = [];
+        next.onChange(() => told.push(next.signInLost()));
+        for (let i = 0; i < 3; i++) expect(await r.fire()).toBe(true);
+        expect([next.signInLost(), told], 'one try is left').toEqual([AWAY, []]);
+        expect(await r.fire()).toBe(true);
+        expect(await r.fire(), 'never a poll').toBe(false);
+        expect(next.signInLost()).toEqual({ ...AWAY, retries: false });
+        expect(told, 'and its listeners hear it').toEqual([{ ...AWAY, retries: false }]);
+        await next.recheck();
+        expect(next.signInLost(), 'asked for again, the backoff begins again').toEqual(AWAY);
         t.state.reachable = true;
         await r.fire();
         expect(next.status().signedIn).toBe(true);

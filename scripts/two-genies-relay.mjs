@@ -357,20 +357,22 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
         const me = {
             name, ...dirs, port, app, version: appVersion(app), page: null,
-            async start() {
+            async start(as) {
                 const log = openSync(join(out, `electron-${name}.log`), 'a');
                 me.child = WIN
                     ? spawn(process.execPath, [SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], windowsHide: true })
                     : spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
-                return me.attach();
+                return me.attach(as);
             },
-            async attach() {
+            /** `signedIn: false`: Tynn does not know its sign-in any more, so it is not waited for. */
+            async attach({ signedIn: expected = true } = {}) {
                 const target = await until(async () => mainWindow(await targets()), 120_000, 500);
                 if (!target) throw new Error(`${name}: the window never appeared on its debugger port`);
                 me.page = await Page.connect(target.webSocketDebuggerUrl);
                 await waitForPageProbe(me.page);
                 await me.page.size(1440, 900);
                 if (await until(() => me.page.evaluate(`Boolean(document.querySelector('[data-action="whats-new-close"]'))`), 4_000)) await closeWhatsNew((e) => me.page.evaluate(e));
+                if (!expected) { say(`${name}: Genie ${me.version} is up, not signed in`); return me.page; }
                 const signedIn = await until(() => me.page.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)'));
                 if (signedIn !== person.name) throw new Error(`${name}: not signed in to the stand-in Tynn (${String(signedIn)})`);
                 say(`${name}: Genie ${me.version} is up, signed in as ${signedIn}`);
@@ -379,8 +381,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             targets,
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
-            async restart() {
-                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); return me.start(); }
+            async restart(as) {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); return me.start(as); }
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
@@ -392,7 +394,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 }
                 if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
                 rmSync(`${spec}.again`);
-                return me.attach();
+                return me.attach(as);
             },
             async end() {
                 me.page?.close();

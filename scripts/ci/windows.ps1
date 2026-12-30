@@ -889,7 +889,7 @@ function Ceiling([string]$name) {
         { $_ -in 'shared-listed', 'actions-show' } { return 840 }
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere' } { return 1020 }
-        'reach-here' { return 900 }
+        'reach-here' { return 1140 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }

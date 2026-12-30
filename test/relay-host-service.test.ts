@@ -70,13 +70,14 @@ describe('the relay host, in genie-host, with no window', () => {
     });
 
     it('a sign-in that ended by itself, or that Tynn could not be asked about, is not said as signed out by the person (Tynn #1574)', async () => {
-        const said = async (lost: { reason: string; signIn: boolean } | null) => {
+        const said = async (lost: { reason: string; signIn: boolean; retries: boolean } | null) => {
             const r = rig({ account: () => ({ host: () => TYNN, status: () => ({ signedIn: false }), signInLost: () => lost, request: (async () => { throw new Error('no'); }) as never }) }, { signedIn: false });
             await r.service.register();
             return r.service.status().workstation;
         };
-        expect(await said({ reason: 'Signed out of Tynn.', signIn: true })).toEqual({ registered: false, reason: 'Signed out of Tynn.', last: true, signIn: true, role: null });
-        expect(await said({ reason: 'Tynn could not be reached.', signIn: false })).toEqual({ registered: false, reason: 'Tynn could not be reached.', role: null });
+        expect(await said({ reason: 'Signed out of Tynn.', signIn: true, retries: false })).toEqual({ registered: false, reason: 'Signed out of Tynn.', last: true, signIn: true, role: null });
+        expect(await said({ reason: 'Tynn could not be reached.', signIn: false, retries: true })).toEqual({ registered: false, reason: 'Tynn could not be reached.', role: null });
+        expect(await said({ reason: 'Tynn could not be reached.', signIn: false, retries: false }), 'Genie has stopped asking').toEqual({ registered: false, reason: 'Tynn could not be reached.', last: true, role: null });
         expect(await said(null)).toMatchObject({ signedOut: true });
     });
 
