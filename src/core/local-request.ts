@@ -108,7 +108,8 @@ export function carryRequest(body: string, server: LocalServer): Carried {
     let moved = false, unread = false;
     const kept = items(body, input.from).flatMap((part, i) => {
         const item = conversation[i]!;
-        if (item?.type === 'message' && (item.role === 'developer' || item.role === 'system')) { const text = textOf(item); moved = true; if (text === null) unread = true; else instructions.push(text); return []; }
+        // By the role alone: a message may leave out that it is one.
+        if (item?.role === 'developer' || item?.role === 'system') { const text = textOf(item); moved = true; if (text === null) unread = true; else instructions.push(text); return []; }
         if (apart && item?.type === 'function_call' && typeof item.namespace === 'string') { moved = true; return [changed(body, part, { name: JSON.stringify(`${item.namespace}__${String(item.name)}`), namespace: null })]; }
         return [cut(body, part)];
     });
