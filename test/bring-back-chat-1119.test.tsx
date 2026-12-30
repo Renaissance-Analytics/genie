@@ -43,6 +43,14 @@ describe('what Genie asked of the agent, in the chat', () => {
     it('a request the agent never got is not shown, as any other message that was taken back', () => {
         expect(read({ ...request, pending: { id: 'p1', content: null } }, { kind: 'prompt_delivery', id: 'p1', status: 'discarded' })).toEqual([]);
     });
+    it('told to go on (Tynn #1537): inside the line of its own restart, never of an earlier one; not at all when it was taken back', () => {
+        const line: StreamEvent = { kind: 'notice', level: 'info', message: 'Started again after the restart: 1 helper. The agent goes on with its work.', chat: true };
+        const told: StreamEvent = { kind: 'message', speaker: 'peer', peerName: 'genie', text: 'Go on now.', behind: 'Genie told atlas to go on with its work' };
+        const run = { kind: 'run', provider: 'claude' } as unknown as StreamEvent;
+        const seen = read(run, line, turn('genie'), told, says('Done.'), run, line, run, turn('genie'), told).filter((m) => m.who !== 'agent').map((m) => [m.text, m.carried]);
+        expect(seen).toEqual([[(line as { message: string }).message, 'Go on now.'], [(line as { message: string }).message, undefined], ['Genie told atlas to go on with its work', 'Go on now.']]);
+        expect(read(line, { ...told, pending: { id: 'p1', content: null } }, { kind: 'prompt_delivery', id: 'p1', status: 'discarded' }).map((m) => m.carried)).toEqual([undefined]);
+    });
     it('CONTROL: what Genie says to an agent for any other reason stays as it was', () => {
         const plain: StreamEvent = { kind: 'message', speaker: 'peer', peerName: 'genie', text: 'Go on.' };
         expect(read(turn('genie'), plain, says('I go on.')).map((m) => [m.who, m.text])).toEqual([['peer', 'Go on.'], ['agent', 'I go on.']]);

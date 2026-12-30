@@ -85,3 +85,35 @@ process.stdin.on('data', (d) => { said += d; }).on('end', () => {
         expect(text).not.toContain(TOKEN);
     });
 });
+
+/** Windows starts no shell script (Tynn #1537): there it is a few lines for node, which hand the real program its input and output. */
+describe('the program Genie is pointed at on Windows', () => {
+    const setUp = () => {
+        const dir = join(mkdtempSync(join(tmpdir(), 'real-claude-win-')), "it's here");
+        mkdirSync(dir);
+        const tokenFile = join(dir, 'claude-token'), program = join(dir, 'the program.cjs');
+        writeFileSync(tokenFile, `${TOKEN}\n`);
+        writeFileSync(program, `let said = '';
+process.stdin.on('data', (d) => { said += d; }).on('end', () => {
+    console.log(JSON.stringify({ args: process.argv.slice(2), said, token: process.env.ANTHROPIC_AUTH_TOKEN ?? null, model: process.env.ANTHROPIC_MODEL ?? null }));
+    process.exitCode = 7;
+});
+`);
+        const file: string = writeRealClaude({ file: join(dir, 'claude'), program, tokenFile, windows: true });
+        return { tokenFile, file, run: (...args: string[]) => spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', input: 'a line for it' }) };
+    };
+    it('gives the real program the token, the model, its arguments and its input, and ends as it does; the token is not in the file', () => {
+        const { file, run } = setUp(), r = run('--print', 'two words', '');
+        expect(file.endsWith('.mjs')).toBe(true);
+        expect(JSON.parse(r.stdout)).toEqual({ args: ['--print', 'two words', ''], said: 'a line for it', token: TOKEN, model: MODEL });
+        expect(r.status).toBe(7);
+        expect(readFileSync(file, 'utf8')).not.toContain(TOKEN);
+    });
+    it('no token: the real program is not started, and it says why', () => {
+        const { tokenFile, run } = setUp();
+        writeFileSync(tokenFile, '');
+        const r = run();
+        expect([r.stdout, r.status]).toEqual(['', 78]);
+        expect(r.stderr).toContain('no Claude token on this test machine');
+    });
+});
