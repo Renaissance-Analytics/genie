@@ -25,6 +25,19 @@ export interface ScopeReading {
     readonly expiresAt: string | null;
 }
 
+export const CLOUD_NAMES = { 'laravel-cloud': 'Laravel Cloud', digitalocean: 'DigitalOcean', vercel: 'Vercel', azure: 'Azure', aws: 'AWS', render: 'Render', linode: 'Linode' } as const;
+export type CloudName = keyof typeof CLOUD_NAMES;
+
+/** The sign-in answers for another account than the one the services are bound to. */
+export const otherAccountWords = (now: AccountIdentity, was: AccountIdentity): string => `This sign-in is for ${now.name} now, not for ${was.name}. Connect ${was.name} again.`;
+
+/** A day, or a time on one, that is in the calendar: "2027-03-31". Anything else is no date, and is never taken for "it does not end". */
+export function isDate(text: string): boolean {
+    const day = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?=T|$)/.exec(text)?.[0];
+    const at = day === undefined ? Number.NaN : Date.parse(`${day}T00:00:00Z`);
+    return !Number.isNaN(at) && new Date(at).toISOString().startsWith(day!) && !Number.isNaN(Date.parse(text));
+}
+
 export const EVERY_CAPABILITY: readonly Capability[] = ['read', 'costs', 'deploy', 'provision', 'destroy'];
 export const CAPABILITY_WORDS: Readonly<Record<Capability, string>> = { read: 'See services and logs', costs: 'See costs', deploy: 'Deploy', provision: 'Make services', destroy: 'Destroy services' };
 export const ACCESS_WORDS: Readonly<Record<CapabilityReading['access'], string>> = { allowed: 'Yes', denied: 'No access', unknown: 'Not known' };
@@ -48,11 +61,12 @@ export const EXPIRY_WARNING_DAYS = 14;
 
 export interface AccountWarning { readonly kind: 'sign-in-again' | 'expired' | 'expires' | 'too-wide'; readonly says: string }
 
-export function accountWarnings(account: { readonly status: 'ok' | 'sign-in-again'; readonly expiresAt: string | null; readonly tooWide: string | null }, now: number): AccountWarning[] {
-    const left = (account.expiresAt === null ? Number.NaN : Date.parse(account.expiresAt)) - now, days = Math.ceil(left / DAY);
+export function accountWarnings(account: { readonly provider: CloudName; readonly how: ConnectHow; readonly status: 'ok' | 'sign-in-again'; readonly expiresAt: string | null; readonly tooWide: string | null }, now: number): AccountWarning[] {
+    const left = (account.expiresAt === null ? Number.NaN : Date.parse(account.expiresAt)) - now, days = Math.ceil(left / DAY), name = CLOUD_NAMES[account.provider], it = account.how === 'key' ? 'key' : 'sign-in';
+    const again = account.how === 'key' ? `Make a new one at ${name} and connect again.` : `Sign in at ${name} again.`;
     return [
-        ...(account.status === 'sign-in-again' ? [{ kind: 'sign-in-again', says: 'Sign in again.' } as const] : []),
-        ...(left <= 0 ? [{ kind: 'expired', says: 'The key is over.' } as const] : left <= EXPIRY_WARNING_DAYS * DAY ? [{ kind: 'expires', says: `The key ends in ${days} ${days === 1 ? 'day' : 'days'}.` } as const] : []),
+        ...(account.status === 'sign-in-again' ? [{ kind: 'sign-in-again', says: `${name} refused this ${it}. ${again}` } as const] : []),
+        ...(left <= 0 ? [{ kind: 'expired', says: `This ${it} has expired. ${again}` } as const] : left <= EXPIRY_WARNING_DAYS * DAY ? [{ kind: 'expires', says: `This ${it} ends in ${days} ${days === 1 ? 'day' : 'days'}. ${again}` } as const] : []),
         ...(account.tooWide === null ? [] : [{ kind: 'too-wide', says: account.tooWide } as const]),
     ];
 }

@@ -74,7 +74,7 @@ describe('a deploy that names its branch', () => {
             apply: async (s: ProviderSession, _step: ProviderStep, p: ApplyPorts) => { await doing(s, p); return { ok: true, state: 'done', made: null, requestId: null }; },
         } as unknown as ProviderAdapter;
         const ports: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map(), newestCommit: async (repo) => { read.push(repo); return newest(); } };
-        const done = await sessions.apply(adapter, { accountId: 'a', how: 'key', kept: { read: async () => ({ ok: true, kept: 'a-key-of-no-use' }), write: async () => ({ ok: true }) } }, of, ports, new AbortController().signal);
+        const done = await sessions.apply(adapter, { accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: 'a-key-of-no-use' }), write: async () => ({ ok: true }) } }, of, ports, new AbortController().signal);
         return { done, sent, read };
     };
     const look: Doing = (_s, p) => p.newestCommit(REPO);

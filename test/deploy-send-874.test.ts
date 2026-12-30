@@ -5,10 +5,10 @@ import { ProviderSessions } from '../src/main/deploy-session.js';
 /** A PROVIDER'S OWN PROGRAM SENDS THE REQUEST (Tynn #874), with a sign-in that Genie never sees. The same checks stand before it. */
 function world(answer: () => Reply<{ readonly answer: HttpAnswer }> = () => ({ ok: true, answer: { status: 200, headers: {}, text: '{}' } })) {
     const sent: string[] = [], fetched: string[] = [], ran: unknown[] = [];
-    const sessions = new ProviderSessions({ markKey: 'x', run: async (...all) => { ran.push(all); return { ok: true, text: '', errors: '', exit: 0 }; }, fetch: (async (url: string) => { fetched.push(url); return new Response('{}'); }) as unknown as typeof fetch });
-    const tool: ConnectWay = { how: 'tool', allows: 'x', tool: 'cloud', login: [], open: async (_kept, ports) => ({ ok: true, kept: null, until: null, sign: async () => { throw new Error('not to be asked'); }, send: async (r) => { sent.push(`${r.method} ${r.url}`); await ports.run(['api', '--input', '-'], String(r.body ?? '')); return answer(); } }) };
+    const sessions = new ProviderSessions({ markKey: 'x', run: async ({ provider, args, input }) => { ran.push([provider, args, input]); return { ok: true, text: '', errors: '', exit: 0 }; }, fetch: (async (url: string) => { fetched.push(url); return new Response('{}'); }) as unknown as typeof fetch });
+    const tool: ConnectWay = { how: 'tool', allows: 'x', tool: 'cloud', login: [], open: async () => ({ ok: true, kept: null, until: null, sign: async () => { throw new Error('not to be asked'); }, send: async (r, now) => { sent.push(`${r.method} ${r.url}`); await now.run(['api', '--input', '-'], String(r.body ?? '')); return answer(); } }) };
     const adapter = { provider: 'vercel', hosts: ['api.example'], reads: [], ways: [tool], apply: async (s: ProviderSession) => { await s.http({ method: 'POST', url: 'https://api.example/x', body: 'DB=secret-value' }); return { ok: true, state: 'done', made: null, requestId: null }; } } as unknown as ProviderAdapter;
-    const account = { accountId: 'a', how: 'tool', kept: { read: async () => ({ ok: true, kept: null }) as const, write: async () => ({ ok: true }) as const } } as const;
+    const account = { accountId: 'a', how: 'tool', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: null }) as const, write: async () => ({ ok: true }) as const } } as const;
     const ask = (request: HttpRequest) => sessions.call(adapter, account, async (s): Promise<Reply<object>> => { await s.http(request); return { ok: true }; });
     const apply = () => sessions.apply(adapter, account, { kind: 'deploy', resource: { kind: 'app', name: 'x' }, with: {} } as unknown as ProviderStep, { secret: async () => '', newestCommit: async () => ({ ok: true, commit: '' }), operationKey: 'k', made: new Map() }, new AbortController().signal);
     return { sent, fetched, ran, ask, apply };
@@ -29,7 +29,7 @@ describe('by the provider\'s own program', () => {
         const replies: unknown[] = [], sessions = new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: 'out', errors: 'Not found (404)', exit: 1 }), fetch: (async () => new Response('{}')) as unknown as typeof fetch });
         const tool: ConnectWay = { how: 'tool', allows: 'x', tool: 'cloud', login: [], open: async (_kept, ports) => { replies.push(await ports.run(['api'])); return { ok: true, kept: null, until: null, sign: async () => ({}) }; } };
         const adapter = { provider: 'vercel', hosts: ['api.example'], reads: [], ways: [tool] } as unknown as ProviderAdapter;
-        await sessions.call(adapter, { accountId: 'a', how: 'tool', kept: { read: async () => ({ ok: true, kept: null }), write: async () => ({ ok: true }) } }, async (s): Promise<Reply<object>> => { await s.http({ method: 'GET', url: 'https://api.example/x' }); return { ok: true }; });
+        await sessions.call(adapter, { accountId: 'a', how: 'tool', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: null }), write: async () => ({ ok: true }) } }, async (s): Promise<Reply<object>> => { await s.http({ method: 'GET', url: 'https://api.example/x' }); return { ok: true }; });
         expect(replies).toEqual([{ ok: true, text: 'out', errors: 'Not found (404)', exit: 1 }]);
     });
     it('a link with its own right goes without it', async () => {

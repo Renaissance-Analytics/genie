@@ -6,7 +6,7 @@ import { rulesFrom, USUAL, type OwnRules } from '../src/core/deploy-rules.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { APPROVAL_TTL_MS } from '../src/main/deploy-approval.js';
 import { DeployAudit, type AuditActor } from '../src/main/deploy-audit.js';
-import type { ConnectHow, ConnectWay, ProviderAdapter, ProviderRef, ProviderStep, StepPrice, TargetSpec, Wish } from '../src/main/deploy-provider.js';
+import type { ConnectHow, ConnectWay, ProviderAdapter, ProviderRef, ProviderStep, StepPrice, TargetSpec, Want } from '../src/main/deploy-provider.js';
 import { DeployRunner, type DeployItem, type RunnerPorts } from '../src/main/deploy-runner.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 import { targetBook, type KeptTarget } from '../src/main/deploy-targets.js';
@@ -24,10 +24,10 @@ const person = { kind: 'person' } as const, atlas: AuditActor = { kind: 'agent',
 const free: StepPrice = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'the provider', asOf: '2026-12-30' };
 const APP: ProviderRef = { id: 'app-1', kind: 'app', name: 'shop' };
 const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
-const again = (commit: string): Wish => ({ kind: 'deploy', commit });
-const spec = (env: TargetSpec['env'] = []): Wish => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
+const again = (commit: string): Want => ({ kind: 'deploy', commit });
+const spec = (env: TargetSpec['env'] = []): Want => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
 
-interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (wish: Wish) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string }
+interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string }
 
 function world(setup: Setup = {}) {
     const dir = setup.dir ?? mkdtempSync(join(tmpdir(), 'deploy-runner-'));
@@ -62,7 +62,7 @@ function world(setup: Setup = {}) {
             const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
             return a.status === 200 ? { ok: true, live: { service, state: JSON.parse(a.text) as Record<string, string> } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
         },
-        plan: async (_s, wish) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: wish.kind === 'destroy' ? [...wish.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: wish.kind === 'deploy' ? wish.commit : 'c-2' } })]))(wish) } }),
+        plan: async (_s, want) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: want.kind === 'destroy' ? [...want.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: want.kind === 'deploy' ? want.commit : 'c-2' } })]))(want) } }),
         apply: async (s, one, ports) => {
             const { repo } = one.with as { repo?: { url: string; branch: string } };
             if (repo) await ports.newestCommit(repo);
@@ -85,7 +85,7 @@ function world(setup: Setup = {}) {
     };
     const start = async () => {
         if (setup.dir === undefined) {
-            await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: setup.how ?? 'key', capabilities: [], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, setup.how === 'tool' ? null : 'the-key-of-the-team');
+            await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: setup.how ?? 'key', signIn: 'sign-in-1', capabilities: [], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, setup.how === 'tool' ? null : 'the-key-of-the-team');
             targets.put(target);
         }
         return new DeployRunner(ports);
@@ -93,17 +93,17 @@ function world(setup: Setup = {}) {
     const records = () => readFileSync(auditFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string; actor: { kind: string }; approvalId?: string });
     return { dir, clock, cloud, sessions, accounts, targets, audit, ended, log, start, records };
 }
-const ask = (wish: Wish, by: AuditActor = atlas, values?: Record<string, string>) => ({ workspaceId: 'ws-1', targetId: 'tgt-1', wish, by, ...(values ? { values } : {}) });
+const ask = (want: Want, by: AuditActor = atlas, values?: Record<string, string>) => ({ workspaceId: 'ws-1', targetId: 'tgt-1', want, by, ...(values ? { values } : {}) });
 const make = (name: string, kind: ProviderStep['resource']['kind'] = 'database') => step('create', { kind, name });
 
 /** Proposed, and it waits. */
-async function waiting(w: ReturnType<typeof world>, wish: Wish = spec(), values?: Record<string, string>) {
-    const runner = await w.start(), done = await runner.propose(ask(wish, atlas, values));
+async function waiting(w: ReturnType<typeof world>, want: Want = spec(), values?: Record<string, string>) {
+    const runner = await w.start(), done = await runner.propose(ask(want, atlas, values));
     if (done.kind !== 'waiting') throw new Error(`not waiting: ${JSON.stringify(done)}`);
     return { runner, id: done.itemId, item: () => runner.items().find((i) => i.id === done.itemId) };
 }
 
-describe('from a wish to what waits', () => {
+describe('from a want to what waits', () => {
     it('CONTROL: an agent deploys again at no cost: it goes alone, and is written down as the agent\'s', async () => {
         const w = world(), runner = await w.start();
         expect((await runner.propose(ask(again('c-2')))).kind).toBe('running');
@@ -135,11 +135,11 @@ describe('from a wish to what waits', () => {
     it('the plan of a service names the newest commit of its branch as Genie read it, never as the asker says', async () => {
         const seen: unknown[] = [];
         let newest: { ok: true; commit: string } | { ok: false; why: 'unreachable'; reason: string } = { ok: true, commit: 'c-9' };
-        const w = world({ steps: (wish) => { if (wish.kind === 'be') seen.push(wish.spec.repo.commit); return [make('orders')]; }, ports: { newestCommit: async () => newest } }), runner = await w.start(), wish = spec();
-        if (wish.kind !== 'be') throw new Error('not a spec');
-        await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, commit: 'c-of-the-asker' } } }));
+        const w = world({ steps: (want) => { if (want.kind === 'be') seen.push(want.spec.repo.commit); return [make('orders')]; }, ports: { newestCommit: async () => newest } }), runner = await w.start(), want = spec();
+        if (want.kind !== 'be') throw new Error('not a spec');
+        await runner.propose(ask({ kind: 'be', spec: { ...want.spec, repo: { ...want.spec.repo, commit: 'c-of-the-asker' } } }));
         newest = { ok: false, why: 'unreachable', reason: 'x' };
-        await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, commit: 'c-of-the-asker' } } }));
+        await runner.propose(ask({ kind: 'be', spec: { ...want.spec, repo: { ...want.spec.repo, commit: 'c-of-the-asker' } } }));
         expect(seen).toEqual(['c-9', null]);
     });
 
@@ -153,9 +153,9 @@ describe('from a wish to what waits', () => {
 
     it('the sign-in that the address of a repository holds reaches neither the plan nor the provider nor git', async () => {
         const seen: unknown[] = [], asked: string[] = [];
-        const w = world({ steps: (wish) => { if (wish.kind === 'be') seen.push(wish.spec.repo); return [make('orders')]; }, ports: { newestCommit: async (repo) => { asked.push(repo.url); return { ok: true, commit: 'c-9' }; } } }), runner = await w.start(), wish = spec();
-        if (wish.kind !== 'be') throw new Error('not a spec');
-        for (const url of ['https://name:canary-word@git.example/team/web.git', 'http://name:canary-word@git.example/team/web.git']) await runner.propose(ask({ kind: 'be', spec: { ...wish.spec, repo: { ...wish.spec.repo, url } } }));
+        const w = world({ steps: (want) => { if (want.kind === 'be') seen.push(want.spec.repo); return [make('orders')]; }, ports: { newestCommit: async (repo) => { asked.push(repo.url); return { ok: true, commit: 'c-9' }; } } }), runner = await w.start(), want = spec();
+        if (want.kind !== 'be') throw new Error('not a spec');
+        for (const url of ['https://name:canary-word@git.example/team/web.git', 'http://name:canary-word@git.example/team/web.git']) await runner.propose(ask({ kind: 'be', spec: { ...want.spec, repo: { ...want.spec.repo, url } } }));
         expect(asked).toEqual(['https://git.example/team/web.git']);
         expect(seen).toMatchObject([{ url: 'https://git.example/team/web.git', commit: 'c-9' }, { url: '', commit: null }]);
         expect(JSON.stringify([seen, runner.items()])).not.toContain('canary');
@@ -304,7 +304,7 @@ describe('when a step fails', () => {
         expect(w.cloud.sent).toEqual(['/create/orders', '/create/cache']);
         expect(item()).toMatchObject({ state: 'failed', steps: [{ state: 'done' }, { state: 'failed' }, { state: 'not-started' }] });
         const cleanup = runner.items().find((i) => i.cleans === id)!;
-        expect(cleanup).toMatchObject({ state: 'waiting', by: { kind: 'genie' }, wish: { kind: 'destroy', refs: [{ id: 'new-orders' }] } });
+        expect(cleanup).toMatchObject({ state: 'waiting', by: { kind: 'genie' }, want: { kind: 'destroy', refs: [{ id: 'new-orders' }] } });
         expect(runner.approve(cleanup.id, person).ok).toBe(false);
         expect(runner.approve(cleanup.id, person, ['orders']).ok).toBe(true);
         await runner.quiet('tgt-1');
@@ -439,8 +439,8 @@ describe('secret values', () => {
     });
 
     it('the mark is made by Genie, never the asker\'s word', async () => {
-        const w = world({ steps }), { item } = await waiting(w, spec(env), { DATABASE_URL: SECRET }), { wish } = item()!;
-        expect(wish.kind === 'be' && wish.spec.env[0]!.mark).toBe(w.sessions.mark('acc-1', 'DATABASE_URL', SECRET));
+        const w = world({ steps }), { item } = await waiting(w, spec(env), { DATABASE_URL: SECRET }), { want } = item()!;
+        expect(want.kind === 'be' && want.spec.env[0]!.mark).toBe(w.sessions.mark('acc-1', 'DATABASE_URL', SECRET));
     });
 
     it('a plan that would show a value is not made', async () => {
