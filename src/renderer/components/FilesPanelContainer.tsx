@@ -82,8 +82,13 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     const [expanded, setExpanded] = useState<readonly string[]>(() => revealFor(routeFile ?? null, prefs.expanded));
     const loadedRef = useRef(loaded);
     loadedRef.current = loaded;
+    // Of two listings of a folder at once the one asked for last is shown, whichever answers last (Tynn #1615).
+    const listing = useRef({ asked: 0, shown: new Map<string, number>() });
     const loadDir = useCallback((dir: string) => {
+        const turn = (listing.current.asked += 1);
         void settle(() => files.children!(workspace.id, dir)).then((r) => {
+            if (turn < (listing.current.shown.get(dir) ?? 0)) return;
+            listing.current.shown.set(dir, turn);
             if (!r.ok) { if (dir === lockedRoot) setTreeError(r.error); return; }
             if (r.value === null) return;
             if (dir === lockedRoot) setTreeError(null);
@@ -183,7 +188,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
 
     // Read a text tab (never a plugin tab: its editor reads the bytes itself). A dirty tab's read is kept out by the workbench.
     // One read per path at a time: a click and a disk change landing together read once.
-    // A read that began before a change may not have it (Tynn #1490: a folder that is back while its files are still being read as
+    // A read that began before a change may not have it (Tynn #1615: a folder that is back while its files are still being read as
     // gone), so the file is read once more after that one.
     const inflight = useRef(new Set<string>());
     const changedMeanwhile = useRef(new Set<string>());
