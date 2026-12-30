@@ -1941,6 +1941,7 @@ async function main(): Promise<void> {
         load: () => { try { return JSON.parse(readFileSync(refusedSignInsFile, 'utf8')); } catch { return []; } },
         save: (ids) => { try { writeFileSync(refusedSignInsFile, JSON.stringify(ids)); } catch (error) { say(`[accounts] which sign-ins were refused could not be saved: ${error instanceof Error ? error.message : String(error)}`); } },
         again: (id) => { usageProbes.signedInAgain(id); },
+        elsewhere: (id) => { const account = accounts.get(id); if (account) usageProbes.takenByAnother(account); },
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
     /** Claude Code asked who is signed in in a folder, in its turn there (Tynn #1378). */
@@ -1995,9 +1996,9 @@ async function main(): Promise<void> {
         read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsageLogged(account.id, { configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }, (line) => { say(line); lifecycleLog(line); }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
-        canRead: (account) => usageReadRefusal(account, account.provider === 'codex'
-            ? { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex }
-            : { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.ask(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
+        canRead: (account) => account.provider === 'codex'
+            ? usageReadRefusal(account, { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex, heard: (dir, status) => codexLive.heard(dir, status) })
+            : usageReadRefusal(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.ask(dir), defaultDir: () => claudeLaunchConfigDir({}), heard: async (dir, status) => claudeLive.heard(dir, await withPlanDisplay(status, dir, { home: userHome() })) }),
         // A Claude read is a small turn: on an account paid per use, or not known not to be, only the person asks for it (Tynn #1205).
         costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),
         lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
