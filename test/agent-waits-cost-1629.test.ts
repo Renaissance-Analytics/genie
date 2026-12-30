@@ -138,6 +138,21 @@ describe('the border between the two rules', () => {
 });
 
 describe('a tangle does not end with everybody quiet', () => {
+    it('goes on until everybody was told or is free, each of one wait once', () => {
+        const w = world(all(14)), heardOf = new Set<string>();
+        for (let i = 0; i < 14 * 16; i += 1) {
+            w.look();
+            for (const id of w.graph.keys()) { if (w.waits.words(id) === null) heardOf.add(id); w.at.set(id, 'rests'); }
+        }
+        expect(heardOf.size).toBe(14);
+        expect(w.told.length).toBe(new Set(w.told).size);
+    });
+    it('CONTROL: one of them works, so nobody is told, however long it takes', () => {
+        const w = world(all(14)); w.at.set(A(3), 'works');
+        for (let i = 0; i < 40; i += 1) w.look();
+        expect(w.tells).toEqual([]);
+        expect(w.log).toHaveLength(1);
+    });
     /** After how many looks, two minutes apart, one is told or free. In a circle the rest of each begins after that of the next one, so it takes as many as there are agents ({@link LOOKS}), and one more in which the first rest begins. */
     const LOOKS = 14 + 1;
     const heard = (w: ReturnType<typeof world>): number => { for (let i = 1; i <= 3 * LOOKS; i += 1) { w.look(); if (w.tells.length > 0 || w.quiet().length < w.graph.size) return i; } return Infinity; };

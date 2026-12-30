@@ -242,6 +242,8 @@ export class AgentWaits {
     #timer: (() => void) | null = null;
     /** The second rule decides. */
     #second = false;
+    /** Since when each has waited only for agents that wait or rest themselves, under the second rule. */
+    readonly #stuck = new Map<string, number>();
 
     constructor(ports: AgentWaitsPorts) { this.#ports = ports; }
 
@@ -460,6 +462,45 @@ export class AgentWaits {
         return below;
     }
 
+    /**
+     * NOBODY LEFT WHO COULD GO ON (Tynn #1629). In a tangle each may be quiet because another one hears first, and that one because of a
+     * third, for good. Whoever has waited only for such as wait or rest themselves, for as long as the rests of all of them take one after
+     * the other, is let go: of those the one that waits longest, one at a look.
+     */
+    #wayOut(quiet: readonly string[], look: Look): { readonly id: string; readonly hears: Reading } | null {
+        const now = this.#ports.now(), all = new Set(quiet), on = new Map<string, string[]>(), ups = new Map<string, string[]>(), live = new Set<string>();
+        // A set goes on over what is added to it meanwhile.
+        for (const id of all) {
+            const mine: string[] = [];
+            on.set(id, mine);
+            for (const w of this.#waits(id, look)) {
+                if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) live.add(id); continue; }
+                if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) live.add(id); continue; }
+                const at = this.#helper(w.on, look);
+                if (at === 'works' || at === 'asks' || (at === 'rests' && !w.read && w.since + UNREAD_MS > now)) { live.add(id); continue; }
+                if (at !== 'rests' || !w.read) continue;
+                mine.push(w.on); all.add(w.on);
+                const up = ups.get(w.on); if (up) up.push(id); else ups.set(w.on, [id]);
+            }
+        }
+        for (const id of live) for (const up of ups.get(id) ?? []) live.add(up);
+        const stuck = quiet.filter((id) => !live.has(id));
+        for (const id of [...this.#stuck.keys()]) if (!stuck.includes(id)) this.#stuck.delete(id);
+        /** Everybody it waits for, itself or through others; itself only if they wait for it. */
+        const reach = (id: string): Set<string> => { const r = new Set(on.get(id)); for (const x of r) for (const y of on.get(x)!) r.add(y); return r; };
+        const untold = (id: string): Wait[] => this.#waits(id, look).filter((w) => w.on !== null && !w.onlyWhileItWorks && !w.told);
+        const over = stuck.filter((id) => {
+            const since = this.#stuck.get(id) ?? now;
+            this.#stuck.set(id, since);
+            return since + reach(id).size * REST_MS <= now;
+        }).map((id) => ({ id, since: Math.min(...untold(id).map((w) => w.since)) })).sort((x, y) => (x.since === y.since ? 0 : x.since - y.since) || (x.id < y.id ? -1 : 1));
+        if (over.length === 0) return null;
+        const id = over[0]!.id, waits = untold(id);
+        // One that cannot be told now is tried at the next look; one that was told works, and is no longer among them.
+        if (waits.length === 0) { this.#stuck.delete(id); return { id, hears: { state: 'none', outside: null } }; }
+        return { id, hears: { state: 'tell', ended: waits.map((wait) => (on.has(wait.on!) && (reach(wait.on!).has(id)) ? { wait, why: 'circle' as const, circle: [this.#ports.name(wait.on!)] } : { wait, why: 'rest' as const })) } };
+    }
+
     /** Look at everybody who waits: after a change, and when a time has come. */
     check(): void {
         this.#timer?.();
@@ -471,15 +512,17 @@ export class AgentWaits {
         for (const id of [...this.#kept]) if (!look.waiters.has(id)) this.#kept.delete(id);
         // One that was given something stands otherwise from then on.
         const given = (id: string): void => { look.waits.delete(id); look.helper.delete(id); };
-        for (const id of look.waiters) {
-            const r = this.#read(id, look);
-            if (r.state === 'quiet') { this.#kept.add(id); words.set(id, r.words); next = Math.min(next, r.again); continue; }
-            if (r.state === 'none') { if (this.#kept.delete(id)) { this.#ports.resume(id); given(id); } continue; }
-            if (!this.#ports.tell(id, overText(r.ended.map((e) => ({ name: this.#ports.name(e.wait.on!), why: e.why, circle: e.circle }))))) { this.#kept.add(id); next = Math.min(next, this.#ports.now() + REST_MS); continue; }
+        const hears = (id: string, r: Reading): void => {
+            if (r.state === 'quiet') { this.#kept.add(id); words.set(id, r.words); next = Math.min(next, r.again); return; }
+            if (r.state === 'none') { if (this.#kept.delete(id)) { this.#ports.resume(id); given(id); } return; }
+            if (!this.#ports.tell(id, overText(r.ended.map((e) => ({ name: this.#ports.name(e.wait.on!), why: e.why, circle: e.circle }))))) { this.#kept.add(id); next = Math.min(next, this.#ports.now() + REST_MS); return; }
             for (const e of r.ended) this.#ports.markTold(id, e.wait);
             given(id);
             this.#kept.delete(id);
-        }
+        };
+        for (const id of look.waiters) hears(id, this.#read(id, look));
+        const out = this.#second ? this.#wayOut([...words.keys()], look) : null;
+        if (out === null) { if (!this.#second) this.#stuck.clear(); } else { words.delete(out.id); hears(out.id, out.hears); }
         const before = this.#words;
         this.#words = words;
         for (const id of new Set([...before.keys(), ...words.keys()])) if (before.get(id) !== words.get(id)) this.#ports.changed?.(id);
