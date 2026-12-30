@@ -162,6 +162,18 @@ describe('on screen', () => {
         await click(document.querySelector('[data-row-item="sign-in"]')!.closest('[role="menuitem"]'));
         expect(asked(onAct)).toEqual([{ kind: 'sign-in', id: A }]);
     });
+    it('Settings: nothing comes into an open menu over what the mouse is on: it is the same for an account that is signed out (Tynn #1643)', async () => {
+        settings(vi.fn<Act>(async () => ({ ok: true })));
+        const entries = async (id: string) => {
+            await click(row(id).querySelector('[data-row-menu]'));
+            const all = [...document.querySelectorAll('[data-row-item]')].map((e) => e.getAttribute('data-row-item'));
+            await click(row(id).querySelector('[data-row-menu]'));
+            return all;
+        };
+        const signedIn = await entries(A), signedOut = await entries(B);
+        expect(signedIn).toEqual(['sign-in', 'rename', 'check-usage', 'forget']);
+        expect(signedOut).toEqual(signedIn);
+    });
     it('Settings: a sign-in running is said in the row, with Cancel; one that failed has Retry, in its row or, its account gone, under the list', async () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         const gone = `account_${'d'.repeat(32)}`;
