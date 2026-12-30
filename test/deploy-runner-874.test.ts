@@ -81,11 +81,7 @@ function world(setup: Setup = {}) {
     const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
     const ended: [string, DeployItem][] = [], log: string[] = [];
     const ports: RunnerPorts = {
-<<<<<<< HEAD
-        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([setup.rules]) },
-=======
-        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
->>>>>>> feat/deploy-approval-874
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
         file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
         wait: async (ms) => { clock.now += ms; }, ...setup.ports,
     };
