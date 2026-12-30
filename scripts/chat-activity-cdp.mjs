@@ -139,7 +139,7 @@ const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting, 
         if (!s || c.getBoundingClientRect().width === 0) return;
         const all = c.textContent, line = c.querySelector('[data-chat-activity]')?.dataset.chatActivity ?? null;
         const box = s.getBoundingClientRect(), first = [...s.querySelectorAll('[data-chat-message]')].find((m) => m.getBoundingClientRect().bottom > box.top + 1);
-        const now = { sent: all.includes(mine), line: line || null, runs: all.includes(compacting), answered: all.includes(ends), twice: (line ?? '').startsWith('Switching') && all.includes('Restarting on') };
+        const now = { sent: all.includes(mine), line: line || null, runs: all.includes(compacting), answered: all.includes(ends), twice: (line ?? '').startsWith('Switching') && /Restarting on|moving to/.test(all) };
         const key = JSON.stringify(now), last = seen.at(-1);
         const reading = first ? { id: first.dataset.chatMessage, top: Math.round(first.getBoundingClientRect().top - box.top) } : null;
         if (window.__reading && reading && (reading.id !== window.__reading.id || Math.abs(reading.top - window.__reading.top) > 2)) window.__moved ??= { from: window.__reading, to: reading, while: key };

@@ -87,6 +87,8 @@ export interface ChatMessage {
     queuedForReturn?: boolean;
     /** Tynn #1089: held for the agent's move to this account (its label): "Waiting · moving to <account>". */
     movingTo?: string;
+    /** The chat's last line names the switch it waits for (Tynn #1549): "Waiting" is enough here. */
+    switchNamed?: true;
     /**
      * Queued behind a turn: when the agent last showed anything (Tynn #699) — after two minutes of nothing the message
      * offers "Send now (stop the current turn)". `null`: nothing from the agent in this thread.
@@ -594,7 +596,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         start = lines !== undefined ? chatTailStart(read.rows, lines) : 0;
     }
     const drawn = read ? tailMessages(read, rows, start, more) : [];
-    const activity = conversation ? chatActivity(conversation, drawn, coming) : null, messages = conversation ? withoutRestart(drawn, conversation, activity) : drawn;
+    const activity = conversation ? chatActivity(conversation, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
     return {
@@ -630,21 +632,23 @@ function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[], comi
     if (detail.agent.fidelity !== 'declared' || (coming && s?.running !== true)) return null;
     const owed = unanswered(detail.rows, messages), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
     if (!s) return owed ? still : null;
-    if (s.pendingApproval !== null || s.failure !== null || s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
-    if (messages.some((m) => m.runsSince !== undefined)) return null;
-    if (s.running && (s.turnState === 'working' || s.inTurn === true)) return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
-    const said = lastAt(detail.rows, saidByGenie), sent = owed?.at ?? null, { account } = s;
-    // From the message on, through the wait for the switch and the restart: one line, one clock.
-    if (account?.restarting === true) return { words: `Switching to ${account.movesTo?.label ?? account.label}`, since: sent ?? said };
-    if (owed && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) {
-        return { words: `Switching to ${account.movesTo.label}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
+    if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
+    const said = lastAt(detail.rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
+    if (!works) {
+        // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this.
+        if (account?.restarting === true) return { words: switchingTo(account.movesTo?.label ?? account.label), since: sent ?? said };
+        if (owed && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
     }
+    if (s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
+    if (works) return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
     if (s.starting === true) return { words: 'Starting', since: sent === null || (said !== null && said > sent) ? said : sent };
     if (!owed) return null;
     if (s.bringsBack === true) return { words: 'Starting its background work again', since: sent };
     if (s.waitsForReading === true) return { words: 'Reading the account’s usage', since: sent };
     return s.running ? { words: 'Sending', since: sent } : still;
 }
+
+const switchingTo = (label: string): string => `Switching to ${label}`;
 
 /** The person's newest message that no turn has answered (Tynn #1549): one that waits, or one handed over whose turn is not over. */
 function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): ChatMessage | null {
@@ -658,11 +662,13 @@ function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[
 
 /**
  * While the last line says that it switches, Genie's own "Restarting on …" does not stand above it (Tynn #1549): one line for one thing. It is
- * drawn as the record once that line is gone.
+ * drawn as the record once that line is gone. A message that waits for the switch says only that it waits.
  */
-function withoutRestart(messages: ChatMessage[], detail: ChatDetail, activity: ChatActivity | null): ChatMessage[] {
+function namedOnce(all: ChatMessage[], detail: ChatDetail, activity: ChatActivity | null): ChatMessage[] {
     const account = detail.session?.account;
-    if (activity === null || account?.restarting !== true) return messages;
+    if (!account || !activity?.words.startsWith(switchingTo(account.movesTo?.label ?? account.label))) return all;
+    const messages = all.map((m) => (m.queued ? { ...m, switchNamed: true as const } : m));
+    if (account.restarting !== true) return messages;
     const to = account.movesTo?.label ?? account.label, words = [restartingWords(to, false), restartingWords(to, true)];
     const at = messages.findLastIndex((m) => m.who === 'system' && words.includes(m.text));
     return at < 0 || messages.slice(at + 1).some((m) => m.who === 'agent') ? messages : messages.toSpliced(at, 1);
