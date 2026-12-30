@@ -67,15 +67,16 @@ describe('no day is made by hand', () => {
     /** On purpose, each with its reason. */
     const KEPT: Readonly<Record<string, string>> = { 'core/tynn-pages.ts': 'the day in UTC that a window of an older Genie still draws' };
     const BY_HAND: ReadonlyArray<readonly [string, RegExp]> = [
-        ['toLocaleDateString', /[.]toLocaleDateString[(]/], ['Intl.DateTimeFormat', /Intl[.]DateTimeFormat[(]/],
+        ['toLocaleDateString', /[.]toLocaleDateString[(]/], // One that makes only a clock's time is no day.
+        ['Intl.DateTimeFormat', /Intl[.]DateTimeFormat[(](?!(?=[^)]*\bhour:)(?![^)]*\b(?:day|month|year|weekday|dateStyle):))/],
         ['a time cut off', /(?:_at|At|\bat|\biso|[dD]ate|_on|ISOString[(][)])[?!]?[.](?:slice|substring|substr)[(]0, ?1[06][)]/], ['a time cut at its T', /[.]split[(]'T'[)]/],
     ];
     const found = (source: string): string[] => BY_HAND.filter(([, sign]) => sign.test(source)).map(([name]) => name);
     const files = readdirSync(src, { recursive: true }).map((f) => String(f).split(sep).join('/')).filter((f) => /[.]tsx?$/.test(f) && (f.startsWith('renderer/') || /^core[/]tynn-/.test(f)));
 
     it('CONTROL: each way is found, and nothing in what is right', () => {
-        expect(['new Date(x).toLocaleDateString()', 'new Intl.DateTimeFormat(l)', 'at.slice(0, 10)', 'd.signedAt.slice(0, 10)', 'r.released_at?.slice(0, 10)', 'iso.slice(0, 10)', 'd.toISOString().slice(0, 10)', "iso.split('T')[0]"].map((s) => found(s).length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
-        expect(['momentDay(r.releasedAt)', 'sha.slice(0, 10)', 'items.slice(0, 10)', 'new Date(x).toLocaleString()'].flatMap(found)).toEqual([]);
+        expect(['new Date(x).toLocaleDateString()', 'new Intl.DateTimeFormat(l)', "new Intl.DateTimeFormat(l, { day: 'numeric', hour: 'numeric' })", 'at.slice(0, 10)', 'd.signedAt.slice(0, 10)', 'r.released_at?.slice(0, 10)', 'iso.slice(0, 10)', 'd.toISOString().slice(0, 10)', "iso.split('T')[0]"].map((s) => found(s).length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
+        expect(["new Intl.DateTimeFormat(l, { hour: 'numeric', hour12: false })", 'momentDay(r.releasedAt)', 'sha.slice(0, 10)', 'items.slice(0, 10)', 'new Date(x).toLocaleString()'].flatMap(found)).toEqual([]);
         expect(files.length).toBeGreaterThan(150);
     });
     it('in the windows and in what is read from Tynn', () => {
