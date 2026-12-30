@@ -28,13 +28,6 @@ export interface UnsavedFilesPort {
     notInstalled?(): void;
 }
 
-/** An update closes Genie, and what is typed and cannot be kept goes with it: that is asked before anything of it starts. `null`: nothing is installed. */
-export async function installAsked<T>(device: Pick<UnsavedFilesPort, 'mayInstall' | 'notInstalled'> | undefined, install: () => Promise<T | null>): Promise<T | null> {
-    if (await device?.mayInstall?.() === false) return null;
-    let started: T | null = null;
-    try { started = await install(); return started; } finally { if (started === null) device?.notInstalled?.(); }
-}
-
 let port: UnsavedFilesPort | null = null;
 let offAsked: (() => void) | undefined;
 let machine = '';

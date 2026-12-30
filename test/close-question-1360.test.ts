@@ -5,7 +5,7 @@ import type { AskedOfWindow, SavedInWindow } from '../src/core/unsaved-files.js'
 import type { UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { AskWindows, askInDialog, closePorts } from '../src/main/close-windows.js';
 import { registerUnsavedFiles } from '../src/main/unsaved-files-ipc.js';
-import { installAsked } from '../src/renderer/kept-files.js';
+import { installAsked } from '../src/core/install-asked.js';
 import { shelfRig } from './helpers/unsaved-shelf.js';
 
 /**
