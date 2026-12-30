@@ -325,11 +325,15 @@ pub fn unix_ms() -> u64 {
 /// genie-host's clean-exit marker (src/core/safe-mode.ts): without it the next host starts in safe mode.
 pub const CLEAN_EXIT_FILE: &str = "clean-exit.json";
 
-/// Whether the last host ended on its own word at `since` (ms since 1970) or later, and none has started since: the person
-/// stopped it. A host that starts signs the marker with its own boot until it serves; that one is no end of a host.
+/// Why a host ended that was told to by `engine.shutdown` (src/main/genie-host.ts), as Genie's own Stop does it. One that ends
+/// for an update, idle or by a signal says so.
+const TOLD_TO_STOP: &str = "a window asked";
+
+/// Whether the person stopped the last host at `since` (ms since 1970) or later, and none has started since. A host that
+/// starts signs the marker with its own boot until it serves; that one is no end of a host.
 pub fn stopped_since(roots: &Roots, since: u64) -> bool {
     let marker = std::fs::read_to_string(roots.runtime_dir().join(CLEAN_EXIT_FILE)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    marker.map_or(false, |v| v["boot"].is_null() && v["at"].as_u64().map_or(false, |at| at >= since))
+    marker.map_or(false, |v| v["boot"].is_null() && v["reason"] == TOLD_TO_STOP && v["at"].as_u64().map_or(false, |at| at >= since))
 }
 
 /// The agents the last host's end recorded, for the next to start again (src/main/store.ts).
