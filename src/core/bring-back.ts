@@ -1,5 +1,5 @@
-import { agentShells } from './agent-shells.js';
-import { cutNothing, TEXT_KEPT, type CutSubagent, type CutTask, type CutWork } from './cut-work.js';
+import { agentShells, type AgentShell } from './agent-shells.js';
+import { cutNothing, cutWork, TEXT_KEPT, type CutSubagent, type CutTask, type CutWork } from './cut-work.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -42,12 +42,14 @@ export function mergeCut(a: CutWork, b: CutWork): CutWork {
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const short = (text: string): string => (text.length > TEXT_SHOWN ? `${text.slice(0, TEXT_SHOWN)}${CUT}` : text);
 const taskWords = (t: CutTask): string => [t.description === null ? null : short(t.description), t.command === null ? null : `command: ${short(t.command)}`].filter((x) => x !== null).join(', ') || '(no description)';
+const taskLine = (t: CutTask): string => `${taskWords(t)}${t.known === undefined ? '' : `. Known: ${t.known}`}`;
 
 /**
  * What the agent is asked. `why`: what ended the old process. `again`: the second time, for these ids only. `withNext`: it goes ahead
- * of the person's next message, for an agent they had stopped, so it is not a turn of its own.
+ * of the person's next message, for an agent they had stopped, so it is not a turn of its own. `started`: what the agent itself has started
+ * since, which may be one of these in another form.
  */
-export function askWords(cut: CutWork, how: { readonly why: string; readonly again?: ReadonlySet<string>; readonly withNext?: boolean }): string {
+export function askWords(cut: CutWork, how: { readonly why: string; readonly again?: ReadonlySet<string>; readonly withNext?: boolean; readonly started?: readonly string[] }): string {
     const { again } = how;
     const wanted = (id: string): boolean => again === undefined || again.has(id);
     const own = cut.tasks.filter((t) => t.owner === undefined && wanted(t.id));
@@ -60,18 +62,22 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
         out.push('', 'Helpers (background agents). Resume each one now with SendMessage to its id, also one that another helper had started. It keeps its own transcript. Tell it that it was stopped part-way by a restart, to check what is there before it goes on, and to start its own commands below again if they are still needed:');
         for (const h of helpers) {
             out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
-            for (const t of cut.tasks) if (t.owner === h.id) out.push(`  - its command: ${taskWords(t)}`);
+            for (const t of cut.tasks) if (t.owner === h.id) out.push(`  - its command: ${taskLine(t)}`);
         }
     }
     const watches = own.filter((t) => t.watch === true), commands = own.filter((t) => t.watch !== true);
     if (watches.length > 0) {
         out.push('', 'Watches. Start each one again with Monitor:');
-        for (const t of watches) out.push(`- ${t.id}: ${taskWords(t)}`);
+        for (const t of watches) out.push(`- ${t.id}: ${taskLine(t)}`);
     }
     if (commands.length > 0) {
         out.push('', 'Your background commands. Start each one again in the background, with the same command, unless what it was for is done or still runs somewhere else. Check that first:');
-        for (const t of commands) out.push(`- ${t.id}: ${taskWords(t)}`);
+        for (const t of commands) out.push(`- ${t.id}: ${taskLine(t)}`);
     }
+    if (own.length > 0 && how.started !== undefined && how.started.length > 0) {
+        out.push('', 'Since the restart you started:', ...how.started.map((s) => `- ${short(oneLine(s))}`), '', 'If one of those is one of yours above in another form, do not start it again: end with the line `- id: it runs`, with the id from above.');
+    }
+    if (cut.tasks.some((t) => t.known !== undefined && (wanted(t.id) || (t.owner !== undefined && wanted(t.owner))))) out.push('', '"Known" is what Genie saw after an earlier restart. Where that was the same command in another form, start only one of the two.');
     if (out.some((l) => l.includes(CUT))) out.push('', `Text that ends in "${CUT}" was too long to repeat here. The whole of it is in the call that started it, earlier in the conversation: use that, never the shortened text.`);
     if (cut.jobs.length > 0 && again === undefined) out.push('', 'Your scheduled jobs come back by themselves. Do not create them again.');
     out.push('', 'For each one you do not start again, end with a line of its own, its id and the reason: `- id: why`.');
@@ -102,10 +108,12 @@ function startedIn(rows: readonly TimedEvent[]): Set<string> {
 }
 
 /**
- * THE SAME COMMAND (Tynn #1627): the same words in the same order, with quotes and one full stop, comma or semicolon at the very end put
- * aside. A helper copies its command out of a sentence, and once left the full stop away. No word may be missing, added or another.
+ * THE SAME COMMAND (Tynn #1627): the same words in the same order on the same lines, with quotes and one full stop, comma or semicolon at
+ * the very end put aside. A helper copies its command out of a sentence, and once left the full stop away. No word may be missing, added or
+ * another. Backticks count, for they run a command of their own, but not one pair around the whole.
  */
-const bare = (command: string): string => oneLine(oneLine(command).replace(/[.,;]$/, '').replace(/["'`]/g, ''));
+const bare = (command: string): string => tidy(tidy(command).replace(/[.,;]$/, '').replace(/^`([^`]*)`$/, '$1').replace(/["']/g, ''));
+const tidy = (command: string): string => command.split('\n').map(oneLine).filter((l) => l !== '').join('\n');
 const sameCommand = (a: string | null, b: string | null): boolean => a !== null && b !== null && whole(a) && whole(b) && bare(a) === bare(b);
 /** Known to its end: neither cut as it was kept with the chat ({@link TEXT_KEPT}), nor shortened in its row (core/tool-row-bound.ts). */
 const whole = (command: string): boolean => command.length !== TEXT_KEPT && !command.endsWith('…');
@@ -127,8 +135,12 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     return broughtBack(cut, rows).back;
 }
 
-/** That; of which a command was started that may be it (`maybe`); and by owner the commands started that are none of it. */
-function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly maybe: ReadonlySet<string>; readonly others: ReadonlyMap<string | undefined, readonly string[]> } {
+/** Why one may be started again, and nobody can say. */
+const BEGINS = 'a command that begins the same was started after the restart, and only the beginning is known';
+const DESCRIBED = 'a command with the same description was started after the restart, and what it runs is not known';
+
+/** That; of which a command was started that may be it (`maybe`), and why; and by owner the commands started that are none of it. */
+function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back: Set<string>; readonly maybe: ReadonlyMap<string, { readonly by: AgentShell; readonly why: string }>; readonly others: ReadonlyMap<string | undefined, readonly AgentShell[]> } {
     const started = startedIn(rows);
     const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
     const shells = agentShells(rows);
@@ -145,14 +157,41 @@ function broughtBack(cut: CutWork, rows: readonly TimedEvent[]): { readonly back
         const found = [...free].find((s) => s.owner === t.owner && rule(t, s));
         if (found) { free.delete(found); back.add(t.id); }
     }
-    const maybe = new Set<string>();
-    for (const t of cut.tasks) {
-        const found = back.has(t.id) ? undefined : [...free].find((s) => s.owner === t.owner && sameBeginning(t.command, s.command));
-        if (found) { free.delete(found); maybe.add(t.id); }
+    const maybe = new Map<string, { by: AgentShell; why: string }>();
+    // One that was put in the background later has no command text here.
+    const mayBe: readonly [string, (t: CutTask, s: AgentShell) => boolean][] = [
+        [BEGINS, (t, s) => sameBeginning(t.command, s.command)],
+        [DESCRIBED, (t, s) => s.command === null && same(t.description, s.description)],
+    ];
+    for (const [why, rule] of mayBe) for (const t of cut.tasks) {
+        if (back.has(t.id) || maybe.has(t.id)) continue;
+        const by = [...free].find((s) => s.owner === t.owner && rule(t, s));
+        if (by) { free.delete(by); maybe.set(t.id, { by, why }); }
     }
-    const others = new Map<string | undefined, string[]>();
-    for (const s of free) others.set(s.owner, [...others.get(s.owner) ?? [], clip(s.command ?? s.description ?? s.key)]);
+    const others = new Map<string | undefined, AgentShell[]>();
+    for (const s of free) others.set(s.owner, [...others.get(s.owner) ?? [], s]);
     return { back, maybe, others };
+}
+
+const textOf = (s: AgentShell): string => s.command ?? s.description ?? s.key;
+/** The first three by name, and how many more. */
+const named = (all: readonly AgentShell[]): string => `${all.slice(0, 3).map((s) => clip(textOf(s))).join('; ')}${all.length > 3 ? ` and ${all.length - 3} more` : ''}`;
+
+/**
+ * WHAT THE NEXT PROCESS IS STILL TO BE ASKED FOR, by this run's rows. One that may run again already, in a task that is cut with this run,
+ * is not asked for beside it: that would run it twice. Where that task is over, or another was started, it stays, with what is known.
+ */
+export function leftOpen(cut: CutWork, rows: readonly TimedEvent[]): CutWork {
+    const { back, maybe, others } = broughtBack(cut, rows), runs = new Set(cutWork(rows, 0).tasks.map((t) => t.id));
+    return {
+        ...cut,
+        subagents: cut.subagents.filter((s) => !back.has(s.id)),
+        tasks: cut.tasks.filter((t) => !back.has(t.id) && !runs.has(maybe.get(t.id)?.by.key ?? '')).map((t) => {
+            const may = maybe.get(t.id), other = others.get(t.owner);
+            const known = may ? `${may.why}. It is over` : other ? `${t.owner === undefined ? 'you' : 'its helper'} started another command after the restart: ${named(other)}` : t.known;
+            return known === undefined ? t : { ...t, known };
+        }),
+    };
 }
 
 /** Why the agent did not start one again, in its own words: its lines `- id: why`. */
@@ -167,6 +206,9 @@ export function reasonsIn(ids: readonly string[], rows: readonly TimedEvent[]): 
     }
     return out;
 }
+
+/** Its answer to what it was asked about one it started in another form. */
+const RUNS = /^(?:it |this |is |already |still )*(?:runs|running)\b/i;
 
 const clip = (text: string): string => { const line = oneLine(text); return line.length > 80 ? `${line.slice(0, 79)}…` : line; };
 const nameOf = (i: CutItem): string => clip(i.description ?? ('command' in i ? i.command : null) ?? i.id);
@@ -264,9 +306,8 @@ export class BringBack {
     stillOpen(): CutWork {
         if (this.#phase === 'over') return NOTHING;
         const rows = this.#ports.rows();
-        const back = backIn(this.#cut, rows), said = this.#reasons(rows);
-        const open = (i: CutItem): boolean => !back.has(i.id) && !said.has(i.id);
-        return { ...this.#cut, subagents: this.#cut.subagents.filter(open), tasks: this.#cut.tasks.filter(open) };
+        const left = leftOpen(this.#cut, rows), said = this.#reasons(rows);
+        return { ...left, subagents: left.subagents.filter((s) => !said.has(s.id)), tasks: left.tasks.filter((t) => !said.has(t.id)) };
     }
 
     /** The run ended: nothing of this goes on. */
@@ -298,7 +339,7 @@ export class BringBack {
         this.#endedAtAsk = this.#ports.turnsEnded();
         this.#asking = true;
         let taken = true;
-        try { this.#ports.ask(askWords(this.#cut, { why: this.#why, ...(this.#again === undefined ? {} : { again: this.#again }) }), this.#again !== undefined); }
+        try { this.#ports.ask(askWords(this.#cut, { why: this.#why, ...(this.#again === undefined ? {} : { again: this.#again, started: (broughtBack(this.#cut, this.#ports.rows()).others.get(undefined) ?? []).map(textOf) }) }), this.#again !== undefined); }
         catch { taken = false; }
         this.#asking = false;
         if (!taken) {
@@ -353,7 +394,8 @@ export class BringBack {
 
     /**
      * What the agent itself was to start, and did not, with no reason: helpers, also a finished one whose command was cut, and its own
-     * commands. Not one that it may have started: asked for again, it would run twice.
+     * commands. Not one that it may have started: asked for again, it would run twice. Of one that it may have started in other words it is
+     * asked with what it did start ({@link askWords}).
      */
     #missing(): Set<string> {
         const { subagents, tasks } = this.stillOpen(), rows = this.#ports.rows();
@@ -394,12 +436,14 @@ export class BringBack {
         const helpers = new Set(this.#cut.subagents.map((s) => s.id));
         const unclear = new Map<string, string>();
         for (const t of this.#cut.tasks) {
-            if (back.has(t.id) || said.has(t.id)) continue;
-            const other = t.owner === undefined ? undefined : others.get(t.owner);
-            if (maybe.has(t.id)) unclear.set(t.id, 'a command that begins the same was started after the restart, and only the beginning is known');
+            const other = others.get(t.owner), may = maybe.get(t.id), reason = said.get(t.id);
+            if (back.has(t.id)) continue;
+            // Its word that it runs is no reason why it was not started. Any other is.
+            if (reason !== undefined) { if (other && RUNS.test(reason)) unclear.set(t.id, `the agent says that it runs, and it started after the restart: ${named(other)}`); }
+            else if (may) unclear.set(t.id, may.why);
             // Of two with the same command one came back, and nothing says which.
             else if (this.#cut.tasks.some((o) => o !== t && back.has(o.id) && o.owner === t.owner && sameCommand(o.command, t.command))) unclear.set(t.id, 'one of those with this command was started again');
-            else if (other) unclear.set(t.id, `its helper started another command after the restart: ${other.join('; ')}`);
+            else if (other) unclear.set(t.id, `${t.owner === undefined ? 'the agent' : 'its helper'} started another command after the restart: ${named(other)}`);
         }
         this.#ports.letGo();
         this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
