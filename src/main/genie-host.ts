@@ -1439,7 +1439,7 @@ async function main(): Promise<void> {
     /** Who comes back after this host's end: what is asked, and where it is kept (shutdown-record.ts). */
     const atQuit = {
         agents: () => hostRegistry.listAgents(),
-        probe: orAboutToStart((id) => host.probe(id), aboutToStart),
+        probe: orAboutToStart((id) => host.probeAtStop(id), aboutToStart),
         pending: async () => {
             const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
             return { running, interrupted };

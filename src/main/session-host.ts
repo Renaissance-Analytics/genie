@@ -5084,6 +5084,11 @@ export class SessionHost {
         return entry ? { running: entry.session.running, startedAt: entry.startedAt } : null;
     }
 
+    /** Its session for the list of who comes back after a stop of Genie's (shutdown-record.ts). */
+    probeAtStop(agentId: AgentId): { readonly running: boolean; readonly turnState: string; readonly inTurn?: boolean | undefined } | null {
+        return this.probe(agentId);
+    }
+
     probe(agentId: AgentId): LiveSession | null {
         const entry = this.#running.get(agentId);
         const wayBack = this.#wayBack.get(agentId);

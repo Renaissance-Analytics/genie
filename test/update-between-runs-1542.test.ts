@@ -10,11 +10,13 @@ import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { CANCEL_STATE_UNCERTAIN, type DriverEvents, type SessionDriver } from '../src/core/session.js';
 import type { StartRefused } from '../src/core/start-refused.js';
+import { orAboutToStart } from '../src/main/agent-start.js';
 import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
 import { sessionHostPort } from '../src/main/agent-ops-host-port.js';
 import { ComesBack } from '../src/main/comes-back.js';
 import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { recordShutdown } from '../src/main/shutdown-record.js';
 import { Store } from '../src/main/store.js';
 import { stopToStartAgain, trustRestart } from '../src/main/trust-restart.js';
 
@@ -99,6 +101,17 @@ function genie(options: { slow?: boolean } = {}) {
         all: () => of(atlas.id).slice(1).flatMap((r) => r.prompts).join('\n'),
         /** The other agent is in a turn, so the update waits for it all along. */
         begins() { for (const r of records()) { host.start(r, dir); host.prompt(r.id, 'the work'); } },
+        /** Genie itself stops, with no wait before it: from the tray, or by `genie shut-down`. The record first, as the host makes it. */
+        async quits() {
+            await recordShutdown({
+                agents: records, probe: orAboutToStart((id) => host.probeAtStop(id), () => false),
+                markRunningAtQuit: (ids) => store.writeRunningAtQuit(ids), markInterruptedAtQuit: (ids) => store.writeInterruptedAtQuit(ids),
+            });
+            const stopped = host.stopAll();
+            endNow();
+            await stopped;
+            await host.drained(5_000);
+        },
         async ends() { await back.written(); drain.force(); await host.stopAll(); await host.drained(5_000); },
     };
 }
@@ -204,7 +217,7 @@ describe.each(Object.entries(WAYS))('an update between its two runs: %s', { time
 
 /** Its message goes again once the provider has room, and its process has gone: also ended to be started again. */
 const LOADED: (typeof WAYS)[string] = {
-    cut: true,
+    cut: false,
     go: (g) => { const others = new Set(g.timers); g.first().events.onTurnEnd?.(BUSY as never); g.first().exit(); for (const fire of g.timers.filter((t) => !others.has(t))) fire(); },
 };
 
@@ -224,6 +237,33 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         const g = await between();
         await over(g);
         expect(g.of(atlas.id)).toHaveLength(2);
+    });
+
+    // GENIE ITSELF STOPS THERE, WITHOUT THE WAIT OF AN UPDATE (Tynn #1602): who is on its way to a new run comes back too.
+    it('Genie stops before the new run: it is on the list, and nothing starts any more', async () => {
+        const g = await between();
+        await g.quits();
+        expect(await g.store.readRunningAtQuit()).toContain(atlas.id);
+        expect((await g.store.readInterruptedAtQuit()).includes(atlas.id)).toBe(way.cut);
+        await wait(1_200);
+        expect(g.of(atlas.id)).toHaveLength(1);
+    });
+
+    it('a Stop, and then Genie stops: it is on no list', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        await g.quits();
+        expect([...await g.store.readRunningAtQuit(), ...await g.store.readInterruptedAtQuit()]).not.toContain(atlas.id);
+        // CONTROL: the one that runs is.
+        expect(await g.store.readRunningAtQuit()).toContain(busy.id);
+    });
+
+    it('a Stop, Start, and then Genie stops: it is on the list', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        g.host.start(atlas, dir, { why: 'start' });
+        await g.quits();
+        expect(await g.store.readRunningAtQuit()).toContain(atlas.id);
     });
 
     it('it is not started again', async () => {
@@ -317,6 +357,21 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect(times('the work', got())).toBe(1);
     });
 
+    it('the provider was busy and the agent gone, and Genie stops: the next Genie sends its message again, once', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        LOADED.go(g);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await g.quits();
+        const n = genie();
+        n.host.start(atlas, dir, { why: 'boot-restore' });
+        await n.host.deliverKept(atlas.id);
+        const got = () => n.of(atlas.id).flatMap((r) => r.prompts).join(' | ');
+        await expect.poll(() => times('the work', got()), { timeout: 10_000 }).toBe(1);
+        await wait(700);
+        expect(times('the work', got())).toBe(1);
+    });
+
     // Codex takes no message in a turn, so Genie holds it; Claude is given it at once.
     const holding = async (way: (g: Genie) => unknown): Promise<Genie> => {
         atlas = { ...atlas, provider: 'codex' };
@@ -390,6 +445,14 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         g.drain.release();
         await wait(300);
         expect(g.of(atlas.id)).toHaveLength(2);
+    });
+
+    it('its new start was refused, and then Genie stops: it is on no list', async () => {
+        const g = genie();
+        g.begins();
+        await trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: async () => NO })(atlas.id, 'trust');
+        await g.quits();
+        expect(await g.store.readRunningAtQuit()).toEqual([busy.id]);
     });
 
     const NO = { ok: false as const, reason: 'Its workspace is asleep.' }, gone = (): never => { throw new Error('its folder is gone'); };
