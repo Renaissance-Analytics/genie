@@ -243,7 +243,7 @@ describe.each(['claude', 'codex'] as const)('%s: the main folder, which holds on
         const card = (start: Answer) => {
             const w = main(start), told: string[] = [];
             let reads = 0;
-            const refused: RefusedSignIns = new RefusedSignIns({ again: (id) => { probes.signedInAgain(id); }, elsewhere: (id) => { probes.takenByAnother(w.list.find((a) => a.id === id)!); }, changed: () => { look(); } });
+            const refused: RefusedSignIns = new RefusedSignIns({ again: (id) => { probes.signedInAgain(id); }, changed: () => { look(); } });
             const ports = { ...w.ports, recordIdentity: async () => {}, changed: () => { look(); }, signedOut: refused };
             const live = provider === 'codex' ? new CodexAccountsLive(ports) : new ClaudeAccountsLive(ports);
             const probes: UsageProbes = new UsageProbes({

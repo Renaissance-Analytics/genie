@@ -1941,7 +1941,6 @@ async function main(): Promise<void> {
         load: () => { try { return JSON.parse(readFileSync(refusedSignInsFile, 'utf8')); } catch { return []; } },
         save: (ids) => { try { writeFileSync(refusedSignInsFile, JSON.stringify(ids)); } catch (error) { say(`[accounts] which sign-ins were refused could not be saved: ${error instanceof Error ? error.message : String(error)}`); } },
         again: (id) => { usageProbes.signedInAgain(id); },
-        elsewhere: (id) => { const account = accounts.get(id); if (account) usageProbes.takenByAnother(account); },
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });
     /** Claude Code asked who is signed in in a folder, in its turn there (Tynn #1378). */
