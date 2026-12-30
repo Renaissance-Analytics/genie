@@ -131,15 +131,17 @@ describe("somebody else's sign-in is gone again", () => {
 describe('a usage read of a Codex account with a folder of its own', () => {
     const record: AccountRecord = { id: STUDIO, provider: 'codex', label: 'Studio', labelEdited: true, home: '/h/.codex', legacy: false, createdAt: '2026-12-01T00:00:00Z', identity: { name: null, email: 'studio@example.invalid', plan: 'plus' }, configDir: '/accounts/studio' };
     const ITS = { signedIn: true, email: 'studio@example.invalid' };
-    const world = () => {
+    const MAINS: AccountRecord = { id: MAIN, provider: 'codex', label: 'Main', labelEdited: true, home: '/h/.codex', legacy: false, createdAt: record.createdAt, identity: { name: null, email: 'main@example.invalid', plan: 'plus' } };
+    const world = (all: readonly AccountRecord[] = [record]) => {
         const now: { answer: { signedIn: boolean; email?: string } | 'silent'; asked: number } = { answer: ITS, asked: 0 };
         const answer = async (dir: string | null) => {
             now.asked += 1;
             if (now.answer === 'silent') throw new Error('it did not answer');
+            if (dir === null) return { signedIn: true, email: MAINS.identity.email, requestedConfigDir: null, method: 'subscription', billing: 'subscription', loginExpiresAt: null, configDirectoryMatches: true, subscriptionType: 'plus' } as never;
             const how = now.answer.signedIn ? 'subscription' : 'none';
             return { ...now.answer, requestedConfigDir: dir, method: how, billing: how, loginExpiresAt: null, configDirectoryMatches: true, subscriptionType: now.answer.signedIn ? 'plus' : undefined } as never;
         };
-        const ports = { accounts: () => [record], describe: answer, defaultDir: () => '/h/.codex' };
+        const ports = { accounts: () => [...all], describe: answer, defaultDir: () => '/h/.codex' };
         const live = new CodexAccountsLive({ ...ports, recordIdentity: async () => {}, changed: () => {} });
         return { now, live, read: () => usageReadRefusal(record, { ...ports, heard: (dir: string | null, status: unknown) => live.heard(dir, status as never) }), badge: () => live.view()[STUDIO]?.signedIn };
     };
@@ -164,9 +166,12 @@ describe('a usage read of a Codex account with a folder of its own', () => {
     });
 
     it('an answer about a folder that is no account of here changes nothing', async () => {
-        const w = world();
+        const w = world([record, MAINS]), badges = () => [w.badge(), w.live.view()[MAIN]?.signedIn];
         await w.live.refresh();
+        expect(badges()).toEqual([true, true]);
         await w.live.heard('/accounts/gone', { signedIn: false } as never);
-        expect(w.badge()).toBe(true);
+        expect(badges()).toEqual([true, true]);
+        await w.live.heard('/h/.codex', { signedIn: false } as never);
+        expect(badges(), 'CONTROL: of the main folder it says the main one').toEqual([true, false]);
     });
 });
