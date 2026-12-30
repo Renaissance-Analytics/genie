@@ -357,13 +357,18 @@ const inTurnNow = (s: LiveSession | null): boolean => s?.running === true && (s.
  */
 function toldToGoOn(rows: readonly TimedEvent[], discarded: (id: string) => boolean): { readonly line: ReadonlyMap<string, string>; readonly inside: ReadonlySet<string> } {
     const line = new Map<string, string>(), inside = new Set<string>();
-    let says: string | null = null, told: { readonly id: string; readonly text: string } | null = null;
+    /** By run: a row read back from the file names its own (`ofRun`), any other is of the run that the newest `run` row began. */
+    const runs = new Map<string, { says?: string; told?: { readonly id: string; readonly text: string } }>();
+    let began = 0;
     for (const { id, event: e } of rows) {
-        if (e.kind === 'run') { says = null; told = null; continue; }
-        if (e.kind === 'notice' && e.chat === true && e.message.endsWith(GOES_ON)) says = id;
-        else if (e.kind === 'message' && e.behind !== undefined && !(e.pending && discarded(e.pending.id))) told = { id, text: e.text };
-        else continue;
-        if (says !== null && told !== null) { line.set(says, told.text); inside.add(told.id); }
+        if (e.kind === 'run') { began += 1; continue; }
+        const says = e.kind === 'notice' && e.chat === true && e.message.endsWith(GOES_ON);
+        if (!says && !(e.kind === 'message' && e.behind !== undefined && !(e.pending && discarded(e.pending.id)))) continue;
+        const key = e.ofRun === undefined ? `began ${began}` : `run ${e.ofRun}`, run = runs.get(key) ?? {};
+        runs.set(key, run);
+        if (e.kind === 'message') run.told = { id, text: e.text };
+        else run.says = id;
+        if (run.says !== undefined && run.told !== undefined) { line.set(run.says, run.told.text); inside.add(run.told.id); }
     }
     return { line, inside };
 }
