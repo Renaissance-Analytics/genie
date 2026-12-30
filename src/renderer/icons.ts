@@ -38,6 +38,8 @@ import { ACTIVITY_KINDS } from '../core/activity.js';
 export const ICON_NAMES: readonly string[] = [
     // The Toolchain version picker (Tynn #713): the default version, a newer patch available.
     'star', 'arrow-up',
+    // The Dashboard's Contacts tab, and an invitation somebody sent (Tynn #1555).
+    'contact', 'mail-open',
     // Compliance (Tynn #518): its row and its doors.
     'scale',
     // A mail's pictures from the internet, off until asked for, and its text (Tynn #1247).

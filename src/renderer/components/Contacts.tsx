@@ -1,0 +1,456 @@
+import { Avatar, Badge, Button, Card, Checkbox, Icon, Input, Modal, RadioGroup, Skeleton, Switch, Toast, useToast } from '@particle-academy/react-fancy';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge, type ContactsTrouble, type ContactsView, type InvitedAs, type Offer, type OpenInvitation, type OwnAgentHere } from '../../core/contacts-page.js';
+import type { Contact } from '../../core/contacts.js';
+import { dayWords } from '../../core/who-has-access.js';
+import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
+import { HostButton } from './HostButton.js';
+import { HostChoice } from './HostChoice.js';
+import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
+
+/**
+ * CONTACTS, A TAB OF THE DASHBOARD (Tynn #1555; the owner picked these pages from the pictures, 2026-12-30): the people this
+ * workstation is in contact with and their agents, inviting somebody, answering an invitation, and one relationship. Only the
+ * machine this Genie runs on; the person's others are on Tynn. No email invites.
+ *
+ * What an invitation gives is said before it is accepted, every right of it. It is read when the tab is opened and when this
+ * machine says that something changed, never on a timer. The columns keep the places of what comes next (`data-place`), so
+ * that nothing on the page moves when it does.
+ */
+export interface ContactsProps {
+    readonly api: ContactsBridge;
+    /** The agent the person has open: picked at first where they choose which of theirs a contact may write to. */
+    readonly agentOpen: string | null;
+    readonly onSignIn: () => void;
+}
+type Workspaces = readonly { readonly id: string; readonly name: string }[];
+
+const TONE = 'text-xs text-[var(--fg-3)]';
+const OUTLINE = 'border border-[var(--border-2)]';
+const RULE = 'border-b border-[var(--border-1)]';
+const initials = (name: string): string => { const w = name.replace(/@.*/, '').split(/[ ._-]+/).filter(Boolean); return `${w[0]?.[0] ?? '?'}${w.length > 1 ? w.at(-1)![0] : ''}`.toUpperCase(); };
+const sentence = (words: string): string => `${words.trim().replace(/[.]+$/, '')}.`;
+const nameOf = (c: Contact): string => c.person || c.email || 'Somebody Tynn does not name';
+const firstName = (name: string): string => name.split(' ')[0] || name;
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** What the tab, its two buttons and its dialogs share; null in a window without contacts of its own. */
+export function useContacts(props: ContactsProps | undefined, shown: boolean) {
+    const api = props?.api;
+    const [view, setView] = useState<ContactsView | null>(null);
+    const [dialog, setDialog] = useState<'invite' | 'answer' | null>(null);
+    const [opened, setOpened] = useState<string | null>(null);
+    const [said, setSaid] = useState<{ readonly text: string } | null>(null);
+    const turn = useRef(0), ask = useRef(api);
+    ask.current = api;
+    const read = useCallback(async (fresh: boolean): Promise<void> => {
+        const mine = (turn.current += 1), from = ask.current;
+        if (!from) return;
+        const got = await from.read(fresh).catch((error: unknown) => ({ kind: 'offline', why: words(error) }) as const);
+        // An older read that answers late never replaces a newer one.
+        if (mine !== turn.current) return;
+        setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, invitations: [], agents: [], ...was, trouble: got } : got));
+    }, []);
+    const there = api !== undefined;
+    useEffect(() => {
+        if (!there) return;
+        void read(shown);
+        return () => { turn.current += 1; };
+    }, [there, shown, read]);
+    useEffect(() => (there ? ask.current?.subscribe(() => { void read(false); }) : undefined), [there, read]);
+    const contact = view?.contacts?.find((c) => c.id === opened) ?? null;
+    // It ended, here or on the other side: whoever looked at it is back at the list.
+    useEffect(() => { if (opened !== null && view?.contacts && !contact) setOpened(null); }, [opened, view, contact]);
+    if (!props) return null;
+    return { ...props, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
+}
+export type ContactsState = NonNullable<ReturnType<typeof useContacts>>;
+
+/** The two ways to a new contact, in the Dashboard's header. Off while Tynn could not do either: the page says why. */
+export function ContactsControls({ state }: { state: ContactsState }) {
+    const off = state.view === null || (state.view.trouble !== null && state.view.trouble.kind !== 'offline');
+    return (
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+            <Button type="button" size="xs" icon="mail-open" data-action="contacts-answer" disabled={off} onClick={() => state.setDialog('answer')}>I have an invitation</Button>
+            <Button type="button" size="xs" icon="user-plus" data-action="contacts-invite" disabled={off} onClick={() => state.setDialog('invite')}>Invite</Button>
+        </span>
+    );
+}
+
+/** What is over the page: the dialog that is open, and what became of the last thing that was done. */
+export function ContactsOver({ state, workspaces }: { state: ContactsState; workspaces: Workspaces }) {
+    return (
+        <Toast.Provider position="bottom-end" maxToasts={2}>
+            <Says said={state.said} heard={state.heard} />
+            {state.view && state.dialog === 'invite' ? <InviteDialog state={state} view={state.view} workspaces={workspaces} /> : null}
+            {state.view && state.dialog === 'answer' ? <AnswerDialog state={state} view={state.view} workspaces={workspaces} /> : null}
+        </Toast.Provider>
+    );
+}
+/** Said once: the page it is on comes and goes with the tab. */
+function Says({ said, heard }: Pick<ContactsState, 'said' | 'heard'>) {
+    const { toast } = useToast(), now = useRef({ toast, heard });
+    now.current = { toast, heard };
+    useEffect(() => { if (!said) return; now.current.toast({ title: said.text, variant: 'success' }); now.current.heard(); }, [said]);
+    return null;
+}
+
+/* ---------------------------------------------------------------- the list */
+
+export function ContactsTab({ state }: { state: ContactsState }) {
+    const { view } = state;
+    return (
+        <div data-contacts={view === null ? 'reading' : view.trouble?.kind ?? 'read'} className="@container flex flex-col">
+            {view === null ? <div data-skeleton="" className="flex flex-col gap-3 px-5 py-4">{[60, 45, 52].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div> : null}
+            {view?.trouble ? <Trouble state={state} trouble={view.trouble} known={view.contacts !== null} /> : null}
+            {view?.contacts?.length === 0 && view.invitations.length === 0 ? (
+                <div className="px-5 py-5"><p className="text-[13px] font-semibold">No contacts yet</p><p className={TONE}>Invite somebody, or open the invitation you were sent. Your own workstations need none.</p></div>
+            ) : null}
+            {view?.contacts && view.contacts.length > 0 ? <ul>{view.contacts.map((c) => <ContactRow key={c.id} contact={c} onOpen={() => state.open(c.id)} />)}</ul> : null}
+            {view && view.invitations.length > 0 ? <Waiting state={state} invitations={view.invitations} /> : null}
+        </div>
+    );
+}
+
+function Person({ name, email, workstation, big = false }: { name: string; email: string; workstation: string; big?: boolean }) {
+    return (
+        <div className="min-w-0 flex-1">
+            {big ? <h1 className="truncate text-base leading-5 font-semibold tracking-tight">{name}</h1> : <p className="truncate text-[13px] leading-[18px] font-semibold">{name}</p>}
+            <p className={`${TONE} flex min-w-0 ${big ? '' : 'flex-col @min-[560px]:flex-row'}`}>
+                <span className="truncate">{email}</span>
+                {workstation && email ? <span aria-hidden="true" className={`whitespace-pre ${big ? '' : 'hidden @min-[560px]:inline'}`}> · </span> : null}
+                <span className="truncate">{workstation}</span>
+            </p>
+        </div>
+    );
+}
+const RoleBadge = ({ role }: { role: Contact['role'] }) => <Badge data-role={role} variant="outline" size="sm" className="shrink-0 rounded-full whitespace-nowrap">{ROLE_WORD[role]}</Badge>;
+
+function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void }) {
+    const name = nameOf(contact);
+    return (
+        <li data-contact={contact.id} className={`${RULE} px-5 pt-2.5 pb-1.5`}>
+            <div className="flex items-center gap-2.5">
+                <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
+                <Person name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
+                <RoleBadge role={contact.role} />
+                <Button type="button" size="xs" variant="ghost" icon="chevron-right" data-action="contacts-open" aria-label={`The relationship with ${name}`} title={`The relationship with ${name}`} onClick={onOpen} />
+            </div>
+            <ul className="pl-[38px]">
+                {contact.theirs.length === 0 ? <li className={`${TONE} py-2`}>You see none of their agents.</li> : null}
+                {contact.theirs.map((a) => (
+                    <li key={a.id} data-contact-agent={a.id} className="grid min-h-[38px] grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-x-3 border-b border-[var(--border-1)] text-[13px] last:border-b-0 @min-[720px]:grid-cols-[minmax(0,12fr)_minmax(0,10fr)_minmax(0,5fr)_6rem]">
+                        <span className="flex min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="truncate" title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`}>{a.workspace}</span> : null}</span>
+                        <span data-place="with" className="hidden @min-[720px]:block" />
+                        <span data-place="state" />
+                        <span data-place="act" />
+                    </li>
+                ))}
+            </ul>
+        </li>
+    );
+}
+
+function Waiting({ state, invitations }: { state: ContactsState; invitations: readonly OpenInvitation[] }) {
+    return (
+        <section data-contacts-waiting="" className="px-5 pt-4 pb-3">
+            <h2 className="pb-1 text-sm font-semibold">Invitations nobody has answered yet</h2>
+            <ul>
+                {invitations.map((i) => {
+                    const day = dayWords(i.expiresAt, Date.now());
+                    return (
+                        <li key={i.id} data-invitation={i.id} className={`flex items-center gap-3 py-2 ${RULE} last:border-b-0`}>
+                            <div className="min-w-0 flex-1">
+                                <p className="text-[13px] font-medium">For a {ROLE_WORD[i.role]}</p>
+                                <p className={`${TONE} break-words`}>{i.role === 'client' ? 'To work on their workstation' : `To ${i.role === 'team' ? 'look at' : 'use'} ${usedWords(i, state.view?.machine ?? 'this machine')}`}{day ? `, until ${day}` : ''}</p>
+                            </div>
+                            <HostButton action="contacts.withdraw" of={i.id} size="xs" className={OUTLINE} variant="ghost" data-action="contacts-withdraw" run={async () => {
+                                const answer = await state.api.withdraw(i.id);
+                                if (answer.ok) state.say('The invitation is taken back');
+                                await state.read(false);
+                                return answer;
+                            }}>Take back</HostButton>
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+/** Why what is shown may be old, or cannot be changed now, and the one thing to do about it. */
+function Trouble({ state, trouble, known }: { state: ContactsState; trouble: ContactsTrouble; known: boolean }) {
+    const tooOld = useContext(TynnTooOldContext);
+    if (trouble.kind === 'offline' && trouble.tooOld && tooOld.tooOld) return <div className="px-5 pt-3 pb-1"><TynnTooOldNotice tooOld={tooOld.tooOld} updates={tooOld.updates} compact /></div>;
+    const again = <HostButton action="contacts.read" size="sm" variant="ghost" className={OUTLINE} icon="refresh-cw" data-action="contacts-try-again" run={() => state.read(true)}>Try again</HostButton>;
+    const [title, text, action]: [string, string, ReactNode] =
+        trouble.kind === 'signed-out' ? ['You are signed out of Tynn', `${known ? 'Your contacts stay. ' : ''}To invite somebody or answer an invitation, sign in.`, <Button key="in" size="sm" data-action="contacts-sign-in" onClick={state.onSignIn}>Sign in to Tynn</Button>]
+            : trouble.kind === 'not-registered' ? ['This machine is not on Tynn yet', sentence(trouble.why), again]
+                : trouble.kind === 'removed' ? ['This computer is not on Tynn', 'It has no contacts while it is not. You add it again in Settings, Network, Who has access.', again]
+                    : trouble.kind === 'not-yet' ? ['Tynn cannot do contacts yet', 'There is nothing for you to do. It comes with an update of Tynn.', again]
+                        : [trouble.tooOld ? 'Genie needs an update' : 'Tynn could not be reached', `${sentence(trouble.why)}${known ? ' These are the contacts it knew last.' : ''}`, again];
+    return (
+        <div className="px-5 pt-3 pb-1">
+            <Card padding="none" data-contacts-trouble={trouble.kind} role="status" className="flex flex-wrap items-center gap-3 px-3.5 py-3">
+                <div className="min-w-0 flex-1"><p className="text-[13px] font-semibold">{title}</p><p className={TONE}>{text}</p></div>
+                {action}
+            </Card>
+        </div>
+    );
+}
+
+/* ---------------------------------------------------------------- what is chosen, in both dialogs and on the relationship's page */
+
+const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-xs font-semibold text-[var(--fg-2)]">{children}</h3>;
+
+/** What somebody may use here: the whole workstation, or the workspaces that are ticked. */
+interface Use { readonly whole: boolean; readonly workspaces: readonly string[] }
+const usable = (use: Use): boolean => use.whole || use.workspaces.length > 0;
+function firstUse(view: ContactsView, agentOpen: string | null, workspaces: Workspaces): Use {
+    const at = view.agents.find((a) => a.id === agentOpen)?.workspaceIds ?? [];
+    // Never everything by itself, except where there is nothing smaller to choose.
+    return { whole: workspaces.length === 0, workspaces: workspaces.filter((w) => at.includes(w.id)).map((w) => w.id) };
+}
+function MayUse({ machine, workspaces, use, onUse }: { machine: string; workspaces: Workspaces; use: Use; onUse: (use: Use) => void }) {
+    const tick = (id: string, on: boolean): void => onUse({ whole: false, workspaces: workspaces.map((w) => w.id).filter((w) => (w === id ? on : use.workspaces.includes(w))) });
+    return (
+        <div data-may-use="" className="flex flex-col gap-2">
+            <RadioGroup size="xs" label="What they may use" labelHidden className="gap-2" value={use.whole ? 'whole' : 'some'} onValueChange={(v: string) => onUse({ ...use, whole: v === 'whole' })}
+                list={[{ value: 'whole', label: `The whole of ${machine}` }, ...(workspaces.length > 0 ? [{ value: 'some', label: 'Only these workspaces' }] : [])]} />
+            {!use.whole ? <div className="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto pl-6">{workspaces.map((w) => <Checkbox key={w.id} size="xs" label={w.name} checked={use.workspaces.includes(w.id)} onCheckedChange={(on) => tick(w.id, on)} />)}</div> : null}
+            {!usable(use) ? <p className={`${TONE} pl-6`}>Tick at least one workspace.</p> : null}
+        </div>
+    );
+}
+
+const AskSwitch = ({ on, off = false, onChange }: { on: boolean; off?: boolean; onChange: (on: boolean) => void }) => <Switch size="sm" checked={on} disabled={off} aria-label="Ask me every time" onCheckedChange={onChange} />;
+function AskEveryTime({ children }: { children: ReactNode }) {
+    return (
+        <div data-ask-every-time="" className="flex items-center gap-3">
+            <div className="min-w-0 flex-1"><p className="text-[13px] font-semibold">Ask me every time</p><p className={TONE}>Each visit waits for your Allow.</p></div>
+            {children}
+        </div>
+    );
+}
+
+/** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
+function AgentPick({ agents, picked, workspaces, off = false, onPick }: { agents: readonly OwnAgentHere[]; picked: readonly string[]; workspaces: Workspaces; off?: boolean; onPick: (ids: string[]) => void }) {
+    // Two of one name are told apart by where they are.
+    const called = (a: OwnAgentHere): string => (agents.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name}, ${workspaces.find((w) => a.workspaceIds.includes(w.id))?.name ?? 'elsewhere'}` : a.name);
+    const on = agents.filter((a) => picked.includes(a.id));
+    return (
+        <div data-agents-they-write-to="" className="flex min-w-0 flex-col gap-2">
+            <Heading>Agents they can write to</Heading>
+            {agents.length > 0 ? <div className="flex max-h-32 flex-wrap gap-x-4 gap-y-2 overflow-y-auto">
+                {agents.map((a) => <Checkbox key={a.id} size="xs" label={called(a)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
+            </div> : null}
+            {on.length === 0 ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
+        </div>
+    );
+}
+const firstPicked = (view: ContactsView, agentOpen: string | null): string[] => view.agents.filter((a) => a.id === agentOpen).map((a) => a.id);
+
+/* ---------------------------------------------------------------- inviting somebody */
+
+/** Each choice is a card, and all of it can be pressed: its label reaches over the whole. */
+const CARDS = 'gap-2 [&>div]:relative [&>div]:rounded-lg [&>div]:border [&>div]:border-[var(--border-2)] [&>div]:px-3 [&>div]:py-2.5 [&>div:has(input:checked)]:border-[var(--primary)] [&_label]:font-semibold [&_label]:after:absolute [&_label]:after:inset-0 [&_label]:after:content-[\'\']';
+
+function InviteDialog({ state, view, workspaces }: { state: ContactsState; view: ContactsView; workspaces: Workspaces }) {
+    const [role, setRole] = useState<InvitedAs>('service');
+    const [use, setUse] = useState<Use>(() => firstUse(view, state.agentOpen, workspaces));
+    const [ask, setAsk] = useState(false);
+    const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
+    const [url, setUrl] = useState<string | null>(null);
+    const link = useCopyText();
+    const visitsHere = role !== 'client', close = () => state.setDialog(null);
+    const make = async () => {
+        const answer = await state.api.invite(visitsHere ? { role, ...use, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] } : { role, whole: false, workspaces: [], askEachVisit: false, agents: picked });
+        if (answer.ok) setUrl(answer.url);
+        return answer;
+    };
+    return (
+        <Modal open onClose={close} size="lg">
+            <Modal.Header>{url === null ? 'Invite somebody' : 'Your invitation'}</Modal.Header>
+            <Modal.Body>
+                {url === null ? (
+                    <div data-invite="" className="flex flex-col gap-4 text-[13px]">
+                        <RadioGroup size="xs" label="Who they will be" labelHidden className={CARDS} value={role} onValueChange={(v: string) => setRole(v as InvitedAs)} list={[
+                            { value: 'team', label: 'Team Member', description: 'Looks at what you choose. Their agents can knock on yours.' },
+                            { value: 'service', label: 'Service Member', description: `Works on ${view.machine} for you, almost as you can.` },
+                            { value: 'client', label: 'Client', description: 'You work on their workstation for them. They choose what you may use.' },
+                        ]} />
+                        {visitsHere ? <>
+                            <div className="flex flex-col gap-2.5"><Heading>What they may use</Heading><MayUse machine={view.machine} workspaces={workspaces} use={use} onUse={setUse} /></div>
+                            <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
+                        </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} onPick={setPicked} />}
+                        <p className={TONE}>The link works once, for 7 days. You send it yourself.</p>
+                    </div>
+                ) : (
+                    <div data-invitation-link="" className="flex flex-col gap-2.5 text-[13px]">
+                        <div className="flex items-center gap-2.5">
+                            <code className="min-w-0 flex-1 truncate rounded-md border border-[var(--border-2)] bg-[var(--bg-0)] px-2.5 py-2 font-mono text-xs select-all">{url}</code>
+                            <Button size="sm" color="blue" icon="copy" type="button" data-action="contacts-copy-link" data-copy-state={link.state} onClick={() => { void link.copy(url); }}>{copyWords(link.state, 'Copy')}</Button>
+                            <CopyAnnounce state={link.state} />
+                        </div>
+                        <p>Send it yourself to the person who is to be your {ROLE_WORD[role]}. It works once, for 7 days.</p>
+                        <p className={TONE}>Copy it now: it is shown this once.</p>
+                    </div>
+                )}
+            </Modal.Body>
+            <Modal.Footer>
+                <Button size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-invite-close" onClick={close}>{url === null ? 'Cancel' : 'Done'}</Button>
+                {url === null ? <HostButton action="contacts.invite" size="sm" color="blue" icon="share-2" data-action="contacts-make-link" disabled={visitsHere && !usable(use)} run={make}>Make the link</HostButton> : null}
+            </Modal.Footer>
+        </Modal>
+    );
+}
+
+/* ---------------------------------------------------------------- answering an invitation */
+
+function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view: ContactsView; workspaces: Workspaces }) {
+    const [typed, setTyped] = useState('');
+    const [wrong, setWrong] = useState<string | null>(null);
+    const [offer, setOffer] = useState<Offer | null>(null);
+    const [use, setUse] = useState<Use>(() => firstUse(view, state.agentOpen, workspaces));
+    const [ask, setAsk] = useState(false);
+    const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
+    const close = () => state.setDialog(null);
+    const look = async () => {
+        setWrong(null);
+        const answer = await state.api.open(typed);
+        if (!answer.ok) { setWrong(answer.reason); return null; }
+        setAsk(answer.offer.on === 'yours' && answer.offer.askEachVisit);
+        setOffer(answer.offer);
+        return answer;
+    };
+    if (offer === null) return (
+        <Modal open onClose={close} size="md">
+            <Modal.Header>I have an invitation</Modal.Header>
+            <Modal.Body>
+                <div data-invitation-typed="" className="flex flex-col gap-2">
+                    <Input size="sm" label="The link you were sent, or only its code" autoFocus autoComplete="off" value={typed} onValueChange={(v) => { setTyped(v); setWrong(null); }} {...(wrong === null ? {} : { error: wrong })} />
+                    <p className={TONE}>You see everything it gives before you accept it.</p>
+                </div>
+            </Modal.Body>
+            <Modal.Footer>
+                <Button size="sm" type="button" variant="ghost" className={OUTLINE} onClick={close}>Cancel</Button>
+                <HostButton action="contacts.open" size="sm" color="blue" data-action="contacts-open-invitation" disabled={typed.trim() === ''} run={look}>Open it</HostButton>
+            </Modal.Footer>
+        </Modal>
+    );
+    const { person } = offer, first = firstName(person), here = offer.on === 'yours';
+    const settle = (asked: Promise<ContactsAnswer>, done: string) => asked.then(async (answer) => {
+        if (answer.ok) { state.say(done); close(); }
+        await state.read(false);
+        return answer;
+    });
+    const accept = () => settle(state.api.accept(here
+        ? { link: typed, on: 'yours', whole: use.whole, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] }
+        : { link: typed, on: 'theirs', whole: offer.whole, workspaces: offer.workspaces.map((w) => w.id), askEachVisit: false, agents: picked }), `${person} is your contact now`);
+    const machine = here ? view.machine : offer.workstation;
+    const what = here ? 'what you tick below' : usedWords(offer, offer.workstation);
+    return (
+        <Modal open onClose={close} size="lg">
+            <Modal.Body>
+                <div data-invitation-offer="" className="flex flex-col gap-3.5 text-[13px]">
+                    <div className="flex items-center gap-2.5 rounded-lg bg-[var(--bg-1)] px-3 py-2.5">
+                        <Avatar size="sm" fallback={initials(person)} className="shrink-0" />
+                        <div className="min-w-0">
+                            <p><strong className="font-semibold">{person}</strong> invites you to be their <strong className="font-semibold">{ROLE_WORD[offer.youBecome]}</strong></p>
+                            <p className={TONE}>{first} {offer.theyBecome === 'owner' ? 'stays the Owner' : `becomes your ${ROLE_WORD[offer.theyBecome]}`}. From {offer.workstation}.</p>
+                        </div>
+                    </div>
+                    <h2 className="text-sm font-semibold">If you accept, {here ? first : 'you'} can, on {machine}:</h2>
+                    <ul className="flex flex-col gap-2">
+                        <Right>{offer.control ? 'open and change' : 'look at'} {what}</Right>
+                        {offer.control ? <Right>start and stop agents and terminals there</Right> : null}
+                        <Right>{here ? (ask ? <>come in when you allow it, <strong className="font-semibold">each time</strong></> : <>come in <strong className="font-semibold">without asking you each time</strong></>)
+                            : offer.askEachVisit ? `come in when ${first} allows it, each time` : 'come in without being asked each time'}</Right>
+                        <Right>see {here ? 'your' : 'their'} agents there and knock on them</Right>
+                        <Right not>not {offer.control ? '' : 'change anything there, '}see who else has access, lock or remove {machine}, or add account keys</Right>
+                    </ul>
+                    {here ? <>
+                        <Heading>{first} asks for {offer.whole ? 'the whole workstation' : usedWords(offer, machine)}. You can give less.</Heading>
+                        <MayUse machine={machine} workspaces={workspaces} use={use} onUse={setUse} />
+                        <div className="border-t border-[var(--border-1)] pt-3"><AskEveryTime><AskSwitch on={ask} onChange={setAsk} /></AskEveryTime></div>
+                    </> : <AgentPick agents={view.agents} picked={picked} workspaces={workspaces} onPick={setPicked} />}
+                </div>
+            </Modal.Body>
+            <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
+                <HostButton action="contacts.decline" size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-decline" run={() => settle(state.api.decline(typed), `Declined. ${person} is not your contact`)}>Decline</HostButton>
+                <HostButton action="contacts.accept" size="sm" color="blue" icon="check" data-action="contacts-accept" disabled={here && !usable(use)} run={accept}>Accept</HostButton>
+            </Modal.Footer>
+        </Modal>
+    );
+}
+
+function Right({ not = false, children }: { not?: boolean; children: ReactNode }) {
+    return <li className={`flex items-start gap-2.5 ${not ? 'text-[var(--fg-3)]' : ''}`}><Icon name={not ? 'x' : 'check'} size="xs" className={`mt-0.5 shrink-0 ${not ? '' : 'text-[var(--success)]'}`} /><span className="min-w-0">{children}</span></li>;
+}
+
+/* ---------------------------------------------------------------- one relationship, in the Dashboard's place */
+
+const SECTION = `${RULE} px-5 py-4`;
+
+export function RelationshipPage({ state, contact, workspaces }: { state: ContactsState; contact: Contact; workspaces: Workspaces }) {
+    const [cutting, setCutting] = useState(false);
+    const name = nameOf(contact), first = firstName(name), view = state.view!, here = contact.rights.on === 'yours';
+    const verb = contact.rights.control ? 'open and change' : 'look at';
+    const cut = async () => {
+        const answer = await state.api.cut(contact.id);
+        if (!answer.ok) return answer;
+        state.say(`The relationship with ${name} is over${answer.told ? '' : ' here. Tynn hears it as soon as it can be reached'}`);
+        state.open(null);
+        await state.read(false);
+        return answer;
+    };
+    const mine = view.agents.filter((a) => contact.ours.some((o) => o.id === a.id)).map((a) => a.id);
+    return (
+        <div data-surface="dashboard" data-relationship={contact.id} className="@container flex min-h-0 flex-col">
+            <header className={`flex items-center gap-2 px-5 py-3 ${RULE}`}>
+                <Button type="button" size="xs" variant="ghost" icon="chevron-left" data-action="contacts-back" aria-label="Back to Contacts" title="Back to Contacts" onClick={() => state.open(null)} />
+                <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
+                <Person big name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
+                <RoleBadge role={contact.role} />
+            </header>
+            <section className={`${SECTION} flex items-center gap-3`}>
+                <div className="min-w-0 flex-1">
+                    <h2 className="text-sm font-semibold">You are the {ROLE_WORD[MIRROR[contact.role]]}</h2>
+                    <p className={TONE}>{here
+                        ? `${first} can ${verb} ${usedWords(contact.rights, contact.rights.whole ? view.machine : '')}${contact.rights.whole ? '' : ` on ${view.machine}`}${contact.askedEachVisit ? ', and asks you each time' : ', without asking you each time'}.`
+                        : `You can ${verb} ${usedWords(contact.rights, contact.workstation)}${contact.rights.whole ? '' : ` on ${contact.workstation}`}${contact.askedEachVisit ? `, when ${first} allows it each time` : ', without being asked each time'}.`}</p>
+                </div>
+                <span data-place="open" />
+            </section>
+            {here ? (
+                <section className={SECTION}><AskEveryTime>
+                    <HostChoice action="contacts.setting" of={`${contact.id} ask`} value={contact.askedEachVisit} run={(on) => state.api.change(contact.id, { askEachVisit: on })}>{({ change, busy }) => <AskSwitch on={contact.askedEachVisit} off={busy} onChange={change} />}</HostChoice>
+                </AskEveryTime></section>
+            ) : null}
+            <section className={SECTION}>
+                {here ? <>
+                    <h2 className="pb-1 text-sm font-semibold">Your agents they see</h2>
+                    <ul>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex min-h-[38px] items-center gap-2 text-[13px] ${RULE} last:border-b-0`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="truncate">{a.name}</span></li>)}</ul>
+                    {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
+                </> : (
+                    <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids)}>
+                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} workspaces={workspaces} off={busy} onPick={change} />}
+                    </HostChoice>
+                )}
+            </section>
+            <section className="px-5 py-4">
+                <div data-place="pause" className="h-[50px]" />
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                        <h2 className="text-[13px] font-semibold">Cut the relationship</h2>
+                        <p className={TONE}>{cutting ? `This cannot be undone. It is over for you and ${first} at once; a new one needs a new invitation.` : 'Over for both of you at once. A new one needs a new invitation.'}</p>
+                    </div>
+                    {cutting ? <>
+                        <Button type="button" size="sm" variant="ghost" className={OUTLINE} data-action="contacts-cut-keep" onClick={() => setCutting(false)}>Keep it</Button>
+                        <HostButton action="contacts.cut" of={contact.id} size="sm" color="red" data-action="contacts-cut-confirm" run={cut}>Cut it</HostButton>
+                    </> : <Button type="button" size="sm" variant="ghost" color="red" icon="x" data-action="contacts-cut" onClick={() => setCutting(true)}>Cut</Button>}
+                </div>
+            </section>
+        </div>
+    );
+}

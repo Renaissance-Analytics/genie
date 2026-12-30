@@ -46,6 +46,8 @@ export interface Offer {
     readonly control: boolean;
     readonly whole: boolean;
     readonly workspaces: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    /** Whether who comes in is asked for each time, as the inviter set it. */
+    readonly askEachVisit: boolean;
     readonly agents: readonly ContactAgent[];
     readonly expiresAt: string;
 }
@@ -83,6 +85,16 @@ export function invitationTokenOf(typed: string): string | null {
     return /(?:^|[#\s])([A-Za-z0-9]{64})(?=\s|$)/.exec(typed)?.[1] ?? null;
 }
 
+export const ROLE_WORD: Readonly<Record<ContactRole, string>> = { owner: 'Owner', team: 'Team Member', service: 'Service Member', client: 'Client' };
+/** What somebody is to the other, when the other is this to them. */
+export const MIRROR: Readonly<Record<ContactRole, ContactRole>> = { owner: 'team', team: 'owner', service: 'client', client: 'service' };
+/** What may be used, in words: "the whole of Harbour PC", "Shop front and Atlas docs". */
+export function usedWords(reach: { readonly whole: boolean; readonly workspaces: ReadonlyArray<{ readonly name: string }> }, machine: string): string {
+    if (reach.whole) return `the whole of ${machine}`;
+    const names = reach.workspaces.map((w) => w.name);
+    return names.length < 2 ? names[0] ?? 'nothing' : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
 type Raw = Record<string, unknown>;
 const raw = (v: unknown): Raw | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : null);
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -104,7 +116,7 @@ export function offerOf(v: unknown): Offer | null {
     const { on, capability, whole } = rights;
     if (!ROLES.includes(o['you_become']) || !ROLES.includes(o['they_become']) || (on !== 'yours' && on !== 'theirs') || (capability !== 'control' && capability !== 'readonly') || typeof whole !== 'boolean') return null;
     const agents = Array.isArray(o['agents']) ? o['agents'].map(agentOf).filter((a) => a !== null) : [];
-    return { person, workstation, youBecome: o['you_become'] as ContactRole, theyBecome: o['they_become'] as ContactRole, on, control: capability === 'control', whole, workspaces, agents, expiresAt };
+    return { person, workstation, youBecome: o['you_become'] as ContactRole, theyBecome: o['they_become'] as ContactRole, on, control: capability === 'control', whole, workspaces, askEachVisit: rights['asked_each_visit'] !== false, agents, expiresAt };
 }
 
 function invitationOf(v: unknown): OpenInvitation | null {
