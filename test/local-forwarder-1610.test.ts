@@ -342,13 +342,16 @@ describe('the forwarder', () => {
 
 describe('the question whether the instructions arrive', () => {
     const never = new AbortController().signal;
-    /** A stand-in of a server that gives its model only these roles; the model says all it read, and thinks of the rest. */
-    const reading = async (roles: readonly string[], seen: Seen[], status = 'completed'): Promise<string> => {
+    const event = (e: unknown): string => `data: ${JSON.stringify(e)}\n\n`;
+    /** A stand-in of a server that gives its model only these roles: the model says all it read, in pieces, as `as`. The whole request comes back in the first event, as the real ones do. */
+    const reading = async (roles: readonly string[], seen: Seen[], { end = 'response.completed', as = 'response.output_text.delta' }: { readonly end?: string | null; readonly as?: string } = {}): Promise<string> => {
         const s = await local((_q, res) => {
             const last = s.seen.at(-1)!, text = (JSON.parse(last.body) as { input: { role: string; content: { text: string }[] }[] }).input.filter((m) => roles.includes(m.role)).map((m) => m.content[0]!.text).join(' ');
             seen.push(last);
-            res.writeHead(200, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ status, output: [{ type: 'reasoning', content: [{ type: 'reasoning_text', text: last.body }] }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] }));
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(event({ type: 'response.created', response: { status: 'in_progress', instructions: last.body } }));
+            for (const delta of text.match(/.{1,3}/gs) ?? []) res.write(event({ type: as, delta }));
+            res.end(end === null ? '' : event({ type: end, response: { status: 'completed', input: last.body } }));
         });
         return s.at;
     };
@@ -363,7 +366,7 @@ describe('the question whether the instructions arrive', () => {
         expect(seen).toHaveLength(1);
     });
 
-    it('lost, when it does not; what it only thought does not count; the word is another one each time', async () => {
+    it('lost, when it does not, though the server repeats the request in its own events; the word is another one each time', async () => {
         const seen: Seen[] = [], f = await forward(await reading(['user'], seen));
         expect(await instructionsArrive(f, 'm', never)).toBe('lost');
         const words = seen.map((s) => /heron-[0-9]{5}/.exec(s.body)![0]);
@@ -371,10 +374,23 @@ describe('the question whether the instructions arrive', () => {
         expect(words[0]).not.toBe(words[1]);
     });
 
+    it('a model that thinks the word has read it: asked no further, however long it would go on thinking', async () => {
+        let cut = false;
+        const s = await local((_q, res) => {
+            const word = /heron-[0-9]{5}/.exec(s.seen.at(-1)!.body)![0];
+            res.on('close', () => { cut = true; });
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            for (const delta of ['The user asks for ', word.slice(0, 8), word.slice(8), ', but wait']) res.write(event({ type: 'response.reasoning_summary_text.delta', delta }));
+        });
+        expect(await instructionsArrive(await forward(s.at), 'm', never)).toBe('arrived');
+        await expect.poll(() => cut).toBe(true);
+    }, 10_000);
+
     it('a server that fails, is gone, answers half or is called off gives no verdict on the model', async () => {
         expect(await instructionsArrive(await forward((await local((_q, res) => { res.writeHead(500); res.end('{}'); })).at), 'm', never)).toBe('no-answer');
         expect(await instructionsArrive(await forward('http://127.0.0.1:1'), 'm', never)).toBe('no-answer');
-        expect(await instructionsArrive(await forward(await reading(['user'], [], 'incomplete')), 'm', never)).toBe('no-answer');
+        expect(await instructionsArrive(await forward(await reading(['user'], [], { end: 'response.incomplete' })), 'm', never)).toBe('no-answer');
+        expect(await instructionsArrive(await forward(await reading(['user'], [], { end: null })), 'm', never)).toBe('no-answer');
         const stop = new AbortController(), silent = await forward((await local(() => undefined)).at);
         setTimeout(() => { stop.abort(); }, 50);
         expect(await instructionsArrive(silent, 'm', stop.signal)).toBe('no-answer');
