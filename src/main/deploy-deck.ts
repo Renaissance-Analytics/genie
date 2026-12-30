@@ -36,7 +36,7 @@ export function planRead(item: DeployItem, { accounts, targets, rulesFor }: Pick
     return {
         target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, deployedBefore },
         steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan),
-        ...(unmanaged ? { unmanaged: { means: managedWords(rulesFor(target)), commit: item.wish.kind === 'deploy' ? item.wish.commit : null } } : {}),
+        ...(unmanaged ? { unmanaged: { means: managedWords(rulesFor(target)), commit: item.want.kind === 'deploy' ? item.want.commit : null } } : {}),
     };
 }
 

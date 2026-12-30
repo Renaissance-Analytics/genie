@@ -253,6 +253,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
+import { recordBeforeStop, recordShutdown } from './shutdown-record.js';
 import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
@@ -365,7 +366,6 @@ import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { startMachineStatus } from './managed-status.js';
-import { recordShutdown } from './shutdown-record.js';
 import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
@@ -1445,17 +1445,9 @@ async function main(): Promise<void> {
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
     const updatesFromLauncher = launcherLink(process.env) !== null;
     const launcherForUpdates = launcherWire(runtime, 'host', build);
-    /** Who comes back after this host's end: what is asked, and where it is kept (shutdown-record.ts). */
-    const atQuit = {
-        agents: () => hostRegistry.listAgents(),
-        probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-        pending: async () => {
-            const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
-            return { running, interrupted };
-        },
-        markRunningAtQuit: (ids: readonly AgentId[]) => registryStore.writeRunningAtQuit(ids),
-        markInterruptedAtQuit: (ids: readonly AgentId[]) => registryStore.writeInterruptedAtQuit(ids),
-    };
+    const probeAtStop = orAboutToStart((id) => host.probe(id), aboutToStart);
+    /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
+    const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
     const updatesService = new UpdatesService({
         // A cloud workstation's image is what is updated, and that is started on tynn.ai (Tynn #1567).
         ...(managed ? { unavailable: UPDATED_ON_TYNN } : capabilities.window ? {} : { unavailable: NO_UPDATES_HERE }),
@@ -1482,8 +1474,8 @@ async function main(): Promise<void> {
             },
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
-                agents: atQuit.agents,
-                probe: atQuit.probe,
+                agents: () => hostRegistry.listAgents(),
+                probe: probeAtStop,
                 waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
                     await comesBack.written();
                     if (outcome.interrupted.length) {
@@ -1494,9 +1486,7 @@ async function main(): Promise<void> {
                 }); },
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
-                readPending: atQuit.pending,
-                writeRunningAtQuit: atQuit.markRunningAtQuit,
-                writeInterruptedAtQuit: atQuit.markInterruptedAtQuit,
+                record: () => recordAtStop(),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
                 onRecordError: (error) => { const line = `update: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); },
@@ -3038,7 +3028,7 @@ async function main(): Promise<void> {
     const settingsMoves = new AgentSettingsMoves({ log: say });
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
-        start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
+        start: (record, cwd, how) => comesBack.startedHere(record.id, how?.why, () => host.start(record, cwd, how)), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
             const record = hostRegistry.find(id);
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
@@ -3305,7 +3295,7 @@ async function main(): Promise<void> {
     const featureDeckItems = () => assembleDeckItems({
         workspaces: hostRegistry.listWorkspaces(),
         workspaceName: workspaceNameFor,
-        approvals: [...approvals.deckItems(), ...tynnApprovals.items(), ...councilNotices.items(), ...deployment.deck.items()],
+        approvals: [...approvals.deckItems(), ...tynnApprovals.items(), ...deployment.deck.items(), ...councilNotices.items()],
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
@@ -3673,7 +3663,7 @@ async function main(): Promise<void> {
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
-                if (action === 'stop') await host.stop(agentId as AgentId);
+                if (action === 'stop') comesBack.stopForPerson(agentId as AgentId);
                 if (action === 'restart') {
                     if (!phoneApi) throw new Error('Genie’s agents are still starting; try again in a moment');
                     const restarted = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
@@ -3874,6 +3864,7 @@ async function main(): Promise<void> {
         archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         startSession: startAgent,
+        stopForPerson: (id) => comesBack.stopForPerson(id),
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, decide: settingsQueue.decide, startAnew: settingsQueue.startAnew, serve: (put) => { putOnAgent = put; } },
         withConfig,
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
@@ -4675,9 +4666,9 @@ async function main(): Promise<void> {
             holdWaiting();
             say(`shutting down: ${why}`);
             stopMachineStatus();
-            // Nobody asks a cloud workstation to update or quit first: its container is stopped. Who ran, and who was mid-turn, is
-            // recorded here, before the first is stopped, and the next host starts them (Tynn #1567).
-            if (managed) await recordShutdown(atQuit).catch((error: unknown) => { const line = `shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
+            // Who comes back, before anything here can end a session or a turn (Tynn #1602): on a cloud workstation too, whose container is
+            // stopped without an update or a Quit before it (Tynn #1567).
+            await recordBeforeStop(recordAtStop, (error) => { const line = `host shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
             mcpRecovery.dispose();
             toolServerWaits.close();
             // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when

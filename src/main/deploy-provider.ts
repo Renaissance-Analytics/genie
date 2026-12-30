@@ -79,12 +79,14 @@ export class ProviderProblem extends Error {
  * THE ONE PLACE THAT SEES A SIGN-IN. `kept` is what the keychain holds for the account: one text in the provider's own shape (a key, or a
  * pair with its registration). The host calls `open` for one account at a time, and writes a new `kept` to the keychain and reads it back
  * BEFORE anything is sent with it: a refresh token that works once is lost otherwise. `kept: null`: Genie keeps nothing, and the provider's
- * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell.
+ * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell. Each sign-in has a
+ * folder of its own for it, which is its home (main/deploy-program.ts): the person's own sign-in with the same program is neither read nor
+ * changed, and two accounts never meet. An adapter reads no variable and no home itself.
  */
 /** A program that ran to its end. `ok` says only that it ran: `exit` other than 0 is its refusal, and `errors` is where it says why. */
 export interface Ran { readonly text: string; readonly errors: string; readonly exit: number }
 export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; /** `input`: its standard input. What is secret goes there, never into the arguments, which every program can see. */ run(args: readonly string[], input?: string): Promise<Reply<Ran>>; now(): number }
-export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>; /** For a provider's own program that sends a request with its own sign-in, which Genie never sees: it goes out this way, after the same checks. */ send?(request: HttpRequest): Promise<Reply<{ readonly answer: HttpAnswer }>> }
+export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>>; /** For a provider's own program that sends a request with its own sign-in, which Genie never sees: it goes out this way, after the same checks. */ send?(request: HttpRequest, ports: Pick<SignInPorts, 'run'>): Promise<Reply<{ readonly answer: HttpAnswer }>> }
 
 /**
  * ONE SIGN-IN ON THE PROVIDER'S PAGE, IN THE PERSON'S BROWSER. The host makes all of it anew each time and catches the answer: the browser is
@@ -103,10 +105,13 @@ export interface BrowserSignIn {
 /** `http`: as in `open`, held to the adapter's hosts and without a sign-in. */
 export interface BrowserPorts extends Pick<SignInPorts, 'http' | 'now'> { readonly page: BrowserSignIn; readonly signal: AbortSignal }
 
+/** Pure: it is told the folder, and touches nothing. */
+export type ProgramPlace = (folder: string) => { readonly env: Readonly<Record<string, string>>; readonly args: readonly string[] };
+
 /** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
     | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[]; /** The one host of the provider's sign-in page. Name it in `hosts` only when Genie itself must call it too; `sign` gives the sign-in to the API's host alone. */ readonly pageHost: string; /** Registers when the provider asks for it, asks the person, and changes the code for what is kept. */ signIn(ports: BrowserPorts): Promise<Reply<{ readonly kept: string }>>; /** The person disconnects: the access is ended at the provider too. `pageUrl`: where the person can do it when this fails. */ readonly end?: { readonly pageUrl: string; now(kept: string, ports: Pick<SignInPorts, 'http' | 'now'>): Promise<Reply<object>> } }
-    | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[] }
+    | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[]; /** Where the program has a setting of its own for its folder: the variables, and the arguments that stand first. */ readonly place?: ProgramPlace }
     | { readonly how: 'key'; readonly pageUrl: string; readonly scopes: readonly string[] });
 
 /* ---------- what is there ---------- */
@@ -161,7 +166,7 @@ export interface TargetSpec {
     readonly env: readonly { readonly name: string; readonly mark: string; readonly secret: boolean }[];
 }
 
-export type Wish =
+export type Want =
     | { readonly kind: 'be'; readonly spec: TargetSpec }
     | { readonly kind: 'deploy'; readonly commit: string }
     | { readonly kind: 'go-back'; readonly deployId: string }
@@ -237,7 +242,7 @@ export interface ProviderAdapter {
     probeScopes(s: ProviderSession): Promise<Reply<{ readonly scopes: ScopeReading }>>;
 
     services(s: ProviderSession): Promise<Reply<{ readonly services: readonly ServiceReading[] }>>;
-    live(s: ProviderSession, service: ProviderRef | null, wish: Wish): Promise<Reply<{ readonly live: LiveState }>>;
+    live(s: ProviderSession, service: ProviderRef | null, want: Want): Promise<Reply<{ readonly live: LiveState }>>;
     deploys(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly deploys: readonly DeployReading[] }>>;
     health(s: ProviderSession, service: ProviderRef): Promise<Reply<{ readonly health: HealthReading }>>;
     logs(s: ProviderSession, service: ProviderRef, of: { readonly deployId: string } | 'running', after: string | null): Promise<Reply<{ readonly page: LogPage }>>;
@@ -246,8 +251,8 @@ export interface ProviderAdapter {
     fields(s: ProviderSession, kind: TargetSpec['kind'] | ResourceKind, picked: Readonly<Record<string, string>>): Promise<Reply<{ readonly fields: readonly FieldAsked[] }>>;
     choices(s: ProviderSession, question: ChoiceQuestion): Promise<Reply<{ readonly choices: Choices }>>;
 
-    /** The same wish against the same live state gives the same steps in the same order. An empty list: it is so already. */
-    plan(s: ProviderSession, wish: Wish, live: LiveState): Promise<Reply<{ readonly plan: PlanReading }>>;
+    /** The same want against the same live state gives the same steps in the same order. An empty list: it is so already. */
+    plan(s: ProviderSession, want: Want, live: LiveState): Promise<Reply<{ readonly plan: PlanReading }>>;
     /** One approved step. THE ONLY CALL THAT CHANGES ANYTHING. It does this step and nothing more, and never cleans up. */
     apply(s: ProviderSession, step: ProviderStep, ports: ApplyPorts): Promise<Applied>;
     /** How a begun step stands. A read. */

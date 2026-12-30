@@ -6,7 +6,7 @@ import { secretIn } from '../core/secret-scan.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
 import type { AuditActor, DeployAudit } from './deploy-audit.js';
 import type { DeployDesk, Said } from './deploy-desk.js';
-import type { Wish } from './deploy-provider.js';
+import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
 import type { KeptTarget } from './deploy-targets.js';
 import { callerFrom } from './mcp-callers.js';
@@ -17,7 +17,7 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  *
  * THE WORKSPACE IS THE SESSION'S. No argument names one, and an argument an action does not have is refused.
  *
- * WHO DECIDES is not here: whatever changes something is a wish at the runner, where the person's rules let it go, put it on the Deck, or
+ * WHO DECIDES is not here: whatever changes something is a want at the runner, where the person's rules let it go, put it on the Deck, or
  * refuse it. There is no action to approve, to connect or remove an account, to change a rule or to read a sign-in, and asking for one is
  * answered in words. Nothing secret comes in either: a variable that is one is typed by the person.
  *
@@ -25,7 +25,7 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  * what is shaped like a key: a log can hold anything.
  */
 export interface DeployForAgents {
-    readonly desk: Pick<DeployDesk, 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWish' | 'beWish' | 'destroyWish' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
+    readonly desk: Pick<DeployDesk, 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
 }
@@ -70,14 +70,14 @@ function refusal(action: Action, args: Readonly<Record<string, unknown>>): strin
 /** A name that says it is a secret, or a value that looks like one. */
 const isSecret = (name: string, value: string): boolean => /secret|token|passw|pass$|pwd|credential|_key$|^key$|dsn/i.test(name) || secretIn(`${name}=${value}`) !== null || secretIn(value) !== null;
 
-type Wanted = { readonly wish: Wish; readonly values: Readonly<Record<string, string>> };
+type Wanted = { readonly want: Want; readonly values: Readonly<Record<string, string>> };
 /** `want`: `{destroy: [ids]}`, `{commit}` or what the service is to be. */
 async function wanted(desk: DeployForAgents['desk'], ws: string, target: string, want: Record<string, unknown>): Promise<Said<Wanted>> {
     const no = (reason: string) => ({ ok: false, reason: `${reason} Nothing was done.` }) as const;
-    const plain = (done: Said<{ readonly wish: Wish }>): Said<Wanted> => (done.ok ? { ok: true, wish: done.wish, values: {} } : done);
+    const plain = (done: Said<{ readonly want: Want }>): Said<Wanted> => (done.ok ? { ok: true, want: done.want, values: {} } : done);
     const only = (names: readonly string[]): boolean => Object.keys(want).every((name) => names.includes(name));
-    if (want.destroy !== undefined) return only(['destroy']) && Array.isArray(want.destroy) && want.destroy.every((id): id is string => typeof id === 'string') ? plain(await desk.destroyWish(ws, target, want.destroy)) : no('`want.destroy` is a list of ids, and stands alone.');
-    if (want.commit !== undefined) return only(['commit']) && typeof want.commit === 'string' ? plain(await desk.deployWish(ws, target, want.commit)) : no('`want.commit` is one commit, and stands alone.');
+    if (want.destroy !== undefined) return only(['destroy']) && Array.isArray(want.destroy) && want.destroy.every((id): id is string => typeof id === 'string') ? plain(await desk.destroyWant(ws, target, want.destroy)) : no('`want.destroy` is a list of ids, and stands alone.');
+    if (want.commit !== undefined) return only(['commit']) && typeof want.commit === 'string' ? plain(await desk.deployWant(ws, target, want.commit)) : no('`want.commit` is one commit, and stands alone.');
     const { kind, build = null, start = null, fields = {}, resources = [], variables = {} } = want;
     if (!only(['kind', 'build', 'start', 'fields', 'resources', 'variables']) || (kind !== 'web' && kind !== 'worker' && kind !== 'static')) return no('`want` is {kind: web | worker | static, build?, start?, fields?, resources?, variables?}, {commit} or {destroy: [ids]}.');
     if (![build, start].every((v): v is string | null => v === null || typeof v === 'string') || !isTexts(fields) || !isTexts(variables)) return no('In `want`, `build` and `start` are texts, and `fields` and `variables` have a text for each name.');
@@ -85,11 +85,11 @@ async function wanted(desk: DeployForAgents['desk'], ws: string, target: string,
     if (!Array.isArray(resources) || !resources.every(right)) return no('Each of `want.resources` is {kind, name, fields?}.');
     const secret = Object.entries(variables).filter(([name, value]) => isSecret(name, value)).map(([name]) => name);
     if (secret.length > 0) return no(`${secret.join(', ')}: a secret does not go through an agent. The person types it on the Deployment tab. Leave it out here.`);
-    const done = desk.beWish(ws, target, {
+    const done = desk.beWant(ws, target, {
         kind, build: build as string | null, start: start as string | null, fields, env: Object.keys(variables).map((name) => ({ name, mark: '', secret: false })),
         resources: resources.map((r) => ({ kind: r.kind as Exclude<typeof r.kind, 'web' | 'worker' | 'static'>, name: r.name, fields: r.fields ?? {} })),
     });
-    return done.ok ? { ok: true, wish: done.wish, values: variables } : done;
+    return done.ok ? { ok: true, want: done.want, values: variables } : done;
 }
 
 const MAIL = 'A mail in your inbox says how it ended: do not ask again.';
@@ -122,7 +122,7 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
 
     async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<object>> {
         const ws = caller.workspaceId;
-        const propose = async (target: string, { wish, values }: Wanted, hash?: string): Promise<Said<object>> => ({ ok: true, ...ended(await desk.propose(ws, target, wish, by, values, hash)) });
+        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<object>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {
@@ -155,15 +155,15 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             case 'plan': {
                 const target = desk.target(ws, args.target), want = await wanted(desk, ws, args.target, args.want);
                 if (!want.ok) return want;
-                const looked = await desk.look(ws, args.target, want.wish, by, want.values);
+                const looked = await desk.look(ws, args.target, want.want, by, want.values);
                 if (!looked.ok) return looked;
                 for (const [key, had] of planned) if (now() - had.at > KEEP_MS) planned.delete(key);
-                planned.set(`${ws}/${looked.plan.hash}`, { wish: want.wish, values: want.values, target: args.target, at: now() });
+                planned.set(`${ws}/${looked.plan.hash}`, { want: want.want, values: want.values, target: args.target, at: now() });
                 return { ok: true, ...planAnswer(ws, target!, looked) };
             }
             case 'apply': { const had = planned.get(`${ws}/${args.plan}`); return had && now() - had.at <= KEEP_MS ? propose(had.target, had, args.plan) : { ok: false, reason: 'Genie does not have this plan any more. Plan it again.' }; }
-            case 'deploy': { const wish = await desk.deployWish(ws, args.target, args.commit ?? null); return wish.ok ? propose(args.target, { wish: wish.wish, values: {} }) : wish; }
-            case 'go_back': return desk.target(ws, args.target) === null ? { ok: false, reason: 'There is no such place to deploy to in this workspace.' } : propose(args.target, { wish: { kind: 'go-back', deployId: args.deploy }, values: {} });
+            case 'deploy': { const want = await desk.deployWant(ws, args.target, args.commit ?? null); return want.ok ? propose(args.target, { want: want.want, values: {} }) : want; }
+            case 'go_back': return desk.target(ws, args.target) === null ? { ok: false, reason: 'There is no such place to deploy to in this workspace.' } : propose(args.target, { want: { kind: 'go-back', deployId: args.deploy }, values: {} });
         }
     }
 

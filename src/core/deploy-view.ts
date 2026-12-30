@@ -1,4 +1,5 @@
 import { keyLines, type KeysRead } from './deploy-keys.js';
+import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
 import { planPriceWords, estimateOf, sourceWords, stepPriceWords, type StepPrice } from './deploy-estimate.js';
 
 /**
@@ -13,8 +14,7 @@ export const DEPLOY_REJECT = 'reject';
 /** Approve, and from then on Genie manages the service. `DEPLOY_APPROVE` alone is always this one time only. */
 export const DEPLOY_APPROVE_MANAGE = 'approve-manage';
 
-export const CLOUD_NAMES = { 'laravel-cloud': 'Laravel Cloud', digitalocean: 'DigitalOcean', vercel: 'Vercel', azure: 'Azure', aws: 'AWS', render: 'Render', linode: 'Linode' } as const;
-export type CloudName = keyof typeof CLOUD_NAMES;
+export { CLOUD_NAMES, type CloudName };
 
 export interface DeployStepView {
     readonly icon: string;
@@ -106,7 +106,7 @@ export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | '
 
 /** Each step in one line, for what draws no card of a plan: a window of an older Genie, a notice of the system. */
 export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
-    ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').join('. ') })),
+    ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
     { text: [view.price, ...view.sources].join('. ') },
     ...(view.keys?.lines ?? []).map((text) => ({ text })),
     { text: view.why },

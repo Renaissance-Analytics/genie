@@ -8,7 +8,7 @@ import type { AgentId } from '../src/core/identity.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { DeployAudit } from '../src/main/deploy-audit.js';
 import { DeployDesk } from '../src/main/deploy-desk.js';
-import type { ProviderAdapter, ProviderStep, ServiceReading, Wish } from '../src/main/deploy-provider.js';
+import type { ProviderAdapter, ProviderStep, ServiceReading, Want } from '../src/main/deploy-provider.js';
 import { DeployRunner, type DeployItem } from '../src/main/deploy-runner.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 import { targetBook, type KeptTarget } from '../src/main/deploy-targets.js';
@@ -23,9 +23,9 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 type Answer = Record<string, any>;
 
-function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (wish: Wish) => ProviderStep[]; log?: string } = {}) {
+function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-tool-')); dirs.push(dir);
-    const clock = { now: NOW }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wishes: [] as Wish[] }, ended: [string, DeployItem][] = [];
+    const clock = { now: NOW }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
         get: async (n: SecretName) => (held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
     });
@@ -42,7 +42,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         logs: async (_s, _ref, of) => { did.read.push(`logs ${JSON.stringify(of)}`); return { ok: true, page: { lines: [{ at: NOW, text: setup.log ?? 'up' }], next: null } }; },
         costs: read('costs', { costs: { from: '2026-12-01', to: '2026-12-30', lines: [{ ref: shop.ref, day: null, cost: { amount: '1.50', currency: 'USD' } }, { ref: other.ref, day: null, cost: { amount: '2.25', currency: 'USD' } }], asOf: null, kind: 'billed' } }),
         fields: read('fields', { fields: [{ field: 'size', label: 'Size', kind: 'choice', needed: true }] }), choices: read('choices', { choices: { listed: true, choices: [{ value: 's-1', label: 'Small', price: { amount: '5', currency: 'USD' }, priceUnit: 'a month' }, { value: 's-2', label: 'Odd', price: null, priceUnit: null }], source: 'the provider', readAt: NOW } }),
-        plan: async (_s, wish) => { did.wishes.push(wish); return { ok: true, plan: { trial: null, first: [], steps: setup.steps?.(wish) ?? (wish.kind === 'destroy' ? wish.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : [step(wish.kind === 'go-back' ? 'rollback' : 'deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })]) } }; },
+        plan: async (_s, want) => { did.wants.push(want); return { ok: true, plan: { trial: null, first: [], steps: setup.steps?.(want) ?? (want.kind === 'destroy' ? want.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : [step(want.kind === 'go-back' ? 'rollback' : 'deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })]) } }; },
         apply: async (_s, one) => { did.applied.push(`${one.kind} ${one.resource.name}`); return { ok: true, state: 'done', made: null, requestId: null }; }, follow: async () => ({ ok: true, followed: { state: 'done' } }),
     } as Partial<ProviderAdapter> as ProviderAdapter;
     const sessions = new ProviderSessions({ now: () => clock.now, markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch: (() => { throw new Error('nothing is sent here'); }) as unknown as typeof fetch });
@@ -54,7 +54,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     let auditBroken = false;
     const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
     const start = async (): Promise<void> => {
-        await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, CANARY);
+        await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, CANARY);
         targets.put({ id: 'tgt-1', workspaceId: 'ws-1', accountId: 'acc-1', provider: 'laravel-cloud', name: 'shop', environment: 'Production', repo: { url: 'https://git.example/team/shop.git', branch: 'main', folder: null }, service: shop.ref, deployedBefore: true, adopted: false, managed: true, ...setup.target });
     };
     // The runner asks who the account is only for a provider's own program, so `identity` is not needed here.
@@ -74,7 +74,7 @@ describe('what an agent asks for', () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'deploy', target: 'tgt-1' })).answer).toMatchObject({ ok: true, state: 'running' });
         await w.runner.quiet('tgt-1');
-        expect([w.did.applied, w.did.wishes[0], w.ended.map(([how]) => how)]).toEqual([['deploy shop'], { kind: 'deploy', commit: COMMIT }, ['done']]);
+        expect([w.did.applied, w.did.wants[0], w.ended.map(([how]) => how)]).toEqual([['deploy shop'], { kind: 'deploy', commit: COMMIT }, ['done']]);
     });
 
     it('where the person is always asked, the same waits on the Deck, and nothing is changed before Approve', async () => {
@@ -124,7 +124,7 @@ describe('what an agent asks for', () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'go_back', target: 'tgt-1', deploy: 'd-0' })).answer).toMatchObject({ state: 'running' });
         await w.runner.quiet('tgt-1');
-        expect(w.did.wishes[0]).toEqual({ kind: 'go-back', deployId: 'd-0' });
+        expect(w.did.wants[0]).toEqual({ kind: 'go-back', deployId: 'd-0' });
     });
 });
 
@@ -144,15 +144,15 @@ describe('what is never an agent\'s', () => {
     it.each([{ API_TOKEN: 'x' }, { DB_PASSWORD: 'x' }, { SITE: SHAPED }, { DATABASE_URL: 'postgres://app:hunter2x@db:5432/app' }])('a secret variable does not go through it: %j', async (variables) => {
         const w = world(); await w.start();
         const { isError, answer } = await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', variables } });
-        expect([isError, answer.error, w.did.wishes]).toEqual([true, expect.stringContaining('The person types it'), []]);
+        expect([isError, answer.error, w.did.wants]).toEqual([true, expect.stringContaining('The person types it'), []]);
         expect(JSON.stringify(answer)).not.toContain('hunter2x');
     });
 
     it('CONTROL: a plain variable does, with its value held back from the plan', async () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', variables: { APP_ENV: 'staging-of-ours' } } })).answer.ok).toBe(true);
-        expect(JSON.stringify(w.did.wishes)).toContain('APP_ENV');
-        expect(JSON.stringify(w.did.wishes)).not.toContain('staging-of-ours');
+        expect(JSON.stringify(w.did.wants)).toContain('APP_ENV');
+        expect(JSON.stringify(w.did.wants)).not.toContain('staging-of-ours');
     });
 });
 
@@ -162,7 +162,7 @@ describe('whose it is', () => {
         expect((await w.ask({ action: 'targets' }, 'birch')).answer).toEqual({ ok: true, targets: [] });
         expect((await w.ask({ action: 'accounts' }, 'birch')).answer).toEqual({ ok: true, accounts: [] });
         for (const args of [{ action: 'status', target: 'tgt-1' }, { action: 'logs', target: 'tgt-1' }, { action: 'costs', account: 'acc-1' }, { action: 'found', account: 'acc-1' }, { action: 'deploy', target: 'tgt-1' }, { action: 'go_back', target: 'tgt-1', deploy: 'd-1' }, { action: 'plan', target: 'tgt-1', want: { destroy: ['db-1'] } }, { action: 'adopt', account: 'acc-1', service: 'app-9' }]) expect((await w.ask(args, 'birch')).isError, args.action).toBe(true);
-        expect([w.did, w.runner.items()]).toEqual([{ applied: [], read: [], wishes: [] }, []]);
+        expect([w.did, w.runner.items()]).toEqual([{ applied: [], read: [], wants: [] }, []]);
     });
 
     it('a workspace is no argument, a plan of another workspace is none, and an app or a flow does not ask', async () => {

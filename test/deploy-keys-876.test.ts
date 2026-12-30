@@ -124,7 +124,7 @@ describe('the shapes', () => {
 });
 
 describe('the sign-in of the account', () => {
-    const find = async (kept: string | null, text: string) => (await new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch }).ownTexts({ accountId: 'a', how: 'key', kept: { read: async () => ({ ok: true, kept }), write: async () => ({ ok: true }) } }))(text);
+    const find = async (kept: string | null, text: string) => (await new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch }).ownTexts({ accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept }), write: async () => ({ ok: true }) } }))(text);
     it.each<[string, string | null, string, readonly number[]]>([
         ['a plain key', CANARY, `x ${CANARY} ${CANARY}`, [2, 3 + CANARY.length]],
         ['each secret of one that has parts', JSON.stringify({ access: CANARY, refreshToken: 'refresh-canary-77', scope: 'read write admin', expiresAt: '2026-12-30T10:00:00Z', tokenType: 'bearer-of-this' }), 'read write admin refresh-canary-77 bearer-of-this 2026-12-30T10:00:00Z', [17]],

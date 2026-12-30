@@ -3,9 +3,9 @@ import { CAPABILITY_WORDS, accountWarnings } from '../core/deploy-account.js';
 import type { CloudAccount, CloudAccountBook } from './deploy-accounts.js';
 import type { AuditActor } from './deploy-audit.js';
 import { repositoryAt } from './deploy-branch.js';
-import { keptInBook } from './deploy-connect.js';
+import { handleOf } from './deploy-connect.js';
 import type { CloudProvider, ResourceKind } from './deploy-plan.js';
-import type { ChoiceQuestion, Choices, CostReading, DeployReading, FieldAsked, HealthReading, LogPage, ProviderAdapter, ProviderRef, ProviderSession, Reply, ServiceReading, TargetSpec, Wish } from './deploy-provider.js';
+import type { ChoiceQuestion, Choices, CostReading, DeployReading, FieldAsked, HealthReading, LogPage, ProviderAdapter, ProviderRef, ProviderSession, Reply, ServiceReading, TargetSpec, Want } from './deploy-provider.js';
 import type { DeployItem, DeployRunner, Looked, Proposed } from './deploy-runner.js';
 import type { ProviderSessions } from './deploy-session.js';
 import type { KeptTarget, TargetBook } from './deploy-targets.js';
@@ -13,7 +13,7 @@ import type { KeptTarget, TargetBook } from './deploy-targets.js';
 /**
  * WHAT A WORKSPACE CAN ASK OF ITS DEPLOYMENTS (Tynn #875): one place for its agents and for its Deployment tab. Every question names the
  * workspace, and only its own places and the accounts the person gave it are found. Nothing here changes anything at a provider: what
- * would goes to the runner as a wish, where the person's rules say who decides.
+ * would goes to the runner as a want, where the person's rules say who decides.
  *
  * WHAT WAS READ IS USED AGAIN for a short while, by all who ask: several agents and a page that is open are one reading. The costs are
  * read as seldom as the provider's own refresh and price ask for.
@@ -124,36 +124,36 @@ export class DeployDesk {
         return at.ok ? this.#fresh(`choices/${accountId}/${JSON.stringify([question.field, question.picked])}`, FRESH_MS, () => at.call((s) => at.adapter.choices(s, question))) : at;
     }
 
-    /* ---------- wishes ---------- */
+    /* ---------- wants ---------- */
 
     /** The newest commit of its branch; the whole of one that is given. */
-    async deployWish(workspaceId: string, targetId: string, commit: string | null): Promise<Said<{ readonly wish: Wish }>> {
+    async deployWant(workspaceId: string, targetId: string, commit: string | null): Promise<Said<{ readonly want: Want }>> {
         const target = this.target(workspaceId, targetId);
         if (!target) return no(NO_TARGET);
-        if (commit !== null) return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ? { ok: true, wish: { kind: 'deploy', commit } } : no('Give the whole name of the commit.');
+        if (commit !== null) return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ? { ok: true, want: { kind: 'deploy', commit } } : no('Give the whole name of the commit.');
         if (target.repo === null) return no('Genie does not know the repository of this service.');
         const now = await this.#ports.newestCommit(target.repo);
-        return now.ok ? { ok: true, wish: { kind: 'deploy', commit: now.commit } } : no(now.reason);
+        return now.ok ? { ok: true, want: { kind: 'deploy', commit: now.commit } } : no(now.reason);
     }
-    beWish(workspaceId: string, targetId: string, asked: Asked): Said<{ readonly wish: Wish }> {
+    beWant(workspaceId: string, targetId: string, asked: Asked): Said<{ readonly want: Want }> {
         const target = this.target(workspaceId, targetId);
         if (!target) return no(NO_TARGET);
         if (target.repo === null) return no('Genie does not know the repository of this service.');
-        return { ok: true, wish: { kind: 'be', spec: { ...asked, name: target.name, environment: target.environment ?? 'production', repo: target.repo } } };
+        return { ok: true, want: { kind: 'be', spec: { ...asked, name: target.name, environment: target.environment ?? 'production', repo: target.repo } } };
     }
     /** What it is and what is its own at the provider, as the provider names it: an id of anything else is refused, and nobody can give it a harmless name. */
-    async destroyWish(workspaceId: string, targetId: string, ids: readonly string[]): Promise<Said<{ readonly wish: Wish }>> {
+    async destroyWant(workspaceId: string, targetId: string, ids: readonly string[]): Promise<Said<{ readonly want: Want }>> {
         const target = this.target(workspaceId, targetId), at = target === null ? no(NO_TARGET) : this.#reach(workspaceId, target.accountId);
         if (!at.ok) return at;
         const read = await this.#fresh(`services/${target!.accountId}`, FRESH_MS, () => at.call((s) => at.adapter.services(s)));
         if (!read.ok) return no(read.reason);
         const service = read.services.find((s) => s.ref.id === target!.service?.id), own: readonly ProviderRef[] = service ? [...service.resources, service.ref] : [], refs = own.filter((r) => ids.includes(r.id));
-        return ids.length > 0 && refs.length === new Set(ids).size ? { ok: true, wish: { kind: 'destroy', refs } } : no(`Only what belongs to this service can be destroyed: ${own.map((r) => `${r.kind} ${r.name} (${r.id})`).join(', ') || 'nothing of it is there'}.`);
+        return ids.length > 0 && refs.length === new Set(ids).size ? { ok: true, want: { kind: 'destroy', refs } } : no(`Only what belongs to this service can be destroyed: ${own.map((r) => `${r.kind} ${r.name} (${r.id})`).join(', ') || 'nothing of it is there'}.`);
     }
 
-    look(workspaceId: string, targetId: string, wish: Wish, by: AuditActor, values: Readonly<Record<string, string>> = {}): Promise<Looked> { return this.#ports.runner.look({ workspaceId, targetId, wish, by, values }); }
-    async propose(workspaceId: string, targetId: string, wish: Wish, by: AuditActor, values: Readonly<Record<string, string>> = {}, hash?: string): Promise<Proposed> {
-        const done = await this.#ports.runner.propose({ workspaceId, targetId, wish, by, values }, hash);
+    look(workspaceId: string, targetId: string, want: Want, by: AuditActor, values: Readonly<Record<string, string>> = {}): Promise<Looked> { return this.#ports.runner.look({ workspaceId, targetId, want, by, values }); }
+    async propose(workspaceId: string, targetId: string, want: Want, by: AuditActor, values: Readonly<Record<string, string>> = {}, hash?: string): Promise<Proposed> {
+        const done = await this.#ports.runner.propose({ workspaceId, targetId, want, by, values }, hash);
         this.#forgetTarget(targetId);
         return done;
     }
@@ -161,7 +161,7 @@ export class DeployDesk {
     /** No sign-in of this workspace's accounts and nothing shaped like one stands in it any more. For what an agent reads. */
     async withoutSecrets(workspaceId: string, text: string): Promise<string> {
         let out = text;
-        for (const account of this.#ports.accounts.forWorkspace(workspaceId)) out = await this.#ports.sessions.without({ accountId: account.id, how: account.how, kept: keptInBook(this.#ports.accounts, account) }, out);
+        for (const account of this.#ports.accounts.forWorkspace(workspaceId)) out = await this.#ports.sessions.without(handleOf(this.#ports.accounts, account), out);
         return out;
     }
 
@@ -175,7 +175,7 @@ export class DeployDesk {
         if (account.status === 'sign-in-again') return no(`The person has to sign in to ${account.label} again.`);
         const adapter = this.#ports.adapter(account.provider);
         if (!adapter) return no('Genie does not deploy to this provider.');
-        const handle = { accountId, how: account.how, kept: keptInBook(this.#ports.accounts, account) };
+        const handle = handleOf(this.#ports.accounts, account);
         return {
             ok: true, account, adapter,
             call: async (ask) => {
