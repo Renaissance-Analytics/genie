@@ -425,6 +425,8 @@ export function MobileAgentList({ rows, onOpen, workspaces, current = null }: { 
 }
 
 export interface MobileAgentProps {
+    /** To one place of its workspace's Deployment, from a card in the chat (Tynn #883). */
+    onOpenDeployment?: ((placeId: string) => void) | undefined;
     /** `null` while the host has not answered. */
     detail: AgentDetail | null;
     /** What is in the box when it opens: written for the person, who sends it (Tynn #867). */
@@ -541,7 +543,7 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, onOpenDeployment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
     // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
     // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
@@ -722,7 +724,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} onOpenDeployment={onOpenDeployment} touch />
                             <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}

@@ -1132,6 +1132,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                onOpenDeployment={bridge.deploy ? (placeId) => { const of = snapshot.agents.find((a) => a.id === agentId)?.workspaceId; if (of) go({ kind: 'deployment', workspaceId: of, placeId }); } : undefined}
                 older={older}
                 readProblem={detailProblem}
                 sending={sending}
@@ -1183,7 +1184,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
         return (
             <OnlyLookProvider reason={lookWords}><MobileDeployment workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
-                <DeployTab bridge={bridge.deploy} workspaceId={view.workspaceId} touch />
+                <DeployTab bridge={bridge.deploy} workspaceId={view.workspaceId} open={view.placeId === undefined ? undefined : { placeId: view.placeId, seq: 0 }} touch />
             </MobileDeployment></OnlyLookProvider>
         );
     }

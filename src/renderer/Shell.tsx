@@ -951,12 +951,18 @@ function ShellBody({
         const whom = chatSubjectInScope(chatThread?.agentId ?? null, { kind: 'workspace', workspaceId, readonly: false }, snapshot.agents, snapshot.workspaces);
         return snapshot.agents.find((a) => a.id === whom);
     };
+    /** One place of it, opened from the chat. */
+    const [deployAt, setDeployAt] = useState<{ readonly workspaceId: string; readonly placeId: string; readonly seq: number } | null>(null);
+    const openDeployment = (workspaceId: string, placeId: string): void => {
+        setDeployAt((was) => ({ workspaceId, placeId, seq: (was?.seq ?? 0) + 1 }));
+        onNavigate(workspaceViewRoute(workspaceId, 'deployment'));
+    };
     /** One workspace's Deployment tab (Tynn #883). */
     const deploymentOf = (workspaceId: string) => {
         const agent = agentToAsk(workspaceId);
         return (
             <ErrorBoundary surface="Deployment" resetKeys={[workspaceId]}>
-                <DeployTab bridge={deployment} workspaceId={workspaceId} ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the deploy') } : undefined}
+                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the deploy') } : undefined}
                     onSave={(name, text) => saveBytes(name, [new TextEncoder().encode(text)])} />
             </ErrorBoundary>
         );
@@ -1706,6 +1712,7 @@ function ShellBody({
                         peerTyping={peerTyping ? { label: peerTyping.label ?? remote?.host ?? 'This machine', text: peerTyping.text } : null}
                         insert={chatInsert}
                         onInserted={onInserted}
+                        onOpenDeployment={chatThread && deployment ? (placeId) => { const of = snapshot.agents.find((a) => a.id === chatThread.agentId)?.workspaceId; if (of) openDeployment(of, placeId); } : undefined}
                         onWindowLines={onChatWindowLines}
                         onRetryEarlier={onChatRetryEarlier}
                         readProblem={chatProblem}

@@ -112,7 +112,7 @@ export type MobileViewState =
     /** What is pinned for the person (Tynn #1611). */
     | { kind: 'pinned' }
     /** What applies in a workspace (Tynn #518). */
-    | { kind: 'deployment'; workspaceId: string }
+    | { kind: 'deployment'; workspaceId: string; /** One of its places, opened. */ placeId?: string }
     | { kind: 'compliance'; workspaceId: string }
     /** `file`: the path is a file open in the viewer; absent = a folder. */
     | { kind: 'files'; workspaceId: string; path: string; file?: true };
@@ -134,8 +134,8 @@ export function mobileView(hash: string): MobileViewState {
     const councils = /^#councils(?:=([^&]+)(?:&ref=([^&]+))?)?$/.exec(hash);
     if (councils) return { kind: 'councils', council: councils[1] ? unescaped(councils[1]) : null, ref: councils[2] ? unescaped(councils[2]) : null };
     if (hash === '#pinned') return { kind: 'pinned' };
-    const deployment = /^#deployment=(.+)$/.exec(hash);
-    if (deployment && deployment[1]) return { kind: 'deployment', workspaceId: decodeURIComponent(deployment[1]) };
+    const deployment = /^#deployment=([^/]+)(?:[/](.+))?$/.exec(hash);
+    if (deployment && deployment[1]) return { kind: 'deployment', workspaceId: decodeURIComponent(deployment[1]), ...(deployment[2] ? { placeId: decodeURIComponent(deployment[2]) } : {}) };
     const compliance = /^#compliance=(.+)$/.exec(hash);
     if (compliance && compliance[1]) return { kind: 'compliance', workspaceId: decodeURIComponent(compliance[1]) };
     const ws = /^#ws=(.+)$/.exec(hash);
@@ -157,7 +157,7 @@ export function mobileHash(view: MobileViewState): string {
     if (view.kind === 'councils') return `#councils${view.council === null ? '' : `=${encodeURIComponent(view.council)}${view.ref === null ? '' : `&ref=${encodeURIComponent(view.ref)}`}`}`;
     if (view.kind === 'pinned') return '#pinned';
     if (view.kind === 'files') return `#files=${encodeURIComponent(view.workspaceId)}${view.path ? `&path=${encodeURIComponent(view.path)}` : ''}${view.file && view.path ? '&file=1' : ''}`;
-    if (view.kind === 'deployment') return `#deployment=${encodeURIComponent(view.workspaceId)}`;
+    if (view.kind === 'deployment') return `#deployment=${encodeURIComponent(view.workspaceId)}${view.placeId === undefined ? '' : `/${encodeURIComponent(view.placeId)}`}`;
     if (view.kind === 'compliance') return `#compliance=${encodeURIComponent(view.workspaceId)}`;
     return view.workspaceId ? `#ws=${encodeURIComponent(view.workspaceId)}` : '';
 }

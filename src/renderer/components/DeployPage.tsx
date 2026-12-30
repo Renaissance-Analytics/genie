@@ -28,6 +28,8 @@ export interface DeployTabProps {
     readonly bridge: DeployBridge | undefined;
     readonly workspaceId: string;
     readonly touch?: boolean | undefined;
+    /** Opened for one place, from elsewhere. `seq`: another opening of the same is one more. */
+    readonly open?: { readonly placeId: string; readonly seq: number } | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; run(text: string): void } | undefined;
     /** Saves a table for the person. Absent: this window cannot. */
@@ -54,9 +56,9 @@ function DeployPageFrame({ title, bare, right, children }: { title?: string; bar
     );
 }
 
-export function DeployTab({ bridge, workspaceId, touch = false, ask, onSave }: DeployTabProps) {
+export function DeployTab({ bridge, workspaceId, touch = false, open, ask, onSave }: DeployTabProps) {
     const host = useDeployment(bridge, workspaceId), looking = useOnlyLook(), [view, go] = useState<View>({ at: 'list' });
-    useEffect(() => go({ at: 'list' }), [workspaceId]);
+    useEffect(() => go({ at: 'list' }), [workspaceId, open?.seq]);
     const { reading } = host;
     if (reading.state === 'reading') return <DeployPageFrame bare={touch}><Reading /></DeployPageFrame>;
     if (reading.state === 'failed') return <DeployPageFrame bare={touch}><Failed data-deploy-failed="" reason={reading.reason} onAgain={host.again} touch={touch} /></DeployPageFrame>;
@@ -65,7 +67,7 @@ export function DeployTab({ bridge, workspaceId, touch = false, ask, onSave }: D
     if (may && view.at === 'connect') return <DeployPageFrame bare={touch}><DeployConnect page={page} here={here} workspaceId={workspaceId} act={host.act} start={view.provider} how={view.how} touch={touch} onClose={() => go({ at: view.back })} /></DeployPageFrame>;
     if (may && view.at === 'add') return <DeployPageFrame bare={touch}><DeployAdd page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
     if (page.accounts.length === 0 && page.places.length === 0) return may ? <DeployPageFrame bare={touch}><Empty page={page} touch={touch} onPick={(provider) => go({ at: 'connect', provider, back: 'list' })} /></DeployPageFrame> : <DeployPageFrame bare={touch}><p className="text-[13px] text-[var(--fg-3)]">Nothing is deployed from this workspace.</p></DeployPageFrame>;
-    return <List host={host} page={page} may={may} guest={guest} looking={looking} bridge={bridge!} workspaceId={workspaceId} touch={touch} ask={may ? ask : undefined} onSave={guest ? undefined : onSave} go={go} />;
+    return <List at={open} host={host} page={page} may={may} guest={guest} looking={looking} bridge={bridge!} workspaceId={workspaceId} touch={touch} ask={may ? ask : undefined} onSave={guest ? undefined : onSave} go={go} />;
 }
 
 /** a. Nothing is connected yet. */
@@ -81,15 +83,16 @@ function Empty({ page, touch, onPick }: { page: DeployPage; touch: boolean; onPi
     );
 }
 
-interface ListProps { host: Deployment; page: DeployPage; may: boolean; guest: boolean; looking: string | null; bridge: DeployBridge; workspaceId: string; touch: boolean; ask: DeployTabProps['ask']; onSave: DeployTabProps['onSave']; go: (view: View) => void }
-function List({ host, page, may, guest, looking, bridge, workspaceId, touch, ask, onSave, go }: ListProps) {
-    const press = usePressing(host.act), size = touch ? 'md' : 'sm', clock = useNow(true, undefined, 30_000), [open, setOpen] = useState<string | null>(null), saving = useRef(false);
+interface ListProps { at: DeployTabProps['open']; host: Deployment; page: DeployPage; may: boolean; guest: boolean; looking: string | null; bridge: DeployBridge; workspaceId: string; touch: boolean; ask: DeployTabProps['ask']; onSave: DeployTabProps['onSave']; go: (view: View) => void }
+function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch, ask, onSave, go }: ListProps) {
+    const press = usePressing(host.act), size = touch ? 'md' : 'sm', clock = useNow(true, undefined, 30_000), [open, setOpen] = useState<string | null>(at?.placeId ?? null), saving = useRef(false);
     const seen = (id: string): PlaceNow | null => { const now = host.now.get(id); return typeof now === 'object' ? now : null; };
     const states = new Map(page.places.map((p) => [p.id, placeState(p, seen(p.id), page.plans.some((plan) => plan.placeId === p.id))] as const));
     const places = useSteadyOrder(page.places, (p) => states.get(p.id)!.light, page.places.every((p) => host.now.has(p.id)));
     const ended = page.accounts.filter((a) => a.status === 'sign-in-again'), costs = page.accounts.map((a) => { const c = host.costs.get(a.id); return typeof c === 'object' ? c : null; });
+    useEffect(() => { if (!at) return; setOpen(at.placeId); document.querySelector(`[data-deploy-place="${CSS.escape(at.placeId)}"]`)?.scrollIntoView({ block: 'nearest' }); }, [at?.placeId, at?.seq]);
     // The plan a press made stands above the list: it is brought before the person who asked for it.
-    useEffect(() => { if (press.plan !== null) document.querySelector(`[data-deploy-waiting="${press.plan}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [press.plan]);
+    useEffect(() => { if (press.plan !== null) document.querySelector(`[data-deploy-waiting="${CSS.escape(press.plan)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [press.plan]);
     const save = async (): Promise<void> => { if (saving.current) return; saving.current = true; const got = await bridge.record(workspaceId).catch(() => null); saving.current = false; if (got?.ok) onSave?.('deployments.csv', got.csv); };
     return (
         <DeployPageFrame bare={touch} right={may ? <>
