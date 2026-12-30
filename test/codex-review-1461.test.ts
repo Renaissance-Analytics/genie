@@ -415,6 +415,23 @@ describe('where there is none', () => {
         expect(rules.reviewRefusal('codex', 'linux', [])).toBeNull();
     });
 
+    it('whoever that sentence names is one a person\'s own start can go to, on every system; it names nobody only where nobody can', () => {
+        const all = [['Ada', 'claude'], ['Bo', 'codex'], ['Cy', 'claude'], ['Di', 'codex']].map(([name, provider], i) => ({ id: String(i), name: name!, provider: provider! }));
+        const teams = Array.from({ length: 2 ** all.length }, (_, n) => all.filter((_a, i) => (n >> i) % 2 === 1));
+        let named = 0;
+        for (const os of ['linux', 'win32', 'darwin']) for (const team of teams) {
+            const names = /^Ask (.+) in this workspace, who can run it\.$/.exec(rules.whoCanReview(team))?.[1]!.split(' or ') ?? [], here = `${team.map((a) => a.name).join()} on ${os}`;
+            for (const name of names) {
+                const one = team.find((a) => a.name === name)!;
+                expect(rules.reviewerOf(one.id, team, os), `${name} of ${here}`).toEqual({ id: one.id, name, instead: null, cannot: null });
+                named++;
+            }
+            // Where Codex gets none, the two say the same of the whole workspace.
+            if (os !== 'linux' && team.length > 0) expect(rules.reviewerOf(null, team, os)!.cannot === null, here).toBe(names.length > 0);
+        }
+        expect(named).toBe(48);
+    });
+
     it('Genie starts every review this way, on the account that is chosen, and names the others of that workspace', () => {
         const host = readFileSync(resolve('src/main/genie-host.ts'), 'utf8');
         expect(host).toMatch(/new ReviewSessions\(\{(?:(?!\n {4}\}\);)[^])*driver: async \(record, cwd, id\) => \{\s+const account = accounts\.activeFor\(record\.provider\)[^\n]*\n[^\n]*\n\s+return reviewSessionFor\(record, cwd, id, account, [^\n]*a\.workspaceId === record\.workspaceId && a\.id !== record\.id\), read\?\.key, say\);/);
