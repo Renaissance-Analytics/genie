@@ -32,6 +32,9 @@ export interface UsageFailure {
     readonly detail: string;
 }
 
+/** The provider's main folder is signed in to another account: found by a read, or by a look at who is signed in. */
+export const homeOtherAccount = (provider: string): UsageFailure => ({ code: USAGE_FAILURE.homeOtherAccount, detail: `${provider === 'codex' ? 'Codex' : 'Claude Code'}'s default home is signed in to another account now` });
+
 /** A read that failed, with its code. Its message is the raw detail. */
 export class UsageReadError extends Error {
     readonly code: string;
