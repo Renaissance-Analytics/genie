@@ -6,6 +6,7 @@ import type { ToolStatus } from '@particle-academy/prism-acp';
 import type { PromptBlock } from './prompt-content.js';
 import { editsFromUpdate } from './file-edits.js';
 import type { CommandRunRef } from './command-run.js';
+import { compactionPhaseOf, type CompactionPhase } from './compaction.js';
 import type { GivenTo } from './unread-prompts.js';
 
 /**
@@ -172,7 +173,11 @@ export type StreamEvent =
           turnOut?: number | null;
       }
     | { kind: 'plan'; entries: readonly unknown[] }
-    | { kind: 'divider'; variant: 'compaction'; before: number | null; after: number | null }
+    /**
+     * A COMPACTION. `phase`, `id` and `reason` (Tynn #1549): one update of it — it began, it ended and how — which core/compaction.ts joins
+     * into one row. Absent = the notice with the sizes, or a finished one as an earlier Genie recorded it.
+     */
+    | { kind: 'divider'; variant: 'compaction'; before: number | null; after: number | null; id?: string; phase?: CompactionPhase; reason?: string }
     /**
      * WHERE THIS RUN BEGINS, between an agent's recorded history and its live rows (the host places it; it is not
      * recorded). `resumed`: the provider was asked to continue its conversation, which it remembers in full —
@@ -209,6 +214,8 @@ export type StreamEvent =
           message: string;
           /** Host-authored reference to the actual visible command, available before completion (#633). */
           commandRun?: CommandRunRef;
+          /** The provider's own command this row says was run (Tynn #1549): `compact`. Minted by the session, never read off the wire. */
+          ran?: string;
           /** Said in the agent's chat too, as a line of its own (Tynn #1248): the steps of an account move. Absent = the Stream only. */
           chat?: true;
           /** The entry of a .codex/config.toml that this line says Genie switched off (Tynn #1246): what its Put it back asks for. */
@@ -447,6 +454,8 @@ export function toStreamEvent(update: Record<string, unknown>): StreamEvent | nu
                 variant: 'compaction',
                 before: numberOrNull(update['before']),
                 after: numberOrNull(update['after']),
+                ...(typeof update['compactionId'] === 'string' ? { id: update['compactionId'] } : {}),
+                ...(typeof update['status'] === 'string' ? { phase: compactionPhaseOf(update['status']) } : {}),
             };
 
         case 'notice': {

@@ -649,6 +649,8 @@ export class AgentSession {
     #guardEnded = false;
     /** The Cooling wait (COOLING_MS) after a turn that ended cleanly, while it runs; `null` = not cooling. One per session. */
     #coolingCancel: (() => void) | null = null;
+    /** The compaction that runs (Tynn #1549). Its turn's end, and the end of the run, end it too. */
+    #compacting: { readonly id: string | undefined; readonly since: number } | null = null;
     #idleSince: number | null = null;
     #sleepingCancel: (() => void) | null = null;
     #turnState: TurnState = 'idle';
@@ -1075,6 +1077,15 @@ export class AgentSession {
      */
     get cooling(): boolean {
         return this.#coolingCancel !== null && this.#turnState === 'idle';
+    }
+
+    /** SINCE WHEN ITS PROVIDER COMPACTS THE CONVERSATION (Tynn #1549), for display only; `null` = it does not. */
+    get compactingSince(): number | null { return this.running ? this.#compacting?.since ?? null : null; }
+
+    /** Said again while it runs it keeps its first time; any end of it, a word this Genie does not know included, is its end. */
+    #noteCompaction(event: Extract<StreamEvent, { kind: 'divider' }>): void {
+        if (event.phase !== 'running') this.#compacting = null;
+        else if (this.#compacting === null || this.#compacting.id !== event.id) this.#compacting = { id: event.id, since: this.#now() };
     }
 
     /** A clock for display only; prompts and mail never wait on Sleeping. */
@@ -3046,6 +3057,7 @@ export class AgentSession {
         this.#closeMessage();
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#compacting = null;
         this.#lastTurnEnd = 'stopped';
         this.#stoppedByYou = by === 'you' && intent === 'stop';
         if (!this.#carryQueue) void this.#emitRow({ kind: 'stopped', n: Math.max(this.#marked, this.#turns), by });
@@ -3332,6 +3344,7 @@ export class AgentSession {
 
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#compacting = null;
         this.#lastTurnBegun = this.#inTurn && this.#begun;
         this.#inTurn = false;
         // Arm before queued mail is flushed. This never sends input or starts a turn by itself.
@@ -3591,6 +3604,7 @@ export class AgentSession {
             if (account) event = { ...event, account };
         }
         if (event.kind === 'tool' && event.toolCallId) this.#trackCall(event);
+        if (event.kind === 'divider') this.#noteCompaction(event);
 
         /*
          * A MESSAGE joins the one being streamed, when it is the same speaker.
@@ -3870,7 +3884,8 @@ function replayOf(update: Record<string, unknown>): { summary: string | null } |
 
 /** The small row that a provider command ran (Tynn #702): a notice, not a message of yours. */
 function commandRow(text: string): GenieRow {
-    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
+    const ran = /^[/]([a-z0-9:_-]+)/i.exec(text.trim())?.[1];
+    return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}`, ...(ran === undefined ? {} : { ran }) };
 }
 
 /** What a row says of a message that is in no other row, so that it can be sent again. */

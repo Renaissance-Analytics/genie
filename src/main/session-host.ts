@@ -4927,6 +4927,7 @@ export class SessionHost {
             // of this probe all read the same status. Display only: `turnState` is `idle` while it is true.
             cooling: session.cooling,
             idleSince: session.idleSince,
+            compactingSince: session.compactingSince,
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
             // Also while what waits for it cannot be read yet, because the run before is still writing (Tynn #1575).
