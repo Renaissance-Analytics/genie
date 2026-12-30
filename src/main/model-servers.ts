@@ -24,8 +24,10 @@ export interface SavedServer {
     readonly atOnce: number;
     /** A turn ends after this long without a sign. `null`: only the person ends it. */
     readonly stopAfterMs: number | null;
+    /** LM Studio lets a model Genie loaded go after this long without work. `null`: it stays until somebody unloads it there. */
+    readonly unloadAfterMs: number | null;
 }
-export interface ServerFields { readonly name: string; readonly address: string; readonly key?: string; readonly context?: number; readonly atOnce?: number; readonly stopAfterMs?: number | null }
+export interface ServerFields { readonly name: string; readonly address: string; readonly key?: string; readonly context?: number; readonly atOnce?: number; readonly stopAfterMs?: number | null; readonly unloadAfterMs?: number | null }
 export type ServerSaved =
     | { readonly ok: true; readonly server: SavedServer }
     /** `needsKey`: the address is another one, so its key has to be typed again (or left empty). */
@@ -41,13 +43,14 @@ export interface ModelServersOptions {
 }
 
 /** What the fields start with, until the person types another number. Measured: an agent's instructions and tools alone take up to 15,000 tokens. */
-const FRESH = { context: 65_536, atOnce: 1, stopAfterMs: null } as const;
-/** The field counts in minutes. */
-const MIN_STOP_MS = 60_000, MAX_NAME = 40;
+const FRESH = { context: 65_536, atOnce: 1, stopAfterMs: null, unloadAfterMs: null } as const;
+/** The fields count in minutes. */
+const MINUTE_MS = 60_000, MAX_NAME = 40;
 const HERE = 'This computer';
 const NO_KEYCHAIN = 'Genie keeps keys only in the keychain of a computer, and this one keeps its secrets another way.';
 const NO_ANSWER = 'The keychain of this computer is locked or did not answer';
-const whole = (s: SavedServer | null | undefined): boolean => typeof s?.id === 'string' && typeof s.name === 'string' && typeof s.address === 'string' && typeof s.hasKey === 'boolean' && typeof s.context === 'number' && typeof s.atOnce === 'number' && (s.stopAfterMs === null || typeof s.stopAfterMs === 'number');
+const whole = (s: SavedServer | null | undefined): boolean => typeof s?.id === 'string' && typeof s.name === 'string' && typeof s.address === 'string' && typeof s.hasKey === 'boolean' && typeof s.context === 'number' && typeof s.atOnce === 'number' && (s.stopAfterMs === null || typeof s.stopAfterMs === 'number') && (s.unloadAfterMs === null || typeof s.unloadAfterMs === 'number');
+const time = (ms: number | null): boolean => ms === null || (Number.isSafeInteger(ms) && ms >= MINUTE_MS);
 const entryOf = (id: string, address: string): SecretName => `model-server/key/${id}/${createHash('sha256').update(address).digest('hex').slice(0, 16)}`;
 const no = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason });
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -116,7 +119,7 @@ export class ModelServers {
 
     /** What was typed, as it is kept, or why not. */
     #read(typed: Omit<SavedServer, 'hasKey'> & { readonly hasKey: boolean }): SavedServer | string {
-        const { id, hasKey, context, atOnce, stopAfterMs } = typed, name = typed.name.trim(), others = this.all.filter((s) => s.id !== id);
+        const { id, hasKey, context, atOnce, stopAfterMs, unloadAfterMs } = typed, name = typed.name.trim(), others = this.all.filter((s) => s.id !== id);
         if (name === '' || name.length > MAX_NAME) return `Give the server a name of up to ${MAX_NAME} letters.`;
         if (same(name, HERE) || others.some((s) => same(s.name, name))) return `There is already a server with the name ${name}.`;
         const at = readLocalAddress(typed.address);
@@ -129,8 +132,9 @@ export class ModelServers {
         // The person's own numbers, with no highest one of ours: what fits is said beside the field, from the server and its model.
         if (!Number.isSafeInteger(context) || context < 1) return 'Room for an agent: a whole number of tokens.';
         if (!Number.isSafeInteger(atOnce) || atOnce < 1) return 'Agents at once: a whole number, 1 or more.';
-        if (stopAfterMs !== null && !(Number.isInteger(stopAfterMs) && stopAfterMs >= MIN_STOP_MS)) return 'Stop without an answer: at least one minute.';
-        return { id, name, address, hasKey, context, atOnce, stopAfterMs };
+        if (!time(stopAfterMs)) return 'Stop without an answer: at least one minute.';
+        if (!time(unloadAfterMs)) return 'Unload without work: at least one minute.';
+        return { id, name, address, hasKey, context, atOnce, stopAfterMs, unloadAfterMs };
     }
 
     /** `true`: kept. `false`: none was typed. Words: why it could not be. */

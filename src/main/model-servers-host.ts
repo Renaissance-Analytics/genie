@@ -130,10 +130,10 @@ const objectOf = (from: unknown): Record<string, unknown> | null => (typeof from
 export function serverFieldsOf(from: unknown): Partial<ServerFields> | null {
     const v = objectOf(from), out: Record<string, unknown> = {};
     if (!v) return null;
-    for (const [name, right] of [['name', 'string'], ['address', 'string'], ['key', 'string'], ['context', 'number'], ['atOnce', 'number'], ['stopAfterMs', 'number']] as const) {
+    for (const [name, right] of [['name', 'string'], ['address', 'string'], ['key', 'string'], ['context', 'number'], ['atOnce', 'number'], ['stopAfterMs', 'number'], ['unloadAfterMs', 'number']] as const) {
         const it = v[name];
         if (it === undefined) continue;
-        if (typeof it !== right && !(name === 'stopAfterMs' && it === null)) return null;
+        if (typeof it !== right && !((name === 'stopAfterMs' || name === 'unloadAfterMs') && it === null)) return null;
         out[name] = it;
     }
     return out;

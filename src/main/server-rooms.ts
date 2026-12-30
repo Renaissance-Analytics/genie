@@ -123,7 +123,7 @@ export class ServerRooms {
     #ollama({ saved: { id, address }, key }: At, signal?: AbortSignal): OllamaRoom {
         return new OllamaRoom({ address, ...(signal === undefined ? {} : { signal }), file: this.#file(id), busy: () => new Set(this.#turns.get(id)), elsewhere: { mark: id, ...(key === null ? {} : { key }) }, ...this.#roots, ...(this.o.log === undefined ? {} : { log: this.o.log }) });
     }
-    #lmStudio({ saved: { address }, key }: At, signal?: AbortSignal): FarLmStudio { return new FarLmStudio({ address, ...(signal === undefined ? {} : { signal }), ...(key === null ? {} : { key }), ...this.#roots }); }
+    #lmStudio({ saved: { address, unloadAfterMs }, key }: At, signal?: AbortSignal): FarLmStudio { return new FarLmStudio({ address, unloadAfterMs, ...(signal === undefined ? {} : { signal }), ...(key === null ? {} : { key }), ...this.#roots }); }
 
     async #at(id: string): Promise<At | NoWay> {
         const saved = this.o.servers.all.find((s) => s.id === id);

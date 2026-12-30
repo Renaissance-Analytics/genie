@@ -6,7 +6,8 @@ import { lookForServer } from './local-servers.js';
  * A MODEL OF AN LM STUDIO ON ANOTHER COMPUTER (Tynn #1610). Measured 2026-12-30: a load over the network takes no name of ours,
  * the same model loaded again is a second copy with its own memory, and the names "model" and "model:2" are given out again.
  *
- *  - Nothing is ever unloaded there: whose copy it is cannot be told.
+ *  - Nothing is ever unloaded there: whose copy it is cannot be told. A load can carry how long its copy stays without work
+ *    (measured: `ttl_seconds` in the load; in a request it does nothing for a copy that is there).
  *  - A copy with enough room is used, whoever loaded it. It is found by its model and its context, each time anew, never by the
  *    name it had before.
  *  - A second copy beside a smaller one only when the person said so.
@@ -23,6 +24,8 @@ export type FarCopy =
 const LOAD_MS = 20 * 60_000;
 /** Looking for the largest that fits: a quarter less each time, and not below what is of no use to anybody. */
 const LESS = 0.75, LEAST = 2_048;
+/** What was loaded only for that goes by itself. */
+const TRIED_MS = 60_000;
 const GB = /approximately ([0-9][0-9.,]*) GB of memory/i;
 type Loaded = 'loaded' | 'gone' | 'failed' | { readonly needsBytes: number | null };
 
@@ -30,7 +33,7 @@ export class FarLmStudio {
     #last: Promise<unknown> = Promise.resolve();
 
     /** `key`: the one saved for this very address. */
-    constructor(private readonly o: { readonly address: string; readonly key?: string; /** Called off: a load that is under way is let go. */ readonly signal?: AbortSignal; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }) {}
+    constructor(private readonly o: { readonly address: string; readonly key?: string; /** How long a copy loaded here stays without work. `null`: until somebody unloads it. */ readonly unloadAfterMs?: number | null; /** Called off: a load that is under way is let go. */ readonly signal?: AbortSignal; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }) {}
 
     /** The name to send to, with what is really loaded under it. Asked before each turn. */
     beforeTurn(model: string, want: number): Promise<FarCopy> { return this.#alone(() => this.#ready(model, want, false)); }
@@ -41,7 +44,7 @@ export class FarLmStudio {
             const said = await this.#ready(model, want, second);
             if (said.ok || said.why !== 'room') return said;
             for (let less = Math.floor(want * LESS); less >= LEAST; less = Math.floor(less * LESS)) {
-                const done = await this.#load(model, less);
+                const done = await this.#load(model, less, TRIED_MS);
                 if (done === 'loaded') return { ...said, fits: less };
                 if (typeof done === 'string') return said;
             }
@@ -56,7 +59,7 @@ export class FarLmStudio {
         if (there) return there;
         const copies = before.loaded ?? [];
         if (copies.length > 0 && !second) return { ok: false, why: 'second', have: Math.max(0, ...copies.map((c) => c.context ?? 0)) || null, want, sizeBytes: before.sizeBytes };
-        const done = await this.#load(model, want);
+        const done = await this.#load(model, want, this.o.unloadAfterMs ?? null);
         if (typeof done === 'object') return { ok: false, why: 'room', want, needsBytes: done.needsBytes, fits: null };
         if (done === 'gone') return { ok: false, why: 'gone' };
         // The list decides, also after a load whose answer did not come: the name in the answer may be another model's by now.
@@ -76,11 +79,13 @@ export class FarLmStudio {
         return models === null ? { ok: false, why: 'server' } : models.find((m) => m.name === model) ?? { ok: false, why: 'gone' };
     }
 
-    async #load(model: string, context: number): Promise<Loaded> {
-        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, ...(this.o.signal === undefined ? {} : { signal: this.o.signal }), headers: this.#headers, ...this.#roots, body: JSON.stringify({ model, context_length: context }) });
+    async #load(model: string, context: number, staysMs: number | null): Promise<Loaded> {
+        const said = await askLocal(`${this.o.address}/api/v1/models/load`, { method: 'POST', timeoutMs: LOAD_MS, ...(this.o.signal === undefined ? {} : { signal: this.o.signal }), headers: this.#headers, ...this.#roots, body: JSON.stringify({ model, context_length: context, ...(staysMs === null ? {} : { ttl_seconds: Math.round(staysMs / 1_000) }) }) });
         if (said.kind !== 'answer') return 'failed';
         if (said.status === 200) return 'loaded';
         if (said.status === 404) return 'gone';
+        // An LM Studio that does not know the word yet: loaded without it.
+        if (said.status === 400 && staysMs !== null) return this.#load(model, context, null);
         const text = said.body.toString('utf8'), needs = Number(GB.exec(text)?.[1]?.replace(/,/g, ''));
         // Its own words for too little memory. Any other failure is no reason to load a smaller one.
         return /insufficient system resources/i.test(text) ? { needsBytes: Number.isFinite(needs) && needs > 0 ? needs * 1_000 ** 3 : null } : 'failed';
