@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Icon, Modal, Progress } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
 import type { GenieMailFile, GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailSource, GenieMailStep } from '../../core/genie-mail-inbox.js';
-import { idsShown, NO_WORKSPACE, type GenieMailDone, type GenieMailGroup, type GenieMailWhose, type MailShow } from '../../core/genie-mail-keep.js';
+import { idsShown, MAIL_KEPT_KEY, NO_WORKSPACE, type GenieMailDone, type GenieMailGroup, type GenieMailWhose, type MailShow } from '../../core/genie-mail-keep.js';
 import { markOf } from '../../core/at-work.js';
+import { pressOfFeature, pressOfSetting } from '../../core/feature-press.js';
 import type { FeatureData } from '../features.js';
 import { formatElapsed } from '../toolchain-view.js';
 import { HostButton } from './HostButton.js';
-import { FIRST_VIEW, MailPreview, type AskPictures, type MailAsks, type MailView } from './MailPreview.js';
+import { deletionOf, FIRST_VIEW, MailPreview, type AskPictures, type MailAsks, type MailView } from './MailPreview.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -216,6 +217,9 @@ function Shows({ all, groups, tools }: { all: number; groups: readonly GenieMail
     );
 }
 
+/** What every window and machine is told while it is set how long mail is kept (Tynn #1285). */
+const keptPress = pressOfSetting(MAIL_KEPT_KEY);
+
 export function GenieMailPageView(p: GenieMailPageViewProps) {
     const list = p.list;
     const none = p.late ? <NoList late reason={`Genie Mail did not answer within ${LIST_WAIT_MS / 1000} seconds.`} onAgain={p.onAgain} busy={p.againBusy === true} /> : <ReadingList />;
@@ -250,7 +254,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     // They act on the list, so they go with it where the open mail is in its place.
                     <div data-mail-acts="" className={`${p.openId === null ? 'flex' : 'hidden @[1020px]:flex'} ml-auto flex-wrap items-center gap-2`}>
                         <Button type="button" size="sm" variant="ghost" icon="square-check" className={line} data-action="mail-pick" aria-pressed={tools.ticks !== null} onClick={() => tools.onPick(tools.ticks === null)}>Pick</Button>
-                        <HostButton action="mail.read-all" of={tools.show ?? 'all'} during={tools.at} type="button" size="sm" variant="ghost" icon="check-check" className={line} data-action="mail-read-all" disabled={unread === 0} title={`Mark the ${unread} unread${group ? ` of ${ofWords(group)}` : ''} read`} run={tools.onReadAll}>{group ? 'Mark these read' : 'Mark all read'}</HostButton>
+                        <HostButton action="mail.read-all" of={tools.show ?? 'all'} during={tools.at} listed={pressOfFeature({ kind: 'mail.readAll', show: tools.show })} type="button" size="sm" variant="ghost" icon="check-check" className={line} data-action="mail-read-all" disabled={unread === 0} title={`Mark the ${unread} unread${group ? ` of ${ofWords(group)}` : ''} read`} run={tools.onReadAll}>{group ? 'Mark these read' : 'Mark all read'}</HostButton>
                         <HostButton action="mail.whose" of={tools.show ?? 'all'} during={tools.at} type="button" size="sm" variant="ghost" icon="trash-2" className={line} data-action="mail-empty" title={group ? `Delete the mail of ${ofWords(group)}` : 'Delete all mail'} run={tools.onEmpty}>Empty</HostButton>
                     </div>
                 ) : null}
@@ -260,8 +264,8 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     <Icon name="clock" size="sm" className="shrink-0" />
                     <span className="min-w-0 flex-1 basis-60">Genie can delete mail after {list.askKeep.days} days.{list.askKeep.older > 0 ? ` ${list.askKeep.older} of these ${list.askKeep.older === 1 ? 'is' : 'are'} older.` : ''}</span>
                     <span className="flex flex-wrap gap-2">
-                        <HostButton action="mail.keep" of="days" during={tools.at} type="button" size="sm" color="blue" data-action="mail-keep-days" run={() => tools.onKeep(String(list.askKeep!.days))}>Delete after {list.askKeep.days} days</HostButton>
-                        <HostButton action="mail.keep" of="all" during={tools.at} type="button" size="sm" variant="ghost" className={line} data-action="mail-keep-all" run={() => tools.onKeep('none')}>Keep them</HostButton>
+                        <HostButton action="mail.keep" of="days" during={tools.at} listed={keptPress} type="button" size="sm" color="blue" data-action="mail-keep-days" run={() => tools.onKeep(String(list.askKeep!.days))}>Delete after {list.askKeep.days} days</HostButton>
+                        <HostButton action="mail.keep" of="all" during={tools.at} listed={keptPress} type="button" size="sm" variant="ghost" className={line} data-action="mail-keep-all" run={() => tools.onKeep('none')}>Keep them</HostButton>
                     </span>
                 </div>
             ) : null}
@@ -280,7 +284,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                             <div data-mail-picked="" className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-1.5 pl-3 pr-2 text-[13px]">
                                 <span className="font-semibold text-[var(--fg-1)]">{ticked.length} picked</span>
                                 <span className="ml-auto flex items-center gap-1">
-                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} refusedOf={`picked ${tools.show ?? 'all'}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked, true)}>Delete</HostButton>
+                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} refusedOf={`picked ${tools.show ?? 'all'}`} during={tools.at} listed={deletionOf(ticked)} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked, true)}>Delete</HostButton>
                                     <Button type="button" size="sm" variant="ghost" icon="x" data-action="mail-pick-end" aria-label="Stop picking" title="Stop picking" onClick={() => tools.onPick(false)} />
                                 </span>
                             </div>
@@ -347,7 +351,7 @@ function EmptyQuestion({ what, onDelete, onClose }: { what: Emptying; onDelete: 
             </Modal.Body>
             <Modal.Footer>
                 <Button type="button" size="sm" variant="ghost" className="border border-[var(--border-2)]" data-action="mail-empty-cancel" disabled={deleting} onClick={onClose}>Cancel</Button>
-                <HostButton action="mail.delete" of="empty" during={what.run} type="button" size="sm" color="red" icon="trash-2" data-action="mail-empty-confirm" run={run}>{deleting ? 'Deleting' : 'Delete'} {mails(what.left)}</HostButton>
+                <HostButton action="mail.delete" of="empty" during={what.run} listed={deletionOf(what.ids)} type="button" size="sm" color="red" icon="trash-2" data-action="mail-empty-confirm" run={run}>{deleting ? 'Deleting' : 'Delete'} {mails(what.left)}</HostButton>
             </Modal.Footer>
         </Modal>
     );
