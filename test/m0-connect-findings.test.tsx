@@ -133,7 +133,7 @@ describe('3. Tynn’s refusal is marked as Tynn’s, and said in its own words',
         // "Your workstations" is genie-host's answer for every client (Tynn #898 steps 2d-3b and 2d-4b2).
         const ops = strip(readFileSync(new URL('../src/main/host-owner-ops.ts', import.meta.url), 'utf8'));
         const list = /workstations: async \(\) => \{([^]*?)\n {12}\},/.exec(ops)?.[1] ?? '';
-        expect(list).toContain('return connectableWorkstations(');
+        expect(list).toContain('await connectableWorkstations(');
         expect(list).not.toMatch(/rereadRole|wordTynnRefusal/);
         // The grant: genie-host's device protocol answers Tynn's own reason (connect-out-any-role-423.test.ts).
         const host = strip(readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8'));

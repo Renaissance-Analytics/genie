@@ -111,8 +111,8 @@ describe('a workstation whose Genie is older than this one speaks is known as th
         return stationLinkOver(client as never, { label: 'desk', timeoutMs: 2_000 }).then(() => null, (e: unknown) => e);
     };
     it('older: marked; newer: not', async () => {
-        expect(saysTooOld(await answered({ schema: '2020-01-01', minSchema: '2020-01-01', reason: 'update it' }))).toBe(true);
-        const newer = await answered({ schema: '2099-01-01', minSchema: '2099-01-01', reason: 'update this side' });
+        expect(saysTooOld(await answered({ schema: '2020.01.01', minSchema: '2020.01.01', reason: 'update it' }))).toBe(true);
+        const newer = await answered({ schema: '2099.01.01', minSchema: '2099.01.01', reason: 'update this side' });
         expect(newer).toBeInstanceOf(Error);
         expect(saysTooOld(newer)).toBe(false);
     });

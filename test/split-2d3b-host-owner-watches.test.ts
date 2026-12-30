@@ -93,6 +93,7 @@ function owner(over: { role?: 'pilot' | 'drone' | null; account?: boolean; statu
             role: () => role,
             readRole: async () => { calls.push(['readRole']); if (over.roleAfterRead !== undefined) role = over.roleAfterRead; },
             registered: () => 'ws_this_launch',
+            tooOld: () => false,
             stored: async (host) => (host === 'https://tynn.ai' ? 'ws_stored' : null),
             v1Settings: () => ({ workstation_id: 'ws_genie1' }),
         },
