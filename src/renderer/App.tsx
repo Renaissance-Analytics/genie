@@ -756,6 +756,10 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         onHold: (hold) => { hostHoldNow.current = hold; setHostHold(hold); },
     }));
     useEffect(() => () => hostRedial.stop(), [hostRedial]);
+    // It says why its connection is over: this Genie being signed out must not take that away (Tynn #1587).
+    // Taken back only when it is connected again, not while it dials: Tynn's no to that dial may be what signs this Genie out.
+    const over = state?.connected === true ? false : relayConnect.kind === 'failed' && overForGood(relayConnect.reason) ? true : null;
+    useEffect(() => { if (over !== null) window.genie?.remoteWindows?.connectionOver?.(over); }, [over]);
     // Signed in to Tynn again on this device: a window that was cut off connects without a restart (Tynn #1587).
     onSignedIn.current = () => {
         if (bound === null || relayWorkstationOf(bound) === null) return;

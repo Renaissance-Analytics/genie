@@ -885,6 +885,8 @@ const isRemoteWindow = (sender: Electron.WebContents): boolean => [...remoteWind
 
 /** The Tynn account each relay window was opened under (accountKeyOf). */
 const remoteWindowAccount = new Map<BrowserWindow, string | null>();
+/** The windows that said their connection is over for good, and why (Tynn #1587). */
+const remoteWindowOver = new WeakMap<BrowserWindow, boolean>();
 /** The Tynn account genie-host is signed in to, as its summary says (Tynn #954, 2g-3a); `null` = signed out. */
 const tynnAccountKeyNow = (): string | null => hostSummaryNow.tynnAccountKey;
 /** Another machine's window is there: every window hears it, so the share link dialog that waited for it closes (Tynn #1305). */
@@ -927,7 +929,7 @@ function openRemoteWindow(url: string, name?: string | null): boolean {
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {
     const account = tynnAccountKeyNow();
-    const windows = [...remoteWindows].filter(([, w]) => !w.isDestroyed()).map(([key, w]) => ({ key, relay: relayWorkstationOf(key) !== null, openedBy: remoteWindowAccount.get(w) ?? null }));
+    const windows = [...remoteWindows].filter(([, w]) => !w.isDestroyed()).map(([key, w]) => ({ key, relay: relayWorkstationOf(key) !== null, openedBy: remoteWindowAccount.get(w) ?? null, over: remoteWindowOver.get(w) === true }));
     for (const key of windowsLeftByAccountChange(windows, account)) {
         const win = remoteWindows.get(key);
         remoteWindows.delete(key);
@@ -1612,6 +1614,13 @@ async function boot(): Promise<void> {
         const ticket = takeOverTickets.get(event.sender.id) ?? null;
         takeOverTickets.delete(event.sender.id);
         return ticket;
+    });
+    ipcMain.on('genie:remote-connection-over', (event, over: unknown) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const was = win !== null && remoteWindowOver.get(win) === true;
+        if (win) remoteWindowOver.set(win, over === true);
+        // Connected again, though this Genie was signed out meanwhile: it holds a grant once more, and goes like any other.
+        if (was && over !== true) closeRelayWindowsOfOtherAccounts();
     });
     ipcMain.handle('genie:remote-open-window', (_event, url: unknown, name: unknown) => { if (typeof url !== 'string') return; openRemoteWindow(url, typeof name === 'string' ? name : null); });
     // THE TYNN NETWORK, AS A MEMBER (Tynn #837; Genie 1's workstation:connectable / workstation:open): the workstations
