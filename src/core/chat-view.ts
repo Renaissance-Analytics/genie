@@ -630,7 +630,7 @@ const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat =
 function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
     const s = detail.session;
     if (detail.agent.fidelity !== 'declared' || (coming && s?.running !== true)) return null;
-    const owed = unanswered(detail.rows, messages), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
+    const owed = unanswered(detail.rows, messages, s), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
     if (!s) return owed ? still : null;
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
     const said = lastAt(detail.rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
@@ -651,13 +651,15 @@ function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[], comi
 const switchingTo = (label: string): string => `Switching to ${label}`;
 
 /** The person's newest message that no turn has answered (Tynn #1549): one that waits, or one handed over whose turn is not over. */
-function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): ChatMessage | null {
+function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[], s: LiveSession | null): ChatMessage | null {
     const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true && x.unsure !== true && (x.delivered || x.queued === true));
     if (!m || m.queued === true) return m ?? null;
     const at = rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
-    // A run that began for an account move goes on with the same turn.
+    // An agent between turns has ended the one it began, also when nothing says so; but a run that began for an account move goes on with it.
+    const between = s?.running === true && s.starting !== true && s.account?.restarting !== true && s.turnState !== 'working' && s.inTurn !== true;
+    const moved = rows.findLastIndex((r) => r.event.kind === 'run' && r.event.quiet === true);
     const over = (e: StreamEvent): boolean => e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'run' && e.quiet !== true) || (e.kind === 'message' && e.speaker === 'agent');
-    return at >= 0 && !rows.slice(at + 1).some((r) => over(r.event)) ? m : null;
+    return at >= 0 && !rows.slice(at + 1).some((r, i) => over(r.event) || (r.event.kind === 'turn' && between && at + 1 + i > moved)) ? m : null;
 }
 
 /**

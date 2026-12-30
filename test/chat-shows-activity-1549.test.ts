@@ -90,8 +90,11 @@ describe('from a message until its answer no state of an agent is without words'
     const states: Session[] = held.flatMap((h) => accounts.flatMap((account) => (['idle', 'working', 'failed', 'stopped', 'unknown'] as const).flatMap((turnState) =>
         flags('running', 'starting', 'inTurn', 'cooling', 'waitsForReading', 'bringsBack', 'stoppedByYou').map((f) => session({ running: false, turnState, ...(account ? { account: account as unknown as Session['account'] } : {}), ...f, ...h })))));
 
-    it.each(Object.entries(OPEN))('a message %s: every state says something', (_how, rows) => {
-        const wordless = states.filter((s) => says(rows, s) === null);
+    /** Between turns: the turn that its message began is over, whatever became of it. */
+    const between = (s: Session): boolean => s.running && s.turnState !== 'working' && s.inTurn !== true && s.starting !== true && s.account?.restarting !== true;
+
+    it.each(Object.entries(OPEN))('a message %s: every state says something', (how, rows) => {
+        const wordless = states.filter((s) => how !== 'its turn begun' || !between(s)).filter((s) => says(rows, s) === null);
         expect(wordless.slice(0, 5)).toEqual([]);
         expect(says(rows, null)).not.toBeNull();
     });
@@ -250,10 +253,10 @@ describe('a compaction is one line, there from its beginning', () => {
     });
 
     it('one whose turn ended or whose agent stopped without a word of it does not run on', () => {
-        for (const s of [session({}), session({ running: false, turnState: 'stopped' })]) {
-            expect(lines(rowsUpTo(5), s).at(-1)).toBe('Compacting stopped before it was done');
-            expect(thread(rowsUpTo(5), s).activity).toBeNull();
-        }
+        const over = session({}), off = session({ running: false, turnState: 'stopped' });
+        for (const s of [over, off]) expect(lines(rowsUpTo(5), s).at(-1)).toBe('Compacting stopped before it was done');
+        expect(thread(rowsUpTo(5), over).activity).toBeNull();
+        expect(thread(rowsUpTo(5), off).activity).toEqual({ words: 'Stopped before it answered', since: null, still: true });
     });
 
     it('CONTROL: a finished one of an earlier Genie reads as before', () => {
