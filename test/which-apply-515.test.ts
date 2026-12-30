@@ -258,7 +258,8 @@ describe('whose answer stays', () => {
         await until('the prompt', () => g.prompts.length === 1);
         await g.compliance.answer('shop', { [CARD]: 'no' }, 'person');
         g.reply(JSON.stringify({ found: [STRIPE, NO_HEALTH] }));
-        await until('the card', () => g.attention.pending().length === 1);
+        // The review's own mail comes after its card. On a busy machine it came after this answer's too, and was read as that one (Tynn #1605).
+        await until('the card and the mail', () => g.attention.pending().length === 1 && g.mails.length === 1);
         expect((await saved())[CARD]).toEqual({ answer: 'no', by: 'person', on: TODAY });
         await g.compliance.answer('shop', { [PHI]: 'yes' }, 'person');
         await g.answer((id) => (id === PHI ? 'No' : 'Not sure'), 'guest');
