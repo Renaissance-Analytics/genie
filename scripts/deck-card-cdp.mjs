@@ -130,9 +130,11 @@ async function run() {
         // Opened to answer: from here on it stays open.
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
         await sleep(1_500);
-        await press('[data-deck-item*="q_card000"] [data-action="deck-answer-anyway"]');
+        await press('[data-deck-item*="q_card0001"] [data-action="deck-answer-anyway"]');
         for (const [width, height] of [[1440, 900], [1050, 800], [480, 900]]) {
             await p.size(width, height);
+            await unfold('q_card0001');
+            check(Boolean(await until(() => p.evaluate(() => document.querySelector('[data-deck-item*="q_card0001"] [data-question-foot]')?.checkVisibility() === true || document.querySelector('[data-deck-item*="q_card0001"] [data-action="deck-submit"]')?.checkVisibility() === true), 5_000)), `${width}-4-CONTROL-its-form-is-open`);
             await whole(`${width}-4-opened-to-answer`, ['q_card0001', 'q_card0002'], 'Dismiss');
         }
     } catch (error) {
