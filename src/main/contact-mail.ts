@@ -282,7 +282,8 @@ export class ContactMail {
         const said = (a.from ?? {}) as Record<string, unknown>;
         const { id, to, text } = a;
         if (typeof id !== 'string' || !ID.test(id) || typeof said.id !== 'string' || !ID.test(said.id)
-            || typeof to !== 'string' || !ID.test(to) || typeof text !== 'string' || text === '' || text.length > MAX_TEXT) throw new Error('that is not a message this workstation takes');
+            // An agent is named by its id: whatever else is said here names nobody, and is refused as that, for good.
+            || typeof to !== 'string' || to === '' || typeof text !== 'string' || text === '' || text.length > MAX_TEXT) throw new Error('that is not a message this workstation takes');
         const theirs = said.id;
         const look = () => {
             const contact = this.#contactOf(from);
