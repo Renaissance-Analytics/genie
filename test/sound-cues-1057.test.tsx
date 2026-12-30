@@ -24,7 +24,7 @@ import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues
  *
  * THE GUARD: every sound event key — each row of Settings → Notifications & sounds (ALERT_KINDS) and the rate-limit
  * alert — has a look (an icon in the app's registry) and is DRAWN in all three surfaces: the sidebar (on its workspace's
- * row, its agent's row, or the Dashboard row for what belongs to no workspace), the Dashboard's activity and the
+ * row, or the Dashboard row for what belongs to no workspace), the Dashboard's activity (with whose it is) and the
  * workspace dashboard's. CUE_KINDS is derived from ALERT_KINDS, so a sound added there without a look fails here.
  *
  * Every absence claim has its positive control in the same render (RULES.md: a gauge that reads one as nothing).

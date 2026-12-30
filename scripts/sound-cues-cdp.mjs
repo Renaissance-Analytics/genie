@@ -223,7 +223,7 @@ try {
     await closeWhatsNew((expression) => cdp.evaluate(expression));
     await go(cdp, 'genie://dashboard');
     check(await waitFor(cdp, `document.querySelectorAll('[data-rail="expanded"] [data-workspace]').length === 3`, 60_000), '1. the sidebar lists the three workspaces (the positive control for every row check below)', await cdp.evaluate(ROWS));
-    // A fresh home's agents are stopped, and Stopped is hidden by default (on the Dashboard and the sidebar's Agents view alike).
+    // A fresh home's agents are stopped, and Stopped is hidden by default on the Dashboard.
     if (!(await cdp.evaluate(`document.querySelector('[data-dashboard-filter="stopped"]')?.getAttribute('aria-pressed') === 'true'`))) await click(cdp, '[data-dashboard-filter="stopped"]');
     const LISTED = `JSON.stringify([...document.querySelectorAll('[data-dashboard-list] [data-agent]')].map((e) => e.getAttribute('data-agent')))`;
     check(await waitFor(cdp, `(() => { const ids = JSON.parse(${LISTED}); return ${JSON.stringify(AGENTS.map((a) => a.id))}.every((id) => ids.includes(id)); })()`, 30_000), '2. the Dashboard lists the four agents (and Genie’s own)', await cdp.evaluate(LISTED));
@@ -322,18 +322,21 @@ try {
         const strip = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-activity] [data-activity-row]')].map((e) => [e.getAttribute('data-cue-kind'), e.getAttribute('data-cue-seen')]))`));
         check(strip.length === 11 && strip.every(([, seen]) => seen === 'false'), '10. the Dashboard’s Activity lists all eleven, unseen', JSON.stringify(strip));
         check(['finished', 'edits', 'thumbsup', 'exits', 'ghpr', 'sitedown', 'ratelimit', 'ghsecurity', 'broken', 'question', 'mail'].every((k) => strip.some(([kind]) => kind === k)), '11. every kind raised is in it', JSON.stringify(strip.map(([k]) => k)));
+        // Whose it was: the line of each agent's newest names it (the sidebar has only its workspace).
+        const named = JSON.parse(await cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-activity] [data-activity-row]')].map((e) => [e.getAttribute('data-cue-kind'), e.innerText]))`));
+        const says = (kind, name) => named.some(([k, words]) => k === kind && words.includes(name));
+        check(says('question', ATLAS.name) && says('finished', WREN.name) && says('thumbsup', KAI.name) && says('mail', MIRA.name), '12. Activity says whose each is: atlas a question, wren finished, kai a thumbs-up, mira mail', JSON.stringify(named.map(([k, words]) => [k, words.slice(0, 60)])));
+        check(!says('question', WREN.name) && !says('finished', ATLAS.name), '13. CONTROL: and not another agent’s name', '');
         await shot(cdp, 'activity');
         check(await click(cdp, '[data-dashboard-tab="agents"]'), '11b. back to the Agents tab');
         await sleep(500);
 
-        // THE AGENTS VIEW: each agent's row has its own.
-        check(await click(cdp, '[data-rail-view="agents"]'), '12. the sidebar’s Agents view takes a click');
-        await sleep(800);
-        const agentCues = JSON.parse(await cdp.evaluate(`JSON.stringify(Object.fromEntries([...document.querySelectorAll('[data-rail-agent]')].map((r) => [r.getAttribute('data-rail-agent'), r.querySelector('[data-sound-cue]')?.getAttribute('data-sound-cue') ?? null])))`));
-        check(agentCues[ATLAS.id] === 'question' && agentCues[WREN.id] === 'finished' && agentCues[KAI.id] === 'thumbsup' && agentCues[MIRA.id] === 'mail', '13. each agent row shows its own newest: atlas a question, wren finished, kai a thumbs-up, mira mail', JSON.stringify(agentCues));
-        await shot(cdp, 'sidebar-agents', '[data-rail]');
-        check(await click(cdp, '[data-rail-view="workspaces"]'), '14. back to the Workspaces view');
-        await sleep(500);
+        // NO LIST OF AGENTS IN THE SIDEBAR (Tynn #1594): what one of them sounded still stands on its workspace's row, also with the Dashboard's own tab changed.
+        const agentsGone = await cdp.evaluate(`document.querySelectorAll('[data-rail] [data-rail-view], [data-rail] [data-rail-agent], [data-rail] [aria-label="Agents"]').length`);
+        const still = JSON.parse(await cdp.evaluate(ROWS));
+        check(agentsGone === 0 && still.n === 3, '14. the sidebar lists the three workspaces and no agent, with no button for them', `${agentsGone} of the list, ${still.n} workspaces`);
+        check(JSON.stringify(still.slots) === JSON.stringify(rows.slots), '14b. each workspace row still shows its newest unseen', JSON.stringify(still.slots));
+        await shot(cdp, 'sidebar-one-list', '[data-rail]');
 
         // A WORKSPACE DASHBOARD: arriving sees what happened there (dimmed, still listed); a new event there stands out.
         await go(cdp, 'genie://workspace/fancy');
