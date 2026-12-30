@@ -1,5 +1,6 @@
 import { tabsAfterDelete, tabsAfterRename } from './file-ops.js';
 import { editorFor, type ClaimingEditor } from './plugin-editors.js';
+import { withLineEndsOf } from './line-ends.js';
 import type { UnsavedFile } from './unsaved-files.js';
 
 /**
@@ -95,8 +96,10 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         }
         case 'edit': {
             const read = w.texts[action.path];
-            if (read?.ok && read.text === action.text) return { ...w, buffers: without(w.buffers, (k) => k !== action.path) };
-            return { ...w, buffers: { ...w.buffers, [action.path]: action.text } };
+            // The page's text field has one kind of line end: the file keeps its own.
+            const text = withLineEndsOf(w.buffers[action.path] ?? (read?.ok ? read.text : ''), action.text);
+            if (read?.ok && read.text === text) return { ...w, buffers: without(w.buffers, (k) => k !== action.path) };
+            return { ...w, buffers: { ...w.buffers, [action.path]: text } };
         }
         case 'saved': {
             const read = w.texts[action.path];

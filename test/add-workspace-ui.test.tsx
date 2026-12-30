@@ -72,14 +72,14 @@ function findAll(node: ReactNode, match: (p: Props) => boolean, out: Props[] = [
 describe('How should Genie start?', () => {
     it('Genie 1’s two groups and their cards — and each card goes where it says (COUNTED: four)', () => {
         const went: string[] = [];
+        // Each press asks the card for its way; the one that reads a folder shows that at its card (Tynn #1285: add-workspace-buttons).
         const ui = AddWorkspaceSource({ onNew: () => went.push('new'), onOpenExisting: () => went.push('existing'), onGit: () => went.push('git'), onTynn: () => went.push('tynn') });
         const html = renderToStaticMarkup(ui);
         expect(html).toContain('How should Genie start?');
         expect(html).toMatch(/Start something new[\s\S]*New workspace[\s\S]*Bring in what you already have[\s\S]*Open existing folder[\s\S]*Import from Git[\s\S]*Import from Tynn/);
         expect(html).toContain('Name it, say where it lives. Genie makes the folder and its first commit.');
-        const cards = findAll(ui, (p) => typeof p['data-add-source'] === 'string');
-        expect(cards.map((c) => c['data-add-source'])).toEqual(['new', 'existing', 'git', 'tynn']);
-        for (const c of cards) (c.onClick as () => void)();
+        expect([...html.matchAll(/data-add-source="([a-z]+)"/g)].map((m) => m[1])).toEqual(['new', 'existing', 'git', 'tynn']);
+        for (const c of findAll(ui, (p) => typeof p['data-add-source'] === 'string' || p['action'] === 'workspace.read-source')) ((c.onClick ?? c.run) as () => void)();
         expect(went).toEqual(['new', 'existing', 'git', 'tynn']);
     });
 });
@@ -108,7 +108,7 @@ describe('New workspace', () => {
     it('pressing Create creates; Browse browses (the buttons do what they say)', () => {
         const done: string[] = [];
         const ui = NewWorkspaceForm({ ...base, name: 'acme', parent: '/w', onCreate: () => done.push('create'), onBrowse: () => done.push('browse') });
-        for (const b of findAll(ui, (p) => p['data-action'] === 'create-workspace' || p['data-action'] === 'browse-parent')) (b.onClick as () => void)();
+        for (const b of findAll(ui, (p) => p['data-action'] === 'create-workspace' || p['data-action'] === 'browse-parent')) ((b.onClick ?? b.run) as () => void)();
         expect(done.sort()).toEqual(['browse', 'create']);
     });
 });

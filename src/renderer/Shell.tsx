@@ -4,6 +4,7 @@ import { readOnlyTerminals } from './read-only-terminals.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
+import { HibernatedWorkspace } from './components/HibernatedWorkspace.js';
 import { useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
@@ -281,13 +282,11 @@ export interface ShellProps {
     outsideExchanges?: readonly OutsideExchange[] | undefined;
     onDismissAlert?: ((id: string) => void) | undefined;
     /** An inline answer on a Deck item. The ITEM travels, because which channel it takes is decided by its id. */
-    onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => void;
+    onAnswerDeckItem: (item: DeckItem, optionId: string, note?: string) => unknown;
     /** A multi-part question's form, filled in place (§4.5): labels and one note per question. */
-    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    onAnswerDeckForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => unknown) | undefined;
     /** The last refused form answer, said beside that item's Answer button. */
     deckFormRefusal?: { itemId: string; reason: string } | null | undefined;
-    /** The action running on one of Genie's own Deck items (Tynn #693). */
-    deckBusy?: { itemId: string; optionId: string } | null | undefined;
     /** The last approval the host would not take, back with why (Tynn #1255). */
     refusedAnswer?: RefusedAnswer | null | undefined;
     /** NOT USED since 2026-10-19: the chat cannot be closed. Removed with the pin model's cleanup row. */
@@ -310,9 +309,11 @@ export interface ShellProps {
     cloneOffers?: { workspaceId: string; count: number; onOpen: () => void } | undefined;
     /** The first-run invitation. Without it that button is a control that does nothing. */
     onAddWorkspace: (() => void) | undefined;
-    onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
+    onWakeWorkspace?: ((workspaceId: string) => unknown) | undefined;
+    /** What came of asking its agents for a handoff, on the page of a workspace this window hibernated (Tynn #1285). */
+    hibernateSaid?: string | null | undefined;
     /** The rail's Browser row opens the Genie browser window (beta.35 item 36); absent = the browser surface, as before. */
-    onOpenBrowser?: (() => void) | undefined;
+    onOpenBrowser?: (() => unknown) | undefined;
     /** The terminal half of the bridge, handed to the Workspace surface. Keyed by workspace, never agent. */
     terminals?: GenieBridge['terminals'];
     /** The file panel's half of the bridge (§4.3); the Workspace surface mounts it for `?panel=files`. */
@@ -345,8 +346,8 @@ export interface ShellProps {
     filesPopped?: readonly string[] | undefined;
     /** The files windows that wait for the person, and about what (Tynn #1312). */
     filesWaiting?: readonly FilesWaiting[] | undefined;
-    onPopOutFiles?: ((workspaceId: string) => void) | undefined;
-    onBringBackFiles?: ((workspaceId: string) => void) | undefined;
+    onPopOutFiles?: ((workspaceId: string) => unknown) | undefined;
+    onBringBackFiles?: ((workspaceId: string) => unknown) | undefined;
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
@@ -597,6 +598,7 @@ function ShellBody({
     cloneOffers,
     onAddWorkspace,
     onWakeWorkspace,
+    hibernateSaid = null,
     onOpenBrowser,
     terminals = NO_TERMINALS,
     files = NO_FILES,
@@ -664,7 +666,6 @@ function ShellBody({
     onDismissAlert,
     onAnswerDeckForm,
     deckFormRefusal,
-    deckBusy,
     refusedAnswer = null,
     siteGuest,
     sharedSites,
@@ -795,19 +796,19 @@ function ShellBody({
     useHostSays({ update: updateState ?? undefined });
     // RESTART TO INSTALL (genie#1201): the click shows the restart screen at once, before main has answered; main's
     // `installing` progress fills it in. A refused or failed install brings the window back.
-    // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" under the header.
+    // A DECK ACTION IS NEVER A SILENT NO-OP (Tynn #600): a refused dismiss is said on its item, "Dismiss all" at the foot of the page; over when it is.
     const [deckRefusal, setDeckRefusal] = useState<{ itemId: string; reason: string } | null>(null);
-    const deckAct = (itemId: string, action: FeatureAction, went?: (ok: boolean) => void): void => {
+    const deckAct = (itemId: string, action: FeatureAction, went?: (ok: boolean) => void): Promise<void> => {
         setDeckRefusal(null);
-        void Promise.resolve(onFeature(action)).then((outcome) => {
+        return Promise.resolve(onFeature(action)).then((outcome) => {
             if (outcome && !outcome.ok) setDeckRefusal({ itemId, reason: outcome.reason });
             went?.(!outcome || outcome.ok);
         });
     };
     // A question's Dismiss, or the words left in one no longer asked, sent by the person: what they wrote is let go only once
     // it went (Tynn #1250, kept-answers.ts).
-    const dismissQuestion = (item: DeckItem, notes: string[]): void => deckAct(item.id, { kind: 'deck.dismiss', item, notes }, answerGoing(item.id));
-    const tellAgent = (item: DeckItem, text: string): void => { if (item.agentId !== null) deckAct(item.id, { kind: 'inbox.send', to: item.agentId, text }, answerGoing(item.id)); };
+    const dismissQuestion = (item: DeckItem, notes: string[]): Promise<void> => deckAct(item.id, { kind: 'deck.dismiss', item, notes }, answerGoing(item.id));
+    const tellAgent = (item: DeckItem, text: string): unknown => (item.agentId === null ? undefined : deckAct(item.id, { kind: 'inbox.send', to: item.agentId, text }, answerGoing(item.id)));
     // WHAT THE HOST SAYS IS GONE LEAVES THE DASHBOARD (Tynn issue #770): an answer or Dismiss refused as "no longer waiting"
     // drops the item from the window's list, instead of keeping it on screen with that line in red; it is forgotten once
     // the host's own list no longer carries it.
@@ -884,6 +885,8 @@ function ShellBody({
         : undefined;
     /** The workspace a route names, from the snapshot — `null` both for unknown and not-yet-loaded; the caller tells them apart. */
     const workspaceFor = (id: string) => snapshot.workspaces?.find((w) => w.id === id) ?? null;
+    // The hibernated workspace this page is of (Tynn #1285): it is in no list the pages read, so it is looked for on its own.
+    const asleepHere = parsed.surface === 'workspace' && !workspaceFor(parsed.workspaceId) ? snapshot.hibernatedWorkspaces?.find((w) => w.id === parsed.workspaceId) ?? null : null;
     // The workspace an agent's page belongs to (Tynn #805): its strip is drawn over the page.
     const agentWorkspace = parsed.surface === 'agent' ? workspaceFor(snapshot.agents.find((a) => a.id === parsed.agentId)?.workspaceId ?? '') : null;
     // The ArtBoard tab's badge on an agent's page too (Tynn #739): the strip is the same wherever you are in the workspace.
@@ -1283,12 +1286,10 @@ function ShellBody({
                             // The fix: the host's picker and the manifest write; without a bridge for it, the registry's page.
                             onLocateRepo={readOnly ? undefined : onLocateRepo ?? ((id) => onNavigate(`genie://workspace/${id}`))}
                             onLocateFolder={onLocateFolder}
-                            onFix={readOnly ? undefined : (fix) => {
-                                // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
-                                if (fix.kind === 'restart') onRestartAgent?.(fix.agentId);
-                                else if (fix.kind === 'takeover') onTakeOver?.(fix.agentId);
-                                else onOpenAgent(fix.agentId);
-                            }}
+                            // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
+                            onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : onTakeOver?.(fix.agentId))}
+                            onOpenAgentPage={onOpenAgent}
+                            takingOver={new Set(takeOvers.filter((t) => t.refused === null).map((t) => t.agentId))}
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}
                             // WHAT WAITS ON YOU (Tynn #730): the Deck merged into this board - badges on each agent's row, items under it.
                             waiting={{
@@ -1303,7 +1304,6 @@ function ShellBody({
                                 onTell: tellAgent,
                                 formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                                 gone: deckGone,
-                                busy: deckBusy,
                                 refusedAnswer,
                                 // Dismiss without an answer - one (with the notes written in its form), every stale one shown, or
                                 // every question older than a day; the agents are told (main).
@@ -1502,7 +1502,7 @@ function ShellBody({
                                 ids: new Set(pageQuestions.map((item) => item.id)),
                                 rows: pageQuestions.map((item) => (
                                     <DeckRow key={item.id} item={item} answering={answeringApproval} onAnswer={(it, optionId, note) => onAnswerDeckItem(it, optionId, note)} onOpenItem={openItem} onAnswerForm={onAnswerDeckForm}
-                                        formRefusal={deckRefusal ?? deckFormRefusal ?? null} refusedAnswer={refusedAnswer} focusId={null} focusRef={noticeFocus} now={Date.now()} busy={deckBusy} onDismiss={dismissQuestion} />
+                                        formRefusal={deckRefusal ?? deckFormRefusal ?? null} refusedAnswer={refusedAnswer} focusId={null} focusRef={noticeFocus} now={Date.now()} onDismiss={dismissQuestion} />
                                 )),
                             }}
                             onOpenDeckItem={scoped ? undefined : (id) => onNavigate(`genie://dashboard?item=${encodeURIComponent(id)}`)}
@@ -1534,7 +1534,13 @@ function ShellBody({
                         />
                         </ErrorBoundary>
                     ) : null}
-                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) ? (
+                    {canServe && asleepHere ? (
+                        <HibernatedWorkspace id={asleepHere.id} name={asleepHere.name} said={hibernateSaid}
+                            // A guest of one workspace may not wake it (the host refuses), and has no Dashboard.
+                            onWake={scoped || !onWakeWorkspace ? undefined : () => onWakeWorkspace(asleepHere.id)}
+                            onDashboard={scoped ? undefined : () => onNavigate('genie://dashboard')} />
+                    ) : null}
+                    {canServe && parsed.surface === 'workspace' && snapshot.workspaces !== null && !workspaceFor(parsed.workspaceId) && !asleepHere ? (
                         <div data-surface="workspace-unknown" className="flex h-full flex-col items-center justify-center gap-3 text-[13px] text-[var(--fg-3)]">
                             <p>
                                 No workspace is registered as{' '}
@@ -1611,7 +1617,7 @@ function ShellBody({
                         answering: answeringApproval, onAnswer: (item, optionId, note) => onAnswerDeckItem(item, optionId, note), onOpenItem: openItem,
                         onAnswerForm: onAnswerDeckForm, formRefusal: deckRefusal ?? deckFormRefusal ?? null,
                         // The door `genie://deck?item=<id>` marks the item it names wherever it is: a notice is in its toast now.
-                        focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(), busy: deckBusy,
+                        focusId: parsed.surface === 'dashboard' ? parsed.item ?? null : null, focusRef: noticeFocus, now: Date.now(),
                         onDismiss: dismissQuestion,
                         onTrustWorkspace: (workspaceId) => trustFromCard(workspaceId)?.() ?? Promise.resolve({ ok: false, reason: 'Genie does not have that workspace here.' }),
                     }}

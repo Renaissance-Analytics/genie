@@ -1,7 +1,9 @@
 import { Button, Icon, Tabs, Tooltip } from '@particle-academy/react-fancy';
 import type { ReactNode } from 'react';
+import { workspacePress } from '../../core/feature-press.js';
 import { tabStrip, type TabsState } from '../../core/workspace-tabs.js';
 import { HiddenTabs, STATE_DOT, type StripTab } from './HiddenTabs.js';
+import { HostButton } from './HostButton.js';
 import { TynnLogo } from './TynnLogo.js';
 import { wsStyle } from '../workspace-colors.js';
 import { BAR_ACTION, TopBar } from './TopBar.js';
@@ -31,7 +33,9 @@ export interface WorkspaceTabsProps {
     /** Items on the ArtBoard waiting for a verdict (Tynn #739): the tab shows the count and is flagged. 0 or absent = no badge. */
     readonly artboardWaiting?: number | undefined;
     readonly onView: (view: string) => void;
-    readonly onAdd: () => void;
+    /** Whose tabs these are. */
+    readonly workspaceId?: string | undefined;
+    readonly onAdd: () => unknown;
     readonly onOpenAgent: (agentId: string) => void;
     /**
      * The Active Plan column's toggle (beta.33 item 11; the owner: "a button in the top right of the workspace tab row that
@@ -91,7 +95,7 @@ const SHOW_SELECTED = (el: HTMLSpanElement | null): (() => void) | undefined => 
     return () => sized.disconnect();
 };
 
-export function WorkspaceTabs({ designed, agents, current, canDesign, hasSettings, github = false, tynn = false, storage = false, artboardWaiting = 0, onView, onAdd, onOpenAgent, planToggle, color = null, onShare, trailing, path = null }: WorkspaceTabsProps) {
+export function WorkspaceTabs({ workspaceId = '', designed, agents, current, canDesign, hasSettings, github = false, tynn = false, storage = false, artboardWaiting = 0, onView, onAdd, onOpenAgent, planToggle, color = null, onShare, trailing, path = null }: WorkspaceTabsProps) {
     // Literal classes, dark: included: react-fancy's underline tab carries its own dark: colours, and only a class with the
     // same variant replaces one.
     const underline = color ? 'border-[var(--ws)] dark:border-[var(--ws)]' : 'border-[var(--fg-1)] dark:border-[var(--fg-1)]';
@@ -132,9 +136,9 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
             {strip.map((t) => {
                 if (t.kind === 'add') {
                     return (
-                        <Button variant="ghost" size="xs" labelClassName="contents" key="add" type="button" data-workspace-tab="add" aria-label="New tab" title="New tab — design it with panels" onClick={onAdd} className="flex shrink-0 items-center border-b-2 border-transparent px-2 text-[var(--fg-3)] hover:text-[var(--fg-1)]">
+                        <HostButton {...workspacePress('workspace.setting', workspaceId, 'workspace_tabs')} during="add" variant="ghost" size="xs" labelClassName="contents" key="add" type="button" data-workspace-tab="add" aria-label="New tab" title="New tab — design it with panels" run={onAdd} className="flex shrink-0 items-center border-b-2 border-transparent px-2 text-[var(--fg-3)] hover:text-[var(--fg-1)]">
                             <Icon name="plus" size="xs" />
-                        </Button>
+                        </HostButton>
                     );
                 }
                 if (t.kind === 'agent') {
