@@ -32,15 +32,15 @@ beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElem
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 function served(view: CouncilsView | null, proposal: ProposalView | null = one()) {
-    const now = { view, proposal, answer: { ok: true } as CouncilAnswer, hold: null as Promise<void> | null };
-    const sent: CouncilAction[] = [];
+    const now = { view, proposal, answer: { ok: true } as CouncilAnswer, hold: null as Promise<void> | null, fits: { ok: true, asks: 'subject', said: 'Its proposals touch no package.' } as CouncilAnswer };
+    const sent: CouncilAction[] = [], asked: CouncilAction[] = [];
     const listeners = new Set<() => void>();
     const bridge: CouncilsBridge = {
         overview: vi.fn(async () => now.view), proposal: vi.fn(async () => now.proposal),
-        act: async (action) => { sent.push(action); await now.hold; return now.answer; },
+        act: async (action) => { if (action.kind === 'suggest-asks') { asked.push(action); return now.fits; } sent.push(action); await now.hold; return now.answer; },
         subscribe: (listener) => { listeners.add(listener); queueMicrotask(listener); return () => { listeners.delete(listener); }; },
     };
-    return { now, sent, bridge, changed: () => act(async () => { for (const l of listeners) l(); }) };
+    return { now, sent, asked, bridge, changed: () => act(async () => { for (const l of listeners) l(); }) };
 }
 type Served = ReturnType<typeof served>;
 const went: string[] = [];
@@ -266,13 +266,16 @@ describe('a proposal', () => {
     });
 });
 
+/** The host has said who must vote in it. */
+const fitted = () => vi.waitFor(async () => { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); expect(has('[data-council-asks-why]')).toBe(true); }, 5000);
+
 describe('a new council', () => {
     const chosen = (name: string) => [...host.querySelectorAll<HTMLElement>(`[data-council-pick^="${name}/"]`)].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.dataset.councilPick);
     it('starts with nothing chosen, shows every rule before it is made, and leads to it', async () => {
         const s = served(all({ councils: [], projects: ['ui'] }));
         await show(s);
         await press('[data-council-new]');
-        expect([...chosen('preset'), ...chosen('start')]).toEqual([]);
+        expect([...chosen('preset'), ...chosen('start'), ...chosen('asks')]).toEqual([]);
         expect(at('[data-council-make]').disabled).toBe(true);
         expect(at('[data-council-missing]').textContent).toBe('Give it a name');
         await type('input[name="council-name"]', 'UI kit'); await type('input[name="council-domain"]', 'How the kit looks'); await type('input[name="council-subjects"]', 'style, icons'); await type('input[name="council-kind"]', 'convention');
@@ -281,11 +284,49 @@ describe('a new council', () => {
         expect(has('[data-council-rules]')).toBe(false);
         await press('[data-council-pick="start/owner_gate"]');
         expect(at('[data-council-rules]').textContent).toContain('Approved by more than half');
+        await fitted();
+        expect(chosen('asks')).toEqual(['asks/subject']);
         expect(has('[data-council-missing]')).toBe(false);
         s.now.answer = { ok: true, council: 'ui-kit' };
         await press('[data-council-make]');
-        expect(s.sent).toEqual([{ kind: 'create', council: { name: 'UI kit', domain: 'How the kit looks', subjects: ['style', 'icons'], project: 'ui', kind: 'convention', members: ['agent_atlas', 'agent_birch'], preset: 'majority', start: 'owner_gate' } }]);
+        expect(s.sent).toEqual([{ kind: 'create', council: { name: 'UI kit', domain: 'How the kit looks', subjects: ['style', 'icons'], project: 'ui', kind: 'convention', members: ['agent_atlas', 'agent_birch'], preset: 'majority', start: 'owner_gate', asks: 'subject' } }]);
         expect(went).toEqual(['genie://councils/ui-kit']);
+    });
+
+    const filled = async (s: Served) => {
+        await show(s);
+        await press('[data-council-new]');
+        await type('input[name="council-subjects"]', 'buttons');
+        await press('[data-council-agent="agent_atlas"]'); await press('[data-council-agent="agent_birch"]');
+    };
+    it('WHO MUST VOTE is chosen by what it looks after (Tynn #1442), with the reason, before it is made', async () => {
+        const s = served(all({ projects: ['ui'] }));
+        s.now.fits = { ok: true, asks: 'users', said: 'Its members share @kit/button, which its proposals touch.' };
+        await filled(s);
+        await fitted();
+        expect(chosen('asks')).toEqual(['asks/users']);
+        expect(at('[data-council-asks-why]').textContent).toBe('Its members share @kit/button, which its proposals touch.');
+        // Once, when the typing has stopped, and not for each letter.
+        expect(s.asked.at(-1)).toEqual({ kind: 'suggest-asks', members: ['agent_atlas', 'agent_birch'], subjects: ['buttons'] });
+        expect(s.asked.length).toBeLessThanOrEqual(2);
+    });
+    it('WHAT THE PERSON CHOSE stays, whatever its members share', async () => {
+        const s = served(all({ projects: ['ui'] }));
+        await filled(s);
+        await press('[data-council-pick="asks/everyone"]');
+        s.now.fits = { ok: true, asks: 'users', said: 'x' };
+        await type('input[name="council-subjects"]', 'buttons, errors');
+        await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+        expect(chosen('asks')).toEqual(['asks/everyone']);
+        expect(has('[data-council-asks-why]')).toBe(false);
+    });
+    it('from a Genie that has no such answer, the person chooses, and nothing is said to be refused', async () => {
+        const s = served(all({ projects: ['ui'] }));
+        s.now.fits = { ok: false, reason: 'Genie does not know that action.' };
+        await filled(s);
+        await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+        expect(chosen('asks')).toEqual([]);
+        expect(has('[data-council-says="refused"]')).toBe(false);
     });
 
     it('refused: the form stays as it was, and says why', async () => {
@@ -293,7 +334,7 @@ describe('a new council', () => {
         await show(s);
         await press('[data-council-new]');
         await type('input[name="council-name"]', 'UI kit'); await type('input[name="council-domain"]', 'x'); await type('input[name="council-subjects"]', 'style'); await type('input[name="council-kind"]', 'convention');
-        await press('[data-council-agent="agent_atlas"]'); await press('[data-council-pick="preset/consent"]'); await press('[data-council-pick="start/all_members"]');
+        await press('[data-council-agent="agent_atlas"]'); await press('[data-council-pick="preset/consent"]'); await press('[data-council-pick="start/all_members"]'); await press('[data-council-pick="asks/subject"]');
         s.now.answer = { ok: false, reason: 'This holds what looks like a key.' };
         await press('[data-council-make]');
         expect(at('[data-council-says="refused"]').textContent).toContain('looks like a key');
@@ -306,7 +347,7 @@ describe('a new council', () => {
         await show(s);
         await press('[data-council-new]');
         await type('input[name="council-name"]', 'UI kit'); await type('input[name="council-domain"]', 'x'); await type('input[name="council-subjects"]', 'style'); await type('input[name="council-kind"]', 'convention');
-        await press('[data-council-agent="agent_atlas"]'); await press('[data-council-pick="preset/consent"]'); await press('[data-council-pick="start/all_members"]');
+        await press('[data-council-agent="agent_atlas"]'); await press('[data-council-pick="preset/consent"]'); await press('[data-council-pick="start/all_members"]'); await press('[data-council-pick="asks/subject"]');
         s.now.answer = { ok: false, reason: 'UI kit was made, but atlas is not a member: the keychain is locked', council: 'ui-kit' };
         await press('[data-council-make]');
         expect(went).toEqual(['genie://councils/ui-kit']);

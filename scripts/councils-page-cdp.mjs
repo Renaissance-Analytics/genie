@@ -520,7 +520,7 @@ try {
 
     // 3. A PROPOSAL WAITS FOR THE PERSON.
     for (const name of Object.keys(AGENTS)) await startAgent(name);
-    const propose = async (more = {}) => (await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], whole_kit: true, pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
+    const propose = async (more = {}) => (await council('planner', { action: 'propose', project, kind: 'convention', title: 'Use tabs for indentation', summary: 'Every file of the UI kit is indented with tabs.', approach: 'Replace leading spaces with tabs in every file, and add a lint rule that keeps it so.', subjects: ['style'], pros: ['Each reader picks their own width.'], cons: ['One large diff.'], ...more })).ref;
     const vote = async (name, ref, verdict, more = {}) => { const { proposal } = await council(name, { action: 'get', ref }); return council(name, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict, ...more }); };
     const ref = await propose();
     await goTo('genie://councils');

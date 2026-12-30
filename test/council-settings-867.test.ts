@@ -37,7 +37,7 @@ describe('a workflow as it is typed', () => {
         // What a vote costs beside who is asked is the host's to keep: the page does not show it yet.
         const typed = (d: WorkflowDraft): WorkflowEdit => costOf((workflowOf(d) as { rules: WorkflowEdit }).rules, undefined);
         expect(typed(draftOf(rules))).toEqual(rules);
-        expect(typed(withPreset({ ...BLANK_WORKFLOW, project: 'ui', kind: 'convention', start: 'owner_gate' }, PRESETS.find((p) => p.id === id)!))).toEqual(rules);
+        expect(typed(withPreset({ ...BLANK_WORKFLOW, project: 'ui', kind: 'convention', start: 'owner_gate', asks: 'subject' }, PRESETS.find((p) => p.id === id)!))).toEqual(rules);
         expect(() => signed(rules)).not.toThrow();
     });
 
@@ -46,13 +46,14 @@ describe('a workflow as it is typed', () => {
         it('one of the first version is shown as it is, by subject, and stays one until that changes', () => {
             expect(draftOf(first).asks).toBe('subject');
             expect(costOf({ ...first, asks: 'subject' }, was)).toEqual(first);
-            expect(costOf({ ...first, asks: 'users' }, was)).toEqual({ ...first, ...COST_RULES });
+            expect(costOf({ ...first, asks: 'users' }, was)).toEqual({ ...first, ...COST_RULES, asks: 'users' });
         });
         it('A WINDOW THAT DOES NOT KNOW THE RULE drops none of it', () => { expect(costOf(first, now)).toEqual({ ...first, ...COST_RULES, asks: 'everyone' }); expect(costOf(first, undefined)).toEqual(first); });
         it('back to by subject stays of the second version: the others keep what was set', () => { expect(costOf({ ...first, asks: 'subject' }, now)).toEqual({ ...first, ...COST_RULES, asks: 'subject' }); });
         it('a preset leaves a choice that was made', () => { expect(withPreset({ ...BLANK_WORKFLOW, asks: 'everyone' }, PRESETS[0]!).asks).toBe('everyone'); });
     });
 
+    it('A PRESET CHOOSES NOT who must vote (Tynn #1442)', () => { expect(withPreset({ ...BLANK_WORKFLOW }, PRESETS[0]!).asks).toBeNull(); });
     it('A PRESET CHOOSES NOT who starts a vote, nor for what', () => { expect(missing(withPreset({ ...BLANK_WORKFLOW, project: 'ui', kind: 'x' }, PRESETS[0]!))).toBe('Choose who starts a vote'); });
 
     it.each([[{ hours: '72,' }], [{ hours: '0' }], [{ hours: '1.5' }], [{ threshold: '0' }], [{ threshold: '3/2' }], [{ threshold: '1/2/3' }], [{ extension: '' }], [{ kind: 'Two words' }], [{ severities: [] }]] as Partial<WorkflowDraft>[][])('%j is not taken', (over) => {

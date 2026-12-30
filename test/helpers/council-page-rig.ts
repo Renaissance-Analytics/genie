@@ -1,3 +1,4 @@
+import type { Reading } from '../../src/core/council-uses.js';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,6 +38,11 @@ export async function switchOn(councils: { store(): CouncilStore; readonly proof
 }
 
 const running: HostCouncils[] = [];
+/** agent-a makes a package and agent-b uses it. */
+export const SHARED = new Map<string, Reading>([
+    ['agent-a', { makes: [{ ecosystem: 'npm', name: '@kit/button', file: 'package.json', needs: [] }], uses: [], unread: [] }],
+    ['agent-b', { makes: [], uses: [{ ecosystem: 'npm', name: '@kit/button', file: 'package.json', through: null }], unread: [] }],
+]);
 const dirs: string[] = [];
 /** Not the sync `rm`: an answer's mail goes out after the answer, and is saved after it. Its write can only end while this waits. */
 export async function endCouncilRigs(): Promise<void> {
@@ -52,17 +58,20 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         agents: new Map(['a', 'b', 'c', 'd'].map((n) => [`agent-${n}`, { id: `agent-${n}`, name: `name-${n}`, provider: n === 'b' ? 'codex' : 'claude', workspaceId: `ws-${n}` }])),
         owner: { kind: 'person', id: PERSON } as CouncilOwner, now: Date.parse('2026-12-01T10:00:00Z'), stopped: null as string | null, checked: 0,
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [],
+        /** What the members' files say (Tynn #1442); `read`: how often they were looked at. */
+        files: new Map<string, Reading>(), read: 0,
         /** A new vote weight on a card that waits (Tynn #1288); a test that has such cards sets it. */
         weigh: async (_item: string, _member: string, _was: number, _weight: number): Promise<void> => { throw new Error('no card waits in this test'); },
     };
     const open = (ownerCheck?: OwnerCheck): HostCouncils => new HostCouncils({
-        home, ...(ownerCheck ? { ownerCheck } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
+        home, ...(ownerCheck ? { ownerCheck } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace), uses: (agents) => uses(agents),
         keychain: {
             get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
             set: async (name: SecretName, value: string): Promise<KeychainResult> => { const keeps = over.keeps?.(name) ?? true; if (keeps !== true) return { ok: false, reason: keeps || 'it was written, but it is not there when it is read back' }; kept.set(name, value); return { ok: true }; },
             delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
         },
     });
+    const uses = async (agents: readonly string[]) => { world.read += 1; return new Map([...world.files].filter(([id]) => agents.includes(id))); };
     // A council is made without a second check, and asks for it later. What is there after that may be a machine that has none.
     const { owner_step_up: step, ...rules } = over.charter ?? {};
     let councils = open(step ? PASSES : over.check);
@@ -70,7 +79,7 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     const pageOf = () => new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
         saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
-        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], weigh: (...args) => world.weigh(...args), workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
+        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], uses, weigh: (...args) => world.weigh(...args), workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
     const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(rules) });
@@ -104,5 +113,5 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         const v = await see(ref);
         return { kind, council: council!.id, ref, shown: { round: v.round?.round ?? null, digest: v.round?.digest ?? null }, acknowledged: kind === 'approve' ? v.votes.filter((x) => x.blocking).map((x) => x.ballot_id!) : [], reason: 'I have read it.', ...more };
     };
-    return { home, kept, world, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
+    return { home, kept, world, uses, councils, page, store, council: council!, propose, vote, blocked, see, decision, act: (action: unknown, who = caller()) => page.act(who, action) };
 }

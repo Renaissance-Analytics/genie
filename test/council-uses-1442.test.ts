@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFolder, whoUses, type Reading } from '../src/core/council-uses.js';
+import { asksFit, looksAfter, readFolder, whoUses, type Reading } from '../src/core/council-uses.js';
 import { readUses } from '../src/main/council-uses-host.js';
 
 /* WHO USES A PACKAGE (Tynn #1442): Genie reads it from manifests and lockfiles, so nobody keeps a list. All names are made up. */
@@ -174,6 +174,19 @@ describe('who a package concerns', () => {
         expect(whoUses(kit(), ['npm:button']).strange).toEqual(['npm:button']);
     });
 
+    it('what a council looks after: a package one member makes and another uses, when its subjects name it', () => {
+        const id = (name: string) => ({ ecosystem: 'npm' as const, name, file: 'package.json' });
+        const read = new Map([
+            ['a', { makes: [{ ...id('@kit/button'), needs: [] }, { ...id('@kit/date-field'), needs: [] }, { ...id('@kit/icons'), needs: [] }], uses: [{ ...id('@kit/icons'), through: null }], unread: [] }],
+            ['b', { makes: [], uses: [{ ...id('@kit/button'), through: null }, { ...id('@kit/date-field'), through: '@kit/button' }, { ...id('style'), through: null }], unread: [] }],
+        ]);
+        expect(looksAfter(read, ['buttons'])).toEqual(['@kit/button']);
+        expect(looksAfter(read, ['Date fields', '@kit/button'])).toEqual(['@kit/button', '@kit/date-field']);
+        // CONTROLS: a word that is no package of theirs, one only its maker uses, the family's name alone, and no word at all.
+        for (const none of ['style', 'icons', 'kit', 'how errors are said', '–']) expect(looksAfter(read, [none]), none).toEqual([]);
+        expect(asksFit(read, ['buttons'])).toEqual({ asks: 'users', because: 'Its members share @kit/button, which its proposals touch.' });
+        expect(asksFit(read, ['style'])).toEqual({ asks: 'subject', because: 'Its proposals touch no package that one member makes and another uses.' });
+    });
     it('packages that need each other end', () => {
         const ring = new Map([['a', folder({ 'package.json': { name: 'a', dependencies: { b: '1' } } }, 'a')], ['b', folder({ 'package.json': { name: 'b', dependencies: { a: '1' } } }, 'b')]]);
         expect([...whoUses(ring, ['a']).because.values()].every((why) => why.length > 0)).toBe(true);

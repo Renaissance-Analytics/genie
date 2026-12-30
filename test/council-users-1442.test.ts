@@ -287,10 +287,12 @@ it('a member that came in while the files were read is asked, as one Genie knows
 });
 
 describe('a new council', () => {
-    it('starts with the users of the package, and whoever asks for one may ask for another rule', () => {
-        expect(rulesFor({ preset: 'consent', start: 'all_members', project: 'kit', kind: 'api' }, PERSON)!.workflow).toMatchObject(V2);
+    it('asks by subject unless it is said to look after a package, and whoever asks for one may ask for another rule', () => {
+        const input = { preset: 'consent', start: 'all_members', project: 'kit', kind: 'api' } as const;
+        expect(rulesFor(input, PERSON)!.workflow).toMatchObject({ ...V2, asks: 'subject' });
+        expect(rulesFor({ ...input, asks: 'users' }, PERSON)!.workflow).toMatchObject(V2);
         const plan = (rules: Record<string, unknown>) => askedRules(councilAskOf({ name: 'Kit', decides: 'x', subjects: ['type'], kind: 'api', members: ['button'], preset: 'consent', start: 'all_members', rules }, 'kit', (n) => ({ id: id(n), name: n })), PERSON).workflow;
-        expect(plan({}).asks).toBe('users');
-        expect(plan({ asks: 'subject' }).asks).toBe('subject');
+        expect(plan({}).asks).toBe('subject');
+        expect(plan({ asks: 'users' }).asks).toBe('users');
     });
 });
