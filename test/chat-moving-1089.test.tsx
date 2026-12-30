@@ -13,7 +13,7 @@ import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 const T0 = 1_795_800_000_000;
 const detail = (session: Record<string, unknown>, delivery?: string): AgentDetail => ({
     agent: { id: 'a1', name: 'tynn', provider: 'claude', fidelity: 'declared', cwd: '/w' },
-    session: { running: true, turnState: 'idle', inTurn: false, cancelTurn: true, failure: null, ...session } as never,
+    session: { running: true, turnState: 'idle', inTurn: false, cancelTurn: true, pendingApproval: null, failure: null, ...session } as never,
     turns: 1, cost: null, refusal: null,
     rows: [
         { id: 'r1', event: { kind: 'message', speaker: 'agent', peerName: null, text: "You've hit your weekly limit" }, at: T0 },
