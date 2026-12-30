@@ -270,7 +270,7 @@ import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogP
 import { ComplianceAsking } from './compliance-asking.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
-import { HeldMail } from './compliance-mail.js';
+import { HeldMail, toInbox } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
@@ -1773,7 +1773,7 @@ async function main(): Promise<void> {
     // Its one door to a repo (Tynn #511) asks GitHub on the sign-in there is; what git would commit waits on the Deck, for a person.
     const complianceHeld = new ComplianceHeld({ file: join(home, 'compliance-choices.json'), workspaceName: (id) => { const w = hostRegistry.workspace(id); return w && w.asleep !== true ? workspaceNameFor(w.path) : null; } });
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
-    const complianceTell = async (agentId: string, text: string): Promise<void> => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); };
+    const complianceTell = toInbox(own.inbox, (agentId) => hostRegistry.registered(agentId));
     const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: complianceTell, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
     const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
