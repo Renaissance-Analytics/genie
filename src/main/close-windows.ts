@@ -74,10 +74,11 @@ export interface MessageBox {
     (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }): Promise<{ readonly response: number }>;
 }
 
-/** Enter and Esc keep Genie open where that is a choice; where it is not, Esc is Close without saving. */
-export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal): Promise<CloseAnswer> {
-    const last = words.buttons.length - 1;
-    return answerOf((await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: last === 2 ? 2 : 0, cancelId: last, noLink: true, signal })).response);
+/** Enter and Esc keep Genie open where that is a choice. Where it is not, Esc and the X are no answer (`null`), never the button that gives the edits up. */
+export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal): Promise<CloseAnswer | null> {
+    const cancel = 2, stays = words.buttons.length > cancel;
+    const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal });
+    return stays || response === 0 || response === 1 ? answerOf(response) : null;
 }
 
 export function closePorts(input: {

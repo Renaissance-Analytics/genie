@@ -7,7 +7,7 @@ import { namesOf, type LostEdit } from './unsaved-shelf.js';
  *
  * WHEN NOBODY ANSWERS. A close the person asked for in Genie waits as long as it takes: Genie stays open, and nothing else waits for it.
  * Where something does wait (an update that is ready, the launcher's tray), there is a limit, and Genie then closes without
- * those edits, which the log names. When the computer shuts down or the person signs out nothing is asked, and an open question goes.
+ * those edits, which the log names and the next start says. Esc and the X are no answer there either. When the computer shuts down or the person signs out nothing is asked, and an open question goes.
  */
 export type CloseAnswer = 'save' | 'close' | 'cancel';
 
@@ -58,8 +58,8 @@ export interface ClosePorts {
     handOver(window: number, ms: number): Promise<unknown>;
     /** Whatever can be written is written, and this is the rest. */
     lost(): readonly LostEdit[];
-    /** `gone`: the question is not wanted any more. */
-    ask(words: CloseQuestionWords, gone: AbortSignal): Promise<CloseAnswer>;
+    /** `gone`: the question is not wanted any more. `null`: it was put away without an answer. */
+    ask(words: CloseQuestionWords, gone: AbortSignal): Promise<CloseAnswer | null>;
     /** `null` once it is in its file, or why not. Settles within `ms`. */
     save(edit: LostEdit, ms: number): Promise<string | null>;
     notSaved(words: string): void;
@@ -148,7 +148,7 @@ export class CloseQuestion {
         return why === null ? null : { path: edit.path, why };
     }
 
-    /** `null`: nobody answered in time. */
+    /** `null`: nobody answered in time, or the question was put away. */
     async #answer(lost: readonly LostEdit[], answerMs: number | null, gone: AbortSignal): Promise<CloseAnswer | null> {
         const shown = new AbortController();
         let limit: ReturnType<typeof setTimeout> | undefined;
