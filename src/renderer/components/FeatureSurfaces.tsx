@@ -70,6 +70,8 @@ import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from '.
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
+import { LostEdits } from './LostEdits.js';
+import { unsavedIn } from '../kept-files.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
@@ -3020,6 +3022,12 @@ function upgradeWords(step: HostUpgradeStep, host: string): string {
 export function ConnectRemote({ state, remembered, onConnect, onDisconnect, known = [], onOpenHost, onForgetHost, onReconnect, now = Date.now(), onUpgradeHost, upgrade = null, tynnWorkstations = null, onOpenWorkstation, onRecheck }: RemoteConnectProps) {
     const [opening, openWorkstation] = useOpenProgress(onOpenWorkstation);
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
+    // Edits of its files that are not saved are on this device (Tynn #1360): forgetting it loses them, so that is asked first.
+    const [losing, setLosing] = useState<{ readonly url: string; readonly paths: readonly string[] | null } | null>(null);
+    const forgetKnown = async (url: string) => {
+        const paths = await unsavedIn(url).catch(() => null);
+        if (paths?.length === 0) onForgetHost?.(url); else setLosing({ url, paths });
+    };
     // An upgrade in flight is said in place of its button — connected or not: the link DROPS while the host restarts.
     const upgrading = upgrade !== null && upgrade.kind !== 'up-to-date' && upgrade.kind !== 'done' && upgrade.kind !== 'failed' && upgrade.kind !== 'lost';
     const upgradeLine = upgrade && state?.host ? <span data-host-upgrade={upgrade.kind} className="text-xs text-[var(--fg-3)]">{upgradeWords(upgrade, state.host)}</span> : null;
@@ -3042,12 +3050,21 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     const list = known.length > 0 ? (
         <ul data-known-hosts="" className="flex flex-col gap-1">
             {known.map((h) => (
-                <li key={h.url} data-known-host={h.url} className="flex items-center gap-2 rounded-lg border border-[var(--border-1)] px-3 py-2 text-[13px]">
+                <li key={h.url} data-known-host={h.url} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] px-3 py-2 text-[13px]">
                     <span className="font-medium">{h.name ?? h.url.replace(/^wss?:\/\//, '').replace(/\/genie$/, '')}</span>
                     <span className="truncate font-mono text-[11px] text-[var(--fg-4)]">{h.url}</span>
                     <span className="ml-auto shrink-0 text-[11px] text-[var(--fg-3)]">{h.lastConnectedAt !== null ? agoText(h.lastConnectedAt, now) : h.paired ? 'paired' : ''}</span>
                     {onOpenHost ? <Button size="xs" type="button" data-action="open-host" onClick={() => onOpenHost(h.url)} className={button}>Open</Button> : null}
-                    {onForgetHost ? <Button size="xs" type="button" data-action="forget-host" onClick={() => onForgetHost(h.url)} className={button}>Forget</Button> : null}
+                    {onForgetHost ? <Button size="xs" type="button" data-action="forget-host" onClick={() => { void forgetKnown(h.url); }} className={button}>Forget</Button> : null}
+                    {losing?.url === h.url && onForgetHost ? (
+                        <div data-forget-question="" className="flex w-full flex-col gap-2 text-xs">
+                            <LostEdits paths={losing.paths} />
+                            <div className="flex gap-2">
+                                <Button size="xs" color="red" type="button" data-action="confirm-forget-host" onClick={() => { setLosing(null); onForgetHost(h.url); }}>Forget this machine</Button>
+                                <Button size="xs" type="button" data-action="cancel-forget-host" onClick={() => setLosing(null)} className={button}>Cancel</Button>
+                            </div>
+                        </div>
+                    ) : null}
                 </li>
             ))}
         </ul>
