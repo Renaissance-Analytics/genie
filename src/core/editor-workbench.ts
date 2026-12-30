@@ -32,9 +32,11 @@ export interface Workbench {
     readonly plugins: Readonly<Record<string, PluginTab>>;
     /** The clean text tabs the last disk change touched: the container re-reads these. */
     readonly reread: readonly string[];
+    /** How many disk changes touched one of them. */
+    readonly changes: number;
 }
 
-export const EMPTY_WORKBENCH: Workbench = { tabs: [], active: null, texts: {}, buffers: {}, plugins: {}, reread: [] };
+export const EMPTY_WORKBENCH: Workbench = { tabs: [], active: null, texts: {}, buffers: {}, plugins: {}, reread: [], changes: 0 };
 
 export type WorkbenchAction =
     | { kind: 'open'; path: string; editor: ClaimingEditor | null }
@@ -112,7 +114,7 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
         case 'close': {
             const t = closeTab(w.tabs, w.active, action.path);
             const keep = (k: string) => k !== action.path;
-            return { tabs: t.open, active: t.active, texts: without(w.texts, keep), buffers: without(w.buffers, keep), plugins: without(w.plugins, keep), reread: w.reread.filter(keep) };
+            return { tabs: t.open, active: t.active, texts: without(w.texts, keep), buffers: without(w.buffers, keep), plugins: without(w.plugins, keep), reread: w.reread.filter(keep), changes: w.changes };
         }
         case 'plugin-dirty': {
             const p = w.plugins[action.path];
@@ -123,14 +125,14 @@ export function workbench(w: Workbench, action: WorkbenchAction): Workbench {
             const changed = new Set(action.paths);
             const plugins = Object.fromEntries(Object.entries(w.plugins).map(([k, p]) => [k, changed.has(k) && !p.dirty ? { ...p, rev: p.rev + 1 } : p]));
             const reread = w.tabs.filter((t) => changed.has(t) && !w.plugins[t] && w.buffers[t] === undefined);
-            return { ...w, plugins, reread: [...new Set([...w.reread, ...reread])] };
+            return { ...w, plugins, reread: [...new Set([...w.reread, ...reread])], changes: w.changes + (reread.length > 0 ? 1 : 0) };
         }
         case 'renamed': {
             const map = (k: string) => tabsAfterRename([k], action.from, action.to)[0]!;
             const texts = Object.fromEntries(Object.entries(w.texts).map(([k, v]) => [map(k), { ...v, path: map(k) }]));
             const plugins = { ...w.plugins };
             for (const kept of action.documents ?? []) { const p = plugins[kept.path]; if (p?.dirty && map(kept.path) !== kept.path) plugins[kept.path] = { ...p, kept: { ...kept, path: map(kept.path) } }; }
-            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), plugins: moved(plugins, map), reread: w.reread.map(map) };
+            return { tabs: tabsAfterRename(w.tabs, action.from, action.to), active: w.active === null ? null : map(w.active), texts, buffers: moved(w.buffers, map), plugins: moved(plugins, map), reread: w.reread.map(map), changes: w.changes };
         }
         case 'brought': {
             // What is typed here already is the newer.
