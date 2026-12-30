@@ -626,6 +626,62 @@ fn a_genie_shut_down_while_it_unpacks_is_changed_at_rest() {
     assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
 }
 
+/// A Genie that runs as the installer unpacks, does `last` once all of it is unpacked, and is shut down.
+#[cfg(windows)]
+fn shut_down_after(name: &str, last: impl Fn(&Roots)) -> (Result<(), Failed>, Roots, ed25519_dalek::VerifyingKey) {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let public = verifying(&key);
+    let from = carries(&base.join("new"), &key, NEW);
+    std::fs::create_dir_all(base.join("programs")).unwrap();
+    let mut launcher = Some(stand_in(&r, name, |method, _| (method == "launcher.status").then(|| json!({"build": OLD}))));
+    let whole = |t: Track| genie_launcher::folder::verify_build(&r, t, NEW, &[public], genie_launcher::folder::HashScope::All).is_ok();
+    let result = over::update(&r, &from, &[public], Some(&base.join("programs")), &mut |s| {
+        // It says 100 before the last file is in its place as well.
+        if s == Step::Unpack(100) && launcher.is_some() && Track::ALL.into_iter().all(whole) {
+            last(&r);
+            launcher.take();
+        }
+    });
+    assert!(launcher.is_none(), "CONTROL: the moment came");
+    (result, r, public)
+}
+
+/// A launcher that ends an update removes whole builds that Genie's state does not name: those of this installer among them.
+#[cfg(windows)]
+#[test]
+fn a_whole_build_that_was_removed_before_the_place_was_taken_is_unpacked_again() {
+    let _alone = alone();
+    let (result, r, key) = shut_down_after("over-removed", |r| {
+        for t in [Track::Client, Track::Host] {
+            std::fs::remove_dir_all(r.build_dir(t, NEW).unwrap()).unwrap();
+        }
+    });
+    assert_eq!(result, Ok(()));
+    assert!(builds(&r).iter().all(|(_, build, _)| build.as_deref() == Some(NEW)), "{:?}", builds(&r));
+    for t in Track::ALL {
+        genie_launcher::folder::verify_build(&r, t, NEW, &[key], genie_launcher::folder::HashScope::All).unwrap();
+    }
+}
+
+/// And that update may have brought a newer Genie than this installer does.
+#[cfg(windows)]
+#[test]
+fn a_genie_that_became_newer_before_the_place_was_taken_is_not_taken_back() {
+    let _alone = alone();
+    let newer = "2026.11.27-1";
+    let (result, r, _) = shut_down_after("over-became-newer", |r| {
+        state::change(r, "test", |st| {
+            st.point("client", newer, "stable");
+            Ok(())
+        })
+        .unwrap();
+    });
+    let Err(Failed::NotChanged(why)) = result else { panic!("{result:?}") };
+    assert!(why.contains("never goes back to an older version"), "{why}");
+    assert_eq!(state::read(&r.state_file()).unwrap().installed("client").as_deref(), Some(newer));
+}
+
 #[test]
 fn agents_that_run_since_the_question_are_told_of_before_they_are_restarted() {
     let (_base, r, _key) = setup("over-agents-now");
