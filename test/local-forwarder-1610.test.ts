@@ -71,6 +71,15 @@ describe('groups of tools, which LM Studio does not know', () => {
         expect(got.input[0]).toEqual(say('system', 'one\n\nmcp__genie: What Genie can do.'));
     });
 
+    it('a group without a tool is left out, for the server does not know the word; what it says of itself is kept', () => {
+        const empty = { type: 'namespace', name: 'mcp__quiet', description: 'Nothing yet.', tools: [] };
+        for (const tools of [[empty], [GROUPS[0], empty]]) {
+            const got = JSON.parse(carried(JSON.stringify({ input: [say('user', 'a')], tools }), 'lmstudio').body) as { tools: unknown[]; input: unknown[] };
+            expect(got.tools).toEqual(tools.filter((t) => t !== empty));
+            expect(got.input[0]).toEqual(say('system', 'mcp__quiet: Nothing yet.'));
+        }
+    });
+
     it('an earlier call of one is written the same way; Ollama knows groups, so there nothing changes', () => {
         const call = { type: 'function_call', name: 'agentinbox', namespace: 'mcp__genie', arguments: '{"to":"birch"}', call_id: 'c' }, body = JSON.stringify({ input: [call], tools: GROUPS });
         expect((JSON.parse(carried(body, 'lmstudio').body) as { input: unknown[] }).input.at(-1)).toEqual({ type: 'function_call', name: 'mcp__genie__agentinbox', arguments: '{"to":"birch"}', call_id: 'c' });
@@ -86,6 +95,8 @@ describe('groups of tools, which LM Studio does not know', () => {
         const { groups } = carried(JSON.stringify({ input: [], tools: GROUPS }), 'lmstudio');
         const line = 'data: {"type":"response.output_item.done", "item":{"type":"function_call","name":"mcp__genie__agentinbox","arguments":"{\\"text\\":\\"mcp__genie__plan \\\\u00e9\\"}", "n":1.0}}';
         expect(giveBack(line, groups)).toBe(line.replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
+        // The rule for such streams allows a line without the space.
+        expect(giveBack(line.replace('data: ', 'data:'), groups)).toBe(line.replace('data: ', 'data:').replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
         for (const same of ['', 'event: x', 'data: [DONE]', 'data: {"type":"function_call","name":"exec_command"}', 'data: {"delta":"mcp__genie__plan"}', 'data: {broken mcp__genie__plan']) expect(giveBack(same, groups)).toBe(same);
     });
 });
@@ -150,6 +161,19 @@ describe('the forwarder', () => {
         expect(headers.host).toBe(new URL(mine.at).host);
         // The word is Genie's, not the server's.
         for (const name of ['authorization', 'cookie', 'origin', 'forwarded', 'x-forwarded-host', 'x-anything']) expect(headers[name], name).toBeUndefined();
+    });
+
+    it('the key saved for the server goes there and nowhere else; the one of this run stays here', async () => {
+        const serverKey = ['saved', 'for', 'one', 'server'].join('-'), other = await local(), { at, seen } = await local((_req, res) => { res.writeHead(307, { location: `${other.at}/v1/responses` }); res.end(); });
+        const f = await startForwarder({ to: at, server: 'ollama', serverKey }); forwarders.push(f);
+        const got = await send(f);
+        expect(seen.map((s) => s.headers.authorization)).toEqual([`Bearer ${serverKey}`]);
+        expect(JSON.stringify(seen)).not.toContain(f.key);
+        expect([got.status, other.seen.length]).toEqual([502, 0]);
+        expect(got.body.toString() + JSON.stringify(got.headers)).not.toContain(serverKey);
+        expect((await send(f, { key: serverKey })).status).toBe(401);
+        const bare = await local(); await send(await forward(bare.at));
+        expect(bare.seen[0]!.headers.authorization).toBeUndefined();
     });
 
     it('a server that points somewhere else is not followed, and Codex is not told to go there', async () => {
