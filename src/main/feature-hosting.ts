@@ -66,17 +66,22 @@ async function openProcessLog(state: FeatureState, ports: HostingFeaturePorts): 
  * every picture waited that long: of 5,238 that took over a second in two days, 4,815 took between 1 and 2 s.
  */
 export const ENGINE_STATUS_WAIT_MS = 250;
-const engineReads = new WeakMap<object, { last?: EngineStatusView[]; inFlight?: Promise<EngineStatusView[]> }>();
+const engineReads = new WeakMap<object, { last?: EngineStatusView[]; lastWhileDown?: boolean; inFlight?: Promise<EngineStatusView[]> }>();
+
+const DOCKER_READING = 'Docker has started. Genie is reading this service’s state.';
 
 async function engineStatusesWithin(services: HostingFeatureServices, ports: HostingFeaturePorts): Promise<EngineStatusView[]> {
     let entry = engineReads.get(services);
     if (!entry) { entry = {}; engineReads.set(services, entry); }
     const e = entry;
     const read = e.inFlight ?? (e.inFlight = services.engineStatuses().then(
-        (views) => { e.last = views; return views; },
+        (views) => { e.last = views; e.lastWhileDown = services.dockerView() !== null; return views; },
     ).finally(() => { delete e.inFlight; }));
-    const prior = e.last;
-    if (prior === undefined) return read;
+    if (e.last === undefined) return read;
+    // Docker was down when they were read, and has started since: that it is not running is known to be over (Tynn #1629).
+    const prior = e.lastWhileDown && services.dockerView() === null
+        ? e.last.map((v): EngineStatusView => (v.status === 'docker-not-running' ? { instance: v.instance, status: 'unknown', note: DOCKER_READING } : v))
+        : e.last;
     const late = Symbol('late');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const first = await Promise.race([read.catch(() => late), new Promise<typeof late>((r) => { timer = setTimeout(() => r(late), ports.engineStatusWaitMs ?? ENGINE_STATUS_WAIT_MS); })]);
