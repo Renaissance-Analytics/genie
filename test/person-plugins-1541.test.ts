@@ -503,6 +503,22 @@ describe('an agent on such an account', () => {
             expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
         }, 60_000);
 
+        it('the same with a message it had not read: that goes to it again, and nothing is said of a cut', async () => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first'); written('first'); await replied(0); await give(0, 'second');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd(); await tick(400);
+            expect(runs).toHaveLength(1);
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after('second')).toBe(1); }, slow);
+            await replied(1); await tick(200);
+            expect([runs.length, after('second'), after('first'), after(SYNCED_CUT)]).toEqual([2, 1, 0, 0]);
+        }, 60_000);
+
         it('the person presses Restart before its old process is gone: it is started once, and gets its message once', async () => {
             const u = await stillEnding();
             // What Restart does (agent-ops-host.ts `restartAgent`).
