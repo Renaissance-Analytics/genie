@@ -707,10 +707,12 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 let gone = (): void => undefined;
                 const over = new Promise<void>((ok) => { gone = ok; });
                 await quietRestart(() => { const real = host.ended.bind(host); vi.spyOn(host, 'ended').mockImplementationOnce(async (id) => { await over; return real(id); }); });
-                await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+                // It is quiet only some 15 seconds after its turn.
+                await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, { timeout: 30_000 });
                 expect(host.stop(record.id)).toBe(true);
                 gone(); await tick(400);
-                expect([runs.length, host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : [])).at(-1)]).toEqual([1, 'undelivered']);
+                await vi.waitFor(() => { expect(host.ledgerFor(record.id).flatMap(({ event: e }) => (e.kind === 'prompt_delivery' ? [e.status] : [])).at(-1)).toBe('undelivered'); }, slow);
+                expect(runs).toHaveLength(1);
                 expect(host.start(record, ws)).toEqual({ ok: true });
                 await second(); await host.deliverOwed(record.id);
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);

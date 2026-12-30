@@ -449,6 +449,8 @@ describe('an agent on such an account', () => {
             await heldBack('the CLI is being replaced', true);
             expect(host.stop(record.id)).toBe(true);
             free(); await tick(400);
+            // Its rows are read from the disk again, and asking for them only begins that.
+            await vi.waitFor(() => { expect(status()).toBe('undelivered'); }, slow);
             expect([runs.length, status(), host.refusals.get(record.id) ?? null]).toEqual([1, 'undelivered', null]);
         }, 60_000);
 
@@ -483,6 +485,7 @@ describe('an agent on such an account', () => {
             const u = await stillEnding();
             expect(host.stop(record.id)).toBe(true);
             u.letItEnd(); await tick(400);
+            await vi.waitFor(() => { expect(status()).toBe('undelivered'); }, slow);
             expect([runs.length, status()]).toEqual([1, 'undelivered']);
             expect(host.start(record, ws)).toEqual({ ok: true });
             await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
