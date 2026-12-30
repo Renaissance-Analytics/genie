@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { framedForAgent } from '../src/core/app-inbox.js';
-import { contactWord, parseContacts, type Contact } from '../src/core/contacts.js';
+import { contactWord, doorOf, parseContacts, type Contact } from '../src/core/contacts.js';
 import { DefiniteRefusal } from '../src/core/cross-station.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { ContactMail } from '../src/main/contact-mail.js';
@@ -19,12 +19,12 @@ import { rmHome } from './helpers/mail.js';
  */
 const DESK = 'ws-desk';
 const HARBOUR = 'ws-harbour';
-type Said = { knock: 'connected' | 'waiting' | 'refused' | null; pausedKnock: string | null; paused: string | null; stands: boolean; listed: boolean };
+type Said = { status: string; knock: 'connected' | 'waiting' | 'refused' | 'unreachable' | null; pausedKnock: string | null; paused: string | null; stands: boolean; listed: boolean };
 
 interface Side {
     ws: string; inbox: InboxStore; mail: ContactMail; dir: string; one: AgentRecord; two: AgentRecord; extra: AgentRecord[];
     /** What Tynn last told this side; `next` is what it will tell on the next read. */
-    contacts: Contact[]; next: Contact[] | null; known: boolean; reads: number;
+    contacts: Contact[]; next: Contact[] | null; known: boolean; reads: number; fresh: boolean; reached: boolean;
     dials: number; online: boolean; paused: Set<string>; asleep: Set<string>; timers: Array<() => void>; calls: Array<{ method: string; arg: unknown }>;
 }
 let desk: Side;
@@ -33,12 +33,12 @@ let now: number;
 
 /** Tynn's list as one side reads it. */
 function told(side: 'desk' | 'harbour', over: Partial<Said> = {}, id = 'rel1'): Contact[] {
-    const s: Said = { knock: 'connected', pausedKnock: null, paused: null, stands: true, listed: true, ...over };
+    const s: Said = { status: 'online', knock: 'connected', pausedKnock: null, paused: null, stands: true, listed: true, ...over };
     if (!s.listed) return [];
     const own = side === 'desk' ? { name: 'front-desk', workspace: 'shop' } : { name: 'stock-keeper', workspace: 'yard' };
     const their = side === 'desk' ? { name: 'stock-keeper', workspace: 'yard' } : { name: 'front-desk', workspace: 'shop' };
     const list = parseContacts({ relationships: [{
-        id, contact: { role: 'client', name: side === 'desk' ? 'Mara Lindqvist' : 'Tobias Renner', email: 'x@example.com', workstation_id: side === 'desk' ? HARBOUR : DESK, workstation: side === 'desk' ? 'Harbour PC' : 'Studio PC', agents: [their, { name: 'price-list', workspace: 'yard' }], status: 'online' },
+        id, contact: { role: 'client', name: side === 'desk' ? 'Mara Lindqvist' : 'Tobias Renner', email: 'x@example.com', workstation_id: side === 'desk' ? HARBOUR : DESK, workstation: side === 'desk' ? 'Harbour PC' : 'Studio PC', agents: [their, { name: 'price-list', workspace: 'yard' }], status: s.status },
         agents: [own], rights: { on: 'theirs', capability: 'control', whole: true, workspaces: [] }, asked_each_visit: false, stands: s.stands, paused: s.paused,
         knocks: s.knock === null ? [] : [{ id: 'k1', state: s.knock, sent: side === 'desk', agent: own, their_agent: their, note: null, message: null, paused: s.pausedKnock, at: '2026-12-29T10:00:00Z' }],
     }] });
@@ -50,11 +50,11 @@ async function side(ws: string, which: 'desk' | 'harbour', names: [string, strin
     const dir = await mkdtemp(join(tmpdir(), `genie-contact-mail-${which}-`));
     const inbox = await InboxStore.open(dir);
     const make = (name: string) => agentRecord({ id: mintAgentId(), workspaceId: `id-${workspace}`, provider: 'claude', name, accessScope: 'self' });
-    const s: Side = { ws, inbox, dir, one: make(names[0]), two: make(names[1]), extra: [], contacts: told(which), next: null, known: true, reads: 0, dials: 0, online: true, paused: new Set(), asleep: new Set(), timers: [], calls: [], mail: null as never };
+    const s: Side = { ws, inbox, dir, one: make(names[0]), two: make(names[1]), extra: [], contacts: told(which), next: null, known: true, reads: 0, fresh: true, reached: true, dials: 0, online: true, paused: new Set(), asleep: new Set(), timers: [], calls: [], mail: null as never };
     s.mail = new ContactMail({
         inbox, roster: () => [s.one, s.two, ...s.extra], slugs: () => new Map([[`id-${workspace}`, workspace]]), asleep: () => s.asleep,
         cannotReceive: (id) => (s.paused.has(id) ? 'its provider has it paused' : null),
-        contacts: { known: () => s.known, contacts: () => s.contacts, refresh: async () => { s.reads += 1; if (s.next) { s.contacts = s.next; s.next = null; } } },
+        contacts: { known: () => s.known, fresh: () => s.fresh, contacts: () => s.contacts, refresh: async () => { s.reads += 1; if (!s.reached) return; s.fresh = true; if (s.next) { s.contacts = s.next; s.next = null; } } },
         link: async (contact): Promise<StationLink> => {
             s.dials += 1;
             const to = other();
@@ -269,6 +269,51 @@ describe('short drops, and who can receive', () => {
         desk.mail.start();
         await desk.mail.idle();
         expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['over a restart']);
+    });
+});
+
+describe('a gap of up to twelve hours', () => {
+    it('keeps the connection: the contact shows Offline, never Connected, and mail waits and goes when both are there', async () => {
+        desk.contacts = told('desk', { status: 'offline' });
+        harbour.online = false;
+        const [ours, theirs] = [{ name: 'front-desk', workspace: 'shop' }, { name: 'stock-keeper', workspace: 'yard' }];
+        expect(doorOf(desk.contacts[0]!, ours, theirs)).toMatchObject({ says: 'offline', offers: 'pause' });
+        expect(await desk.mail.send(desk.one, TO, 'over lunch')).toMatchObject({ ok: true, delivered: false, queued: true });
+        desk.contacts = told('desk');
+        harbour.online = true;
+        desk.mail.changed();
+        await desk.mail.idle();
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['over lunch']);
+        expect(doorOf(desk.contacts[0]!, ours, theirs)).toMatchObject({ says: 'connected' });
+    });
+
+    it('longer than that it is over: what waits is settled, and the sender is told why', async () => {
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'too late');
+        desk.contacts = told('desk', { knock: 'unreachable' });
+        desk.mail.changed();
+        await desk.mail.idle();
+        expect(desk.inbox.all().find((m) => m.text === 'too late')?.outbound).toMatchObject({ state: 'refused', reason: 'Connection ended, not reachable for 12 hours.' });
+        expect(desk.inbox.all().find((m) => m.app !== undefined)?.text).toContain('not reachable for 12 hours');
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false, reason: expect.stringMatching(/not reachable for 12 hours.*Knock/) });
+        expect(doorOf(desk.contacts[0]!, { name: 'front-desk', workspace: 'shop' }, { name: 'stock-keeper', workspace: 'yard' })).toEqual({ says: 'unreachable', offers: 'knock', knock: 'k1' });
+    });
+
+    it('back from a gap, a machine asks Tynn before it takes anything by what it knew before', async () => {
+        harbour.fresh = false;
+        harbour.next = told('harbour', { knock: 'unreachable' });
+        expect(await desk.mail.send(desk.one, TO, 'x')).toMatchObject({ ok: false });
+        expect(got(harbour, harbour.one)).toEqual([]);
+    });
+
+    it('and while Tynn does not answer it takes nothing, which is no refusal for good', async () => {
+        harbour.fresh = false; harbour.reached = false;
+        expect(await desk.mail.send(desk.one, TO, 'kept')).toMatchObject({ ok: true, delivered: false, queued: true });
+        expect(got(harbour, harbour.one)).toEqual([]);
+        harbour.reached = true;
+        now += 60_000;
+        await later(desk);
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['kept']);
     });
 });
 

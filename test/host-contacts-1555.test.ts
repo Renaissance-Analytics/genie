@@ -97,7 +97,7 @@ describe('the contacts of a running host', () => {
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
         homes.push(home);
-        const world = { id: first as string | null, broken: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
+        const world = { now: 1_000_000, id: first as string | null, broken: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
         const asked: string[] = [];
         const sockets: Socket[] = [];
         const timers: Array<{ fn: () => void; ms: number; off: boolean }> = [];
@@ -118,6 +118,7 @@ describe('the contacts of a running host', () => {
                 return answer(200, JSON.stringify({ relationships: list }));
             },
             tooOld: new TynnTooOldLatch(),
+            now: () => world.now,
             socket: () => { const s = new Socket(); sockets.push(s); return s; },
             schedule: (fn, ms) => { const t = { fn, ms, off: false }; timers.push(t); return () => { t.off = true; }; },
             onChange: () => { changes += 1; },
@@ -149,6 +150,18 @@ describe('the contacts of a running host', () => {
         await settle();
         expect(h.ids()).toEqual([]);
         expect(h.changes()).toBeGreaterThan(0);
+    });
+
+    it('knows whether what it holds is from now: a gap makes it old until Tynn answers again', async () => {
+        const h = await host();
+        expect(h.contacts.fresh()).toBe(false);
+        await h.contacts.look();
+        await settle();
+        expect(h.contacts.fresh()).toBe(true);
+        h.world.now += 2 * CONTACTS_RECHECK_MS;
+        expect(h.contacts.fresh()).toBe(false);
+        await h.contacts.book.refresh();
+        expect(h.contacts.fresh()).toBe(true);
     });
 
     it('looked at again as the same workstation, it keeps its line', async () => {
