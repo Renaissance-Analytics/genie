@@ -4,6 +4,7 @@ import { DefiniteRefusal, parseStationAddress, readPeer } from '../core/cross-st
 import type { AgentRecord } from '../core/identity.js';
 import { SYSTEM_WORKSPACE, type Participant } from '../core/inbox.js';
 import { StationRefused, type CrossStationSend, type QueueLimits, type RemotePeer, type StationLink } from './cross-station-host.js';
+import type { MailStanding } from './host-registry.js';
 import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-store.js';
 
 /**
@@ -15,6 +16,7 @@ import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-sto
  * - AN AGENT IS ITS ID, the one its own Genie gave it: a message carries ids and no name, and each side reads what the other's
  *   agent is called now from what Tynn lists. So a rename changes nothing here, and mail names no workspace to a contact.
  * - A PAUSE keeps nothing: mail is refused while one is known. What was on its way when it came waits until it is over.
+ * - AN AGENT THAT IS ONLY AWAY, its workspace hibernated or its entry unreadable, keeps it too, on both sides, until it is back.
  * - A GAP OF ANY KIND keeps it and tries again. Tynn ends a connection after twelve hours of one; that, like a cut, settles what
  *   waits, and its sender is told. Back from a gap this host takes nothing before Tynn has said how things are now.
  * - What the other side writes is another person's: marked so in the inbox (`person`), and its refusals are said in this
@@ -22,11 +24,11 @@ import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-sto
  */
 export interface ContactMailPorts {
     readonly inbox: InboxStore;
-    readonly roster: () => readonly AgentRecord[];
-    readonly asleep: () => ReadonlySet<string>;
+    /** Whether an agent here can send and get mail, is away for now, or is gone for good. */
+    readonly agent: (id: string) => MailStanding;
     /** Why this agent cannot take mail right now, in words; null = it can. */
     readonly cannotReceive?: (agentId: string) => string | null;
-    readonly contacts: { known(): boolean; /** What it holds is from now, not from before a gap. */ fresh(): boolean; contacts(): readonly Contact[]; refresh(): Promise<void> };
+    readonly contacts: { known(): boolean; /** What it holds is from now, not from before a gap. */ fresh(): boolean; contacts(): readonly Contact[]; /** True: Tynn answered, and was asked after this call. */ refresh(): Promise<boolean> };
     /** A link to that contact's workstation; throws, in words, when there is none now. */
     readonly link: (contact: Contact) => Promise<StationLink>;
     readonly schedule: (ms: number, fn: () => void) => () => void;
@@ -184,10 +186,16 @@ export class ContactMail {
             if (!this.#p.contacts.known()) return 'paused';
             const contact = find();
             const to = agentIn(m.to);
-            return contact === null || to === null || !this.#p.roster().some((r) => r.id === m.from) ? 'closed' : passage(contact, { id: m.from }, to);
+            const from = this.#p.agent(m.from).at;
+            const way = contact === null || to === null || from === 'gone' ? 'closed' : passage(contact, { id: m.from }, to);
+            // Its sender is away: it goes when that is back.
+            return way === 'open' && from === 'away' ? 'paused' : way;
         };
         const cutoff = this.#now() - QUEUE.maxAgeMs;
         for (const m of this.#p.inbox.outboundToContacts(station)) {
+            // Nobody could be told now: settled when this Genie can say again who wrote it.
+            const from = this.#p.agent(m.from);
+            if (from.at === 'away' && from.record === null) continue;
             if (Date.parse(m.sentAt) <= cutoff) await this.#refused(m, 'It waited 7 days and that workstation never took it, so Genie stopped trying.');
             else if (stateOf(m) === 'closed') await this.#refused(m, this.#gapEnded(find(), m) ? ENDED_BY_GAP : 'The connection ended before it was taken.');
         }
@@ -236,8 +244,8 @@ export class ContactMail {
 
     async #refused(m: InboxMessage, reason: string): Promise<void> {
         await this.#p.inbox.settleOutbound(m.id, { state: 'refused', reason });
-        const sender = this.#p.roster().find((r) => r.id === m.from);
-        if (sender === undefined) return;
+        const sender = this.#p.agent(m.from).record;
+        if (sender === null) return;
         const source: AppSource = { kind: 'genie', id: 'contact-mail', name: 'mail', workspaceId: sender.workspaceId };
         const address = m.outbound?.agentName ?? 'that agent';
         const app: AppMessageMeta = { source, label: appSenderLabel(source, SYSTEM_WORKSPACE), subject: `not delivered to ${address}`, level: 'failure' };
@@ -287,28 +295,30 @@ export class ContactMail {
         const theirs = said.id;
         const look = () => {
             const contact = this.#contactOf(from);
-            const asleep = this.#p.asleep();
-            const agent = this.#p.roster().find((r) => r.id === to && r.accessScope !== 'none' && !asleep.has(r.workspaceId)) ?? null;
+            const agent = this.#p.agent(to);
             const sender = contact?.theirs.find((t) => t.id === theirs) ?? null;
-            return { contact, agent, sender, way: contact === null || agent === null || sender === null ? 'closed' as const : passage(contact, agent, sender) };
+            return { contact, agent, sender, way: contact === null || agent.at === 'gone' || sender === null ? 'closed' as const : passage(contact, { id: to }, sender) };
         };
         let now = look();
+        let answered = false;
         if ((now.way !== 'open' || !this.#p.contacts.fresh()) && this.#mayAsk(from.relationship)) {
             // The yes, the end of a pause, or the end of the connection may not have been heard here yet.
-            await this.#p.contacts.refresh();
+            answered = await this.#p.contacts.refresh();
             now = look();
         }
         if (!this.#p.contacts.fresh()) throw new Error('this workstation cannot ask Tynn right now how things are');
         if (now.way === 'paused') throw new Error('the connection is paused');
         // The same words whoever it was for: which agents are here is not told this way.
-        if (now.way === 'closed' || now.contact === null || now.agent === null || now.sender === null) {
+        if (now.way === 'closed' || now.contact === null || now.sender === null) {
+            // For good only when Tynn has said so since this message came: a yes may be younger than what is known here.
+            if (!answered) throw new Error('this workstation has not heard from Tynn yet how things are');
             throw new DefiniteRefusal('scope', NOT_CONNECTED);
         }
         // Received only by an agent that can receive (the owner, 2026-11-25). Not definite: the sender keeps it.
-        if ((this.#p.cannotReceive?.(now.agent.id) ?? null) !== null) throw new Error('that agent cannot take mail right now');
+        if (now.agent.at !== 'here' || (this.#p.cannotReceive?.(to) ?? null) !== null) throw new Error('that agent cannot take mail right now');
         const station = contactStation(now.contact.id);
         const { message } = await this.#p.inbox.receiveFromStation({
-            station, stationName: now.contact.person, agentName: agentLabel(now.sender), person: true, id, from: contactPeer(station, now.sender), to: now.agent.id as Participant, text,
+            station, stationName: now.contact.person, agentName: agentLabel(now.sender), person: true, id, from: contactPeer(station, now.sender), to: to as Participant, text,
             // This host's clock: the order of an agent's mail is not another person's to choose.
             sentAt: this.#stamp(),
         }, CONTACT_ARRIVAL_LIMITS);

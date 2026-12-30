@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TYNN_VERSION_HEADER } from '../src/core/tynn-api-version.js';
-import { CONTACTS_RECHECK_MS, HostContacts, workstationCalls } from '../src/main/host-contacts.js';
+import { CONTACTS_RECHECK_MS, CONTACTS_WAKE_LOOK_MS, HostContacts, workstationCalls } from '../src/main/host-contacts.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { TynnTooOldLatch } from '../src/core/tynn-too-old.js';
 import { generateHostKeypair } from '../src/main/workstation-identity.js';
@@ -91,6 +91,7 @@ describe('the contacts of a running host', () => {
         send() {}
         close() { this.closed = true; }
         addEventListener(type: string, fn: (e: { data?: unknown }) => void) { (this.#on[type] ??= []).push(fn); }
+        drops() { for (const fn of this.#on['close'] ?? []) fn({}); }
         says(event: string, data: unknown = {}, channel?: string) { for (const fn of this.#on['message'] ?? []) fn({ data: JSON.stringify({ event, data: JSON.stringify(data), ...(channel === undefined ? {} : { channel }) }) }); }
     }
     let homes: string[] = [];
@@ -100,7 +101,7 @@ describe('the contacts of a running host', () => {
     async function host(first: string | null = 'ws-1') {
         const home = await mkdtemp(join(tmpdir(), 'host-contacts-'));
         homes.push(home);
-        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
+        const world = { now: 1_000_000, id: first as string | null, broken: false, refuses: false, silent: false, lists: { 'ws-1': [row('r1')], 'ws-2': [row('r2')] } as Record<string, unknown[]>, hold: null as Promise<void> | null };
         const asked: string[] = [];
         const told: Array<{ path: string; agents: unknown }> = [];
         const here = { agents: null as OwnAgent[] | null };
@@ -120,6 +121,7 @@ describe('the contacts of a running host', () => {
                 if (init.method === 'DELETE') return answer(200, '{"cut":true}');
                 if (init.method === 'PUT') { told.push({ path, agents: (JSON.parse(init.body as string) as { agents: unknown }).agents }); return answer(world.refuses ? 503 : 200, '{}'); }
                 const list = world.lists[path.split('/')[0]!] ?? [];
+                if (world.silent) throw new Error('no network');
                 if (world.hold !== null) await world.hold;
                 return answer(200, JSON.stringify({ relationships: list }));
             },
@@ -169,6 +171,78 @@ describe('the contacts of a running host', () => {
         expect(h.contacts.fresh()).toBe(false);
         await h.contacts.book.refresh();
         expect(h.contacts.fresh()).toBe(true);
+    });
+
+    it('a channel that drops makes it old at once, until Tynn answers again', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        h.world.silent = true;
+        s.drops();
+        expect(h.contacts.fresh()).toBe(false);
+        await settle();
+        expect(h.contacts.fresh()).toBe(false);
+        h.world.silent = false;
+        await h.contacts.book.refresh();
+        expect(h.contacts.fresh()).toBe(true);
+    });
+
+    it('it asks by itself when the channel drops, and an answer asked for before the drop does not count', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        const s = await h.live();
+        let release: () => void = () => {};
+        h.world.hold = new Promise<void>((r) => { release = r; });
+        void h.contacts.book.refresh();
+        await settle();
+        const before = h.reads();
+        s.drops();
+        h.world.silent = true;
+        release();
+        await settle();
+        expect(h.reads()).toBe(before + 1);
+        expect(h.contacts.fresh()).toBe(false);
+    });
+
+    it('a network that never gets a socket goes by its reads: a dial that fails makes nothing old', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        h.sockets.at(-1)!.drops();
+        expect(h.contacts.fresh()).toBe(true);
+    });
+
+    it('after a sleep of two minutes it is old before any timer has run, and asked for by itself', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        h.world.now += 2 * 60_000;
+        expect(h.contacts.fresh()).toBe(false);
+        await h.contacts.book.refresh();
+        expect(h.contacts.fresh()).toBe(true);
+        h.world.now += 2 * 60_000;
+        const before = h.reads();
+        h.timers.filter((t) => !t.off && t.ms === CONTACTS_WAKE_LOOK_MS).at(-1)!.fn();
+        await settle();
+        expect(h.reads()).toBeGreaterThan(before);
+        expect(h.contacts.fresh()).toBe(true);
+    });
+
+    it('while the machine is awake its own look every few seconds asks Tynn nothing', async () => {
+        const h = await host();
+        await h.contacts.look();
+        await settle();
+        const before = h.reads();
+        for (let i = 0; i < 8; i += 1) {
+            h.world.now += CONTACTS_WAKE_LOOK_MS + 500;
+            const t = h.timers.filter((x) => !x.off && x.ms === CONTACTS_WAKE_LOOK_MS).at(-1)!;
+            t.off = true;
+            t.fn();
+        }
+        await settle();
+        expect([h.reads(), h.contacts.fresh()]).toEqual([before, true]);
     });
 
     it('looked at again as the same workstation, it keeps its line', async () => {

@@ -1744,7 +1744,7 @@ async function main(): Promise<void> {
         onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
-    }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store === 'registry') contacts.agentsChanged(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
+    }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.changed(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -1809,8 +1809,11 @@ async function main(): Promise<void> {
     // MAIL WITH THE AGENTS OF OTHER PEOPLE'S WORKSTATIONS (Tynn #1556), both ways, by the relationships Tynn lists: this host's
     // own key asks for the pass, so it goes on with no window open and nobody signed in.
     const contactMail = new ContactMail({
-        ...guestMailPorts,
-        contacts: { known: () => hostContactsNow?.book.known() ?? false, fresh: () => hostContactsNow?.fresh() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => { await hostContactsNow?.book.refresh(); } },
+        inbox: own.inbox,
+        agent: (id) => hostRegistry.mailStanding(id),
+        cannotReceive: guestMailPorts.cannotReceive,
+        log: guestMailPorts.log,
+        contacts: { known: () => hostContactsNow?.book.known() ?? false, fresh: () => hostContactsNow?.fresh() ?? false, contacts: () => hostContactsNow?.book.contacts() ?? [], refresh: async () => (await hostContactsNow?.book.refresh()) ?? false },
         link: async (contact) => {
             if (!hostContactsNow) throw new Error('the contacts are not open yet');
             const pop = PopKeypair.generate();
@@ -4579,6 +4582,8 @@ async function main(): Promise<void> {
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
+            // A step of its own: on a slow disk its copy takes a while, and the launcher ends a host that stands still in one (Tynn #1577).
+            stopping.step('mail');
             await own.inbox.close();
             // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
             stopping.step('saves');
