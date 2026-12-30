@@ -489,6 +489,9 @@ try {
         const cut = await mute();
         if (width === 480) check(cut.length > 3, '5j-CONTROL-something-is-cut-short-at-480', cut.length);
         check(cut.every((c) => c.whole), `5j-what-is-cut-short-can-be-read-whole-at-${width}`, JSON.stringify(cut.filter((c) => !c.whole).slice(0, 6)));
+        // An agent's name has the line to itself where there is little room: its workspace is under it there, beside it else.
+        const named = await p.evaluate(() => [...document.querySelectorAll('[data-contact-agent]')].flatMap((e) => { const [name, at] = [...e.querySelectorAll('.truncate')]; if (!at) return []; const a = name.getBoundingClientRect(), b = at.getBoundingClientRect(); return [{ under: b.top >= a.bottom - 1, cut: name.scrollWidth > name.clientWidth + 1, name: name.textContent.slice(0, 24) }]; }));
+        check(named.length >= 5 && named.every((n) => n.under === (width === 480)) && named.some((n) => !n.cut), `5j2-the-workspace-is-${width === 480 ? 'under' : 'beside'}-the-name-at-${width}`, JSON.stringify(named));
         const inView = (s) => p.evaluate((q) => { const e = document.querySelector(q), b = e?.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight && e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); }, s);
         check(await inView(act('invite')) && await inView(act('answer')), `5k-inviting-is-in-view-at-the-top-at-${width}`);
         // FAR DOWN, INTO ONE AND BACK: the person is where they were.
