@@ -91,6 +91,7 @@ import { SAVE_NOTE_SETTING } from '../../core/save-note.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { UNLOCK_WORDS } from '../../core/keyring-unlock.js';
 import type { MachineLockView } from '../../core/machine-lock.js';
+import { momentDay } from '../day.js';
 import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 
 /**
@@ -2414,15 +2415,6 @@ function DefaultMark({ lang, version, current, busy, onAction }: { lang: 'node' 
     );
 }
 
-/** The composer's attachment state, held by the Shell: picked host paths, the picker, removal, and the clear after a send. */
-export interface InboxCompose {
-    readonly attachments: readonly string[];
-    readonly onPick: () => void;
-    readonly onRemove: (path: string) => void;
-    readonly onClear?: (() => void) | undefined;
-}
-
-
 /** 2048 → "2.0 kB"; 14 → "14 B"; honest units, one decimal above bytes. */
 export function formatSize(bytes: number): string {
     if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -3573,7 +3565,7 @@ function FirewallRow({ rule, enabled, outcome, onAction, button }: { rule: Firew
 function sinceWords(since: number, now: number = Date.now()): string {
     const at = new Date(since);
     const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    return at.toDateString() === new Date(now).toDateString() ? time : `${momentDay(at.getTime())} ${time}`;
 }
 
 /** Locked at Tynn (Tynn #1351), said where a device would be paired. What undoes it is on Tynn; what this machine needs to hear of it is here. */

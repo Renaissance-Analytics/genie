@@ -713,13 +713,18 @@ async function shutDownAndAsked() {
     if (WIN) was.uninstaller = readFileSync(join(FOLDER, 'Uninstall Genie.exe'));
     const file = installerOf('new');
     await closeWindow(session);
-    // As Quit in Genie's window leaves it: who was running, and who was in the middle of a turn (src/main/shutdown-record.ts). Its
-    // question is the system's own window, which nothing here can press, so its two lists are written by this row.
-    for (const list of ['running-at-quit.json', 'interrupted-at-quit.json']) writeFileSync(join(RUNTIME, list), JSON.stringify(agents.map((a) => a.id)));
     const q = sh(EXE, ['shut-down'], { timeout: 240_000 });
     // It answers as it begins to go.
     const gone = await until(async () => ((await ofBefore(was)).length === 0 ? true : null), 60_000, 500);
     check(q.status === 0 && gone === true, `${CASE}.2 CONTROL: Genie was shut down`, `exit ${q.status}`);
+    // The host's own stop keeps who ran, and who was in the middle of a turn, from the release after 2.0.0-beta.70 on (Tynn #1602;
+    // scripts/stop-remembers-cdp.mjs shows it). The version before is still that one here, and only its Quit in Genie's window, a
+    // window of the system's own that nothing here can press, wrote the two lists: they are written as that Quit does. Once
+    // RELEASE is a newer one this row writes nothing, and they have to be there.
+    const lists = ['running-at-quit.json', 'interrupted-at-quit.json'].map((list) => join(RUNTIME, list));
+    if (RELEASE === '2.0.0-beta.70') for (const list of lists) writeFileSync(list, JSON.stringify(agents.map((a) => a.id)));
+    const kept = lists.map((list) => readJson(list) ?? []);
+    check(kept.every((ids) => agents.every((a) => ids.includes(a.id))), `${CASE}.2 the agents that ran are kept for the next start`, JSON.stringify(kept));
     was.programs = programs();
     const it = start(file);
     const s = await shows('ask', 90_000);

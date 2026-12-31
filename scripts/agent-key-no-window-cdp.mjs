@@ -60,7 +60,7 @@ if (phase === 'seed') {
     // The record a sign-in leaves, with no pairing token in the keychain: the account knows whose it is, is not signed in, and mints nothing.
     writeFileSync(join(home, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER, scopes: ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'] }), { mode: 0o600 });
     // Two open alerts agent A was told of (Tynn #1590), as a host that ran before keeps them.
-    const alertOf = (number) => ({ key: `acme/app:dependabot:${number}`, kind: 'dependabot', number, ref: `acme/app#${number}`, title: `Unsafe parser ${number}`, repo: 'acme/app', severity: 'high', url: `https://github.com/acme/app/security/dependabot/${number}`, at: Date.now(), handled: null, github: null, hands: [{ id: codex.id, name: codex.name, stage: 'has', at: Date.now() }] });
+    const alertOf = (number) => ({ projects: [PROJECT], key: `acme/app:dependabot:${number}`, kind: 'dependabot', number, ref: `acme/app#${number}`, title: `Unsafe parser ${number}`, repo: 'acme/app', severity: 'high', url: `https://github.com/acme/app/security/dependabot/${number}`, at: Date.now(), handled: null, github: null, hands: [{ id: codex.id, name: codex.name, stage: 'has', at: Date.now() }] });
     writeFileSync(NOTICES, JSON.stringify({ alerts: [alertOf(1), alertOf(2)], dismissed: [] }));
     writeFileSync(RECORD, '');
     say('seeded');

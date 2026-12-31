@@ -114,6 +114,22 @@ describe('what the sending host makes of the answer', () => {
     });
 });
 
+describe('a mail connection that the other host ends', () => {
+    it.each([['This device was removed in Tynn, so the connection ended. Sign in again to use it.'], [null]])('is said with its words (%s)', async (words) => {
+        const pair = inMemoryPair();
+        pair.server.onMessage((text) => {
+            const parsed = parseMessage(text);
+            const m = parsed.ok ? (parsed.message as { kind: string }) : { kind: '' };
+            if (m.kind === 'hello') pair.server.send(JSON.stringify({ kind: 'welcome', connectionId: 'c', host: 'Harbour PC', isOwner: false, readonly: true, mail: true }));
+            if (m.kind === 'call') pair.server.close();
+        });
+        const link = await stationLinkOver(Object.assign(pair.client, { closedBecause: () => words }), { label: 'desk', timeoutMs: 5_000 });
+        const said = words ?? 'the connection to that workstation closed';
+        await expect(link.call('xstation.deliver', {})).rejects.toThrow(said);
+        await expect(link.call('xstation.deliver', {})).rejects.toThrow(said);
+    });
+});
+
 describe('asking Tynn for it', () => {
     const POP = { kty: 'OKP', crv: 'Ed25519', x: 'abc' } as const;
     it('is asked with this workstation’s key, for that relationship', async () => {
