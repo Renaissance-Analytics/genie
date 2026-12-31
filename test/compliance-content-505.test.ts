@@ -57,6 +57,29 @@ describe('what ships', () => {
     });
 });
 
+describe('the plain words behind the ? (Tynn #1658)', () => {
+    const plain = () => SHIPPED.obligations.map((o) => ({ id: o.id, ...o.plain }));
+
+    it('every obligation says what it is, what kind of thing, why you might need it, and when you can leave it', () => {
+        expect(plain().length).toBeGreaterThan(20);
+        expect(plain().filter((p) => ![p.what, p.kind, p.why, p.leave].every((t) => /^["A-Z].*[.]$/s.test(t))).map((p) => p.id)).toEqual([]);
+    });
+
+    it('in words of everyday: no name of the trade, and short enough to read there', () => {
+        const trade = /\b(?:attestation|trust services|statement of applicability|annex|ePHI|PHI|CUI|FCI|covered entit|business associate|controllers?|processors?|cardholder|merchant|acquirer|POA&M|SBOM|assessor|entity)\b/i;
+        expect(plain().flatMap((p) => [p.what, p.kind, p.why, p.leave].filter((t) => trade.test(t)).map((t) => `${p.id}: ${t}`))).toEqual([]);
+        expect(plain().filter((p) => p.what.length > 200 || p.kind.length > 130 || p.why.length > 420 || p.leave.length > 330).map((p) => p.id)).toEqual([]);
+    });
+
+    it.each([
+        ['OBL-SOC2', /Type 2.*over a period/s], ['OBL-GDPR', /20 million euros or 4%/], ['OBL-NIS2', /24 hours.*10 million euros or 2%/s], ['OBL-EU-CRA', /11 September 2026.*11 December 2027.*15 million euros or 2[.]5%/s],
+        ['OBL-EU-DATA-ACT', /12 January 2027/], ['OBL-CA-BREACH', /within 30 days/], ['OBL-US-BANK-SERVICE', /36 hours/], ['OBL-SEC-REG-SP', /72 hours/], ['OBL-CIS-CONTROLS', /56 steps/], ['OBL-FTC-SAFEGUARDS', /fewer than 5,000/],
+    ] as const)('%s keeps its fact', (id, fact) => {
+        const { what, kind, why, leave } = obligation(id).plain;
+        expect([what, kind, why, leave].join(' ')).toMatch(fact);
+    });
+});
+
 describe('loading', () => {
     it('gives the shipped content', () => {
         expect(loadCompliance()).toBe(SHIPPED);
@@ -213,6 +236,14 @@ describe('law, corrected', () => {
     it('FedRAMP: no new Rev5 after 11 June 2027, and a sponsor is not a condition everywhere', () => {
         expect(requirement('REQ-FEDRAMP-PATH').summary).toMatch(/Rev5.*11 June 2027/);
         expect(requirement('REQ-FEDRAMP-PATH').summary).toMatch(/sponsor.*depends|depends.*sponsor/i);
+    });
+
+    it('CMMC: what is behind its ? says that the assessments by outside assessors are paused, before anybody pays for one', () => {
+        const { why, source_ids } = obligation('OBL-CMMC').plain;
+        expect(why).toMatch(/Phase 2, the assessments by outside assessors, was paused in July 2026/);
+        expect(why).toMatch(/before you pay for one/);
+        expect(why).toMatch(/subcontractors/);
+        expect(source_ids).toContain('SRC-CMMC-PAUSE');
     });
 
     it('CMMC: Phase 2 is paused, the duties are not, and the revision is Rev. 2', () => {

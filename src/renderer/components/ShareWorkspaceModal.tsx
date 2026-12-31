@@ -40,7 +40,7 @@ export interface ShareWorkspaceModalProps {
 
 function linkWords(l: ShareLink): string {
     const reach = l.whole ? 'the whole workstation' : 'this workspace';
-    const until = l.expiresAt ? ` until ${new Date(l.expiresAt).toLocaleDateString()}` : '';
+    const until = l.expiresAt ? ` until ${dayWords(l.expiresAt, Date.now())}` : '';
     return `${l.capability === 'readonly' ? 'Read-only' : l.whole ? 'Full control' : 'Control'} · ${reach}${until}`;
 }
 
