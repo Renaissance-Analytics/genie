@@ -412,11 +412,13 @@ try {
     await until('the long name in the pill', async () => /Riverside/.test((await text(CHIP)) ?? ''), 20_000);
     const rows = async (name) => {
         const seen = {};
-        for (const width of [1440, 1000, 760, 480]) {
+        for (const width of [1440, 1024, 1000, 760, 480]) {
             await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
             check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
             // The window's own buttons: three on Windows, 138 px in a window of that width.
             if (WIN) check(`${name}-${width}-own-buttons`, b.inset >= 120 && b.inset <= 160, 'the window’s own buttons take the room they have in a window of this width', { inset: b.inset });
+            // A window of 1024 has one row, also with its own buttons in it, whatever stands there.
+            if (width >= 1024) check(`${name}-${width}-one-row`, b.height === 36 && !b.second, 'one row of 36 px', { height: b.height, second: b.second });
             for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
             await theme('light');
         }
@@ -427,7 +429,7 @@ try {
     reads(1); await panel(false); await say(atlas, 'one more thing');
     demand(await maybe('it ran out', async () => / is out until /.test((await text(LINE)) ?? ''), 60_000), 'the title bar offers the switch');
     const out = await rows('D2-ran-out');
-    for (const width of [1440, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
+    for (const width of [1440, 1024, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
     // The chat's two lines about it: the words have the room, not the names on the buttons.
     const LINES = (chat) => {
         const box = document.querySelector(chat), row = box.querySelector('[data-chat-active-out]'), line = box.querySelector('[data-chat-context]'), button = row.querySelector('[data-action="switch-account"]'), words = row.querySelector('span');
