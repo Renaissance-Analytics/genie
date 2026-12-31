@@ -170,6 +170,13 @@ describe('a workspace', () => {
             .toEqual({ 'npm:@kit/button': 'package.json', 'npm:@kit/table': 'web/package.json' });
     });
 
+    // Windows answers for a file that is listed as a folder as if it were not there.
+    it.skipIf(process.platform === 'win32')('says when it cannot look for repositories nobody registered, and nothing when there are none', async () => {
+        const manifest = { name: 'shop', repos: [{ name: 'Site', slug: 'site', path: 'code/site' }] }, site = { 'project.json': manifest, 'code/site/package.json': { name: 'site' } };
+        expect((await readUses(workspace(site))).unread).toEqual([]);
+        expect((await readUses(workspace({ ...site, repos: 'a file' }))).unread).toEqual([{ file: 'repos', why: 'could not be read' }]);
+    });
+
     it('a repository that is not checked out, or a folder that is gone, cannot be read', async () => {
         const dir = workspace({ 'project.json': { name: 'shop', repos: [{ name: 'Site', slug: 'site', path: 'repos/site' }, { name: 'Gone', slug: 'gone', path: 'repos/gone' }] } });
         mkdirSync(join(dir, 'repos/site'), { recursive: true });
