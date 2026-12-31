@@ -210,8 +210,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                 {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && !s.holds && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
                 {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
                 {stillOn.map((s) => (s.holds && s.agentId ? (
-                    <div key={`holds|${s.agentId}`} data-accounts-holds={s.agentId} className="flex items-center justify-between gap-2">
-                        <span className="min-w-0">{`${s.name ?? 'An agent'} switches to ${active.label} ${holdWords(s.holds)}`}</span>
+                    <div key={`holds|${s.agentId}`} data-accounts-holds={s.agentId} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                        {/* In a narrow panel the button goes under the words, not over them (Tynn #1643). */}
+                        <span className="min-w-0 flex-1 basis-32">{`${s.name ?? 'An agent'} switches to ${active.label} ${holdWords(s.holds)}`}</span>
                         {onAccountsAct ? <HostButton action="accounts.move-now" of={s.agentId} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={() => onAccountsAct({ kind: 'move-now', provider, agentId: s.agentId! })}>Move now</HostButton> : null}
                     </div>
                 ) : null))}
