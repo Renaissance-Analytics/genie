@@ -47,6 +47,7 @@ describe('what the scan sees', () => {
     it.each([
         ['Fancy’s own colour', '<Button color="violet" className="px-3 text-xs text-[12px]">a</Button>'],
         ['a tinted ghost, which has no dark background of its own', '<Button variant="ghost" className="bg-[var(--accent)]/15 text-[var(--fg-1)]">a</Button>'],
+        ['a ghost with a solid colour and its own text in both themes', '<Button variant="ghost" className="bg-[var(--fg-1)] text-[var(--bg-0)] dark:text-[var(--bg-0)]">a</Button>'],
         ['a plain one', '<Button className="bg-[var(--bg-2)] text-[var(--fg-1)]">a</Button>'],
         ['only while the mouse is on it', '<Button className="hover:bg-[var(--primary)]">a</Button>'],
         ['a tint with its dark side', '<Button className="bg-blue-500/10 dark:bg-blue-500/20">a</Button>'],
