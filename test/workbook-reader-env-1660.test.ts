@@ -19,10 +19,10 @@ const { app, utilityProcess } = require('electron');
 const { join } = require('node:path');
 const told = (options) => new Promise((done) => {
     const child = utilityProcess.fork(join(__dirname, 'child.cjs'), [], options);
-    let names = null;
+    let its = null;
     child.on('error', () => {});
-    child.once('message', (said) => { names = said; });
-    child.once('exit', (code) => { done({ names, code }); });
+    child.once('message', (said) => { its = said; });
+    child.once('exit', (code) => { done({ its, code }); });
 });
 app.whenReady().then(async () => {
     const { env: _env, ...others } = JSON.parse(process.env.READER_OPTIONS);
@@ -31,7 +31,7 @@ app.whenReady().then(async () => {
     app.exit(0);
 });
 `;
-const CHILD = "process.parentPort.postMessage(Object.keys(process.env)); setTimeout(() => { process.exit(0); }, 200);";
+const CHILD = "process.parentPort.postMessage({ ...process.env }); setTimeout(() => { process.exit(0); }, 200);";
 
 describe.runIf(allowed)('a real one', () => {
     it('has nothing of the environment of Genie', () => {
@@ -44,15 +44,16 @@ describe.runIf(allowed)('a real one', () => {
             });
             const line = run.stdout.split(/\r?\n/).find((l) => l.startsWith('TOLD '));
             if (!line) throw new Error(`it told nothing: exit ${run.status} ${run.stderr.slice(-800)}`);
-            console.log(line);
-            const { reader, control } = JSON.parse(line.slice(5)) as Record<'reader' | 'control', { names: string[] | null; code: number }>;
-            // CONTROL: started without `env`, it has Genie's.
-            expect(control.names).toContain('GENIE_MARK_OF_THE_PARENT');
+            const { reader, control } = JSON.parse(line.slice(5)) as Record<'reader' | 'control', { its: Record<string, string> | null; code: number }>;
+            console.log(`the reader has: ${Object.keys(reader.its ?? {}).join(' ')}`);
+            // Names only from here on: a failure prints no value. CONTROL: started without `env`, it has Genie's.
+            expect(control.its?.GENIE_MARK_OF_THE_PARENT).toBe('here');
             expect(reader.code).toBe(0);
-            const names = (reader.names ?? ['it said nothing']).map((name) => name.toUpperCase());
-            expect(names).toContain('GENIE_PROCESS');
-            expect(names).not.toContain('GENIE_MARK_OF_THE_PARENT');
-            expect(names.filter((name) => ['PATH', 'HOME', 'USERPROFILE', 'READER_OPTIONS'].includes(name))).toEqual([]);
+            expect(reader.its?.GENIE_PROCESS).toBe(READER_OPTIONS.env.GENIE_PROCESS);
+            // Electron sets one of its own on Linux: by the value, it is not Genie's.
+            const theirs = new Map(Object.entries({ ...env, GENIE_MARK_OF_THE_PARENT: 'here' }).map(([name, value]) => [name.toUpperCase(), value]));
+            expect(Object.entries(reader.its ?? {}).filter(([name, value]) => theirs.get(name.toUpperCase()) === value).map(([name]) => name)).toEqual([]);
+            expect(Object.keys(reader.its ?? {}).map((name) => name.toUpperCase()).filter((name) => name !== 'DBUS_SESSION_BUS_ADDRESS' && theirs.has(name))).toEqual([]);
         } finally { rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
     }, 90_000);
 });
