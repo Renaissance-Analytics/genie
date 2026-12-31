@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountsView, headerLimits } from '../src/core/accounts-view.js';
 import type { ActiveOutView } from '../src/core/active-out.js';
+import { accountsActionOf, pressOf } from '../src/core/account-settings.js';
+import { RateLimitGate } from '../src/core/rate-limit-gate.js';
 import { rateLimitAlert, withRefusal, type RefusedWindow, type WindowReading } from '../src/core/headroom.js';
 import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
@@ -21,8 +23,8 @@ const KNOWN = [
 ];
 const at = (window: string, leftPct: number, hours: number): WindowReading => ({ refreshed: false, window, leftPct, over: false, resetsAtMs: NOW + hours * HOUR });
 const WEEK = at('7d', 65, 72), FIVE = at('5h', 90, 2);
-const view = (refused: RefusedWindow | null, windows: WindowReading[] = [FIVE, WEEK], activeOut?: ActiveOutView) => ({
-    ...accountsView(KNOWN, [{ provider: 'claude', accountId: A, runId: 'r', room: { plan: null, window: '7d', leftPct: 65, resetsAtMs: NOW + 72 * HOUR, over: false, windows: [] }, windows }], { claude: A }, {}, { refused: { now: NOW, windows: { [A]: refused } } })[0]!,
+const view = (refused: RefusedWindow | null, windows: WindowReading[] = [FIVE, WEEK], activeOut?: ActiveOutView, checkedAt: number | null = null) => ({
+    ...accountsView(KNOWN, [{ provider: 'claude', accountId: A, runId: 'r', room: { plan: null, window: '7d', leftPct: 65, resetsAtMs: NOW + 72 * HOUR, over: false, windows: [] }, windows }], { claude: A }, {}, { refused: { now: NOW, checkedAt: { [A]: checkedAt }, windows: { [A]: refused } } })[0]!,
     ...(activeOut ? { activeOut } : {}),
 });
 
@@ -40,6 +42,18 @@ describe('a window the provider refuses the account for', () => {
     });
     it('is as it was read again once that reset is past, and with no refusal', () => {
         for (const refused of [null, undefined, { window: 'seven_day', resetsAtMs: NOW }]) expect(withRefusal([FIVE, WEEK], refused, NOW)).toEqual([FIVE, WEEK]);
+    });
+    it('keeps the room its provider reported after the refusal, and says nothing of a reading from before it, or of one with no room', () => {
+        const refused = { window: 'seven_day', resetsAtMs: NOW + 144 * HOUR, at: NOW - HOUR }, week = (windows: WindowReading[], checkedAt: number | null) => withRefusal(windows, refused, NOW, checkedAt).find((w) => w.window === '7d');
+        expect(week([WEEK], NOW)).toMatchObject({ out: true, leftPct: 0, checked: { leftPct: 65, at: NOW } });
+        for (const when of [null, NOW - 2 * HOUR, NOW - HOUR]) expect(week([WEEK], when)).not.toHaveProperty('checked');
+        for (const w of [at('7d', 0, 72), { ...at('7d', 0, 72), over: true } as WindowReading, FIVE]) expect(week([w], NOW)).not.toHaveProperty('checked');
+    });
+    it('is known with the time it was last refused at, while it is refused', () => {
+        const gate = new RateLimitGate(), key = { provider: 'claude', account: A }, no = { window: 'seven_day', status: 'rejected' as const, resetsAtMs: NOW + HOUR };
+        gate.report(key, [no], NOW - HOUR, null); expect(gate.refusedAt(key, 'seven_day')).toBe(NOW - HOUR);
+        gate.report(key, [no], NOW, null); expect([gate.refusedAt(key, 'seven_day'), gate.refusedAt(key, 'five_hour')]).toEqual([NOW, undefined]);
+        gate.resumeNow(key); expect(gate.refusedAt(key, 'seven_day')).toBeUndefined();
     });
     it('is the one the Dashboard and the sidebar warn about', () => {
         const limits = headerLimits({}, { providers: [view({ window: 'seven_day', resetsAtMs: NOW + 144 * HOUR })], offers: [] });
@@ -71,6 +85,34 @@ describe('the pill and its panel', () => {
     it('also where another account has room, and for a limit the last reading did not name', () => {
         const seen = draw(view({ window: 'five_hour', resetsAtMs: NOW + 3 * HOUR }, [WEEK]));
         expect(seen).toMatchObject({ said: 'out', window: '5h', level: 'danger', rows: [['7d', 'ok', '35% used'], ['5h', 'danger', 'out']] });
+    });
+    describe('looked at again', () => {
+        const REFUSED = { window: 'seven_day', resetsAtMs: NOW + 144 * HOUR, at: NOW - HOUR };
+        const open = (checkedAt: number, ask?: () => Promise<{ ok: true }>) => {
+            act(() => root.render(<AccountsChip view={view(REFUSED, [WEEK], NO_ROOM, checkedAt)} offer={null} now={NOW} onAccountsAct={ask} />));
+            const pill = host.querySelector<HTMLElement>('[data-account-chip="claude"]')!;
+            act(() => { pill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+            const row = document.querySelector('[data-account-popover="claude"] [data-account-window="7d"]')!;
+            return { pill: pill.querySelector('[data-account-chip-used]')!.textContent, until: row.querySelector('[data-account-out-until]')!.textContent, checked: row.querySelector('[data-account-checked]')?.textContent, resume: row.querySelector<HTMLElement>('[data-action="account-resume"]') };
+        };
+        const answer = () => vi.fn(async () => ({ ok: true as const }));
+        it('after the refusal, with room: both are said, and the agents can be let go', async () => {
+            const asked = answer(), seen = open(NOW - 60_000, asked);
+            expect(seen).toMatchObject({ pill: 'out', until: 'Out until Wed, Jan 6, 9:00 AM.', checked: 'Just checked: 35% used.' });
+            expect(seen.resume!.textContent).toContain('Resume now');
+            await act(async () => { seen.resume!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+            expect(asked).toHaveBeenCalledWith({ kind: 'resume-limit', id: A });
+        });
+        it('some time ago: it says when', () => { expect(open(NOW - 30 * 60_000, answer()).checked).toBe('Checked 8:30 AM: 35% used.'); });
+        it('before the refusal: only that it is out, and until when', () => {
+            expect(open(NOW - 2 * HOUR, answer())).toEqual({ pill: 'out', until: 'Out until Wed, Jan 6, 9:00 AM.', checked: undefined, resume: null });
+        });
+        it('in a window that only looks there is no button', () => { expect(open(NOW - 60_000)).toMatchObject({ checked: 'Just checked: 35% used.', resume: null }); });
+        it('the host knows the press by its account', () => {
+            const action = accountsActionOf({ kind: 'resume-limit', id: A, more: 1 })!;
+            expect([action, pressOf(action)]).toEqual([{ kind: 'resume-limit', id: A }, { action: 'accounts.resume-limit', of: A }]);
+            expect(accountsActionOf({ kind: 'resume-limit' })).toBeNull();
+        });
     });
     it('CONTROL: with no refusal the share is said as it was read', () => {
         expect(draw(view(null))).toMatchObject({ said: '35% used', window: '7d', level: 'ok', rows: [['5h', 'ok', '10% used'], ['7d', 'ok', '35% used']] });

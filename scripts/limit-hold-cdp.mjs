@@ -252,13 +252,26 @@ try {
     const CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]';
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await press(CHIP);
     await maybe('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
+    const weekRow = `${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`, tall = () => call((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), checked: document.querySelector(`${sel} [data-account-checked]`)?.textContent ?? null }; }, weekRow), rowWas = await tall();
     const readBefore = calls().filter((c) => c.probe && c.dir === roomyDir).length;
     await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
     const probes = () => calls().filter((c) => c.probe && c.dir === roomyDir).length, probed = await maybe('Roomy is read again', async () => probes() > readBefore || null, 60_000);
     await sleep(1_500);
-    // Its agents wait until the reset the refusal named, so a new reading does not say there is room while they do.
-    const roomy = await text(`${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`);
-    check('L4d', Boolean(probed) && /out/.test(roomy ?? '') && !/% used/.test(roomy ?? ''), 'Roomy read again: refused until its reset, it still says so', roomy);
+    // Its agents wait until the reset the refusal named; a look after it that found room is said beside that, with the way to go on now.
+    const roomy = await text(weekRow), rowNow = await tall();
+    check('L4d', Boolean(probed) && /Out until .+[.][^]*Just checked: 35% used[.]/.test(roomy ?? '') && await there(`${weekRow} [data-action="account-resume"]`), 'Roomy read again: out until its reset, what was read just now, and Resume now beside it', roomy);
+    check('L4d2', rowWas.checked === null && rowNow.top === rowWas.top && rowNow.height === rowWas.height, 'before that it said only that it is out; its row is as tall as it was', { rowWas, rowNow });
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        const whole = await call((sel) => {
+            const row = document.querySelector(sel), pane = row.closest('[data-accounts-pane]').getBoundingClientRect();
+            return [...row.querySelectorAll('[data-account-out-until], [data-account-checked], [data-action="account-resume"]')].map((e) => { e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return { words: e.textContent, whole: b.width > 0 && b.left >= pane.left && b.right <= pane.right && e.scrollWidth <= e.clientWidth + 1 }; });
+        }, weekRow);
+        check(`L4p-${width}`, whole.length === 3 && whole.every((x) => x.whole), 'until when, what was read and Resume now are each seen whole', whole);
+        for (const look of ['light', 'dark']) { await looks(look); await shot(`06b-out-just-checked-${width}-${look}`); }
+        await looks('light');
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await sleep(500);
@@ -282,6 +295,25 @@ try {
     check('L4j', Boolean(sentNow), 'the bar now says Sent for each', sentNow);
     await toEnd();
     await shot('09-send-all-delivered');
+
+    // The same from the panel: refused once more, its limit reset early, looked at, and let go there (Tynn #1643).
+    const spend = (spent) => { status[roomyDir] = { ...status[roomyDir], spent }; writeFileSync(join(stubDir, 'status.json'), JSON.stringify(status)); };
+    spend(true);
+    await type('L1089 refused once more');
+    await maybe('out again', async () => (await pillIs()).text === 'out' || null, 60_000);
+    await type('L1089 waits for the panel');
+    await maybe('it waits', () => there(`${CHAT} [data-chat-queued]`), 15_000);
+    spend(false);
+    await press(PILL); await maybe('the panel', () => there(PANEL), 10_000);
+    await maybe('its old look is not said', async () => !(await there(`${weekRow} [data-account-checked]`)) || null, 5_000);
+    check('L4q', !(await there(`${weekRow} [data-account-checked]`)) && (await pillIs()).text === 'out', 'refused after that look: what it said is not shown any more', await text(weekRow));
+    await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
+    await maybe('looked at again', () => there(`${weekRow} [data-action="account-resume"]`), 60_000);
+    check('L4r', await press(`${weekRow} [data-action="account-resume"]`), 'the panel’s Resume now takes a click');
+    const went = await maybe('it went on', async () => said(roomyDir, 'L1089 waits for the panel') || null, 60_000), after = await pillIs();
+    check('L4s', Boolean(went) && after.text === '35% used' && !(await there(`${weekRow} [data-account-out]`)), 'what waited is sent, and pill and panel say the share again', { went: Boolean(went), pill: after, panel: await text(weekRow) });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 
     // L5: the setting.
     await page.evaluate(`window.location.hash = '#genie://settings'; true`);

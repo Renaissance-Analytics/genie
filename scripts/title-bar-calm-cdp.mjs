@@ -194,7 +194,7 @@ try {
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     };
     const away = () => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 400, button: 'none', clickCount: 0 });
-    const real = screenFor(1920, 1080), made = sizer({ page, main, real });
+    const made = sizer({ page, main, screen: screenFor(1920, 1080) });
     const size = async (width) => { await made(width); await sleep(800); await page.evaluate(AT_REST); };
     const theme = async (look) => { await page.evaluate((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(100); await page.evaluate(AT_REST); };
     /** Both widths, light and dark. `at`: what is looked at in each width. */
@@ -416,7 +416,7 @@ try {
             await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
             check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
             // The window's own buttons: three on Windows, 138 px in a window of that width.
-            if (WIN) check(`${name}-${width}-own-buttons`, b.inset >= 120 && b.inset <= 160, 'the window’s own buttons take the room they have in a window of this width', { inset: b.inset, realWindow: real });
+            if (WIN) check(`${name}-${width}-own-buttons`, b.inset >= 120 && b.inset <= 160, 'the window’s own buttons take the room they have in a window of this width', { inset: b.inset });
             for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
             await theme('light');
         }
@@ -446,6 +446,9 @@ try {
         await theme('light');
     }
     await size(1440);
+    // Which widths a window really had: on Windows one that was not is a failure, and is named (scripts/real-window.mjs).
+    const widths = made.said(); console.log(`WIDTHS ${widths.words}`);
+    check('real-widths', widths.ok, 'on Windows every width was the window’s own', widths.words);
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
