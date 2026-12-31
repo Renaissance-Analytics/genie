@@ -43,7 +43,7 @@ describe('the AgentInbox in a narrow window', () => {
         await press(row(ATLAS)); expect(shows()).toEqual([false, true]);
         expect(find('[data-inbox-flyout]')!.className).toContain('@container');
         for (const sel of [LIST, THREAD]) expect(find(sel)!.className.split(' ')).toContain('@[740px]:flex');
-        expect(find(LIST)!.className).toContain('@[740px]:w-[340px]'); expect(find(BACK)!.className).toContain('@[740px]:hidden');
+        expect(find(LIST)!.className).toContain('@[740px]:w-[340px]'); expect(find(BACK)!.className.split(' ')).toEqual(expect.arrayContaining(['@[740px]:hidden', 'border'])); // an arrow alone does not look like something to press
         // All of it changes at that one width: at any other, one part would show without the other.
         expect([...new Set([...box.ownerDocument.body.innerHTML.matchAll(/@\[\d+px\]/g)].map((m) => m[0]))]).toEqual(['@[740px]']);
     });
