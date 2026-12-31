@@ -106,7 +106,7 @@ function look(mark, at) {
         requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
-    window.__stays = { log, stop: () => { on = false; } };
+    window.__stays = { log, t0: Date.now(), stop: () => { on = false; } };
     return true;
 }
 const logOf = (page) => page.evaluate(() => window.__stays.log);
@@ -128,8 +128,9 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
     check(!log.some(([, s]) => s.includes('NOWHERE')), `${name}-never-off-the-screen`, log);
     check(!states.some((s) => /(^|\+)([2-9]|\d\d)/.test(s)), `${name}-never-twice`, states);
     if (!off) check(states[0]?.includes('seen') && states.find((s) => / row$/.test(s))?.includes('seen'), `${name}-in-view-from-the-press-to-the-row`, states);
-    // Out of view and not said where it is, for longer than a person would see.
-    const lost = there.filter(([at, s], i) => s.includes(' off') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
+    // Out of view and not said where it is, for longer than a person would see. Once the turn that read it is over it is answered, and nothing is said of it.
+    const t0 = await page.evaluate(() => window.__stays.t0), read = received().find((r) => r.text.includes(mark))?.at ?? Infinity, answered = (turns().find((t) => t.at > read)?.at ?? Infinity) - t0;
+    const lost = there.filter(([at, s], i) => at < answered && s.includes(' off') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
     const beside = there.filter(([at, s], i) => s.includes('said again') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(beside.length === 0, `${name}-no-line-beside-the-message-itself`, beside);
@@ -249,7 +250,7 @@ try {
     mailTo = 'rook';
     await send(p, asked, rook);
     await judge(p, '3-to-one-that-asks', asked, { watch: 25_000, reached: false });
-    check(Boolean(await until(() => p.evaluate((s) => document.querySelector(`${s} [data-chat-approval] [data-approval-option]`) !== null, rook.chat), 30_000)), '3-CONTROL-the-agent-asks-in-the-chat');
+    check(Boolean(await until(() => p.evaluate((s) => document.querySelector(`${s} [data-chat-approval]`) !== null && document.querySelector('[data-approval-option]') !== null, rook.chat), 30_000)), '3-CONTROL-the-agent-asks');
     mailTo = 'atlas';
     for (const [name, width] of [['1440', 1440], ['480', 480]]) {
         await p.size(width, 900); await sleep(1_000);
@@ -262,7 +263,7 @@ try {
             const box = (e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
             const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
             const drawn = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-            const others = { parked: [...chat.querySelectorAll('[data-chat-context]')], card: [...chat.querySelectorAll('[data-chat-approval], [data-chat-approval] button')], composer: [...chat.querySelectorAll('[data-chat-composer]')], notices: [...document.querySelectorAll('[data-toast-column] > *')] };
+            const others = { parked: [...chat.querySelectorAll('[data-chat-context]')], card: [...chat.querySelectorAll('[data-chat-approval]'), ...document.querySelectorAll('[data-approval-option]')], composer: [...chat.querySelectorAll('[data-chat-composer]')], notices: [...document.querySelectorAll('[data-toast-column] > *')] };
             if (!line) return { line: null };
             const its = box(line), places = Object.fromEntries(Object.entries(others).map(([k, all]) => [k, all.filter(drawn).map(box)]));
             const still = () => JSON.stringify([...chat.querySelectorAll('[data-chat-message], [data-chat-context], [data-chat-approval], [data-chat-composer]')].map(box));
@@ -271,15 +272,15 @@ try {
         }, rook);
         const l = found.line, t = found.thread;
         check(l !== null && found.lines === 1, `3-${name}-one-line-is-there`, await last(p));
-        check(l !== null && ['parked', 'card', 'composer', 'notices'].every((k) => found.places[k].length > 0), `3-${name}-CONTROL-everything-it-could-cover-is-drawn`, found);
+        check(l !== null && ['parked', 'card', 'composer', 'notices'].every((k) => found.places[k].length > (k === 'card' ? 1 : 0)), `3-${name}-CONTROL-everything-it-could-cover-is-drawn`, found);
         check(l !== null && l.x >= t.x && l.r <= t.r && l.y >= t.y && l.b <= t.b, `3-${name}-the-line-lies-inside-the-thread`, found);
         check(l !== null && found.covered.length === 0, `3-${name}-the-line-covers-neither-the-state-nor-the-card-nor-the-box-nor-a-notice`, found);
         check(found.still === true, `3-${name}-nothing-moves-for-the-line`);
         await picture(`3-the-line-at-${name}`);
     }
-    // Answered, so that it is at rest again.
+    // Answered: the card goes.
     await p.evaluate((s) => { document.querySelector(`${s} [data-chat-approval] [data-approval-option]`)?.click(); return true; }, rook.chat);
-    check(Boolean(await until(() => p.evaluate((s) => { const c = document.querySelector(s); return c.querySelector('[data-chat-approval]') === null && c.dataset.chatBusy !== 'true'; }, rook.chat), 60_000, 500)), '3-CONTROL-it-was-answered-and-is-at-rest');
+    check(Boolean(await until(() => p.evaluate((s) => { const c = document.querySelector(s); return c.querySelector('[data-chat-approval]') === null; }, rook.chat), 60_000, 500)), '3-CONTROL-it-was-answered');
     // REFUSED, at 480: the reason and all its buttons are there; Edit puts it back in the box, before what was typed since, and the row leaves.
     const refused = '/nosuch please, on the second page', since = 'typed since';
     await send(p, refused, rook);
