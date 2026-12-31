@@ -1,10 +1,9 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { renameOverSync } from '../core/atomic-rename.js';
 import type { DeckItem } from '../core/deck.js';
 import { accountWarnings } from '../core/deploy-account.js';
 import { accountNotice, DEPLOY_NOTICE_PREFIX, placeNotice, stoppedNotice } from '../core/deploy-notices.js';
 import { backTo, liveDeploy, placeState, type PlaceNow } from '../core/deploy-page.js';
 import { deployPlanView } from '../core/deploy-view.js';
+import { keptList, type KeptList } from './deploy-kept.js';
 import type { KeptTarget } from './deploy-targets.js';
 import type { DeployHost } from './deploy-host.js';
 
@@ -35,19 +34,22 @@ export class DeployWatch {
     /** Red once: since when. */
     readonly #once = new Map<string, number>();
     readonly #since = new Map<string, number>();
-    #away: Set<string>;
+    readonly #file: KeptList<string>;
+    #away = new Set<string>();
+    #loaded = false;
     #looking: Promise<void> | null = null;
     #stop: () => void;
 
     constructor(ports: DeployWatchPorts) {
         this.#ports = ports;
         this.#now = () => ports.now?.() ?? Date.now();
-        this.#away = new Set(this.#read());
+        this.#file = keptList(ports.file, 'away', (id): id is string => typeof id === 'string');
         const every = ports.every ?? timer, one = every(() => { void this.look(); }, EVERY_MS), two = every(() => { if (this.#once.size > 0) void this.look([...this.#once.keys()]); }, AGAIN_MS);
         this.#stop = () => { one(); two(); };
     }
 
     items(): DeckItem[] {
+        this.#load();
         const { accounts, targets } = this.#ports.deployment, awake = this.#ports.workspaces(), now = this.#now();
         const places = [...this.#wrong].filter(([id, i]) => targets.get(id) !== null && awake.includes(i.workspaceId ?? '')).map(([, i]) => i);
         const ofAccounts = accounts.list().flatMap((a) => {
@@ -93,6 +95,7 @@ export class DeployWatch {
         return this.#looking;
     }
     async #look(only?: readonly string[]): Promise<void> {
+        this.#load();
         const { accounts, desk, targets } = this.#ports.deployment, before = JSON.stringify(this.items()), now = this.#now();
         const still = new Set(accounts.list().flatMap((a) => accountWarnings(a, now).map((w) => `account:${a.id}:${w.kind}`)));
         for (const key of [...this.#since.keys()]) if (!still.has(key)) this.#since.delete(key);
@@ -129,11 +132,17 @@ export class DeployWatch {
 
     stop(): void { this.#stop(); }
 
-    #read(): string[] {
-        try { const kept = JSON.parse(readFileSync(this.#ports.file, 'utf8')) as unknown; return Array.isArray(kept) ? kept.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
+    /** Looked at again while its file cannot be read; what was put away since then is kept beside it. */
+    #load(): void {
+        if (this.#loaded) return;
+        const had = this.#file.get();
+        if (had === null) return;
+        this.#loaded = true;
+        this.#away = new Set([...had, ...this.#away]);
     }
     #keep(): void {
+        this.#load();
         // One that is not written down comes back after a restart, and no worse.
-        try { writeFileSync(`${this.#ports.file}.tmp`, JSON.stringify([...this.#away]), { mode: 0o600 }); renameOverSync(`${this.#ports.file}.tmp`, this.#ports.file); } catch { /* as said */ }
+        try { this.#file.set([...this.#away]); } catch { /* as said */ }
     }
 }
