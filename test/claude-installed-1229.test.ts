@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LAUNCH_FAILED } from '../src/core/claude-start-failure.js';
 import { planCliRepair, planCliUpdate } from '../src/core/cli-repair.js';
 import { cliAnswers, judgeProviderHealth, type ProviderHealth } from '../src/core/provider-health.js';
