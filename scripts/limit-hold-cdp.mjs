@@ -324,7 +324,7 @@ try {
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 
     // L6: the stream's own line of the week that ran out says the DAY it resets, six days away, whole beside a long account name (Tynn #1735).
-    await page.evaluate(`window.location.hash = '#genie://agent/${atlas.id}?tab=stream'; true`);
+    await call((id) => { window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; }, atlas.id);
     /** The line in the stream: its words, and whether all of them are seen. */
     const limitLine = () => call((name) => {
         const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
