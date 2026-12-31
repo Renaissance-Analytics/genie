@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { KEYS_SHOWN, type KeysRead } from '../core/deploy-keys.js';
+import type { KeysRead } from '../core/deploy-keys.js';
 import { billChange } from '../core/deploy-estimate.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
@@ -133,7 +133,8 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((r
 function ownKeyFirst(keys: KeysRead | undefined, adapter: ProviderAdapter, how: string): PersonFirst[] {
     const own = keys?.looked ? keys.found.filter((k) => k.own) : [], way = adapter.ways.find((w) => w.how === how);
     if (own.length === 0) return [];
-    return [{ what: `The sign-in Genie uses here stands in ${own.map((k) => `${k.file}, line ${k.line}`).slice(0, KEYS_SHOWN).join('; ')}. Take it out, end it at the provider and connect the account again.`, pageUrl: way?.how === 'key' ? way.pageUrl : way?.how === 'browser' ? way.end?.pageUrl ?? null : null }];
+    const named = own.slice(0, 5), more = own.length - named.length;
+    return [{ what: `The sign-in Genie uses here stands in ${named.map((k) => `${k.file}, line ${k.line}`).join('; ')}${more > 0 ? ` and ${more} more places` : ''}. Take it out, end it at the provider and connect the account again.`, pageUrl: way?.how === 'key' ? way.pageUrl : way?.how === 'browser' ? way.end?.pageUrl ?? null : null }];
 }
 
 /** The values that are secret, long enough to look for. */

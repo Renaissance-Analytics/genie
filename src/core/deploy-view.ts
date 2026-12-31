@@ -44,8 +44,8 @@ export interface DeployPlanView {
     readonly trial: string | null;
     /** Why it waits. */
     readonly why: string;
-    /** What looks like a key in it: file, line and kind. */
-    readonly keys: { readonly looked: boolean; readonly lines: readonly string[] } | null;
+    /** What looks like a key in it: file, line and kind; and what was not looked through. `found`: whether there is one at all. */
+    readonly keys: { readonly looked: boolean; readonly found?: boolean; readonly lines: readonly string[] } | null;
     /** The names to type before it can be approved: data that would be lost. */
     readonly type: readonly string[];
 }
@@ -84,7 +84,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys }:
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
-        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines },
     };
 }
 

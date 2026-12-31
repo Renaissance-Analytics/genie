@@ -131,7 +131,7 @@ export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'ag
     }
     const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);
     // No rule lets a key go out alone: what was read by others cannot be taken back.
-    if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: plan.keys.looked ? 'It holds what looks like a key.' : 'Genie could not look for keys in it.' };
+    if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: !plan.keys.looked ? 'Genie could not look for keys in it.' : plan.keys.found.length > 0 ? 'It holds what looks like a key.' : 'Genie could not look through all of it.' };
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
     const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];
     return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.` } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };

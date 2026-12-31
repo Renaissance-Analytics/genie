@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { renameOverSync } from '../core/atomic-rename.js';
-import { keysInText, type KeyAt, type KeysRead } from '../core/deploy-keys.js';
+import { KEY_SHAPES, MOST_KEYS, type KeyAt, type KeysRead, type NotRead } from '../core/deploy-keys.js';
 import { repositoryAt } from './deploy-branch.js';
 import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
 
@@ -15,8 +16,8 @@ import { GitDidNotAnswer, withinGitLimit } from './git-ports.js';
  * looked at and let pass is not asked about again.
  */
 export interface KeyLook {
-    /** `own`: the texts of the sign-in in use; where one is found. */
-    look(of: { readonly workspaceId: string; readonly url: string; readonly commit: string; readonly own: OwnTexts }): Promise<KeysRead | undefined>;
+    /** `own`: the texts of the sign-in in use; where one is found. Null: they could not be read, and then Genie did not look. */
+    look(of: { readonly workspaceId: string; readonly url: string; readonly commit: string; readonly own: OwnTexts | null }): Promise<KeysRead | undefined>;
     /** The person saw these and let the deploy go on. Never the account's own sign-in. */
     letPass(workspaceId: string, keys: KeysRead | undefined): void;
 }
@@ -34,13 +35,19 @@ const withGit: RunGit = (args, { cwd, env, input }) => withinGitLimit((limit) =>
 const AT_ONCE = 8 * 1024 * 1024;
 interface Blob { readonly id: string; readonly file: string; readonly size: number }
 
-/** `mode type id size<TAB>file`, each ended by NUL, so any name can be read. A submodule is another repository and has no text here. */
-function blobsOf(tree: string): Blob[] {
-    return tree.split('\0').flatMap((line) => {
-        const m = /^[0-7]+ blob ([0-9a-f]+) +([0-9]+)\t([^]+)$/.exec(line);
-        return m ? [{ id: m[1]!, size: Number(m[2]), file: m[3]! }] : [];
-    });
+/** `mode type id size<TAB>file`, each ended by NUL, so any name can be read. A submodule is another repository: its text is not here, and that is said. */
+function treeOf(tree: string): { readonly blobs: readonly Blob[]; readonly links: readonly NotRead[] } {
+    const blobs: Blob[] = [], links: NotRead[] = [];
+    for (const line of tree.split('\0')) {
+        const m = /^[0-7]+ (blob|commit) ([0-9a-f]+) +([0-9]+|-)\t([^]+)$/.exec(line);
+        if (m?.[1] === 'blob') blobs.push({ id: m[2]!, size: Number(m[3]), file: m[4]! });
+        else if (m) links.push({ file: m[4]!, what: 'a submodule', mark: digest(`submodule ${m[4]!} ${m[2]!}`) });
+        else if (line !== '') throw new Error('not every file was read');
+    }
+    return { blobs, links };
 }
+/** Git LFS keeps the file elsewhere and this in its place. */
+const lfsOf = (text: string): string | null => (text.length > 1024 ? null : /^version https:[/][/]git-lfs[.]github[.]com[/]spec[/]v1\n(?:[^]*\n)?oid ([^\n]+)\n/.exec(text)?.[1] ?? null);
 function inParts(blobs: readonly Blob[]): Blob[][] {
     const parts: Blob[][] = [];
     let size = Infinity;
@@ -52,37 +59,89 @@ function inParts(blobs: readonly Blob[]): Blob[][] {
 }
 
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32);
-const lineAt = (text: string, at: number): number => text.slice(0, at).split('\n').length;
 
-function keysIn(file: string, raw: string, own: OwnTexts): KeyAt[] {
-    // A file in UTF-16 reads the same without its zeros.
-    const text = raw.replaceAll('\0', ''), mine = own(text);
-    const found = [
-        ...mine.map((at) => ({ file, line: lineAt(text, at), what: 'the sign-in Genie uses here', mark: 'own', own: true })),
-        ...keysInText(text).filter((k) => !mine.some((at) => at < k.at + k.text.length && k.at <= at)).map((k) => ({ file, line: lineAt(text, k.at), what: k.what, mark: digest(k.text), own: false })),
-    ];
-    return found.filter((k, i) => found.findIndex((o) => o.line === k.line && o.mark === k.mark) === i);
+/**
+ * THE SHAPES ARE LOOKED FOR IN A WORKER: a large file takes a second or more, and every window of this Genie waits for the host's thread meanwhile. The worker is given a text
+ * and where the account's own sign-in stands in it, and answers with line, kind and digest: no key comes back. The lines are counted once, going forward.
+ * Its source is a text, never a function's `toString()`, which the bundler rewrites (main/files-watch-worker.ts measured that).
+ */
+const WORKER_SOURCE = [
+    "const { parentPort, workerData } = require('node:worker_threads');",
+    "const { createHash } = require('node:crypto');",
+    "const shapes = workerData.shapes.map(([what, source, flags]) => [what, new RegExp(source, flags)]);",
+    "parentPort.on('message', ({ text, own }) => {",
+    "    const mine = new Set(own), hits = own.map((at) => ({ at, what: null, mark: 'own' }));",
+    '    let cut = false;',
+    '    for (const [what, shape] of shapes) for (const m of text.matchAll(shape)) {',
+    '        if (hits.length > workerData.most + own.length) { cut = true; break; }',
+    '        // The sign-in itself, or a word right around it, is said once.',
+    '        const head = m[0].slice(0, 400).split(workerData.newline, 1)[0].length;',
+    '        let isOwn = false;',
+    '        if (mine.size > 0) for (const at of own) if (at >= m.index && at < m.index + head) { isOwn = true; break; }',
+    "        if (!isOwn) hits.push({ at: m.index, what, mark: createHash('sha256').update(m[0]).digest('hex').slice(0, 32) });",
+    '    }',
+    '    hits.sort((a, b) => a.at - b.at);',
+    '    const said = new Set(), found = [];',
+    '    let line = 1, next = text.indexOf(workerData.newline);',
+    '    for (const { at, what, mark } of hits) {',
+    '        while (next !== -1 && next < at) { line += 1; next = text.indexOf(workerData.newline, next + 1); }',
+    "        const key = line + ' ' + mark;",
+    '        if (!said.has(key)) { said.add(key); found.push({ line, what, mark }); }',
+    '    }',
+    '    parentPort.postMessage({ found, cut });',
+    '});',
+].join('\n');
+
+interface Seen { readonly found: readonly { readonly line: number; readonly what: string | null; readonly mark: string }[]; /** There are more in it. */ readonly cut: boolean }
+interface Looker { in(file: string, raw: string, own: OwnTexts): Promise<{ readonly found: readonly KeyAt[]; readonly cut: boolean }>; end(): Promise<unknown> }
+function looker(): Looker {
+    const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { shapes: KEY_SHAPES.map(([what, shape]) => [what, shape.source, shape.flags]), most: MOST_KEYS, newline: '\n' } });
+    let broken: Error | null = null, waits: { readonly done: (seen: Seen) => void; readonly not: (error: Error) => void } | null = null;
+    const fail = (error: Error): void => { broken = error; waits?.not(error); waits = null; };
+    worker.on('message', (seen: Seen) => { waits?.done(seen); waits = null; });
+    worker.on('error', fail);
+    worker.on('exit', () => fail(new Error('the look was ended')));
+    return {
+        in: async (file, raw, own) => {
+            // A file in UTF-16 reads the same without its zeros.
+            const text = raw.includes('\0') ? raw.replaceAll('\0', '') : raw;
+            const { found, cut } = await new Promise<Seen>((done, not) => { if (broken) { not(broken); return; } waits = { done, not }; worker.postMessage({ text, own: own(text) }); });
+            return { cut, found: found.map(({ line, what, mark }) => (what === null ? { file, line, what: 'the sign-in Genie uses here', mark, own: true } : { file, line, what, mark, own: false })) };
+        },
+        end: () => worker.terminate(),
+    };
 }
 
-/** Every file of one commit. Thrown: it could not be read. */
-export async function keysAtCommit(folder: string, url: string, commit: string, own: OwnTexts, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): Promise<KeyAt[]> {
+/** Every file of one commit. Thrown: it could not be read. More than anybody goes through: `tooMany`, and of the found ones only the account's own sign-in counts. */
+export async function keysAtCommit(folder: string, url: string, commit: string, own: OwnTexts, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): Promise<{ readonly found: readonly KeyAt[]; readonly unread: readonly NotRead[]; readonly tooMany: boolean }> {
     await mkdir(folder, { recursive: true });
     const cwd = await mkdtemp(join(folder, 'look-'));
     const all = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', SSH_ASKPASS_REQUIRE: 'never', GIT_ALLOW_PROTOCOL: 'https:ssh', GIT_CEILING_DIRECTORIES: folder, ...env };
     const git = (args: readonly string[], input?: string): Promise<string> => run(args, { cwd, env: all, ...(input === undefined ? {} : { input }) });
+    let eyes: Looker | null = null, cut = false;
     try {
         await git(['init', '--quiet', '--bare', '--template=', '.']);
         await git(['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--', url, commit]);
-        const blobs = blobsOf(await git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit])), found: KeyAt[] = [];
+        const { blobs, links } = treeOf(await git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit])), found: KeyAt[] = [], mine: KeyAt[] = [], unread: NotRead[] = [];
+        eyes = looker();
         for (const part of inParts(blobs)) {
             // Split at a word made for this one reading: sizes are of bytes, and what comes back is text.
             const word = `genie-${randomUUID()}`, text = await git(['cat-file', `--batch=${word} %(objectname)`], part.map((b) => `${b.id}\n`).join(''));
             const files = text.split(`${word} `).slice(1);
             if (files.length !== part.length || files.some((f, i) => !f.startsWith(part[i]!.id))) throw new Error('not every file was read');
-            for (const [i, blob] of part.entries()) found.push(...keysIn(blob.file, files[i]!.slice(blob.id.length + 1), own));
+            for (const [i, blob] of part.entries()) {
+                const text = files[i]!.slice(blob.id.length + 1), kept = lfsOf(text);
+                if (kept !== null) unread.push({ file: blob.file, what: 'a file in Git LFS', mark: digest(`lfs ${kept}`) });
+                const seen = await eyes.in(blob.file, text, own);
+                cut ||= seen.cut;
+                for (const key of seen.found) (key.own ? mine : found).push(key);
+            }
+            // One text can hold very many, and a repository very many texts: what is over the limit is not gathered.
+            if (found.length > MOST_KEYS) { cut = true; found.length = 0; }
         }
-        return found;
+        return { found: [...mine, ...found], unread: [...unread, ...links], tooMany: cut };
     } finally {
+        await eyes?.end();
         await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
     }
 }
@@ -105,17 +164,21 @@ export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.Proce
             const no = (reason: string): KeysRead => ({ looked: false, reason });
             if (repositoryAt(url) !== url) return no('the repository has no address that Genie can read.');
             if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return no('the commit is not known in full.');
-            let found: KeyAt[];
+            if (own === null) return no('the sign-in Genie uses there could not be read on this computer.');
+            let read: Awaited<ReturnType<typeof keysAtCommit>>;
             // git's own words may quote an address with a password.
-            try { found = await keysAtCommit(folder, url, commit, own, run, env); } catch (error) { return no(error instanceof GitDidNotAnswer ? 'reading the repository took too long.' : 'the repository could not be read.'); }
-            const pass = passed()?.[workspaceId], left = found.filter((k) => k.own || !(Array.isArray(pass) && pass.includes(k.mark)));
-            return left.length === 0 ? undefined : { looked: true, found: left };
+            try { read = await keysAtCommit(folder, url, commit, own, run, env); } catch (error) { return no(error instanceof GitDidNotAnswer ? 'reading the repository took too long.' : 'the repository could not be read.'); }
+            // The account's own sign-in in there comes before all else: nothing lets it pass.
+            if (read.tooMany) { const mine = read.found.filter((k) => k.own); return mine.length > 0 ? { looked: true, found: mine.slice(0, MOST_KEYS) } : no(`more than ${MOST_KEYS} places look like a key, too many to show.`); }
+            const kept = passed()?.[workspaceId], pass = new Set(Array.isArray(kept) ? kept : []), left = read.found.filter((k) => k.own || !pass.has(k.mark)), unread = read.unread.filter((n) => !pass.has(n.mark));
+            if (unread.length > MOST_KEYS && !left.some((k) => k.own)) return no(`more than ${MOST_KEYS} files of it are in Git LFS or in submodules.`);
+            return left.length + unread.length === 0 ? undefined : { looked: true, found: left, ...(unread.length === 0 ? {} : { unread }) };
         },
         letPass: (workspaceId, keys) => {
             if (!keys?.looked) return;
             const all = passed();
             if (all === null) return;
-            const marks = keys.found.filter((k) => !k.own).map((k) => k.mark);
+            const marks = [...keys.found.filter((k) => !k.own), ...(keys.unread ?? [])].map((k) => k.mark);
             mkdirSync(dirname(file), { recursive: true });
             writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, [workspaceId]: [...new Set([...(all[workspaceId] ?? []), ...marks])] }), { mode: 0o600 });
             renameOverSync(`${file}.tmp`, file);
