@@ -6,6 +6,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPEARS_MS, CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_PERSON_CLOSES, type ClosePorts } from '../src/core/close-question.js';
+import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
+import { dismissedByTime } from '../src/core/genie-notices.js';
 import { MainErrorBook, dismissMainError } from '../src/core/main-errors.js';
 import type { LostEdit, UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { LostEdits } from '../src/main/lost-edits.js';
@@ -16,29 +18,85 @@ import { keepFilesWith, workspacesIn } from '../src/renderer/kept-files.js';
 import { useSnapshot } from '../src/renderer/use-snapshot.js';
 import { shelfRig } from './helpers/unsaved-shelf.js';
 
-/** WHAT IS LEFT OVER (Tynn #1360): edits of a workspace that is gone do not stay for ever, and edits lost at a close are said at the next start. */
+/** WHAT IS LEFT OVER (Tynn #1360): after 30 days Genie says which edits are of a workspace that is gone, and removes them at the person's word only; edits lost at a close are said at the next start. */
 const DAY = 24 * 60 * 60 * 1000, HERE: UnsavedPlace = { machine: '', workspaceId: 'harbour' };
 const file = (path: string, text: string) => ({ path, text, read: { text: 'one', sha: 's1' } });
 let home: string, now: number;
-beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'genie-left-')); now = 1_800_000_000_000; });
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'genie-left-')); now = 1_800_000_000_000; due = []; });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); keepFilesWith(null); });
-const open = () => openUnsavedFiles(home, { log: () => {}, now: () => now });
+/** What the notice about edits of a workspace that is gone names now. */
+let due: readonly string[];
+const open = () => openUnsavedFiles(home, { log: () => {}, now: () => now, due: (paths) => { due = paths; } });
 const names = () => { try { return readdirSync(join(home, 'unsaved-files')); } catch { return []; } };
 
 describe('a workspace that is gone', () => {
     /** Typed, and its page left: nobody shows it. */
     const typed = (at = HERE) => { const shelf = open(); shelf.leave(at, 'p1', [file('a.txt', 'typed')]); return shelf; };
 
-    it('keeps its edits for 30 days, also when Genie starts again meanwhile', () => {
+    it('says nothing for 30 days, also when Genie starts again meanwhile; then it names its files, and removes none of them', () => {
         typed().workspaces('', ['orbit']);
         now += 30 * DAY - 1;
         const again = open();
         again.workspaces('', ['orbit']);
-        expect(again.unsaved('')).toEqual(['a.txt']);
+        expect([due, again.unsaved('')]).toEqual([[], ['a.txt']]);
         now += 1;
         open().workspaces('', ['orbit']);
-        expect(names()).toEqual([]);
-        expect(open().unsaved('')).toEqual([]);
+        expect([due, names().length]).toEqual([['a.txt'], 1]);
+        now += 400 * DAY; due = [];
+        open().workspaces('', ['orbit']);
+        expect([due, open().unsaved('')]).toEqual([['a.txt'], ['a.txt']]);
+    });
+
+    it('they go when the person says so: those that were named, and no other', () => {
+        const shelf = typed();
+        shelf.workspaces('', ['orbit']);
+        now += 29 * DAY;
+        shelf.leave({ ...HERE, workspaceId: 'pier' }, 'p1', [file('b.txt', 'later')]);
+        shelf.workspaces('', ['orbit']);
+        now += DAY;
+        shelf.workspaces('', ['orbit']);
+        expect(due).toEqual(['a.txt']);
+        shelf.removeDue();
+        expect([due, open().unsaved('')]).toEqual([[], ['b.txt']]);
+    });
+
+    it('the workspace is there again: nothing is named any more, and nothing goes', () => {
+        const shelf = typed();
+        shelf.workspaces('', []);
+        now += 31 * DAY;
+        shelf.workspaces('', []);
+        expect(due).toEqual(['a.txt']);
+        shelf.workspaces('', ['harbour']);
+        shelf.removeDue();
+        expect([due, open().unsaved('')]).toEqual([[], ['a.txt']]);
+    });
+
+    it('it is a notice with a button of its own: its time does not press it, and closing another notice does not either', async () => {
+        const book = new MainErrorBook(), remove = vi.fn();
+        book.editsLeftOver(['a.txt']); book.editsLeftOver(['a.txt', 'b.docx']);
+        const [item, ...more] = book.deckItems();
+        expect(more).toEqual([]);
+        expect(item).toMatchObject({ notice: 'action', title: 'Unsaved edits in a.txt, b.docx are still kept. Their workspace has not been in Genie for 30 days.\nTo use them, add the workspace again. They stay until you remove them.', answer: { options: [{ id: 'remove-left-over', label: 'Remove these edits' }] } });
+        expect(dismissedByTime(item!)).toBe(false);
+        expect(resolveDeckAnswer(item!, 'dismiss')).toMatchObject({ kind: 'refused' });
+        const other = book.record('agent-host', new Error('lost')).error.id;
+        await dismissMainError(book, other, async () => {}, () => {}, remove);
+        expect(remove).not.toHaveBeenCalled();
+        expect(resolveDeckAnswer(item!, 'remove-left-over')).toEqual({ kind: 'dismiss-main-error', id: item!.id });
+        expect(await dismissMainError(book, item!.id, async () => {}, () => {}, () => { remove(); book.editsLeftOver([]); })).toBe(true);
+        expect([remove.mock.calls.length, book.deckItems()]).toEqual([1, []]);
+    });
+
+    it('none are left over: there is no notice', () => {
+        const book = new MainErrorBook();
+        book.editsLeftOver(['a.txt']); book.editsLeftOver([]);
+        expect(book.deckItems()).toEqual([]);
+    });
+
+    it('main puts the two together', () => {
+        const main = readFileSync(join(__dirname, '../src/main/main.ts'), 'utf8');
+        expect(main).toContain('due: (paths) => { mainErrors.editsLeftOver(paths); }');
+        expect(main).toContain('() => { unsavedShelf?.removeDue(); }');
     });
 
     it('one that exists has no limit', () => {
@@ -58,13 +116,13 @@ describe('a workspace that is gone', () => {
         again.workspaces('', []);
         now += 29 * DAY;
         again.workspaces('', []);
-        expect(open().unsaved('')).toEqual(['a.txt']);
+        expect([due, open().unsaved('')]).toEqual([[], ['a.txt']]);
     });
 
-    it('time alone removes nothing: only a list that is read without it does', () => {
+    it('time alone says nothing: only a list that is read without it does', () => {
         typed().workspaces('', []);
         now += 400 * DAY;
-        expect(open().unsaved('')).toEqual(['a.txt']);
+        expect([open().unsaved(''), due]).toEqual([['a.txt'], []]);
     });
 
     it('says nothing of another machine', () => {
@@ -72,16 +130,17 @@ describe('a workspace that is gone', () => {
         shelf.workspaces('', []);
         now += 31 * DAY;
         shelf.workspaces('', []);
-        expect(shelf.unsaved('relay:7')).toEqual(['a.txt']);
+        expect([shelf.unsaved('relay:7'), due]).toEqual([['a.txt'], []]);
     });
 
-    it('a panel that shows it keeps it', () => {
+    it('a panel shows it: it is not left over', () => {
         const shelf = open();
         shelf.put(HERE, 'p1', [file('a.txt', 'typed')], []);
         shelf.workspaces('', []);
         now += 31 * DAY;
         shelf.workspaces('', []);
-        expect(shelf.unsaved('')).toEqual(['a.txt']);
+        shelf.removeDue();
+        expect([due, shelf.unsaved('')]).toEqual([[], ['a.txt']]);
     });
 
     it('a clock that was set back starts it again', () => {
@@ -91,10 +150,10 @@ describe('a workspace that is gone', () => {
         shelf.workspaces('', []);
         now += 29 * DAY;
         shelf.workspaces('', []);
-        expect(shelf.unsaved('')).toEqual(['a.txt']);
+        expect(due).toEqual([]);
         now += DAY;
         shelf.workspaces('', []);
-        expect(shelf.unsaved('')).toEqual([]);
+        expect(due).toEqual(['a.txt']);
     });
 
     it('the date does not change what comes back', () => {
@@ -109,9 +168,9 @@ describe('a workspace that is gone', () => {
         registerUnsavedFiles(ipc as never, shelf, () => {});
         const say = (...args: unknown[]) => on.get('genie:unsaved-files-workspaces')!({ sender: { id: 1, on: () => {}, once: () => {}, send: () => {} } } as never, ...args);
         for (const bad of [[], [''], ['', null], ['', 'harbour'], ['', [1]], [7, []]]) { say(...bad); now += 31 * DAY; say(...bad); }
-        expect(shelf.unsaved('')).toEqual(['a.txt']);
+        expect(due).toEqual([]);
         say('', []); now += 31 * DAY; say('', []);
-        expect(shelf.unsaved('')).toEqual([]);
+        expect(due).toEqual(['a.txt']);
     });
 });
 
