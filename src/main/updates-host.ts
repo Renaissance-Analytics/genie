@@ -3,7 +3,7 @@ import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
 import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
-import { recordShutdown, recordThenStopAll } from './shutdown-record.js';
+import { recordThenStopAll } from './shutdown-record.js';
 import { AUTO_CHECK, UpdateHost, type DrainAgentsPort, type UpdateHostOptions, type UpdateState, type UpdaterPort } from './updater.js';
 import type { HostApiDeps } from './host-api.js';
 
@@ -532,10 +532,8 @@ export function updaterHelperEnv(env: NodeJS.ProcessEnv, genieHome: string): Nod
 export function hostDrainAgents(input: {
     agents: () => readonly { id: string; name: string }[];
     probe: (id: AgentId) => { running: boolean; turnState: string; inTurn?: boolean | undefined } | null;
-    /** The saved agents a restore has not started yet (Tynn #754): the record keeps them. */
-    readPending?: () => Promise<{ readonly running: readonly string[]; readonly interrupted: readonly string[] }>;
-    writeRunningAtQuit: (ids: readonly AgentId[]) => Promise<void>;
-    writeInterruptedAtQuit: (ids: readonly AgentId[]) => Promise<void>;
+    /** Who comes back, on disk (shutdown-record.ts). */
+    record: () => Promise<unknown>;
     stopAll: (onLeft?: (left: number) => void) => Promise<void>;
     onRecordError?: (error: unknown) => void;
     waitForSafe?: DrainAgentsPort['waitForSafe'];
@@ -549,13 +547,7 @@ export function hostDrainAgents(input: {
         live: () => input.agents().filter((a) => input.probe(a.id as AgentId)?.running === true).map((a) => ({ id: a.id, name: a.name })),
         stopAll: recordThenStopAll({
             markRecorded: () => {},
-            record: () => recordShutdown({
-                agents: input.agents,
-                probe: input.probe,
-                ...(input.readPending ? { pending: input.readPending } : {}),
-                markRunningAtQuit: input.writeRunningAtQuit,
-                markInterruptedAtQuit: input.writeInterruptedAtQuit,
-            }),
+            record: input.record,
             stopAll: input.stopAll,
             ...(input.onRecordError ? { onRecordError: input.onRecordError } : {}),
         }),

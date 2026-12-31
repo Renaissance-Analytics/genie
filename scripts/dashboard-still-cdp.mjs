@@ -8,6 +8,8 @@
  *   3. "Dismiss all older" is done, and its button goes.
  *   4. An agent is taken over in a terminal: the legend of the marks comes.
  *   5. Agents set to work: more is counted in the header.
+ *   6. The numbers on the tabs (Tynn #1611): none, 9, 10, 99 and 100 of each, each from a fresh start, move no tab at 1440, 1100 and 480, the
+ *      chat closed and open; and what needs the person is told from what is new without a title or a colour, alone and together.
  *
  *   node scripts/dashboard-still-cdp.mjs [out-dir]     each at a window of 1440, 1050 and 480, each from a fresh start
  *
@@ -47,8 +49,9 @@ const stub = resolve('scripts/stub-codex.mjs');
 chmodSync(stub, 0o755);
 const PLAN = join(tmpdir(), 'genie-stub-codex-plan');
 
-async function at(width, height) {
-    const as = `${width}`, began = Date.now();
+/** A Genie of its own, on a home with the six agents and what `seed` puts there. */
+async function started(as, seed) {
+    const began = Date.now();
     const root = mkdtempSync(join(tmpdir(), 'dashboard-still-')), genie = join(root, '.genie'), runtime = join(genie, 'runtime'), workspace = join(root, 'northwind');
     for (const dir of [runtime, workspace, join(root, 'AppData', 'Roaming'), join(root, 'AppData', 'Local')]) mkdirSync(dir, { recursive: true });
     const now = new Date().toISOString();
@@ -56,10 +59,7 @@ async function at(width, height) {
     writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'northwind', path: workspace }]));
     writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({ id: a.id, workspaceId: 'northwind', provider: 'codex', name: a.name, instructions: null, threadId: null, createdAt: now, lastUsedAt: null, mode: 'manual', accessScope: 'none' }))));
     writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }));
-    // Two of an agent that is there no more, one of an agent that is: all three older than a day.
-    const asked = (id, agent, what) => ({ id, key: id, agentId: agent.id, agentName: agent.name, workspaceId: 'northwind', questions: [{ header: what, question: `${what}: which one?`, options: [{ label: 'The first' }, { label: 'The second' }] }], priority: 'normal', askedAt: new Date(began - 2 * DAY).toISOString() });
-    const gone = { id: `agent_${'9a'.repeat(16)}`, name: 'changelog-writer' };
-    writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [asked('q_still0001', gone, 'Changelog'), asked('q_still0002', gone, 'Release date'), asked('q_still0003', AGENTS[1], 'Docs')] }));
+    seed({ genie, runtime, began });
     seedWhatsNewSeen(genie);
     const env = {
         ...process.env, HOME: root, USERPROFILE: root, APPDATA: join(root, 'AppData', 'Roaming'), LOCALAPPDATA: join(root, 'AppData', 'Local'), GENIE_HOME: genie,
@@ -80,6 +80,30 @@ async function at(width, height) {
         }
         return host === null || !alive(host);
     };
+    const page = async () => {
+        const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 120_000, 500);
+        if (!target) throw new Error('the window never appeared on its debugger port');
+        const p = await Page.connect(target.webSocketDebuggerUrl);
+        await waitForPageProbe(p);
+        return p;
+    };
+    const end = async (p) => {
+        p?.close();
+        rmSync(PLAN, { force: true }); rmSync(`${PLAN}.result`, { force: true });
+        check(await stop(), `${as}-z-everything-started-is-ended`);
+        try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
+    };
+    return { page, end };
+}
+
+async function at(width, height) {
+    const as = `${width}`;
+    const { page, end } = await started(as, ({ runtime, began }) => {
+        // Two of an agent that is there no more, one of an agent that is: all three older than a day.
+        const asked = (id, agent, what) => ({ id, key: id, agentId: agent.id, agentName: agent.name, workspaceId: 'northwind', questions: [{ header: what, question: `${what}: which one?`, options: [{ label: 'The first' }, { label: 'The second' }] }], priority: 'normal', askedAt: new Date(began - 2 * DAY).toISOString() });
+        const gone = { id: `agent_${'9a'.repeat(16)}`, name: 'changelog-writer' };
+        writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [asked('q_still0001', gone, 'Changelog'), asked('q_still0002', gone, 'Release date'), asked('q_still0003', AGENTS[1], 'Docs')] }));
+    });
     let p = null;
     const shot = (name) => p.shot(join(OUT, `${OS}-${as}-${name}.png`));
     const there = (selector) => p.evaluate((s) => document.querySelector(s) !== null, selector);
@@ -97,10 +121,7 @@ async function at(width, height) {
         check(seen.things >= names.length && words === '', name, words === '' ? { stood: seen.things } : words);
     };
     try {
-        const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 120_000, 500);
-        if (!target) throw new Error('the window never appeared on its debugger port');
-        p = await Page.connect(target.webSocketDebuggerUrl);
-        await waitForPageProbe(p);
+        p = await page();
         await p.size(width, height);
         await closeWhatsNew((e) => p.evaluate(e));
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
@@ -165,13 +186,77 @@ async function at(width, height) {
         check(false, `${as}-the-run-finished`, error instanceof Error ? error.stack : String(error));
         try { await p?.shot(join(OUT, `${OS}-${as}-99-at-the-failure.png`)); } catch { /* gone */ }
     } finally {
-        p?.close();
-        rmSync(PLAN, { force: true }); rmSync(`${PLAN}.result`, { force: true });
-        check(await stop(), `${as}-z-everything-started-is-ended`);
-        try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch { /* the runner cleans up */ }
+        await end(p);
+    }
+}
+
+// ── 6. THE NUMBERS ON THE TABS ──
+const stood = [];
+/** `news` events nobody has seen, the first `asks` of them asking the person; `pins`; or, `alert`, a leaked secret still open whose row was seen: it needs the person and nothing is new. */
+async function counted(name, { news = 0, asks = 0, pins = 0, alert = false }, said, pictures) {
+    const as = `6-${name}`;
+    const { page, end } = await started(as, ({ genie, runtime, began }) => {
+        const who = AGENTS[1], from = { agentId: who.id, agentName: who.name, workspaceId: 'northwind', workspaceName: 'Northwind' };
+        writeFileSync(join(runtime, 'pins.json'), JSON.stringify({ v: 1, pins: Array.from({ length: pins }, (_, i) => ({ id: `pin_n${i}`, kind: 'info', title: `Note ${i + 1}`, text: `Note ${i + 1}.`, ...from, at: began - i * 60_000, pinnedAt: began - i * 60_000, rev: 1, seen: i === 0 ? 0 : 1 })) }));
+        const rows = Array.from({ length: news }, (_, i) => ({ id: `count:${i}`, kind: i < asks ? 'question' : 'finished', workspaceId: 'northwind', agentId: who.id, who: who.name, detail: i < asks ? 'Which one?' : 'Finished', at: began - (i + 1) * 60_000 }));
+        const seen = {};
+        if (alert) {
+            const key = 'acme/storefront:secret-scanning:3', about = { ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3' }, when = began - 60_000;
+            writeFileSync(join(genie, 'security-notices.json'), JSON.stringify({ alerts: [{ key, ...about, at: when, handled: null, github: { state: 'open', reason: null } }], dismissed: [] }));
+            rows.push({ id: 'count:alert', kind: 'ghsecurity', workspaceId: null, agentId: null, who: null, detail: 'Security alert', at: when, about: [{ ...about, deckId: `genie:security:${key}` }] });
+            seen.owner = ['count:alert'];
+        }
+        writeFileSync(join(genie, 'activity-log.json'), JSON.stringify({ version: 1, rows, seen }));
+    });
+    let p = null;
+    try {
+        p = await page();
+        await p.size(1440, 900);
+        await closeWhatsNew((e) => p.evaluate(e));
+        await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
+        const TOP = `${BOARD} [data-dashboard-top]`;
+        const read = () => p.evaluate((top) => [...['activity-new', 'activity-needs', 'pins-count'].map((x) => document.querySelector(`${top} [data-${x}]`)?.textContent.match(/^[0-9]+[+]?/)?.[0] ?? null), document.querySelectorAll(`${top} [data-dashboard-tab]`).length], TOP);
+        const right = await until(async () => JSON.stringify(await read()) === JSON.stringify([...said, 3]), 60_000, 300);
+        check(Boolean(right), `${as}-CONTROL-the-numbers-are-said`, await read());
+        const hands = await p.evaluate((top) => ['new', 'needs'].map((x) => (document.querySelector(`${top} [data-activity-${x}] svg`)?.getBoundingClientRect().width ?? 0) > 5), TOP);
+        check(hands[0] === false && hands[1] === (said[1] !== null), `${as}-what-needs-the-person-has-a-hand-and-what-is-new-has-none`, hands);
+        // What needs the person, and a pin not looked at, are filled in their colour; what is new is as quiet as how many agents there are.
+        const [quiet, ...grounds] = await p.evaluate((top) => ['agents-count', 'activity-new', 'activity-needs', 'pins-count'].map((x) => { const e = document.querySelector(`${top} [data-${x}]`); return e && getComputedStyle(e).backgroundColor; }), TOP);
+        check(Boolean(quiet) && grounds.every((ground, i) => ground === null || (ground === quiet) === (i === 0)), `${as}-what-needs-the-person-and-a-new-pin-are-filled-and-what-is-new-is-quiet`, [quiet, ...grounds]);
+        for (const [width, over] of [[1440, false], [1100, false], [480, false], [480, true]]) {
+            await p.size(width, 900); await sleep(500);
+            if (over) check(await p.evaluate(() => { const b = document.querySelector('[data-chat-strip]'); b?.click(); return b !== null; }), `${as}-CONTROL-the-chat-opens-over-it`);
+            await sleep(over ? 700 : 0);
+            stood.push({ name, where: `${width}${over ? '-chat-opened' : ''}`, ...await p.evaluate((top) => {
+                const bar = document.querySelector(top).getBoundingClientRect(), tabs = [...document.querySelectorAll(`${top} [data-dashboard-tab]`)].map((e) => e.getBoundingClientRect());
+                return { left: tabs.map((b) => Math.round(b.left * 10) / 10), whole: tabs.every((b) => b.left >= bar.left && b.right <= bar.right) };
+            }, TOP) });
+            if (over) for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        }
+        if (pictures) for (const [theme, width] of [['dark', 1440], ['dark', 480], ['light', 480], ['light', 1440]]) {
+            await p.evaluate((v) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), theme);
+            const lit = await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, theme === 'dark'), 10_000);
+            check(Boolean(lit), `${as}-CONTROL-${width}-is-${theme}`);
+            await p.size(width, 900); await sleep(600);
+            await p.shot(join(OUT, `${OS}-${as}-${width}-${theme}.png`));
+        }
+    } catch (error) {
+        check(false, `${as}-the-run-finished`, error instanceof Error ? error.stack : String(error));
+    } finally {
+        await end(p);
     }
 }
 
 for (const [width, height] of [[1440, 900], [1050, 800], [480, 900]]) await at(width, height);
+await counted('none', {}, [null, null, null], true);
+await counted('only-new', { news: 7 }, ['7', null, null], true);
+await counted('only-need-you', { alert: true }, [null, '1', null], true);
+await counted('both', { news: 7, asks: 2 }, ['7', '2', null], true);
+for (const [n, word] of [[9, '9'], [10, '10'], [99, '99'], [100, '99+']]) await counted(`${n}-of-each`, { news: n, asks: n, pins: n }, [word, word, word], n === 100);
+for (const where of ['1440', '1100', '480', '480-chat-opened']) {
+    const all = stood.filter((x) => x.where === where), said = all.map((x) => [x.name, ...x.left]);
+    check(all.length === 8 && all.every((x) => x.left.length === 3 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `6-no-number-moves-a-tab-at-${where}`, said);
+    check(all.length === 8 && all.every((x) => x.whole), `6b-every-tab-is-whole-at-${where}`);
+}
 console.log(`### dashboard-still=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
 process.exit(failures.length === 0 ? 0 : 1);
