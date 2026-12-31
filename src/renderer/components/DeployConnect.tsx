@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ACCESS_WORDS, CAPABILITY_WORDS, type Capability, type ConnectHow } from '../../core/deploy-account.js';
 import type { DeployPage, PageAccount, PageWay } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, type CloudName } from '../../core/deploy-view.js';
+import { givenDay } from '../day.js';
 import { usePressing, type Deployment } from '../use-deployment.js';
 import { CloudMark } from './CloudMark.js';
 import { ProviderPicks } from './deploy-parts.js';
@@ -92,7 +93,7 @@ function Connected({ account, page, workspaceId, act, touch, onClose }: { accoun
     const same = picked.length === account.workspaces.length && picked.every((id) => account.workspaces.includes(id));
     return (
         <>
-            <div data-deploy-connected={account.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm ${LINE}`}><Icon name="circle-check" size="sm" className="text-[var(--success)]" /><span className="font-medium [overflow-wrap:anywhere]">{account.label}</span><span className={MUTED}>{account.how === 'key' ? 'connected with a key' : 'signed in, in the browser'}{account.expiresAt === null ? '' : `, it ends on ${new Date(account.expiresAt).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })}`}</span></div>
+            <div data-deploy-connected={account.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm ${LINE}`}><Icon name="circle-check" size="sm" className="text-[var(--success)]" /><span className="font-medium [overflow-wrap:anywhere]">{account.label}</span><span className={MUTED}>{account.how === 'key' ? 'connected with a key' : 'signed in, in the browser'}{account.expiresAt === null ? '' : `, it ends on ${givenDay(account.expiresAt, { year: true })}`}</span></div>
             {wide ? <Callout color="amber" icon={<Icon name="shield-alert" size="sm" />}><p className="text-[13px]"><span className="font-medium">This {what} may do more than Genie needs.</span> {wide.says}</p></Callout> : null}
             <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-medium">What this {what} allows</h3>

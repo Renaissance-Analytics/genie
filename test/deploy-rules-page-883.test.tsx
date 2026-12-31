@@ -255,7 +255,7 @@ describe('the page', () => {
 describe('a service that was there before Genie', () => {
     it('managed: since when, by whom, and the way to stop', async () => {
         const w = world(pageOf({ places: [placeOf({ managed: { since: Date.UTC(2026, 11, 5, 12), by: 'you' } })] }), PLACE);
-        expect(host.querySelector('[data-managed="yes"]')!.textContent).toContain('Managed since Dec 5, 2026, by you');
+        expect(host.querySelector('[data-managed="yes"]')!.textContent).toContain(`Managed since ${new Date(2026, 11, 5).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}, by you`);
         await click(button('stop-managing'));
         expect(w.sent()).toEqual([{ do: 'stop-managing', placeId: 'p-1' }]);
     });

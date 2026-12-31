@@ -4,6 +4,7 @@ import type { DeckItem } from '../../core/deck.js';
 import { CAPABILITY_WORDS, endedWords, type ConnectHow } from '../../core/deploy-account.js';
 import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, lastDeploy, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, type CloudName } from '../../core/deploy-view.js';
+import { givenDay } from '../day.js';
 import { useOnlyLook } from '../only-look.js';
 import { useOnPage } from '../on-page.js';
 import { useDeployment, usePressing, type Deployment, type Pressing } from '../use-deployment.js';
@@ -306,7 +307,7 @@ function Account({ account, workspaces, costs, clock, may, touch, press, used }:
                 </div>
                 <div className="shrink-0 text-right">
                     <p className={`text-sm tabular-nums ${known ? 'font-semibold' : 'text-[var(--fg-3)]'}`} title={typeof costs === 'string' ? costs : undefined}>{known ? moneyList(known.spent) || 'Nothing yet' : account.costs && costs === undefined && !out ? '' : 'Not known'}</p>
-                    {known === null ? null : <p className={`tabular-nums ${MUTED}`}>{old ? `as of ${new Date(asOf!).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : known.end === null ? 'this month' : <>about {aboutWords(known.end)}<span className={NARROW_OFF}> by month end</span></>}</p>}
+                    {known === null ? null : <p className={`tabular-nums ${MUTED}`}>{old ? `as of ${givenDay(asOf!, { now: new Date(clock) })}` : known.end === null ? 'this month' : <>about {aboutWords(known.end)}<span className={NARROW_OFF}> by month end</span></>}</p>}
                 </div>
                 {may ? (
                     <HostMenu asks={[{ action: 'deploy.check-account', of: account.id }]}>{({ busy }) => (

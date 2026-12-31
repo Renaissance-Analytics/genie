@@ -4,6 +4,7 @@ import type { Acted, DeployAct, DeployPage, PagePlace, RulesOf } from '../../cor
 import { moneyWords } from '../../core/deploy-estimate.js';
 import type { Leave, OwnRules, RuleName } from '../../core/deploy-rules.js';
 import { fromWords, LEAVE_WORDS, looserWords, ownPlaces, ownWith, ownWithout, placeName, priceWords, ruleAt, ruleLayers, ruleRepos, rulesPlace, sameRulesOf, typedAmount, valueWords, type RuleLayer, type RuleValue } from '../../core/deploy-rules-view.js';
+import { momentDay } from '../day.js';
 import { useOnlyLook } from '../only-look.js';
 
 /**
@@ -158,7 +159,7 @@ function Managed({ place: { managed, unmanaged }, looking, touch, busy, works, r
         <div data-managed={managed === null ? 'no' : 'yes'} className="flex flex-col gap-1">
             {managed === null ? <Fact icon="info">It was there before, and Genie does not manage it. Each change asks you, whatever stands below. “Never” still means never.</Fact> : (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <Fact icon="info">Managed since {new Date(managed.since).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}, by {managed.by}</Fact>
+                    <Fact icon="info">Managed since {momentDay(managed.since, { year: true })}, by {managed.by}</Fact>
                     {looking ? null : <Button type="button" size={touch ? 'md' : 'xs'} data-action="stop-managing" title="Then each change to it asks you again" loading={works} disabled={busy} className={touch ? 'min-h-11' : ''} onClick={onStop}>Stop managing</Button>}
                 </div>
             )}

@@ -29,3 +29,8 @@ export function plainDay(value: string | null | undefined, options: DayWords = {
 export function momentDay(value: string | number | null | undefined, options: DayWords = {}): string {
     return value === null || value === undefined || value === '' ? '' : words(new Date(value), options);
 }
+
+/** A day from somebody else, who may give either: the day alone, or a full time. */
+export function givenDay(value: string, options: DayWords = {}): string {
+    return (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ? plainDay : momentDay)(value, options);
+}
