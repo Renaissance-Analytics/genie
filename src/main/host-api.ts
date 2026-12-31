@@ -18,6 +18,7 @@ import { cancelIntent, type CancelIntent, type CancelOutcome } from '../core/ses
 import type { Diagnosis, FolderKind } from '../core/workspace-model.js';
 import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
 import { isPinsMethod, pinsOwnAnswers } from './pin-store.js';
+import { isModelServersMethod, modelServersOwnAnswers } from './model-servers-host.js';
 import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
 import { LEAVING_CHOICES, type LeavingChoice } from '../core/agent-archive.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
@@ -439,6 +440,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         if (isCouncilsMethod(method)) return councilsOwnAnswers(() => null)[method]!(args, context);
         // The pins (Tynn #1611), the same way.
         if (isPinsMethod(method)) return pinsOwnAnswers(() => null)[method]!(args, context);
+        // The model servers (Tynn #1610), the same way.
+        if (isModelServersMethod(method)) return modelServersOwnAnswers(() => null)[method]!(args, context);
         // So is who has access to this machine (Tynn #1292).
         if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
