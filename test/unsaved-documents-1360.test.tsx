@@ -275,8 +275,9 @@ describe('a document its editor cannot give is renamed', () => {
     });
 
     it('a save that fails: nothing is renamed', async () => {
-        await rename(true); await press('save-unsaved');
-        await until('why not', () => document.querySelector('[data-plugin-error]')?.textContent?.includes('Not saved: cannot be written') === true);
+        const p = await rename(true); await press('save-unsaved');
+        await until('why not', () => (p.now().problems ?? []).length > 0);
+        expect(p.now().problems).toEqual([{ of: 'save:note.md', words: 'note.md was not saved: cannot be written' }]);
         expect([renamed, wrote, text()]).toEqual([[], [], 'mine']);
     });
 
