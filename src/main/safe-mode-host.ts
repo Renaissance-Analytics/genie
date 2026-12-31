@@ -79,8 +79,9 @@ export class SafeMode {
         mode.#asyncBeat = options.asyncBeat === true;
         mode.#comingBack = decision.comingBack ?? null;
         mode.#unattended = options.unattended === true;
-        // Another sudden end, or the first record of this machine: news for Tynn. A start after a clean end is none.
-        if (mode.#unattended && (decision.record !== before || decision.record.changedAt === undefined)) mode.#changed();
+        // Each start says what is true here now, with an order of its own: Tynn may have the word of a machine this workstation
+        // was moved to for a while, and would drop an older one of this machine for good.
+        mode.#changed();
         // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
         // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
         // the build before it finds that build's clean end still there.
