@@ -92,7 +92,7 @@ describe('what the page is given to draw', () => {
         expect(new Set(v.questions.map((q) => q.id)).size).toBe(v.questions.length);
         expect(v.answered).toBe(2);
         const shared = complianceView({ profile: { state: 'none' }, work: [], left_out: [], obligations: ['A', 'B'].map((t) => ({ id: `OBL-${t}` as const, title: t, nature: 'law' as const, standing: 'unresolved' as const, because: [], open: [{ question_id: 'Q-ONE' as const, ask: 'One?' }], as_of: '2026-01-02', may_be_out_of_date: false })) });
-        expect(shared.questions).toEqual([{ id: 'Q-ONE', ask: 'One?', decides: ['A', 'B'] }]);
+        expect(shared.questions).toEqual([{ id: 'Q-ONE', ask: 'One?', about: [{ id: 'OBL-A', title: 'A' }, { id: 'OBL-B', title: 'B' }] }]);
     });
 
     it('what is left out is all there, by its reason', async () => {
@@ -115,7 +115,7 @@ describe('what the page is given to draw', () => {
     });
 
     it('a skipped question comes last, and again when all were skipped', () => {
-        const q = (id: string): AskedQuestion => ({ id, ask: id, decides: [] });
+        const q = (id: string): AskedQuestion => ({ id, ask: id, about: [] });
         const list = [q('a'), q('b')];
         expect(nextQuestion(list, new Set())?.id).toBe('a');
         expect(nextQuestion(list, new Set(['a']))?.id).toBe('b');
