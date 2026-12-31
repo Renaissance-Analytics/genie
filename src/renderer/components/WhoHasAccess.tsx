@@ -2,6 +2,7 @@ import { Avatar, Button, Card, Icon, Input, Modal, Skeleton, Toast, useToast } f
 import { TYNN_ROLE_PRIMARY, TYNN_ROLE_RESTRICTED } from '../../core/tynn-role.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { authenticatorUrl, linkEnds, linkTitle, nameOfPerson, personWords, reachWords, type AccessAnswer, type AccessReading, type LinkWithAccess, type PersonWithAccess, type Reach, type WhoHasAccessApi } from '../../core/who-has-access.js';
+import { momentDay } from '../day.js';
 import { HostButton } from './HostButton.js';
 import { LockAskLine } from './LockAskLine.js';
 import { NewShareLinkModal, useLinksSaid } from './ShareWorkspaceModal.js';
@@ -138,7 +139,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                     {machine.people.length === 0 ? <p className={`${ROW} text-xs text-[var(--fg-3)]`}>Nobody but you.</p> : null}
                     <ul className="flex flex-col">
                         {machine.people.map((p) => (
-                            <AccessRow key={p.id} kind="person" id={p.id} mark={<Avatar size="sm" fallback={initials(nameOfPerson(p))} />} title={nameOfPerson(p)} text={personWords(p, now())} reaches={p} nameOf={nameOf} off={offline}
+                            <AccessRow key={p.id} kind="person" id={p.id} mark={<Avatar size="sm" fallback={initials(nameOfPerson(p))} />} title={nameOfPerson(p)} text={personWords(p, momentDay(p.since, { now: new Date(now()) }))} reaches={p} nameOf={nameOf} off={offline}
                                 take="Take away" action="access.take-away" loses={`${nameOfPerson(p)} is cut off at once, and can no longer open ${name}.`}
                                 run={() => settle(api.takeAway({ id: p.id, by: p.by }), `${nameOfPerson(p)} can no longer open ${name}`)} />
                         ))}
@@ -157,7 +158,7 @@ function Page({ api, workspaces, signedInAs, onSignIn, pairedDevices, now = Date
                     {linksShown(shown).length === 0 ? <p className={`${ROW} text-xs text-[var(--fg-3)]`}>None.</p> : null}
                     <ul className="flex flex-col">
                         {linksShown(shown).map((l) => (
-                            <AccessRow key={l.id} kind="link" id={l.id} mark={<span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-2)] text-[var(--fg-3)]"><Icon name="link" size="xs" /></span>} title={linkTitle(l)} text={linkEnds(l, now())} reaches={l} nameOf={nameOf} off={offline}
+                            <AccessRow key={l.id} kind="link" id={l.id} mark={<span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-2)] text-[var(--fg-3)]"><Icon name="link" size="xs" /></span>} title={linkTitle(l)} text={linkEnds(momentDay(l.endsAt, { now: new Date(now()) }))} reaches={l} nameOf={nameOf} off={offline}
                                 take="End link" action="access.end-link" loses={l.state === 'unopened' ? 'The link will open nothing.' : `Whoever uses it is cut off at once, and the link no longer opens ${name}.`}
                                 run={() => settle(api.endLink(l.id), `The link no longer opens ${name}`)} />
                         ))}

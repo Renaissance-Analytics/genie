@@ -145,7 +145,7 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
                 {view.checked ? (
                     <span data-compliance-checked="" className="flex items-center gap-1.5"><Icon name="clock" size="xs" />{`Content checked ${view.checked.from === view.checked.to ? view.checked.to : `${view.checked.from} to ${view.checked.to}`}`}</span>
                 ) : null}
-                {view.outOfDate > 0 ? <span data-compliance-stale="" className="text-[var(--warning)]">{`${view.outOfDate} may be out of date`}</span> : null}
+                {view.outOfDate > 0 ? <span data-compliance-stale="" className="text-[var(--warning-text)]">{`${view.outOfDate} may be out of date`}</span> : null}
             </p>
         </>
     );
@@ -219,7 +219,7 @@ function OneObligation({ standing: o, given, offer, decides, record, touch }: { 
     const [open, setOpen] = useState(false);
     const about = [{ id: o.id, title: o.title }];
     const answered = o.standing !== 'unresolved';
-    const stale = o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</span> : null;
+    const stale = o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning-text)]"><Icon name="clock" size="xs" />{STALE}</span> : null;
     return (
         <Card data-obligation={o.id} data-standing={o.standing} padding="sm">
             <div className="flex flex-col gap-2">

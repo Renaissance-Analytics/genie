@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+/**
+ * THE FILE LIST OF THE REPOSITORY PANEL ENDS WITH ITS BUTTONS (Tynn #1719), in the built app. On a TEST MACHINE, never a desktop.
+ *   node scripts/repo-files-foot-cdp.mjs [out-dir]   (the `repo-files-foot` row of linux.sh and windows.ps1)
+ *
+ * A lived-in workspace with 6 and then 60 changed files, in a wide, a low, a narrower and a narrow window, the chat open. A file is ticked,
+ * staged and taken back; the summary, the description and the commit are reached. Only with the mouse and its wheel: what a script scrolls
+ * can be a box that no person can. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
+ */
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { callFunction } from './cdp-call.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until } from './crash-cdp-lib.mjs';
+import { seedLivedIn, SHOP } from './lived-in/world.mjs';
+
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
+
+const PORT = 9575, INSPECT = 9576, OUT = resolve(process.argv[2] ?? 'ci-out/repo-files-foot');
+mkdirSync(OUT, { recursive: true });
+const failures = [];
+const check = (ok, name, detail = '') => { console.log(`### repo-files-foot ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 600)}`}`); if (!ok) failures.push(name); return ok; };
+
+const h = makeHome('repo-foot');
+let app = null, ending = false;
+setTimeout(() => { check(false, 'the-10-min-cap'); void finish(); }, 10 * 60_000).unref();
+async function finish() {
+    if (ending) return;
+    ending = true;
+    for (const [from, to] of [[h.hostLog, 'genie-host.log'], [join(h.root, 'electron-foot.log'), 'electron.log']]) { try { if (existsSync(from)) copyFileSync(from, join(OUT, to)); } catch { /* held */ } }
+    for (const pid of [app?.child?.pid, hostPid(h)].filter((p) => Number.isInteger(p))) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', String(pid)); }
+    try { rmSync(h.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* the VM is deleted anyway */ }
+    console.log(`### repo-files-foot=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
+    process.exit(failures.length === 0 ? 0 : 1);
+}
+
+const PANEL = '[data-repo-panel]', CARD = `${PANEL} [data-git-working-tree]`, FORM = `${PANEL} [data-git-commit-composer]`;
+const STAGE = [`${CARD} footer button`, 0], UNSTAGE = [`${CARD} footer button`, 1];
+const SUMMARY = [`${FORM} input`, 0], DESCRIPTION = [`${FORM} textarea`, 0], COMMIT = [`${FORM} button[type="submit"]`, 0];
+const SIZES = [[1440, 900], [1440, 600], [1000, 900], [480, 900]];
+
+try {
+    const { shop } = seedLivedIn(h);
+    const git = (...args) => execFileSync('git', args, { cwd: shop, windowsHide: true, encoding: 'utf8' }).trim();
+    git('config', 'user.name', 'Storefront'); git('config', 'user.email', 'storefront@example.invalid');
+    const staged = () => git('-c', 'core.quotepath=false', 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
+
+    app = launch(h, { port: PORT, inspect: INSPECT, label: 'foot' });
+    const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'foot' });
+    const page = async (fn, ...args) => {
+        const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+        if (f.error || f.result.exceptionDetails) throw new Error(JSON.stringify(f.error ?? f.result.exceptionDetails).slice(0, 400));
+        return f.result.result.value;
+    };
+    await closeWhatsNew((expression) => cdp.evaluate(expression));
+    const mouse = (type, at, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'none', ...more });
+    const size = async ([width, height]) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(500); };
+    const look = (to) => page((theme) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: theme }).then(() => true), to);
+    const shot = async (name) => { const s = await cdp.send('Page.captureScreenshot', { format: 'png' }); if (!s.result?.data) throw new Error(`${name}: no picture`); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.result.data, 'base64')); };
+
+    /** Where it stands: `whole` = no box around it cuts any of it off and nothing lies over its middle, so a person sees it and can press it. */
+    const spot = ([sel, n]) => page((s, i) => {
+        const e = document.querySelectorAll(s)[i];
+        if (!e) return null;
+        const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+        let whole = b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= innerHeight, below = b.bottom > innerHeight;
+        for (let up = e.parentElement; up; up = up.parentElement) {
+            if (getComputedStyle(up).overflowY === 'visible') continue;
+            const box = up.getBoundingClientRect();
+            if (b.bottom > box.bottom + 0.5) { whole = false; below = true; }
+            if (b.top < box.top - 0.5) whole = false;
+        }
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, below, whole: whole && hit !== null && (e === hit || e.contains(hit) || hit.contains(e)), off: e.disabled === true };
+    }, sel, n);
+    /** Turns the wheel over the files until it is there whole, as a person does; what stands there then, whole or not. */
+    async function wheelTo(what, up = false) {
+        let at = await spot(what);
+        for (let turn = 0; turn < 60 && !(at?.whole); turn += 1) {
+            const over = await page((c) => { const b = document.querySelector(c).parentElement.getBoundingClientRect(); return { x: b.left + b.width / 2, y: Math.min(b.bottom, innerHeight) - 30 }; }, CARD);
+            await mouse('mouseWheel', over, { deltaX: 0, deltaY: (up || at?.below === false) ? -90 : 90 });
+            await sleep(120);
+            at = await spot(what);
+        }
+        return at;
+    }
+    const pressAt = async (at) => { await mouse('mouseMoved', at); for (const type of ['mousePressed', 'mouseReleased']) await mouse(type, at, { button: 'left', clickCount: 1 }); };
+    async function press(what) { const at = await wheelTo(what); if (!at?.whole || at.off) return false; await pressAt(at); return true; }
+    const FIRST = [`${CARD} [data-git-path] label`, 0];
+    const tops = () => page((c) => [...document.querySelectorAll(`${c} [data-git-path]`)].map((li) => Math.round(li.getBoundingClientRect().top)), CARD);
+    const ticked = () => page((c) => document.querySelectorAll(`${c} [role="checkbox"][aria-checked="true"], ${c} input:checked`).length, CARD);
+    const boxes = () => page((c) => {
+        const card = document.querySelector(c), column = card.parentElement, foot = card.querySelector('footer').getBoundingClientRect();
+        return { files: card.querySelectorAll('[data-git-path]').length, card: card.clientHeight, inCard: card.scrollHeight, column: column.clientHeight, inColumn: column.scrollHeight, footUnderCard: Math.round(foot.bottom - card.getBoundingClientRect().bottom) };
+    }, CARD);
+
+    /** What of the list is drawn between the buttons and the end of what is seen of it. */
+    const underFoot = () => page((c) => {
+        const card = document.querySelector(c), foot = card.querySelector('footer').getBoundingClientRect(), found = [];
+        let end = Math.min(innerHeight, card.getBoundingClientRect().bottom);
+        for (let up = card.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflowY !== 'visible') end = Math.min(end, up.getBoundingClientRect().top + up.clientTop + up.clientHeight);
+        for (let y = foot.bottom + 1; y < end - 1; y += 2) for (const x of [0.15, 0.5, 0.85]) {
+            const li = document.elementFromPoint(foot.left + foot.width * x, y)?.closest('[data-git-path]');
+            if (li) found.push(`${Math.round(y)}: ${li.getAttribute('data-git-path')}`);
+        }
+        return found.slice(0, 4);
+    }, CARD);
+
+    // ── THE PANEL, with the chat beside it ──
+    await size([1440, 900]);
+    await look('dark');
+    if (!(await until(() => page(() => window.genieTest.snapshot().then((s) => s?.agents?.length > 9)), 60_000, 300))) throw new Error('the agents were not read');
+    await page(() => window.genieTest.features.act({ kind: 'settings.set', key: 'do_not_disturb', value: true }).then(() => true));
+    await page((id) => { window.location.hash = `#genie://workspace/${id}?view=terminals`; return true; }, SHOP);
+    for (const sel of ['[data-action="add-plugin-pane"]', '[data-plugin-panel="ai.genie.repository/changes"]']) {
+        const at = await until(async () => { const s = await spot([sel, 0]); return s?.whole ? s : null; }, 30_000, 250);
+        if (!at) throw new Error(`${sel} cannot be pressed`);
+        await pressAt(at);
+    }
+    if (!(await until(() => page((c) => document.querySelector(`${c} [data-git-path]`) !== null, CARD), 30_000, 250))) throw new Error('the changed files did not come');
+    const count = () => page((c) => document.querySelectorAll(`${c} [data-git-path]`).length, CARD);
+    // What is changed there from the start is committed, so that few files are few.
+    git('add', '-A'); git('commit', '-q', '-m', 'As it was');
+    /** As many changed files as wanted: Genie keeps some of its own in a workspace, so what is there is counted first. */
+    async function filesTo(wanted) {
+        mkdirSync(join(shop, 'src/suppliers'), { recursive: true });
+        await pressAt(await spot(['[data-action="repo-refresh"]', 0]));
+        await sleep(1_000);
+        for (let n = await count(); n < wanted; n += 1) writeFileSync(join(shop, `src/suppliers/price-list-${String(n).padStart(2, '0')}.ts`), `export const page = ${n};\n`);
+        const at = await spot(['[data-action="repo-refresh"]', 0]);
+        await pressAt(at);
+        return until(async () => (await count()) === wanted, 20_000, 200);
+    }
+
+    // ── THE CASES ──
+    for (const files of [6, 60]) {
+        await size([1440, 900]);
+        check(await filesTo(files), `CONTROL-${files}-changed-files`, String(await count()));
+        for (const [width, height] of SIZES) {
+            const at = `${files}-files-${width}x${height}`;
+            await size([width, height]);
+            const drawn = await boxes();
+            check(drawn.inCard <= drawn.card + 1 && drawn.footUnderCard <= 0, `${at}-the-list-is-not-cut-off`, drawn);
+            const first = await wheelTo(FIRST, true);
+            if (!check(first?.whole === true, `${at}-CONTROL-the-first-file-is-in-view`, first ?? 'none')) continue;
+            const name = await page((c) => document.querySelector(`${c} [data-git-path]`).getAttribute('data-git-path'), CARD);
+            const before = await tops();
+            await pressAt(first);
+            await sleep(700);
+            const after = await tops();
+            check((await ticked()) === 1, `${at}-CONTROL-ticked`, name);
+            check(JSON.stringify(before) === JSON.stringify(after), `${at}-nothing-moves-when-a-file-is-ticked`, [before.slice(0, 4), after.slice(0, 4)]);
+            check((await spot(STAGE))?.whole === true, `${at}-stage-is-in-view-beside-the-ticked-file`, await spot(STAGE));
+            check((await underFoot()).length === 0, `${at}-no-file-shows-under-the-buttons`, await underFoot());
+            await shot(`${at}-ticked`);
+            if (width === 1440 && height === 900) { await look('light'); await sleep(500); await shot(`${at}-ticked-light`); await look('dark'); await sleep(500); }
+            const pressed = await press(STAGE);
+            check(pressed && Boolean(await until(() => staged().includes(name), 10_000, 200)), `${at}-stage-pressed-and-the-file-is-staged`, { pressed, staged: staged(), at: await spot(STAGE) });
+            // The press may have let the tick go; the file is ticked again then.
+            await sleep(700);
+            if ((await ticked()) === 0) { const again = await wheelTo(FIRST, true); if (again?.whole) await pressAt(again); await sleep(500); }
+            const back = await press(UNSTAGE);
+            check(back && Boolean(await until(() => staged().length === 0, 10_000, 200)), `${at}-unstage-pressed-and-it-is-taken-back`, { back, staged: staged(), at: await spot(UNSTAGE) });
+            if (staged().length > 0) git('reset', '-q');
+            await sleep(500);
+
+            // THE COMMIT, below the files.
+            for (const [what, field, words] of [['summary', SUMMARY, 'Prices'], ['description', DESCRIPTION, 'Of the spring catalogue.']]) {
+                const there = await press(field);
+                if (there) await cdp.send('Input.insertText', { text: words });
+                const has = await page((s) => document.querySelector(s)?.value ?? null, field[0]);
+                check(there && has === words, `${at}-the-${what}-is-reached`, has ?? 'none');
+            }
+            const commit = await wheelTo(COMMIT);
+            check(commit?.whole === true && !commit.off, `${at}-review-commit-proposal-is-reached`, commit ?? 'none');
+            await shot(`${at}-the-commit`);
+            // Empty again for the next window; and no file ticked.
+            for (const field of [DESCRIPTION, SUMMARY]) {
+                await press(field);
+                await page((s) => { document.querySelector(s).select(); return true; }, field[0]);
+                for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46, nativeVirtualKeyCode: 46 });
+            }
+            if (files === 60) {
+                await page((c) => { document.querySelector(`${c} [data-git-path] :is([role="checkbox"], input)`).focus(); return true; }, CARD);
+                // Each of them on the way: a list that scrolls only now and then has the next ones under the buttons in between.
+                const under = [];
+                for (let n = 0; n < 20; n += 1) {
+                    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+                    await sleep(80);
+                    const there = await spot([`${CARD} [data-git-path]:focus-within`, 0]);
+                    if (there?.whole !== true) under.push([n + 1, there && Math.round(there.y)]);
+                }
+                const on = await page((c) => [...document.querySelectorAll(`${c} [data-git-path]`)].findIndex((li) => li.contains(document.activeElement)), CARD);
+                check(on > 5 && under.length === 0, `${at}-a-file-reached-with-the-keys-is-not-under-the-buttons`, { on, under });
+            }
+            if ((await ticked()) > 0) { const top = await wheelTo(FIRST, true); if (top?.whole) await pressAt(top); await sleep(400); }
+            check((await ticked()) === 0, `${at}-CONTROL-nothing-ticked-for-the-next`);
+        }
+    }
+} catch (error) {
+    check(false, 'the-row-threw', error instanceof Error ? error.stack ?? error.message : String(error));
+}
+await finish();

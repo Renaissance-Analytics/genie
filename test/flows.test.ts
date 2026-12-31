@@ -8,6 +8,7 @@ import type { FlowPorts } from '../src/main/flow-executors.js';
 import { createFlowRunner } from '../src/main/flow-runner.js';
 import { FlowScheduler, type RunResult } from '../src/main/flow-scheduler.js';
 import { FlowStore, RUN_HISTORY_LIMIT, type Actor, type FlowRecord } from '../src/main/flow-store.js';
+import { here, zoneBack } from './helpers/time-zone.js';
 
 /**
  * FLOWS (§6.6) — scheduled and repeating work on fancy-flow. Genie's half: the store (**an agent
@@ -90,15 +91,8 @@ describe('cron — standard five fields', () => {
  */
 describe('cron — this machine’s local time, across daylight saving', () => {
     const at = (iso: string) => Date.parse(iso);
-    let saved: string | undefined;
-    beforeAll(() => {
-        saved = process.env.TZ;
-        process.env.TZ = 'America/New_York';
-    });
-    afterAll(() => {
-        if (saved === undefined) delete process.env.TZ;
-        else process.env.TZ = saved;
-    });
+    beforeAll(() => here('America/New_York', 7));
+    afterAll(() => zoneBack());
 
     it('control: the machine’s local clock really is New York here (13:00 UTC on 11 October reads 09:00)', () => {
         expect(new Date(at('2026-10-11T13:00:00Z')).getHours()).toBe(9);
