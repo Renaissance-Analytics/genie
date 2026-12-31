@@ -264,6 +264,21 @@ function Need-TestMachine {
 $script:App = $null
 $script:AppHome = ''
 $script:AppState = ''
+# WHAT THAT APP AND THE ROWS THAT DRIVE IT ARE TOLD, for one command and taken back after it, as linux.sh tells it. Left set, it
+# reached every later row: feature-actions looks for Codex on PATH, and was red after smoke with nothing of it in its log.
+$script:AppTold = @{}
+function With-AppTold([scriptblock]$cmd) {
+    $was = @{}
+    foreach ($k in $script:AppTold.Keys) { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        foreach ($k in $script:AppTold.Keys) { Set-Item -Path "env:$k" -Value $script:AppTold[$k] }
+        & $cmd
+    } finally {
+        foreach ($k in $was.Keys) {
+            if ($null -eq $was[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -Path "env:$k" -Value $was[$k] }
+        }
+    }
+}
 function Need-App {
     if ($script:AppState -eq 'ok') { return }
     if ($script:AppState) { Block $script:AppState }
@@ -275,8 +290,9 @@ function Need-App {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:9222/json/version' | Out-Null; Block $script:AppState } catch { if ($script:Blocked) { throw } }
     $script:AppHome = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-ci-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
-    $env:SMOKE_PROGRAMS = "$($script:AppHome)\programs"
-    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $env:SMOKE_PROGRAMS)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    $programs = "$($script:AppHome)\programs"
+    $script:AppTold = @{ GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"; GENIE_PAGE_PROBE = '1'; SMOKE_PROGRAMS = $programs }
+    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $programs)) { New-Item -ItemType Directory -Force $d | Out-Null }
     Write-Output "--- the app's own home: $($script:AppHome)"
     $saved = @{ PATH = $env:PATH; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
     try {
@@ -285,13 +301,13 @@ function Need-App {
         $script:AppState = 'the seed could not be written'
         node scripts/smoke-seed.mjs *> (Join-Path $Setup 'seed.out')
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $Setup 'seed.out') -Tail 20; Block $script:AppState }
-        $env:GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"
-        $env:GENIE_PAGE_PROBE = '1'
-        $env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
+        $env:PATH = "$programs;$($env:PATH)"
         # Electron by its own path, not through npx: npm would look for its cache and config under the moved APPDATA.
         # node itself is C:\tools\node on the machine PATH and reads nothing from APPDATA to run the seed.
-        $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        With-AppTold {
+            $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        }
     } finally {
         foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
     }
@@ -405,9 +421,9 @@ function Row-unit {
 
 function Row-build { Need-Build }
 function Row-seed { Need-App }
-function Row-no-pty { Need-App; Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } }
-function Row-smoke { Need-App; Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } }
-function Row-layout { Need-App; Run 'layout-sweep' { node scripts/layout-sweep.mjs } }
+function Row-no-pty { Need-App; With-AppTold { Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } } }
+function Row-smoke { Need-App; With-AppTold { Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } } }
+function Row-layout { Need-App; With-AppTold { Run 'layout-sweep' { node scripts/layout-sweep.mjs } } }
 function Row-app-stopped {
     if (-not $script:App) { Block 'the app was not opened in this run (no row before this one opened it)' }
     Stop-App
