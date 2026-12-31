@@ -2393,6 +2393,12 @@ async function main(): Promise<void> {
                 // The row says what is wrong; the button says that nothing changed.
                 if ((await accountKeys.state(account)).state === 'locked') return { ok: false, reason: 'The keychain still does not answer.' };
             }
+            else if (action.kind === 'resume-limit') {
+                const account = accounts.get(action.id);
+                if (!account) return { ok: false, reason: 'Genie does not know that account.' };
+                host.resumeLimit(account.provider, account.id);
+                accountsChangedNow?.();
+            }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
                 // Answered at once: "Reading usage…" and then the result reach the windows as the accounts change.
@@ -2440,7 +2446,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])), refused: { now: Date.now(), windows: Object.fromEntries(accounts.list().map((a) => [a.id, activeOutHost?.refusedWindow(a.provider, a.id) ?? null])) } }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])), refused: { now: Date.now(), windows: Object.fromEntries(accounts.list().map((a) => [a.id, activeOutHost?.refusedWindow(a.provider, a.id) ?? null])), checkedAt: Object.fromEntries(accounts.list().map((a) => [a.id, usageProbes.readAt(a.id)])) } }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's

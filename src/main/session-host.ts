@@ -2633,8 +2633,10 @@ export class SessionHost {
 
     /** The window the provider refuses this login for by its own reading (the gate), and until which reset, or `null` (Tynn #1089, #1643). */
     refusedWindow(provider: string, accountId: string): RefusedWindow | null {
-        const view = this.#gate.view(this.#loginOf(provider, accountId), this.#clock());
-        return view.state === 'paused' ? { window: view.window, resetsAtMs: view.resetsAtMs } : null;
+        const login = this.#loginOf(provider, accountId), view = this.#gate.view(login, this.#clock());
+        if (view.state !== 'paused') return null;
+        const at = this.#gate.refusedAt(login, view.window);
+        return { window: view.window, resetsAtMs: view.resetsAtMs, ...(at === undefined ? {} : { at }) };
     }
 
     refusedUntil(provider: string, accountId: string): number | null {

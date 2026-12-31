@@ -62,7 +62,10 @@ export interface ReadingStamp {
 /** A window as it reads at a moment: a window past its reset time is `Refreshed`, and carries no figure at all. */
 export type WindowReading =
     | { readonly refreshed: true; readonly window: string }
-    | { readonly refreshed: false; readonly window: string; readonly leftPct: number; readonly over: boolean; readonly resetsAtMs: number; readonly out?: true };
+    | { readonly refreshed: false; readonly window: string; readonly leftPct: number; readonly over: boolean; readonly resetsAtMs: number; readonly out?: true; readonly checked?: CheckedSince };
+
+/** Room its provider reported for a window AFTER it refused the account for it: a limit is sometimes reset early (Tynn #1643). `at`: when it was asked. */
+export interface CheckedSince { readonly leftPct: number; readonly at: number }
 
 /** A window whose reset time has come reads Refreshed: its last figure is not the account's figure any more. */
 export function readLimitWindow(w: LimitWindow, nowMs: number): WindowReading {
@@ -71,20 +74,24 @@ export function readLimitWindow(w: LimitWindow, nowMs: number): WindowReading {
 }
 
 /** The window a provider refuses an account for, by the provider's own name for it (core/rate-limit-gate.ts), and until when. */
-export interface RefusedWindow { readonly window: string; readonly resetsAtMs: number }
+export interface RefusedWindow { readonly window: string; readonly resetsAtMs: number; /** When it was last refused. */ readonly at?: number }
 
 /**
  * AN ACCOUNT'S WINDOWS WITH THE ONE IT IS REFUSED FOR (Tynn #1643). A refusal counts until its reset, whatever share the last reading named:
  * the pill was red round "35% used" and the panel showed that window in green, while every agent waited for it. So it is `out` in every
  * place, with nothing left, until the reset the refusal names. One no reading named (Claude Code names it itself) is put beside the others.
+ * A share read after the refusal, with room in it, is kept beside that (`checked`): the agents wait, and the person may let them go. `checkedAt`: when
+ * the account's usage was last asked for; one from before the refusal says nothing.
  */
-export function withRefusal(windows: readonly WindowReading[], refused: RefusedWindow | null | undefined, nowMs: number): readonly WindowReading[] {
+export function withRefusal(windows: readonly WindowReading[], refused: RefusedWindow | null | undefined, nowMs: number, checkedAt: number | null = null): readonly WindowReading[] {
     if (!refused || refused.resetsAtMs <= nowMs) return windows;
     const label = claudeLabel(refused.window), named = label !== refused.window;
     const at = windows.findIndex((w) => w.window === label), same = at >= 0 ? at : windows.findIndex((w) => !w.refreshed && Math.abs(w.resetsAtMs - refused.resetsAtMs) < 60_000);
     // Codex's own names (`primary`) say no length: without a reading of that reset there is no window to name.
     if (same < 0 && !named) return windows;
-    const out: WindowReading = { refreshed: false, window: same < 0 ? label : windows[same]!.window, leftPct: 0, over: false, resetsAtMs: refused.resetsAtMs, out: true };
+    const read = windows[same], since = checkedAt !== null && refused.at !== undefined && checkedAt > refused.at;
+    const checked = since && read?.refreshed === false && !read.over && read.leftPct > 0 ? { checked: { leftPct: read.leftPct, at: checkedAt } } : {};
+    const out: WindowReading = { refreshed: false, window: read?.window ?? label, leftPct: 0, over: false, resetsAtMs: refused.resetsAtMs, out: true, ...checked };
     return same < 0 ? [...windows, out] : windows.map((w, i) => (i === same ? out : w));
 }
 
