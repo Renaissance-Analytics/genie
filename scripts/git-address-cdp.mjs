@@ -55,7 +55,7 @@ try {
     say(`the desktop's own notices: ${quietDesktop().said}`);
     let others = '', template = '';
     const g = live = await twoGenies({ out: OUT, say, host: { port: 9505, seed: ({ home, workspace }) => {
-        others = join(dirname(workspace), 'projects'); template = join(home, 'git-template'); mkdirSync(template, { recursive: true });
+        others = join(dirname(workspace), 'projects'); mkdirSync(others, { recursive: true }); template = join(home, 'git-template'); mkdirSync(template, { recursive: true });
         // What git puts into every new clone on this machine: nothing yet.
         writeFileSync(join(home, '.gitconfig'), `[init]\n\ttemplateDir = "${template.split(sep).join('/')}"\n`);
         for (const name of ['orchard', 'pantry']) {
