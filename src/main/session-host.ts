@@ -1978,7 +1978,6 @@ export class SessionHost {
         const asksBack = record.provider === 'claude' && record.threadId !== null && (cutBefore === undefined ? hasThreadLog(this.#store(), record.id) : !nothingToAsk(cutBefore.cut));
         const startedAt = this.#clock();
         const runId = randomUUID();
-        this.#newestRun.set(record.id, runId);
         const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd, ...(asksBack ? { readingCut: { known: cutBefore } } : {}), ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
@@ -2213,6 +2212,7 @@ export class SessionHost {
 
         entry.session = session;
         this.#running.set(record.id, entry);
+        this.#newestRun.set(record.id, runId);
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
         // An account's first use (Tynn #1084): its usage is read now if it has none of its own (the probe's rules decide).
         if (account) { try { this.#onAccountUsed?.(account); } catch { /* a reader's failure is not the launch's */ } }

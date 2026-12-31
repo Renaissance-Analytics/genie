@@ -276,17 +276,23 @@ describe('never through a running turn', () => {
 });
 
 describe('its conversation is kept', () => {
-    it('the conversation on its record is the one it goes on with, and one that was cleared does not come back', async () => {
+    it('the conversation on its record is the one it goes on with', async () => {
         const f = fakeHost();
-        let agent: AgentRecord = { ...record(), threadId: 'on-the-record' };
+        const agent: AgentRecord = { ...record(), threadId: 'on-the-record' };
         const recovery = hostTynnRecovery({ names: async () => [agent.id], waiting: () => false, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         await settle();
         expect(f.calls).toContain('start:on-the-record');
-        agent = { ...agent, threadId: null };
+    });
+
+    it('A CHAT THE PERSON STARTED AFRESH DOES NOT COME BACK with the tools (Tynn #1685): what this Genie heard before that is not asked', async () => {
+        const f = fakeHost();
+        const agent: AgentRecord = { ...record(), threadId: null };
+        const heardBefore = { threadOf: () => 'the-chat-that-was-cleared' };
+        const recovery = hostTynnRecovery({ ...heardBefore, names: async () => [agent.id], waiting: () => false, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace });
         await recovery.recover();
         await settle();
-        expect(f.calls.filter((c) => c.startsWith('start:')).at(-1)).toBe('start:no-thread');
+        expect(f.calls.filter((c) => c.startsWith('start:'))).toEqual(['start:no-thread']);
     });
 
     it('a restart that could not end the old run, or could not start, is said and starts nothing else', async () => {
