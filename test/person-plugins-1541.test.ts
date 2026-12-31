@@ -13,6 +13,7 @@ import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host
 import { ComesBack } from '../src/main/comes-back.js';
 import { Store } from '../src/main/store.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
+import { ThreadStore } from '../src/core/thread-store.js';
 import { startFixOf, startUnexplained } from '../src/core/claude-start-failure.js';
 
 /**
@@ -358,15 +359,46 @@ describe('an agent on such an account', () => {
             await vi.waitFor(() => { expect(mine()[0]?.delivered).toBe(true); }, slow);
             expect([await arrived(), mine().length]).toEqual([1, 1]);
         }, 30_000);
-        it('taken back, it never goes', async () => {
+        /** What the chat has of it once the person took it back: nothing, or that they did. */
+        const TAKEN = { discard: [], edit: [], withdraw: [{ withdrawn: true, queued: false }] };
+        const takenBack = async (how: keyof typeof TAKEN) => {
+            await vi.waitFor(() => { const now = mine(); expect(now).toHaveLength(TAKEN[how].length); expect(now).toMatchObject(TAKEN[how]); expect(now.some((m) => m.keptForStart)).toBe(false); }, slow);
+        };
+        const HOW = Object.keys(TAKEN) as (keyof typeof TAKEN)[];
+        it.each(HOW)('taken back (%s), the chat has it no more, at once and after the start, and it never goes', async (how) => {
             await over();
-            expect(await host.resolvePrompt(record.id, id, 'discard')).toEqual({ ok: true });
-            // Out of the chat at once, not only with the next start.
-            await vi.waitFor(() => { expect(mine()).toEqual([]); }, slow);
+            expect(await host.resolvePrompt(record.id, id, how)).toEqual({ ok: true });
+            await takenBack(how);
             await restart();
             await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
             expect(await arrived()).toBe(0);
-            await vi.waitFor(() => { expect(mine()).toEqual([]); }, slow);
+            await takenBack(how);
+        }, 30_000);
+        it.each(HOW)('taken back (%s), and Genie itself is started again: the same, and it never goes', async (how) => {
+            await over();
+            expect(await host.resolvePrompt(record.id, id, how)).toEqual({ ok: true });
+            host.stopAll(); await host.settled();
+            host = makeHost();
+            await takenBack(how);
+            expect(host.start(record, ws, { why: 'boot-restore' })).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            expect(await arrived()).toBe(0);
+            await takenBack(how);
+        }, 30_000);
+        it.each(HOW)('taken back (%s) while the disk is slow, and started again at once: written down before that start reads what waits, so it never goes', async (how) => {
+            await over();
+            const append = ThreadStore.prototype.appendLog;
+            let late = 0;
+            vi.spyOn(ThreadStore.prototype, 'appendLog').mockImplementation(async function (this: ThreadStore, key, entries) {
+                if (/"status":"(discarded|withdrawn)"/.test(JSON.stringify(entries))) { late += 1; await tick(600); }
+                return append.call(this, key, entries);
+            });
+            expect(await host.resolvePrompt(record.id, id, how)).toEqual({ ok: true });
+            await restart();
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await tick(600);
+            expect([await arrived(), late]).toEqual([0, 1]);
         }, 30_000);
         it('until then the chat says what is true: it waits for the start, and is not the person’s to send', async () => {
             await over();
