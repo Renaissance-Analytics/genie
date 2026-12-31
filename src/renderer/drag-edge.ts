@@ -7,4 +7,23 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
  *
  * `move` hears each move; `done` is called once, however the drag ends.
  */
-export function followDrag(_e: ReactPointerEvent<HTMLElement>, _on: { readonly move: (ev: PointerEvent) => void; readonly done?: () => void }): void { /* not yet */ }
+export function followDrag(e: ReactPointerEvent<HTMLElement>, on: { readonly move: (ev: PointerEvent) => void; readonly done?: () => void }): void {
+    const id = e.pointerId;
+    const other = (ev: PointerEvent) => id !== undefined && ev.pointerId !== undefined && ev.pointerId !== id;
+    const move = (ev: PointerEvent) => {
+        if (other(ev)) return;
+        // Let go where nobody heard it.
+        if (ev.buttons === 0) end(); else on.move(ev);
+    };
+    const ended = (ev: PointerEvent) => { if (!other(ev)) end(); };
+    const ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
+    const end = () => {
+        window.removeEventListener('pointermove', move);
+        for (const type of ENDS) window.removeEventListener(type, ended);
+        on.done?.();
+    };
+    window.addEventListener('pointermove', move);
+    for (const type of ENDS) window.addEventListener(type, ended);
+    // One that is gone already cannot be captured; the window's own moves are heard all the same.
+    try { e.currentTarget.setPointerCapture(id); } catch { /* as before */ }
+}

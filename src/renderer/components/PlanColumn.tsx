@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Button, Icon } from '@particle-academy/react-fancy';
+import { followDrag } from '../drag-edge.js';
 import type { StepWait } from '../../core/identity.js';
 import { PLAN_WIDTH_DEFAULT, PLAN_WIDTH_MAX, PLAN_WIDTH_MIN, clampPlanWidth, planDragWidth, readPlanWidth, writePlanWidth } from '../../core/plan-column.js';
 
@@ -131,8 +132,6 @@ export function PlanColumn({ storage: storageProp, onCollapse, room = null, ...v
             if (next !== 'collapse') { last = fit(next); setWidth(last); }
         };
         const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
             if (collapse && onCollapse) {
                 // Collapsed: the width it had before the drag is the one it comes back at.
                 setWidth(saved);
@@ -141,8 +140,7 @@ export function PlanColumn({ storage: storageProp, onCollapse, room = null, ...v
             }
             if (last !== from) writePlanWidth(storage, last);
         };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove, done: onUp });
     };
     const onResizeKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
         const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
