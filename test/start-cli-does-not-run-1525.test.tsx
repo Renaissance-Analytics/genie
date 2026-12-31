@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { headerActions } from '../src/core/agent-view.js';
 import { startFixOf, type StartFailure } from '../src/core/claude-start-failure.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
@@ -42,10 +42,27 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
-/** The `claude` of this machine. On Windows a program file that is none: Windows will not start it. */
+/**
+ * A program that runs, for Windows (Tynn #1530), where a script cannot stand in for claude.exe: made once with the compiler of Windows itself.
+ * It answers `--version`, and quits as an agent with what the file beside it says.
+ */
+let made: string | null = null;
+beforeAll(() => {
+    if (!WIN) return;
+    made = mkdtempSync(join(tmpdir(), 'genie-stand-in-'));
+    const source = `using System; using System.IO; static class StandIn { static int Main(string[] args) {
+        if (args.Length > 0 && args[0] == "--version") { Console.WriteLine("2.1.300 (Claude Code)"); return 0; }
+        Console.Error.Write(File.ReadAllText(Path.ChangeExtension(System.Reflection.Assembly.GetExecutingAssembly().Location, ".said"))); return 1; } }`;
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$ErrorActionPreference = "Stop"; Add-Type -TypeDefinition $env:STAND_IN -OutputAssembly $env:STAND_IN_EXE -OutputType ConsoleApplication'],
+        { env: { ...process.env, STAND_IN: source, STAND_IN_EXE: join(made, 'claude.exe') }, timeout: 60_000, windowsHide: true });
+}, 90_000);
+afterAll(() => { if (made) rmSync(made, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+/** The `claude` of this machine. One that does not run is on Windows a program file that is none: Windows will not start it. */
 async function claudeIs(script: string): Promise<void> {
-    const file = join(dir, 'bin', WIN ? 'claude.exe' : 'claude');
-    await writeFile(file, script);
+    const file = join(dir, 'bin', WIN ? 'claude.exe' : 'claude'), says = /echo "([^"]+)" >&2/.exec(script)?.[1] ?? '';
+    if (WIN && script.includes('--version')) { await writeFile(join(dir, 'bin', 'claude.said'), says); await copyFile(join(made!, 'claude.exe'), file); }
+    else await writeFile(file, script);
     await chmod(file, 0o755);
 }
 const QUITS = '#!/bin/sh\nexit 1\n';
@@ -87,7 +104,9 @@ function machine(options: { readonly checked?: () => Promise<void> } = {}) {
     const card = () => host.probe(record.id)?.failure?.start;
     /** What its card's button says, or what is said where there is no card. */
     const button = () => { const now = card(); return now === undefined ? `no card: ${host.probe(record.id)?.failure?.reason ?? 'no failure'}` : startFixOf(now).label; };
-    return { book, host, record, told, asked, start, card, button };
+    /** What the agent's stream says of the run that failed. */
+    const stream = () => host.ledgerFor(record.id).map((r) => r.event as { kind: string; message?: string }).filter((e) => e.kind === 'notice' && e.message?.startsWith('The run failed: ')).map((e) => e.message!);
+    return { book, host, record, told, asked, start, card, button, stream };
 }
 const settle = (book: ProviderHealthBook) => vi.waitFor(() => { expect(book.latest('claude')).not.toBeNull(); }, { timeout: 20_000, interval: 20 });
 
@@ -104,6 +123,8 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.asked).toEqual(['claude']);
         // Not known before: what an alert says waits for the check, so it is never that no reason was given.
         expect(m.told).toEqual([m.card()?.words]);
+        // Nor is it in the stream, which says it once (Tynn #1530).
+        expect(m.stream()).toEqual([expect.stringContaining(`The run failed: ${m.card()!.words}`)]);
     }, 60_000);
 
     it.skipIf(WIN)('also when the system could not start it at all', async () => {
@@ -124,7 +145,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.told).toEqual([expect.stringMatching(DOES_NOT_RUN)]);
     }, 60_000);
 
-    it.skipIf(WIN)('CONTROL: one that runs and quits as it starts keeps Try again', async () => {
+    it('CONTROL: one that runs and quits as it starts keeps Try again', async () => {
         await claudeIs(ANSWERS);
         const m = machine();
         await m.start();
@@ -132,9 +153,22 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.book.latest('claude')?.version).toBe('2.1.300');
         expect(m.button()).toBe('Try again');
         expect(m.card()?.words).toBe('Claude Code quit as it started and gave no reason.');
+        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringContaining('The run failed: Claude Code quit as it started and gave no reason.')]); }, { timeout: 20_000, interval: 50 });
     }, 60_000);
 
-    it.skipIf(WIN)('CONTROL: a start whose reason is known keeps it, and no check is asked for', async () => {
+    it('ended while it is being checked, its stream still says that it failed (Tynn #1530)', async () => {
+        await claudeIs(QUITS);
+        let open = (): void => {};
+        const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
+        await m.start();
+        expect(m.stream()).toEqual([]);
+        await m.host.settled();
+        expect(m.stream()).toHaveLength(1);
+        open(); await settle(m.book);
+        expect(m.stream()).toHaveLength(1);
+    }, 60_000);
+
+    it('CONTROL: a start whose reason is known keeps it, and no check is asked for', async () => {
         await claudeIs('#!/bin/sh\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)" && exit 0\necho "Not logged in" >&2\nexit 1\n');
         const m = machine();
         await m.start();
@@ -145,7 +179,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
 });
 
 describe('once it runs', () => {
-    it.skipIf(WIN)('repaired while the card stands: nothing is wrong any more, and the agent offers Start', async () => {
+    it('repaired while the card stands: nothing is wrong any more, and the agent offers Start', async () => {
         await claudeIs(QUITS);
         const m = machine();
         await m.start();
@@ -157,7 +191,7 @@ describe('once it runs', () => {
         expect(headerActions(now, 'declared')).toMatchObject({ start: true, restart: false });
     }, 60_000);
 
-    it.skipIf(WIN)('an old finding that is no longer true: the card says again what the start itself said', async () => {
+    it('an old finding that is no longer true: the card says again what the start itself said', async () => {
         await claudeIs(QUITS);
         let open = (): void => {};
         let held: Promise<void> | null = null;

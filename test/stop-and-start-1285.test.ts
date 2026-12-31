@@ -34,6 +34,17 @@ describe('asked of the host', () => {
         release(); await Promise.all([stopping, starting]);
         expect([docker('start') - starts, await engine()]).toEqual([1, 'running']);
     });
+    it('a site too: Start pressed while its slow Stop is under way begins after it, and it ends running (Tynn #1530)', async () => {
+        const site = await f.seedManagedSite(), stop = f.hosting.envelopeSites.stop.bind(f.hosting.envelopeSites), slow = deferred(), order: string[] = [];
+        vi.spyOn(f.hosting.envelopeSites, 'stop').mockImplementation(async (...args) => { order.push('stop'); await slow.promise; const done = await stop(...args); order.push('stopped'); return done; });
+        const start = f.hosting.envelopeSites.start.bind(f.hosting.envelopeSites);
+        vi.spyOn(f.hosting.envelopeSites, 'start').mockImplementation((...args) => { order.push('start'); return start(...args); });
+        const stopping = f.act({ kind: 'hosting.stopSite', siteId: site.id }), starting = f.act({ kind: 'hosting.startSite', siteId: site.id }, CALLER_B);
+        await steps();
+        expect(order).toEqual(['stop']);
+        slow.resolve(); await Promise.all([stopping, starting]);
+        expect([order, f.hosting.sites.get(site.id)?.state]).toEqual([['stop', 'stopped', 'start'], 'running']);
+    });
     it('nothing else waits for that Stop, not even what the same window asks after its Start', async () => {
         const release = hold('stop'), stopping = f.act(STOP()), starting = f.act(START());
         await f.act({ kind: 'settings.set', key: 'publisher_checks_off', value: true });
