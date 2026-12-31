@@ -1107,10 +1107,11 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                 <div className="flex items-center gap-3">
                                     <span className="text-sm font-medium">{engineName(i)}</span>
                                     <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
-                                    {/* Said on the badge, not on a line of its own: the rows below must not move while it is read (Tynn #1629). */}
+                                    {/* Said on the badge, not on a line of its own, and in one word, no wider than what stood there: the rows below must
+                                        not move while it is read (Tynn #1629). */}
                                     {reading
-                                        ? <Badge variant="soft" size="sm" className="relative" title={note}>reading state{note ? <span className="sr-only">. {note}</span> : null}</Badge>
-                                        : <Badge variant="soft" size="sm">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>}
+                                        ? <Badge variant="soft" size="sm" className="relative min-w-[3.75rem] justify-center" title={note}>reading{note ? <span className="sr-only">. {note}</span> : null}</Badge>
+                                        : <Badge variant="soft" size="sm" className="min-w-[3.75rem] justify-center">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>}
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
