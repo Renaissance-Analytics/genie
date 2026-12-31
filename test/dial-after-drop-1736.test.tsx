@@ -25,7 +25,8 @@ beforeEach(() => {
     g.IS_REACT_ACT_ENVIRONMENT = true; dials = 0; messages.clear(); ends.clear();
     at('http://desk.example/?remote=relay%3Aws_studio&name=studio#genie://dashboard');
     const heard = <F,>(set: Set<F>) => (l: F) => { set.add(l); return () => { set.delete(l); }; };
-    (window as unknown as { genie: unknown }).genie = quiet({
+    (window as unknown as { genie: unknown }).genie = {
+        // The rest of the preload is optional to the page (bridge.ts).
         tynnNetwork: quiet({
             open: async () => ({ ok: true, channel: `c${++dials}` }), onMessage: heard(messages), onClosed: heard(ends), close: () => {},
             send: (channel: string, text: string) => {
@@ -37,7 +38,7 @@ beforeEach(() => {
                 })), 0);
             },
         }),
-    });
+    };
     page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page);
 });
 afterEach(() => { act(() => root.unmount()); page.remove(); delete (window as unknown as { genie?: unknown }).genie; at('about:blank'); });
