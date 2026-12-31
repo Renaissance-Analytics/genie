@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import { act, forwardRef, type ComponentType } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatSendOutcome } from '../src/core/chat-send.js';
+
+/**
+ * WHERE THE PERSON'S MESSAGE IS, WHEN IT IS NOT IN VIEW (Tynn #1718). A chat at its end follows what arrives, so a minute of mail and of the
+ * agent's own work pushes the message just sent out of the top, before anybody has answered it. One line at the top then says so, and
+ * brings it back in view; it lies over the thread, so nothing moves for it.
+ */
+vi.mock('@particle-academy/react-fancy', async (original) => ({
+    ...(await original<typeof import('@particle-academy/react-fancy')>()),
+    PromptInput: forwardRef((_props: Record<string, unknown>, _ref) => null),
+}));
+const { ChatFlyout: Flyout } = await import('../src/renderer/components/ChatFlyout.js');
+const { MobileAgent: Mobile } = await import('../src/renderer/components/MobileShell.js');
+const { SendGrace } = await import('../src/core/send-grace.js');
+const ChatFlyout = Flyout as unknown as ComponentType<Record<string, unknown>>;
+const MobileAgent = Mobile as unknown as ComponentType<Record<string, unknown>>;
+
+type Row = Record<string, unknown> & { id: string };
+const yours = (n: number, more: Record<string, unknown> = {}): Row => ({ id: `r${n}`, who: 'you', from: 'you', text: `my message ${n}`, delivered: true, at: 1_000 * n, ...more });
+const agent = (n: number): Row => ({ id: `r${n}`, who: 'agent', from: 'atlas', text: `reply ${n}`, delivered: true, at: 1_000 * n });
+const mail = (n: number): Row => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: `mail ${n}`, delivered: true, at: 1_000 * n, mailId: `m${n}` });
+
+/** A window of 400 px; each message is 100 px high, in their order, and the scroller stands at its end unless a test moves it. */
+const VIEW = 400, HIGH = 100;
+let box: HTMLDivElement, root: Root, top: number | null, over: Record<string, unknown>;
+const rowsOf = () => [...box.querySelectorAll('[data-chat-message]')];
+const scrolledTo = () => top ?? Math.max(0, rowsOf().length * HIGH - VIEW);
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    top = null; over = {};
+    box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const at = rowsOf().indexOf(this), y = at < 0 ? 0 : at * HIGH - scrolledTo(), h = at < 0 ? VIEW : HIGH;
+        return { x: 0, y, top: y, bottom: y + h, left: 0, right: 300, width: 300, height: h, toJSON() {} } as DOMRect;
+    });
+});
+afterEach(() => { act(() => root.unmount()); box.remove(); vi.restoreAllMocks(); });
+
+const show = (messages: Row[]) => act(() => root.render(<ChatFlyout thread={{ agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true }} onSend={async (): Promise<ChatSendOutcome> => ({ kind: 'sent' })} onClose={() => {}} {...over} />));
+const line = () => box.querySelector<HTMLElement>('[data-sent-place]');
+const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => mail(from + i));
+
+describe('the line that says where it is', () => {
+    it('is there once mail has pushed the message out of the top, and names it', () => {
+        show([agent(1), yours(2)]);
+        expect(line(), 'in view: nothing to say').toBeNull();
+        show([agent(1), yours(2), ...many(3, 3)]);
+        expect(line(), 'still in view').toBeNull();
+        show([agent(1), yours(2), ...many(3, 6)]);
+        expect(line()?.dataset['sentPlace']).toBe('above');
+        expect(line()!.textContent).toContain('my message 2');
+    });
+    it('one press brings the message in view', async () => {
+        show([agent(1), yours(2), ...many(3, 6)]);
+        const into = vi.fn(function (this: Element) { return this; });
+        (box.querySelector('[data-chat-message="r2"]') as HTMLElement & { scrollIntoView: unknown }).scrollIntoView = into;
+        await act(async () => { line()!.click(); });
+        expect(into).toHaveBeenCalledTimes(1);
+    });
+    it('is about the newest of the person’s', () => {
+        show([yours(1), yours(2), ...many(3, 6)]);
+        expect(line()!.textContent).toContain('my message 2');
+    });
+    it('is gone once the agent has written after it', () => {
+        show([yours(2), ...many(3, 6), agent(9)]);
+        expect(line()).toBeNull();
+    });
+    it('one that was not sent is said until something is done about it, whatever came after it', async () => {
+        const sends = new SendGrace(() => {});
+        over = { sends };
+        sends.send('agent_a', 'the one refused', { deliver: async () => ({ kind: 'failed', reason: 'no' }), seen: { last: null, at: null, same: [] } });
+        await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+        show([...many(3, 6), agent(9)]);
+        expect(line()!.textContent).toContain('Not sent');
+        expect(line()!.textContent).toContain('the one refused');
+        act(() => { sends.undo(sends.held('agent_a')[0]!.id); });
+        expect(line()).toBeNull();
+    });
+    it('further up in the chat, with the message below: the way down names it', () => {
+        show([...many(1, 9), yours(20)]);
+        top = 0;
+        act(() => { box.querySelector('[data-chat-scroll]')!.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        expect(line()).toBeNull();
+        expect(box.querySelector('[data-chat-jump]')?.textContent).toContain('Your message is below');
+    });
+    it('CONTROL: further up with nothing of theirs below: the way down is as it was', () => {
+        show(many(1, 9));
+        top = 0;
+        act(() => { box.querySelector('[data-chat-scroll]')!.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        expect(box.querySelector('[data-chat-jump]')?.textContent).toBe('Jump to latest');
+    });
+});
+
+it('the phone says it too', () => {
+    const up = { running: true, turnState: 'working', pendingApproval: null, failure: null, plan: null, startedAt: null };
+    const mails = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, from: 'wren', to: 'agent_a', text: `mail ${i}`, sentAt: new Date(5_000 + i).toISOString(), readAt: null }));
+    const rows = [{ id: 'r2', at: 2_000, event: { kind: 'message', speaker: 'you', peerName: null, text: 'my message 2' } }];
+    act(() => root.render(<MobileAgent detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, comms: mails, turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} />));
+    expect(rowsOf().length, 'CONTROL: the mail is drawn').toBeGreaterThan(5);
+    expect(line()?.textContent).toContain('my message 2');
+});
