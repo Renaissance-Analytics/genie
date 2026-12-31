@@ -279,6 +279,24 @@ describe('Tynn ends the sign-in', () => {
         expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
     });
 
+    it('and another account follows with no signed-out moment between: what was owed for the first is not carried out for them', async () => {
+        const f = fakeHost(), agent = record();
+        let who = 'user-7', named = [agent.id as string];
+        f.state.inTurn = true;
+        const recovery = hostTynnRecovery({ names: async () => named, waiting: () => false, account: () => who, recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        await recovery.recover();
+        who = 'user-8'; named = [];
+        f.state.inTurn = false;
+        f.fire(agent.id);
+        await recovery.recover();
+        await settle();
+        expect(f.calls).toEqual([]);
+        named = [agent.id];
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop'), 'CONTROL: named for them, it is done').toHaveLength(1);
+    });
+
     it('and another person signs in after Tynn had refused the first one\'s key: named only once Tynn has given them one', async () => {
         const t = tynnFake(), r = rig(t);
         await r.unchecked();
