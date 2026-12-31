@@ -23,8 +23,8 @@ import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until } from 
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
 
-const PORT = Number(process.env.DEPLOYMENT_TAB_CDP_PORT ?? 9651);
-const INSPECT = Number(process.env.DEPLOYMENT_TAB_CDP_INSPECT ?? 9652);
+const PORT = Number(process.env.DEPLOYMENT_TAB_CDP_PORT ?? 9671);
+const INSPECT = Number(process.env.DEPLOYMENT_TAB_CDP_INSPECT ?? 9672);
 const OUT = resolve(process.argv[2] ?? join('ci-out', 'deployment-tab'));
 mkdirSync(OUT, { recursive: true });
 const failures = [];
