@@ -453,7 +453,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     };
     // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
     // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
-    const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
+    const rowOrWhy = (name: string, latest: LatestIndex): Promise<ToolStatus> => rowOf(name, latest).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) }));
+    const looks = new Soon<ToolStatus>((name) => rowOrWhy(name, newest.soon), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
     const toolchain: NonNullable<FeaturePorts['toolchain']> = {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
@@ -462,6 +463,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             probe: () => Promise.all(HOST_TOOLS.map(async ({ name }) => await looks.soon(name) ?? stillChecking(name))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => looks.late(name) ?? rowOf(name, newest.fully),
+            // Asked by a person now: what is still open from before counts no more, the health check of an agent CLI in it neither (Tynn #1769).
+            checkTool: (name) => {
+                const provider = AGENT_CLI_PROVIDER[name];
+                if (looks.drop(name) && provider !== undefined) providerHealth.outdated(provider);
+                return looks.soon(name, undefined, () => rowOrWhy(name, newest.fully));
+            },
             update: (tool, version, progress, elevate, options) => afterwards(async () => {
                 // Which versions it can go to, before one is chosen (Tynn #984).
                 if (isFeedLang(tool)) await languageFeed.ready(tool);
