@@ -928,7 +928,7 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
             const mode = alive(unattended), n = genie(), waits: (() => Promise<void>)[] = [];
             await comeBackAfterSuddenEnd(n.store, mode.comingBack());
             await restoreAfterRelaunch({
-                safeMode: () => mode.active(), pending: () => n.store.beginRestore(), started: (id) => n.store.restoreStarted(id), schedule: (fn) => { waits.push(fn); },
+                safeMode: () => mode.active(), pending: () => n.store.beginRestore(), started: async (id) => { await n.store.restoreStarted(id); }, schedule: (fn) => { waits.push(fn); },
                 start: async (id, resume) => {
                     expect(n.host.start(n.find(id)!, at, { why: 'boot-restore' })).toEqual({ ok: true });
                     await n.host.deliverKept(id as AgentId, resume ? { text: RESUME_AFTER_SUDDEN_END, by: 'genie' } : undefined);
@@ -946,13 +946,13 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         const n = await next();
         expect(n.of(atlas.id)).toHaveLength(1);
         expect(n.host.probe(atlas.id)?.running).toBe(true);
-        const told = () => got(n).filter((p) => p.includes(RESUME_AFTER_SUDDEN_END)).length;
-        await expect.poll(() => { n.last().events.onTurnEnd?.(END); return told(); }, { timeout: 5_000 }).toBe(way.cut ? 1 : 0);
+        // By the words for a sudden end, or by those a move had written down for it already.
+        await expect.poll(() => { n.last().events.onTurnEnd?.(END); return aboutTheCut(n).length; }, { timeout: 5_000 }).toBe(way.cut ? 1 : 0);
         // Whatever waited in its chat is given to it by a Restart: not the cut a second time.
         await n.host.deliverOwed(atlas.id);
         n.last().events.onTurnEnd?.(END);
         await wait(500);
-        expect({ told: told(), cut: aboutTheCut(n).length, all: got(n) }).toMatchObject({ told: way.cut ? 1 : 0, cut: way.cut ? 1 : 0 });
+        expect({ cut: aboutTheCut(n).length, all: got(n) }).toMatchObject({ cut: way.cut ? 1 : 0 });
     });
 
     it('stopped by the person there: it stays stopped, and the one that ran comes back', async () => {
@@ -961,6 +961,18 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         const n = await next();
         expect(n.of(atlas.id)).toHaveLength(0);
         expect(n.of(busy.id)).toHaveLength(1);
+    });
+
+    it('Genie itself stops while its new start waits: it comes back once, and is told once', async () => {
+        const g = await between({ waits: true });
+        await g.quits();
+        const n = await next();
+        expect(n.of(atlas.id)).toHaveLength(1);
+        await expect.poll(() => { n.last().events.onTurnEnd?.(END); return aboutTheCut(n).length; }, { timeout: 5_000 }).toBe(way.cut ? 1 : 0);
+        await n.host.deliverOwed(atlas.id);
+        n.last().events.onTurnEnd?.(END);
+        await wait(500);
+        expect(aboutTheCut(n)).toHaveLength(way.cut ? 1 : 0);
     });
 
     it('a Stop and then Start: it comes back', async () => {
@@ -975,5 +987,46 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         const n = await next(false);
         expect([n.of(atlas.id).length, n.of(busy.id).length]).toEqual([0, 0]);
         expect(await n.store.readRunningAtQuit()).toEqual([]);
+    });
+});
+
+// Moved to another account while a start has to wait for something short: what the move cut is kept for that start (Tynn #1745).
+describe('a move whose new start waits', { timeout: 30_000 }, () => {
+    const waiting = async () => {
+        const held = { now: null as string | null }, g = genie({ slow: true, held });
+        g.begins();
+        WAYS['a move to another account']!.go(g);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        held.now = 'The CLI is being replaced.';
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(1_200);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        return { g, held };
+    };
+    const cut = (g: Genie) => g.of(atlas.id).slice(1).flatMap((r) => r.prompts).filter((p) => /turn was c/.test(p));
+
+    it('once it may start, it goes on by itself and is told once what the move cut', async () => {
+        const { g, held } = await waiting();
+        held.now = null;
+        g.host.launchUnblocked();
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return cut(g).length; }, { timeout: 5_000 }).toBe(1);
+        await g.host.deliverOwed(atlas.id);
+        await wait(500);
+        expect([g.of(atlas.id).length, cut(g).length]).toEqual([2, 1]);
+    });
+
+    it('stopped by the person while it waits: it stays stopped, and its next start is told once', async () => {
+        const { g, held } = await waiting();
+        g.host.stop(atlas.id);
+        held.now = null;
+        g.host.launchUnblocked();
+        await wait(500);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        g.host.start(atlas, dir);
+        await g.host.deliverOwed(atlas.id);
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return cut(g).length; }, { timeout: 5_000 }).toBe(1);
+        await wait(500);
+        expect(cut(g)).toHaveLength(1);
     });
 });
