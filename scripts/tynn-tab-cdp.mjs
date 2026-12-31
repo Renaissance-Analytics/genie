@@ -1113,6 +1113,8 @@ try {
         return was;
     }, sel, text);
     const buttonLooks = () => ev(() => {
+        // As it is once every fade is through.
+        for (const fade of document.getAnimations()) { try { fade.finish(); } catch { /* one without an end */ } }
         const look = (sel) => {
             const el = document.querySelector(sel);
             if (!el) return null;
