@@ -103,7 +103,7 @@ describe('mintConnectGrant — a grant for one workstation, bound to this connec
         const pop = PopKeypair.generate();
         expect(await mintConnectGrant(async () => json(409, { message: 'This workstation is not active.' }), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'This workstation is not active.' });
         for (const status of [408, 429, 500, 503]) expect(await mintConnectGrant(async () => json(status, { message: 'Busy.' }), 'ws_x', pop.publicJwk), String(status)).toEqual({ ok: false, reason: 'Busy.', unanswered: true });
-        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true });
+        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true, signIn: true });
     });
 });
 
