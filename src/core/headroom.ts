@@ -86,7 +86,8 @@ export interface RefusedWindow { readonly window: string; readonly resetsAtMs: n
 export function withRefusal(windows: readonly WindowReading[], refused: RefusedWindow | null | undefined, nowMs: number, checkedAt: number | null = null): readonly WindowReading[] {
     if (!refused || refused.resetsAtMs <= nowMs) return windows;
     const label = claudeLabel(refused.window), named = label !== refused.window;
-    const at = windows.findIndex((w) => w.window === label), same = at >= 0 ? at : windows.findIndex((w) => !w.refreshed && Math.abs(w.resetsAtMs - refused.resetsAtMs) < 60_000);
+    // By its name; by its reset only where the name says no length, as two windows may start again at the same time.
+    const at = windows.findIndex((w) => w.window === label), same = at >= 0 || /^[0-9]+[hdw]( |$)/.test(label) ? at : windows.findIndex((w) => !w.refreshed && Math.abs(w.resetsAtMs - refused.resetsAtMs) < 60_000);
     // Codex's own names (`primary`) say no length: without a reading of that reset there is no window to name.
     if (same < 0 && !named) return windows;
     const read = windows[same], since = checkedAt !== null && refused.at !== undefined && checkedAt > refused.at;

@@ -12,7 +12,7 @@ import { SitePanelViews, type PanelViewPort } from '../src/core/site-panel-views
 interface FakeView extends PanelViewPort {
     readonly key: string;
     readonly loads: string[];
-    bounds: { x: number; y: number; width: number; height: number } | null;
+    bounds: Parameters<PanelViewPort['setBounds']>[0] | null;
     visible: boolean | null;
     reloads: number;
     destroyed: boolean;
@@ -50,7 +50,9 @@ describe('a site panel on screen', () => {
         panels.show('ws1:tab-1:0', 'moic.gen', { x: 300.4, y: 90.6, width: 800, height: 500 });
         expect(views).toHaveLength(1);
         expect(views[0]!.loads).toEqual(['https://moic.gen/']);
-        expect(views[0]!.bounds).toEqual({ x: 300, y: 91, width: 800, height: 500 });
+        const box = { x: 300, y: 91, width: 800, height: 500 };
+        // All of it can be seen (Tynn #1648).
+        expect(views[0]!.bounds).toEqual({ ...box, seen: box });
     });
 
     it('a different site placed in the same panel loads there', () => {
