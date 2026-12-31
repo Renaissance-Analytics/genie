@@ -6,15 +6,14 @@
  * started with (stub-codex.mjs, record mode). One state a picture. `### guest-mail <check>=PASS|FAIL`, then `### guest-mail=`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { codex, doors, inbox, record, startAgent } from './agent-doors.mjs';
 import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 import { windowsAway } from './windows-away.mjs';
 
-const OUT = resolve(process.argv[2]), HERE = dirname(fileURLToPath(import.meta.url)), WIN = process.platform === 'win32';
+const OUT = resolve(process.argv[2]), WIN = process.platform === 'win32';
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
@@ -35,35 +34,6 @@ const id = (n) => `agent_${n.repeat(32)}`;
 const HERS = { planner: id('1'), builder: id('2'), quiet: id('3') };
 const MINE = { helper: id('4'), other: id('5') };
 const row = (name, agent, accessScope, workspaceId) => ({ id: agent, name, accessScope, workspaceId });
-const record = (side) => join(side.temp, 'genie-stub-codex-record-servers');
-const servers = (side) => readFileSync(record(side), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.servers?.genie?.enabled).map((r) => r.servers.genie);
-const doors = new Map();
-/** Started as the person does it; its door is what Genie gave it. */
-async function startAgent(side, agent) {
-    const before = servers(side).length;
-    const said = await side.page.evaluate((a) => (window.genieTest ?? window.genie).agents.restart(a, 'graceful').then((r) => JSON.stringify(r), String), agent);
-    const server = await until(() => servers(side)[before]);
-    if (!server) throw new Error(`${side.name}: ${agent} did not start: ${said}`);
-    doors.set(agent, { server, session: null, n: 0 });
-}
-async function inbox(agent, args) {
-    const door = doors.get(agent);
-    const send = async (body) => {
-        const r = await fetch(door.server.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${door.server.bearer}`, ...door.server.headers, ...(door.session ? { 'Mcp-Session-Id': door.session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(40_000) });
-        const text = await r.text(), line = text.split('\n').find((l) => l.startsWith('data:'));
-        door.session ??= r.headers.get('mcp-session-id');
-        try { return JSON.parse(line ? line.slice(5) : text); } catch { return null; }
-    };
-    if (door.n === 0) {
-        door.n = 1;
-        await send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'guest-mail', version: '1' } } });
-        await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    }
-    const answer = await send({ jsonrpc: '2.0', id: ++door.n, method: 'tools/call', params: { name: 'agentinbox', arguments: args } });
-    const text = answer?.result?.content?.[0]?.text;
-    if (typeof text !== 'string') throw new Error(`agentinbox ${args.action}: ${JSON.stringify(answer).slice(0, 200)}`);
-    try { return JSON.parse(text); } catch { return { ok: false, error: text }; }
-}
 const mailOf = (agent) => inbox(agent, { action: 'receive', limit: 100, acknowledge: false }).then((r) => r.messages ?? []);
 const holds = (agent, text, ms = 20_000) => until(async () => (await mailOf(agent)).find((m) => m.text.includes(text)) ?? null, ms);
 const send = (agent, to, text) => inbox(agent, { action: 'send', to, text });
@@ -108,17 +78,6 @@ function screen(file) {
     }
     const r = spawnSync('grim', [join(OUT, file)], { encoding: 'utf8', timeout: 20_000 });
     say(`  ${file}: the whole screen, exit ${r.status} ${r.stderr}`);
-}
-
-/** On Windows the stand-in is an .exe, as Codex is (Tynn #1165), built here from the one the drain row uses. */
-function codex() {
-    if (!WIN) return undefined;
-    const dir = mkdtempSync(join(tmpdir(), 'guest-mail-codex-')), out = join(dir, 'codex.exe');
-    writeFileSync(join(dir, 'node-path.txt'), process.execPath);
-    writeFileSync(join(dir, 'stub-claude-cli-1067.mjs'), `import ${JSON.stringify(pathToFileURL(join(HERE, 'stub-codex.mjs')).href)};\n`);
-    const built = spawnSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', `/out:${out}`, join(HERE, 'stub-cli-exe-1067.cs')], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
-    if (built.status !== 0) throw new Error(`csc could not build the stand-in: ${`${built.stdout}${built.stderr}`.slice(-300)}`);
-    return out;
 }
 
 try {

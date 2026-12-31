@@ -5,7 +5,7 @@
  *
  *   node scripts/message-stays-cdp.mjs [out-dir]
  *
- * atlas has fifty mails of 3 KB and a long chat, and gets another mail every second and a half for as long as this runs. Each page looks at
+ * atlas has fifty mails of 3 KB and a long chat, and wren sends it another one every second and a half for as long as this runs, through the AgentInbox as an agent does. Each page looks at
  * every frame it draws, from before the press on: is the message there, once, and can it be seen, or does a line say where it is? Sent to atlas at work, to bolt at rest,
  * for more than a minute of one turn, with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with an agent that asks,
  * where the line that says where the message is may cover nothing, at 1440 and at 480; with every window off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
@@ -18,8 +18,9 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { codex, inbox, record, startAgent } from './agent-doors.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+import { Page, twoGenies, until } from './two-genies-relay.mjs';
 import { windowsAway } from './windows-away.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/message-stays'), PHONE_PORT = 9596;
@@ -62,7 +63,9 @@ for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH
 
 /** Made-up words, so many characters of them. */
 const SAID = 'The suite is read against the plan before the next step; each failure gets its own note. ', words = (n) => SAID.repeat(Math.ceil(n / SAID.length)).slice(0, n);
-function seed({ runtime }) {
+function seed(side) {
+    const { runtime } = side;
+    writeFileSync(record(side), '');
     const iso = (ms) => new Date(ms).toISOString(), now = Date.now(), N = 50;
     mkdirSync(join(runtime, 'inbox'), { recursive: true });
     const messages = Array.from({ length: N }, (_, i) => ({ seq: i + 1, id: `msg_${String(i).padStart(32, '0')}`, from: i % 2 ? ATLAS : WREN, to: i % 2 ? WREN : ATLAS, text: words(3_000), attachments: [], sentAt: iso(now - (N - i) * 60_000), readAt: iso(now - (N - i) * 60_000) }));
@@ -134,7 +137,8 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
 }
 
 try {
-    g = await twoGenies({ out: OUT, say, host: { seed, agents: [{ id: ATLAS, name: 'atlas', provider: 'claude' }, { id: BOLT, name: 'bolt', provider: 'claude' }, { id: WREN, name: 'wren', provider: 'claude' }, { id: ROOK, name: 'rook', provider: 'codex' }] } });
+    const standIn = codex();
+    g = await twoGenies({ out: OUT, say, host: { ...(standIn === undefined ? {} : { codex: standIn }), seed, agents: [{ id: ATLAS, name: 'atlas', provider: 'claude', accessScope: 'self' }, { id: BOLT, name: 'bolt', provider: 'claude' }, { id: WREN, name: 'wren', provider: 'codex', accessScope: 'self' }, { id: ROOK, name: 'rook', provider: 'codex', accessScope: 'self' }] } });
     p = await g.host.start();
     await closeWhatsNew((e) => p.evaluate(e));
     await g.viewer.start();
@@ -155,13 +159,14 @@ try {
     }
     if (!WIN) check(phone !== null, '0-CONTROL-a-phone');
 
-    // Mail from other programs, each with a key of its own: made up, 3 KB, to atlas.
-    const keys = [];
-    for (let k = 0; k < 8; k += 1) { const made = await p.evaluate((w, n) => window.genieTest.appInbox.createKey(w, n), WORKSPACE, `sender ${k + 1}`); if (made?.token) keys.push(made.token); }
-    const inbox = JSON.parse(readFileSync(join(g.host.genieHome, 'app-inbox-endpoint.json'), 'utf8')).url, taken = [];
-    let posted = 0, mailTo = 'atlas';
+    // Mail from wren, through the door it was given: made up, 3 KB.
+    await startAgent(g.host, WREN);
+    const taken = [];
+    let posted = 0, mailTo = 'atlas', under = false;
     const began = Date.now();
-    mail = setInterval(() => { posted += 1; fetch(new URL('/v1/inbox', inbox), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${keys[posted % keys.length]}` }, body: JSON.stringify({ to: mailTo, subject: 'made up', body: words(3_000) }) }).then((r) => taken.push(r.status), () => taken.push(0)); }, 1_500);
+    // One at a time: a busy machine sends fewer, never a heap of them at once.
+    mail = setInterval(() => { if (under) return; under = true; posted += 1; inbox(WREN, { action: 'send', to: mailTo, text: words(3_000) }).then((r) => taken.push(r.ok === false ? `refused: ${r.error ?? r.reason}` : 'sent'), (e) => taken.push(`failed: ${e.message}`)).finally(() => { under = false; }); }, 1_500);
+    check(Boolean(await until(() => taken.includes('sent'), 20_000, 200)), '0-CONTROL-the-mail-arrives', taken);
 
     // 1. TO AN AGENT AT WORK, the chat beside its page.
     const atlas = onDesktop(ATLAS), bolt = onDesktop(BOLT);
@@ -299,7 +304,7 @@ try {
     }
 
     clearInterval(mail);
-    check(Date.now() - began > 60_000 && taken.filter((s) => s >= 200 && s < 300).length >= 40, '7-CONTROL-more-than-a-minute-of-mail-arrived', { seconds: Math.round((Date.now() - began) / 1000), posted, answers: Object.fromEntries([...new Set(taken)].map((s) => [s, taken.filter((x) => x === s).length])) });
+    check(Date.now() - began > 60_000 && taken.filter((s) => s === 'sent').length >= 40, '7-CONTROL-more-than-a-minute-of-mail-arrived', { seconds: Math.round((Date.now() - began) / 1000), posted, answers: Object.fromEntries([...new Set(taken)].map((s) => [s, taken.filter((x) => x === s).length])) });
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
     for (const [n, page] of [['window', p], ['remote', remote], ['phone', phone]]) { try { await page?.shot(join(OUT, `99-${n}-at-the-failure.png`)); } catch { /* gone */ } }
