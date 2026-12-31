@@ -42,7 +42,7 @@ function docker() {
         land: () => { for (const r of held.splice(0)) r(); },
         asked: () => held.length,
         /** Docker has done it already, and its command has not come back. */
-        is: (name: string, state: string) => { containers.set(name, state); },
+        is: (name: string, state: 'running' | 'exited') => { containers.set(name, state); },
         stopTakes: (wait: () => Promise<void>) => { stopping = wait; },
     };
 }
@@ -76,8 +76,11 @@ describe('a service changed in Genie while Docker is still answering an older qu
         const x = await host(), id = x.r.stack.engines.list()[0]!.id;
         await lookUnderWay(x, PG);
         x.pushed.length = 0;
+        const older = x.d.asked();
         const answer = await x.features.act({ kind: 'services.stop', serviceId: id });
         expect(said(answer)).toEqual({ postgres: 'reading' });
+        // Docker is asked anew at once, while the older question is still open: a picture never waits for that one first.
+        await vi.waitFor(() => expect(x.d.asked()).toBeGreaterThan(older));
         x.d.slow(PG, false);
         x.d.land();
         await settled();
