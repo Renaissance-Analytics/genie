@@ -25,7 +25,7 @@ type Answer = Record<string, any>;
 
 function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-tool-')); dirs.push(dir);
-    const clock = { now: NOW }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
+    const clock = { now: NOW }, is = { signedOut: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
         get: async (n: SecretName) => (held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
     });
@@ -40,7 +40,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         services: read('services', { services: [shop, other] }), live: async () => ({ ok: true, live: { service: null, state: clock.now === NOW ? 'a' : 'b' } }),
         deploys: read('deploys', { deploys: [{ id: 'd-1', commit: COMMIT, branch: 'main', state: 'live', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: true } }] }), health: read('health', { health: { state: 'green', why: 'It answers.', at: NOW } }),
         logs: async (_s, _ref, of) => { did.read.push(`logs ${JSON.stringify(of)}`); return { ok: true, page: { lines: [{ at: NOW, text: setup.log ?? 'up' }], next: null } }; },
-        costs: read('costs', { costs: { from: '2026-12-01', to: '2026-12-30', lines: [{ ref: shop.ref, day: null, cost: { amount: '1.50', currency: 'USD' } }, { ref: other.ref, day: null, cost: { amount: '2.25', currency: 'USD' } }], asOf: null, kind: 'billed' } }),
+        costs: async () => (is.signedOut ? { ok: false, why: 'sign-in-again', reason: 'The key was refused.' } : read('costs', { costs: { from: '2026-12-01', to: '2026-12-30', lines: [{ ref: shop.ref, day: null, cost: { amount: '1.50', currency: 'USD' } }, { ref: other.ref, day: null, cost: { amount: '2.25', currency: 'USD' } }], asOf: null, kind: 'billed' } } as const)()),
         fields: read('fields', { fields: [{ field: 'size', label: 'Size', kind: 'choice', needed: true }] }), choices: read('choices', { choices: { listed: true, choices: [{ value: 's-1', label: 'Small', price: { amount: '5', currency: 'USD' }, priceUnit: 'a month' }, { value: 's-2', label: 'Odd', price: null, priceUnit: null }], source: 'the provider', readAt: NOW } }),
         plan: async (_s, want) => { did.wants.push(want); return { ok: true, plan: { trial: null, first: [], steps: setup.steps?.(want) ?? (want.kind === 'destroy' ? want.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : [step(want.kind === 'go-back' ? 'rollback' : 'deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })]) } }; },
         apply: async (_s, one) => { did.applied.push(`${one.kind} ${one.resource.name}`); return { ok: true, state: 'done', made: null, requestId: null }; }, follow: async () => ({ ok: true, followed: { state: 'done' } }),
@@ -64,12 +64,22 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         said.push(r.text);
         return { isError: r.isError === true, answer: JSON.parse(r.text) as Answer };
     };
-    return { ask, said, start, did, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
+    return { ask, said, start, did, is, accounts, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
 }
 const person = { kind: 'person' } as const;
 const making = (w: { step: ReturnType<typeof world>['step'] }) => () => [w.step('create', { kind: 'database', name: 'orders' })];
 
 describe('what an agent asks for', () => {
+    it('the provider refuses the sign-in: the account asks the person to sign in, and is not asked with again', async () => {
+        const w = world(); await w.start();
+        w.is.signedOut = true;
+        expect((await w.ask({ action: 'costs', account: 'acc-1' })).isError).toBe(true);
+        expect(w.accounts.list()[0]!.status).toBe('sign-in-again');
+        w.is.signedOut = false;
+        expect((await w.ask({ action: 'costs', account: 'acc-1' })).answer).toMatchObject({ ok: false, error: 'The person has to sign in to Main team again.' });
+        expect(w.did.read).toEqual([]);
+    });
+
     it('CONTROL: a redeploy at no cost runs alone, and the provider is changed once', async () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'deploy', target: 'tgt-1' })).answer).toMatchObject({ ok: true, state: 'running' });
