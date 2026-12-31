@@ -143,7 +143,7 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
                 {view.checked ? (
                     <span data-compliance-checked="" className="flex items-center gap-1.5"><Icon name="clock" size="xs" />{`Content checked ${view.checked.from === view.checked.to ? view.checked.to : `${view.checked.from} to ${view.checked.to}`}`}</span>
                 ) : null}
-                {view.outOfDate > 0 ? <span data-compliance-stale="" className="text-[var(--warning)]">{`${view.outOfDate} may be out of date`}</span> : null}
+                {view.outOfDate > 0 ? <span data-compliance-stale="" className="text-[var(--warning-text)]">{`${view.outOfDate} may be out of date`}</span> : null}
             </p>
         </>
     );
@@ -220,7 +220,7 @@ function OneObligation({ standing: o, given, offer, record }: { standing: Obliga
                     <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0 text-[var(--fg-3)]" />
                     <span className="min-w-0 text-sm font-medium">{o.title}</span>
                     <Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge>
-                    {o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</span> : null}
+                    {o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning-text)]"><Icon name="clock" size="xs" />{STALE}</span> : null}
                 </Button>
                 {/* Opened, each answer is below with its buttons. */}
                 {o.because.length > 0 ? <Because because={o.because} offer={open ? null : offer} /> : null}
