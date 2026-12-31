@@ -18,7 +18,7 @@ import {
 } from '../core/envelope-plan.js';
 import type { EnvelopePorts } from './envelope-wizard-host.js';
 import { withinGitLimit } from './git-ports.js';
-import { gitMayRun } from './git-read-policy.js';
+import { gitMayRun, unknownGitSetting } from './git-read-policy.js';
 
 /**
  * THE REAL DISK AND GIT THE ENVELOPE BUILD RUNS ON (Add workspace parity item 7). main.ts hands these to
@@ -50,10 +50,11 @@ async function gitWithStdin(cwd: string, args: readonly string[], input: string)
     }));
 }
 
-async function gitInfo(cwd: string): Promise<{ origin: string | null; head: string | null }> {
+async function gitInfo(cwd: string): Promise<{ origin: string | null; head: string | null; unread: { unread?: string } }> {
     const origin = (await gitRead(cwd, ['config', '--get', 'remote.origin.url']))?.trim() || null;
     const head = (await gitRead(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim() || null;
-    return { origin, head };
+    const setting = origin === null ? await unknownGitSetting(cwd) : null;
+    return { origin, head, unread: setting === null ? {} : { unread: setting } };
 }
 
 /** The root repo's `.gitmodules`, as git reads it (`config -f --list`), else Genie 1's tolerant parser. */
@@ -118,18 +119,18 @@ export async function analyseFolder(root: string): Promise<SourceAnalysis> {
     const nested: SubmoduleEntry[] = [];
 
     if (rootIsRepo) {
-        const { origin, head } = await gitInfo(root);
-        repos.push({ relPath: '.', absPath: root, defaultName: sanitiseRepoName(basename(resolve(root))), originUrl: origin, headRef: head });
+        const { origin, head, unread } = await gitInfo(root);
+        repos.push({ relPath: '.', absPath: root, defaultName: sanitiseRepoName(basename(resolve(root))), originUrl: origin, headRef: head, ...unread });
     }
     for (const e of entries) {
         if (SKIP_NAMES.has(e.name)) continue;
         const abs = join(root, e.name);
         if (e.isDirectory()) {
             if (await exists(join(abs, '.git'))) {
-                const { origin, head } = await gitInfo(abs);
+                const { origin, head, unread } = await gitInfo(abs);
                 // Under a root repo, a nested clone is a monorepo MEMBER; with no remote its "URL" is its own folder.
-                if (rootIsRepo) nested.push({ name: e.name, path: e.name, url: origin ?? abs, localPath: abs });
-                else repos.push({ relPath: e.name, absPath: abs, defaultName: sanitiseRepoName(e.name), originUrl: origin, headRef: head });
+                if (rootIsRepo) nested.push({ name: e.name, path: e.name, url: origin ?? abs, localPath: abs, ...unread });
+                else repos.push({ relPath: e.name, absPath: abs, defaultName: sanitiseRepoName(e.name), originUrl: origin, headRef: head, ...unread });
                 continue;
             }
             const target = knowledgeTargetFor(e.name, 'directory');
