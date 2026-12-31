@@ -81,6 +81,13 @@ describe('the AgentInbox in a narrow window', () => {
         for (const action of ['inbox-mark-all-read', 'inbox-sort', 'inbox-delete-thread', 'attach-files']) expect([action, find(`[data-action="${action}"]`)!.className.split(' ').includes('border')]).toEqual([action, true]);
         for (const f of ['all', 'unread', 'waiting', 'stale']) expect([f, find(`[data-inbox-filter="${f}"]`)!.className.split(' ').includes('border')]).toEqual([f, true]);
     });
+    it('the chosen filter looks chosen, in the light and in the dark theme', async () => {
+        await open(ATLAS);
+        const tint = (f: string) => find(`[data-inbox-filter="${f}"]`)!.className.split(' ').filter((c) => /violet/.test(c) && !c.includes('hover:'));
+        expect(tint('all').filter((c) => !c.startsWith('dark:')).map((c) => c.split('-')[0])).toEqual(['border', 'bg']);
+        expect(tint('all').filter((c) => c.startsWith('dark:')).map((c) => c.split('-')[0])).toEqual(['dark:border', 'dark:bg']);
+        for (const f of ['unread', 'waiting', 'stale']) expect([f, tint(f)]).toEqual([f, []]);
+    });
     it('lies over the whole chat, whose edge to drag reaches into the page: no strip of it takes a press meant for the inbox', async () => {
         const layer = (el: Element) => { const z = el.className.split(' ').find((c) => /^z-[0-9]+$/.test(c)); return z === undefined ? null : Number(z.slice(2)); };
         await open(ATLAS); const inboxLayer = layer(find('[data-react-fancy-drawer-frame]')!);
