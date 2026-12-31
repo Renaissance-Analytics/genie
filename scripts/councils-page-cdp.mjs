@@ -467,6 +467,8 @@ async function onlyItsUsers() {
     await seen('[data-council-member]');
     await pictures('u4-the-council');
     await goTo(`genie://councils/${slug}/settings`);
+    // What a kind of proposal asks is behind its Change button (#1287).
+    await press('[data-council-edit]:not([data-council-edit="new"])');
     check(Boolean(await says('[data-council-asks-says]', 'lockfiles')), 'u10-the-setting-says-what-it-does', await textOf('[data-council-asks-says]'));
     await pictures('u5-its-setting', '[data-council-pick^="asks/"]');
 }
