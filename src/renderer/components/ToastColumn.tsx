@@ -25,8 +25,8 @@ const ROOMY: ToastRoom = { tight: false, open: null, onOpen: () => {} };
 /** A line and the gap under it, in px; so many of them are seen above an open card, further ones scroll. */
 const LINE = 36, LINES_SEEN = 3;
 
-/** `others`: how many lines there are beside the open card, "+N more" among them. */
-export function ToastColumn({ children, leaveRoom = false, room = ROOMY, others = 0 }: { children: ReactNode; leaveRoom?: boolean; room?: ToastRoom; others?: number }) {
+/** `others`: how many lines there are beside the open card, "+N more" among them. `counted`: how many of them are "+N more", which are lines beside whole cards too. */
+export function ToastColumn({ children, leaveRoom = false, room = ROOMY, others = 0, counted = 0 }: { children: ReactNode; leaveRoom?: boolean; room?: ToastRoom; others?: number; counted?: number }) {
     const half = leaveRoom || room.tight;
     const column = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
@@ -39,7 +39,7 @@ export function ToastColumn({ children, leaveRoom = false, room = ROOMY, others 
             data-toast-column=""
             style={{
                 '--toast-room': half ? 'calc(var(--toast-page,100vh) * 0.5)' : 'calc(var(--toast-page,100vh) - 9rem)',
-                '--toast-lines': `${room.tight ? Math.min(Math.max(others, 0), LINES_SEEN) * LINE : 0}px`,
+                '--toast-lines': `${Math.min(Math.max(room.tight ? others : counted, 0), LINES_SEEN) * LINE}px`,
             } as CSSProperties}
             className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${half ? 'max-h-[50%]' : 'max-h-[calc(100%-9rem)]'} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
         >
