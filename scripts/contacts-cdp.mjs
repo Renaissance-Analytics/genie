@@ -9,7 +9,7 @@
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs, in the fields of tynn.ai's own RelationshipView. The names are made up.
  * `### contacts <check>=PASS|FAIL`, then `### contacts=`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { HOST_WORKSTATION, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
@@ -27,6 +27,7 @@ const over = async () => {
     const g = live; live = null;
     if (g) {
         if (failures.length > 0) { console.log('--- the host log'); for (const l of g.host.log().split('\n').slice(-40)) console.log(l.slice(0, 260)); }
+        try { copyFileSync(join(g.host.genieHome, 'logs', 'genie-host.log'), join(OUT, 'genie-host.log')); } catch { /* said by what follows */ }
         await g.end().then((ok) => check(ok, 'z-everything-started-is-ended'), (e) => check(false, 'z-the-end', e.message));
     }
     console.log(`### contacts=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
@@ -180,6 +181,7 @@ try {
     const g = live = await twoGenies({
         out: OUT, say, tynn: answers,
         host: {
+            inspect: true,
             // Agents that take mail: one that takes it from nobody is not offered to a contact either.
             agents: [{ id: DESK, name: 'front-desk' }, { id: BUILDER, name: 'shop-builder' }, { id: WRITER, name: 'docs-writer', workspaceId: DOCS }].map((a) => ({ ...a, accessScope: 'self' })),
             seed: (d) => {
@@ -193,6 +195,8 @@ try {
     });
     await g.host.start();
     let p = g.host.page;
+    /** Every picture is of a Genie that ended as a person ends it: it does not say that it stopped unexpectedly. */
+    const started = async (name) => check(await g.host.page.evaluate(() => document.querySelector('[data-safe-mode]') === null), `0-no-safe-mode-${name}`, await text(g.host.page, '[data-safe-mode-words]') ?? '');
     if (!(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000))) throw new Error('the host never reached the relay');
     await uncover(g.host);
     await go(p, 'genie://dashboard');
@@ -327,7 +331,8 @@ try {
         }
         writeFileSync(spaces, JSON.stringify(had));
         everyTab();
-    });
+    }, { quit: true });
+    await started('with-many');
     p = g.host.page;
     await uncover(g.host);
     await go(p, 'genie://dashboard');
@@ -491,8 +496,14 @@ try {
         if (width === 480) check(cut.length > 3, '5j-CONTROL-something-is-cut-short-at-480', cut.length);
         check(cut.every((c) => c.whole), `5j-what-is-cut-short-can-be-read-whole-at-${width}`, JSON.stringify(cut.filter((c) => !c.whole).slice(0, 6)));
         // An agent's name has the line to itself where there is little room: its workspace is under it there, beside it else.
-        const named = await p.evaluate(() => [...document.querySelectorAll('[data-contact-agent]')].flatMap((e) => { const [name, at] = [...e.querySelectorAll('.truncate')]; if (!at) return []; const a = name.getBoundingClientRect(), b = at.getBoundingClientRect(); return [{ under: b.top >= a.bottom - 1, cut: name.scrollWidth > name.clientWidth + 1, name: name.textContent.slice(0, 24) }]; }));
-        check(named.length >= 5 && named.every((n) => n.under === (width === 480)) && named.some((n) => !n.cut), `5j2-the-workspace-is-${width === 480 ? 'under' : 'beside'}-the-name-at-${width}`, JSON.stringify(named));
+        const named = await p.evaluate(() => [...document.querySelectorAll('[data-contact-agent]')].map((e) => {
+            const [name, at] = ['[data-agent-called]', '[data-agent-at]'].map((x) => e.querySelector(x)), a = name.getBoundingClientRect(), b = at?.getBoundingClientRect();
+            return { name: name.textContent.slice(0, 24), under: b ? b.top >= a.bottom - 1 : null, cut: [name, at].some((x) => x && x.scrollWidth > x.clientWidth + 1), lines: Math.round(a.height / 19), free: Math.round(e.getBoundingClientRect().right - a.right) };
+        }));
+        const placed = named.filter((n) => n.under !== null);
+        check(placed.length >= 5 && placed.every((n) => n.under === (width === 480)), `5j2-the-workspace-is-${width === 480 ? 'under' : 'beside'}-the-name-at-${width}`, JSON.stringify(placed));
+        // Whole, and in the next line only once the width is used up: nothing beside it is kept empty.
+        check(named.every((n) => !n.cut && (n.lines < 2 || n.free <= 4)), `5j3-an-agents-name-is-whole-and-uses-the-width-at-${width}`, JSON.stringify(named.filter((n) => n.cut || n.lines > 1).slice(0, 6)));
         check(await inView(act('invite')) && await inView(act('answer')), `5k-inviting-is-in-view-at-the-top-at-${width}`);
         // FAR DOWN, INTO ONE AND BACK: the person is where they were.
         const door = `${PERSON(LAST)} ${act('open')}`;
@@ -528,7 +539,24 @@ try {
     }
     await wide(p);
     await pictures(p, '3d-relationship-long-names');
+    // AN ANSWER THAT WAS LOST: Tynn may have done it, and that is what is said (Tynn #1555).
+    const here = () => text(p, ONE('full0'));
+    tynn.mode = 'drop';
+    await click(p, '[data-ask-every-time] button');
+    check(await until(async () => /No answer came from Tynn.*It may have been done all the same/.test(await here() ?? ''), 30_000), '5r-a-lost-answer-is-not-called-nothing', await here());
+    await pictures(p, '3e-answer-lost');
+    // A CUT THAT NEITHER THIS COMPUTER NOR TYNN TOOK: it holds until Genie starts again, and says so where it is seen.
+    const cuts = join(g.host.genieHome, 'contacts.json');
+    rmSync(cuts, { recursive: true, force: true }); mkdirSync(join(cuts, 'in-the-way'), { recursive: true });
+    await click(p, act('cut')); await click(p, act('cut-confirm'));
+    check(await has(p, `${ONE('full0')} [data-contact-unsaved]`, 60_000) && await until(async () => /cut only until Genie is started again/.test(await here() ?? ''), 10_000), '5s-a-cut-that-was-not-saved-says-so', await here());
+    await pictures(p, '3f-cut-not-saved');
     await click(p, act('back'));
+    check(await has(p, `${PERSON('full0')} [data-contact-unsaved]`, 10_000) && await p.evaluate(() => document.querySelectorAll('[data-contact-unsaved]').length) === 1, '5t-and-in-the-list-on-that-one-alone');
+    await p.evaluate((x) => { document.querySelector(x).scrollIntoView({ block: 'center' }); return true; }, PERSON('full0'));
+    await pictures(p, '1e-cut-not-saved');
+    rmSync(cuts, { recursive: true, force: true });
+    tynn.mode = 'own';
     await has(p, PERSON('mara'));
     Object.assign(tynn, kept);
     await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
@@ -537,7 +565,8 @@ try {
     // ── A COUNT THAT COMES, GOES OR GROWS MOVES NO TAB (Tynn #1555): none, 9, 10, 99 and 100 of each, on the Dashboard as it opens. ──
     const stood = [];
     for (const n of [0, 9, 10, 99, 100]) {
-        await g.host.restart(() => counted(n));
+        await g.host.restart(() => counted(n), { quit: true });
+        await started(`${n}-of-each`);
         p = g.host.page;
         await uncover(g.host);
         await go(p, 'genie://dashboard');
@@ -556,7 +585,8 @@ try {
     }
     // THE TWO NUMBERS OF ACTIVITY, each alone and together: which is which is seen without a title.
     for (const [name, change, news, needs] of [['only-need-you', onlyNeeds, null, '1'], ['only-new', () => { writeFileSync(join(g.host.runtime, '..', 'security-notices.json'), JSON.stringify({ alerts: [], dismissed: [] })); fill(7, 0, 0); }, '7', null], ['new-and-need-you', () => fill(7, 2, 0), '7', '2']]) {
-        await g.host.restart(change);
+        await g.host.restart(change, { quit: true });
+        await started(name);
         p = g.host.page;
         await uncover(g.host);
         await go(p, 'genie://dashboard');
@@ -569,6 +599,25 @@ try {
         const all = stood.filter((x) => x.at === where);
         check(all.length === 5 && all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `8b-a-count-moves-no-tab-at-${where}`, JSON.stringify(all.map((x) => [x.n, ...x.left])));
     }
+
+    // ── AGENTS AT WORK BESIDE IT: two have answered, one waits for a yes ──
+    const stub = (what, words) => writeFileSync(join(g.host.temp, `genie-stub-codex-${what}`), JSON.stringify({ owner: process.pid, ...words }));
+    const session = (id) => p.evaluate((a) => (window.genieTest ?? window.genie).agentDetail(a).then((d) => ({ running: d?.session?.running === true, turn: d?.session?.inTurn === true, asks: Boolean(d?.session?.pendingApproval) })), id);
+    const ask = (id, words) => p.evaluate((a, t) => (window.genieTest ?? window.genie).prompt(a, t).then(() => true), id, words);
+    const answered = (id) => until(async () => { const s = await session(id); return s.running && !s.turn && !s.asks; }, 60_000);
+    stub('reply', { text: 'The new prices are in. Three of them went up: the oak shelf, the reading lamp and the wool blanket.' });
+    await ask(DESK, 'Are the new prices in the shop?'); await ask(WRITER, 'Write down which prices changed.');
+    check(await answered(DESK) && await answered(WRITER), '9a-CONTROL-two-agents-run', JSON.stringify([await session(DESK), await session(WRITER)]));
+    stub('command', { command: 'node scripts/import-supplier-prices.mjs --supplier riverside --write' });
+    await ask(BUILDER, 'Bring in the prices of Riverside too.');
+    check(await until(async () => (await session(BUILDER)).asks, 60_000), '9b-CONTROL-and-one-waits-for-a-yes', JSON.stringify(await session(BUILDER)));
+    await go(p, 'genie://dashboard');
+    await pictures(p, '10-agents-running');
+    check(await click(p, '[data-dashboard-tab="contacts"]') && await has(p, PERSON('mara'), 30_000), '9c-the-contacts-beside-them');
+    await pictures(p, '10b-contacts-agents-running');
+    await click(p, `${PERSON('mara')} ${act('open')}`); await has(p, ONE('mara'));
+    await pictures(p, '10c-relationship-agents-running');
+    await click(p, act('back'));
 
     // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
     const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };

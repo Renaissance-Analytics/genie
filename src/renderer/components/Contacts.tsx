@@ -15,8 +15,8 @@ import { useShownComputer } from '../shown-computer.js';
  * machine this Genie runs on; the person's others are on Tynn. No email invites.
  *
  * What an invitation gives is said before it is accepted, every right of it. It is read when the tab is opened and when this
- * machine says that something changed, never on a timer. The columns keep the places of what comes next (`data-place`), so
- * that nothing on the page moves when it does.
+ * machine says that something changed, never on a timer.
+ * No room is kept for what comes later: an agent's name has the width until its button is there.
  */
 export interface ContactsProps {
     readonly api: ContactsBridge;
@@ -56,7 +56,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
         const got = await from.read(fresh).catch((error: unknown) => ({ kind: 'offline', why: words(error) }) as const);
         // An older read that answers late never replaces a newer one.
         if (mine !== turn.current) return;
-        setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, invitations: [], agents: null, ...was, trouble: got } : got));
+        setView((was) => ('kind' in got ? { machine: 'this machine', contacts: null, unsaved: [], invitations: [], agents: null, ...was, trouble: got } : got));
     }, []);
     const there = api !== undefined;
     // The window shows another machine now: what was read of the one before is not its.
@@ -127,23 +127,33 @@ export function ContactsTab({ state }: { state: ContactsState }) {
             {view?.contacts?.length === 0 && view.invitations.length === 0 ? (
                 <div className="px-5 py-5"><p className="text-[13px] font-semibold">No contacts yet</p><p className={TONE}>Invite somebody, or open the invitation you were sent. Your own workstations need none.</p></div>
             ) : null}
-            {view?.contacts && view.contacts.length > 0 ? <ul>{view.contacts.map((c) => <ContactRow key={c.id} contact={c} onOpen={() => state.open(c.id)} />)}</ul> : null}
+            {view?.contacts && view.contacts.length > 0 ? <ul>{view.contacts.map((c) => <ContactRow key={c.id} contact={c} unsaved={view.unsaved.includes(c.id)} onOpen={() => state.open(c.id)} />)}</ul> : null}
             {view && view.invitations.length > 0 ? <Waiting state={state} invitations={view.invitations} /> : null}
         </div>
     );
 }
 
-function Person({ name, email, workstation, big = false }: { name: string; email: string; workstation: string; big?: boolean }) {
+function Person({ name, email, workstation }: { name: string; email: string; workstation: string }) {
     return (
         <div className="min-w-0 flex-1">
-            {big ? <h1 className={`${WHOLE} text-base leading-5 font-semibold tracking-tight`}>{name}</h1> : <p className="truncate text-[13px] leading-[18px] font-semibold" title={name}>{name}</p>}
-            {big ? <p className={`${TONE} ${WHOLE}`}>{[email, workstation].filter(Boolean).join(' · ')}</p> : <p className={`${TONE} flex min-w-0 flex-col @min-[560px]:flex-row`}>
+            <h1 className={`${WHOLE} text-base leading-5 font-semibold tracking-tight`}>{name}</h1>
+            <p className={`${TONE} ${WHOLE}`}>{[email, workstation].filter(Boolean).join(' · ')}</p>
+        </div>
+    );
+}
+/** The same inside a button, which may hold no block of its own: the kit's Avatar is one, so its look is drawn here. */
+function PersonInButton({ name, email, workstation }: { name: string; email: string; workstation: string }) {
+    return <>
+        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-zinc-600 select-none dark:bg-zinc-700 dark:text-zinc-300">{initials(name)}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[13px] leading-[18px] font-semibold" title={name}>{name}</span>
+            <span className={`${TONE} flex min-w-0 flex-col @min-[560px]:flex-row`}>
                 <span className="truncate" title={email}>{email}</span>
                 {workstation && email ? <span aria-hidden="true" className="hidden whitespace-pre @min-[560px]:inline"> · </span> : null}
                 <span className="truncate" title={workstation}>{workstation}</span>
-            </p>}
-        </div>
-    );
+            </span>
+        </span>
+    </>;
 }
 const RoleBadge = ({ role }: { role: Contact['role'] }) => <Badge data-role={role} variant="outline" size="sm" className="shrink-0 rounded-full whitespace-nowrap">{ROLE_WORD[role]}</Badge>;
 
@@ -151,27 +161,26 @@ const RoleBadge = ({ role }: { role: Contact['role'] }) => <Badge data-role={rol
 const overWords = (k: ContactKnock): string => (k.state === 'unreachable' ? `${ENDED_BY_GAP} It was with ${k.ours.name}.`
     : k.sent ? `Not answered. ${k.ours.name} knocked, and nobody answered in time.` : `Not answered. It knocked on ${k.ours.name}, and nobody here answered in time.`);
 
-function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void }) {
+const NOT_SAVED = 'Cut here, but not saved yet. Cut it again.';
+
+function ContactRow({ contact, unsaved, onOpen }: { contact: Contact; unsaved: boolean; onOpen: () => void }) {
     const name = nameOf(contact);
     return (
         <li data-contact={contact.id} className={`${RULE} px-5 pt-2.5 pb-1.5`}>
             <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-contact-head="" data-action="contacts-open" title={`The relationship with ${name}`} onClick={onOpen}
                 className="-mx-2 flex h-auto w-[calc(100%+1rem)] items-center justify-start gap-2.5 rounded-md px-2 py-0 text-left font-normal hover:bg-[var(--bg-1)]">
-                <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
-                <Person name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
+                <PersonInButton name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
                 <RoleBadge role={contact.role} />
                 <span className="flex size-7 shrink-0 items-center justify-center text-[var(--fg-3)]"><Icon name="chevron-right" size="xs" /></span>
             </Button>
+            {unsaved ? <p data-contact-unsaved="" className="pt-1 pb-0.5 pl-[42px] text-xs text-[var(--warning-text)]">{NOT_SAVED}</p> : null}
             <ul className="pl-[38px]">
                 {contact.theirs.length === 0 ? <li className={`${TONE} py-2`}>You see none of their agents.</li> : null}
                 {contact.theirs.map((a) => {
                     const over = overWith(contact, a);
-                    return <li key={a.id} data-contact-agent={a.id} className="grid grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-x-3 border-b border-[var(--border-1)] text-[13px] last:border-b-0 @min-[720px]:grid-cols-[minmax(0,12fr)_minmax(0,10fr)_minmax(0,5fr)_6rem]">
-                        <span className="flex min-h-[37px] min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="flex min-w-0 flex-col @min-[560px]:flex-row @min-[560px]:items-center @min-[560px]:gap-2"><span className={`truncate ${over ? 'text-[var(--fg-3)]' : ''}`} title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`} title={a.workspace}>{a.workspace}</span> : null}</span></span>
-                        <span data-place="with" className="hidden @min-[720px]:block" />
-                        <span data-place="state" />
-                        <span data-place="act" />
-                        {over ? <p data-contact-over={over.state} className={`${TONE} ${WHOLE} col-span-full -mt-1.5 pb-2 pl-[21px]`}>{overWords(over)}</p> : null}
+                    return <li key={a.id} data-contact-agent={a.id} className="border-b border-[var(--border-1)] text-[13px] last:border-b-0">
+                        <span className="flex min-h-[37px] items-center gap-2 py-1"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="flex min-w-0 flex-col @min-[560px]:flex-row @min-[560px]:items-center @min-[560px]:gap-2"><span data-agent-called="" className={`min-w-0 ${WHOLE} ${over ? 'text-[var(--fg-3)]' : ''}`}>{a.name}</span>{a.workspace ? <span data-agent-at="" className={`${TONE} min-w-0 ${WHOLE}`}>{a.workspace}</span> : null}</span></span>
+                        {over ? <p data-contact-over={over.state} className={`${TONE} ${WHOLE} -mt-1.5 pb-2 pl-[21px]`}>{overWords(over)}</p> : null}
                     </li>;
                 })}
             </ul>
@@ -447,7 +456,7 @@ const SECTION = `${RULE} px-5 py-4`;
 export function RelationshipPage({ state, contact, workspaces }: { state: ContactsState; contact: Contact; workspaces: Workspaces }) {
     const [cutting, setCutting] = useState(false);
     const name = nameOf(contact), first = firstName(name), view = state.view!, here = contact.rights.on === 'yours';
-    const many = contact.ours.length > FEW;
+    const many = contact.ours.length > FEW, unsaved = view.unsaved.includes(contact.id);
     const verb = contact.rights.control ? 'open and change' : 'look at';
     const cut = async () => {
         const answer = await state.api.cut(contact.id);
@@ -463,7 +472,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
             <header className={`flex items-center gap-2 px-5 py-3 ${RULE}`}>
                 <Button type="button" size="xs" variant="ghost" icon="chevron-left" data-action="contacts-back" aria-label="Back to Contacts" title="Back to Contacts" onClick={() => state.open(null)} />
                 <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
-                <Person big name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
+                <Person name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
                 <RoleBadge role={contact.role} />
             </header>
             <section className={`${SECTION} flex items-center gap-3`}>
@@ -473,11 +482,10 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                         ? `${first} can ${verb} ${usedWords(contact.rights, contact.rights.whole ? view.machine : '')}${contact.rights.whole ? '' : ` on ${view.machine}`}${contact.askedEachVisit ? ', and asks you each time' : ', without asking you each time'}.`
                         : `You can ${verb} ${usedWords(contact.rights, contact.workstation)}${contact.rights.whole ? '' : ` on ${contact.workstation}`}${contact.askedEachVisit ? `, when ${first} allows it each time` : ', without being asked each time'}.`}</p>
                 </div>
-                <span data-place="open" />
             </section>
             {here ? (
                 <section className={SECTION}><AskEveryTime>
-                    <HostChoice action="contacts.setting" of={`${contact.id} ask`} value={contact.askedEachVisit} run={(on) => state.api.change(contact.id, { askEachVisit: on })}>{({ change, busy }) => <AskSwitch on={contact.askedEachVisit} off={busy} onChange={change} />}</HostChoice>
+                    <HostChoice action="contacts.setting" of={`${contact.id} ask`} value={contact.askedEachVisit} run={(on) => state.api.change(contact.id, { askEachVisit: on })}>{({ change, busy }) => <AskSwitch on={contact.askedEachVisit} off={busy || unsaved} onChange={change} />}</HostChoice>
                 </AskEveryTime></section>
             ) : null}
             <section className={SECTION}>
@@ -487,7 +495,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                     {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
                 </> : (
                     <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids, mine.filter((id) => !ids.includes(id)))}>
-                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} unlisted={contact.ours.length > mine.length} workspaces={workspaces} add={state.addWorkspace} off={busy} onPick={change} />}
+                        {({ change, busy }) => <AgentPick agents={view.agents} picked={mine} unlisted={contact.ours.length > mine.length} workspaces={workspaces} add={state.addWorkspace} off={busy || unsaved} onPick={change} />}
                     </HostChoice>
                 )}
             </section>
@@ -495,7 +503,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                 <div className="flex flex-wrap items-center gap-3">
                     <div className="min-w-0 flex-1">
                         <h2 className="text-[13px] font-semibold">Cut the relationship</h2>
-                        <p className={TONE}>{cutting ? `This cannot be undone. It is over for you and ${first} at once; a new one needs a new invitation.` : 'Over for both of you at once. A new one needs a new invitation.'}</p>
+                        {unsaved ? <p data-contact-unsaved="" className="text-xs text-[var(--warning-text)]">{NOT_SAVED}</p> : <p className={TONE}>{cutting ? `This cannot be undone. It is over for you and ${first} at once; a new one needs a new invitation.` : 'Over for both of you at once. A new one needs a new invitation.'}</p>}
                     </div>
                     {cutting ? <>
                         <Button type="button" size="sm" variant="ghost" className={OUTLINE} data-action="contacts-cut-keep" onClick={() => setCutting(false)}>Keep it</Button>

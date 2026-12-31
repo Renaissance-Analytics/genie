@@ -15,6 +15,9 @@
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
  *   g.host.signInCode()                              a code for a new sign-in to the stand-in Tynn, good once
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept; `restart(between)`: what is run in between
+ *   await g.host.restart(between, { quit: true });   the same, ended as a person ends it: Quit, "Shut down everything". Without it
+ *                                                    Genie is ended from outside, which on Windows is a sudden end: it starts in
+ *                                                    safe mode and says so. Only a side given `inspect: true` can be asked to quit
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
  *   g.relay.away();  g.relay.back();                the same, and no window is let in again until it is back
@@ -41,6 +44,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { appVersion, closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
+import { alive, Cdp, cleanQuit } from './crash-cdp-lib.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
@@ -74,7 +78,7 @@ if (process.argv[2] === '--side') {
     // Started again (`restart()`) on the same session bus and keyring: when everything it ran is gone, which removes the file.
     const again = `${process.argv[3]}.again`;
     for (;;) {
-        const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
+        const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), [...(side.inspect ? [`--inspect=${side.inspect}`] : []), '.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
         const code = await new Promise((r) => { app.on('exit', (c) => r(c ?? 1)); });
         if (!existsSync(again)) process.exit(code);
         while (existsSync(again)) await sleep(200);
@@ -365,7 +369,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         }
         for (const n of ['https_proxy', 'NO_PROXY', 'no_proxy', 'HTTP_PROXY', 'http_proxy']) delete env[n];
         const spec = join(dir, 'side.json');
-        writeFileSync(spec, JSON.stringify({ app, port, data, pairing }));
+        writeFileSync(spec, JSON.stringify({ app, port, data, pairing, inspect: given.inspect === true ? port + 200 : null }));
         const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
         const me = {
             name, ...dirs, port, app, version: appVersion(app), page: null,
@@ -398,7 +402,22 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
             /** `between`: run while nothing of it is there. */
-            async restart(between = () => {}) {
+            async restart(between = () => {}, { quit = false } = {}) {
+                if (quit) {
+                    const there = async () => (await fetch(`http://127.0.0.1:${port + 200}/json/list`, { signal: AbortSignal.timeout(3_000) })).json();
+                    const target = await until(async () => (await there())[0] ?? null, 30_000);
+                    if (!target) throw new Error(`${name}: cannot be asked to quit; was it given inspect: true?`);
+                    const pid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid, inspector = await Cdp.connect(target.webSocketDebuggerUrl, `${name} inspector`);
+                    writeFileSync(`${spec}.again`, '');
+                    const said = await cleanQuit(inspector);
+                    if (said !== 'ok') throw new Error(`${name}: did not take the quit: ${said}`);
+                    if (!(await until(async () => !alive(pid) && !(await there().then(() => true, () => false)), 120_000))) throw new Error(`${name}: did not end after its quit`);
+                    me.page?.close();
+                    say(`${name}: it quit, "Shut down everything"`);
+                    between();
+                    rmSync(`${spec}.again`);
+                    return me.attach();
+                }
                 if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(); }
                 me.page?.close();
                 let hostPid = null;

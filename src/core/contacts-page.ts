@@ -29,6 +29,8 @@ export interface ContactsView {
     readonly machine: string;
     /** `null`: nobody knows yet, which is not the same as nobody. */
     readonly contacts: readonly Contact[] | null;
+    /** Ids of contacts that were cut here, where neither this computer could save it nor Tynn was told: cut until Genie starts again. */
+    readonly unsaved: readonly string[];
     readonly invitations: readonly OpenInvitation[];
     /** `null`: they cannot be read now, which is not the same as none. */
     readonly agents: readonly OwnAgentHere[] | null;

@@ -21,7 +21,7 @@ export interface ContactsPagePorts {
     readonly account: () => { readonly host: () => string; readonly signedIn: () => boolean; readonly tooOld: () => string | null; readonly request: (path: string, init: { method: Method; body?: unknown }) => Promise<Response> } | null;
     readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined } | null;
     readonly machine: () => string;
-    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'listed' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
+    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'listed' | 'unsaved' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents: () => readonly OwnAgent[] | null;
     /** Something the page shows has changed. */
@@ -137,6 +137,7 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             return {
                 machine: ports.machine(), trouble, invitations,
                 contacts: contacts?.book.known() ? contacts.book.listed() : null,
+                unsaved: contacts?.book.unsaved() ?? [],
                 agents: ports.agents()?.map((a) => ({ id: a.id, name: a.name, workspaceIds: a.ids })) ?? null,
             };
         },

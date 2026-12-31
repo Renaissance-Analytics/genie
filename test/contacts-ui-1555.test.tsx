@@ -164,7 +164,7 @@ describe('the tab', () => {
     it('what may be cut short in the list says itself whole under the mouse', async () => {
         await page(); await open();
         const cut = [...document.body.querySelectorAll('[data-contact] .truncate')];
-        expect(cut.length).toBeGreaterThan(6);
+        expect(cut.length).toBe(6);
         for (const e of cut) expect(e.getAttribute('title')).toBe(e.textContent);
     });
     it('the list scrolls by itself under the header and the tabs, and is where it was when the person comes back from a contact', async () => {

@@ -34,6 +34,8 @@ export class ContactBook {
     readonly #cut = new Set<string>();
     /** Cut in this run alone: neither the disk nor Tynn has it yet. */
     readonly #unsure = new Set<string>();
+    /** Being cut now: whether that lasts is not known yet. */
+    readonly #cutting = new Set<string>();
     /** The cuts on disk are not the ones here: writing them failed. */
     #unkept = false;
     #reading: Promise<boolean> | null = null;
@@ -64,6 +66,11 @@ export class ContactBook {
     /** For the person's list: with those whose cut would not outlast this run, so that they can be cut again. They may do nothing meanwhile. */
     listed(): readonly Contact[] {
         return (this.#list ?? []).filter((c) => !this.#cut.has(c.id) || this.#unsure.has(c.id));
+    }
+
+    /** Those of them whose cut was tried and did not last: Genie started again would have them back. */
+    unsaved(): readonly string[] {
+        return this.listed().filter((c) => this.#unsure.has(c.id) && !this.#cutting.has(c.id)).map((c) => c.id);
     }
 
     mayWrite(id: string, ours: AgentRef, theirs: AgentRef): boolean {
@@ -131,11 +138,16 @@ export class ContactBook {
     async cut(id: string): Promise<{ readonly ok: true; readonly told: boolean }> {
         this.#cut.add(id);
         this.#unsure.add(id);
+        this.#cutting.add(id);
         this.#ports.onChange();
-        const kept = await this.#keep();
-        const told = await this.#tellCut(id);
-        if (!kept && !told) throw new Error('It is over here as long as Genie runs, but it could not be written down and Tynn did not answer. Cut it again in a while, or it is back when Genie starts again.');
-        return { ok: true, told };
+        let kept: boolean, told: boolean;
+        try {
+            kept = await this.#keep();
+            told = await this.#tellCut(id);
+        } finally { this.#cutting.delete(id); }
+        if (kept || told) return { ok: true, told };
+        this.#ports.onChange();
+        throw new Error('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn did not answer. Cut it again in a while.');
     }
 
     /** The cut lasts: it leaves the list too. */
