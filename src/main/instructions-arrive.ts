@@ -16,6 +16,8 @@ const said = (role: string, text: string): unknown => ({ type: 'message', role, 
 /** Loading and reading takes minutes on a slow computer. The caller calls it off. */
 const MOST_MS = 1_800_000, MOST_BYTES = 8 * 1_048_576;
 
+interface Piece { readonly type?: unknown; readonly delta?: unknown }
+
 /**
  * What the model wrote, its thinking too, until `enough`: it need not think to the end. Only its own pieces count: a server repeats the
  * request in other events. `null`: there is no whole answer.
@@ -32,8 +34,8 @@ function written({ address, key }: Pick<Forwarder, 'address' | 'key'>, body: str
                 const lines = (rest + part).split('\n');
                 rest = lines.pop()!; size += part.length;
                 for (const line of lines) {
-                    let e: { readonly type?: unknown; readonly delta?: unknown } | null = null;
-                    try { e = /^data: ?[{]/.test(line) ? JSON.parse(line.slice(5)) as typeof e : null; } catch { /* no event */ }
+                    let e: Piece | null = null;
+                    try { e = /^data: ?[{]/.test(line) ? JSON.parse(line.slice(5)) as Piece | null : null; } catch { /* no event */ }
                     if (typeof e?.type !== 'string') continue;
                     if (e.type.endsWith('.delta') && typeof e.delta === 'string') { text += e.delta; if (enough(text)) { end(text); return; } }
                     if (e.type === 'response.completed') { end(text); return; }
