@@ -277,6 +277,12 @@ describe('invoke', () => {
         expect(f.calls).toEqual(['ws-default:tynn:a1', 'ws-default:tynn:null']);
     });
 
+    it('the list of terminals says the folder a shell reported, and nothing where it reported none (Tynn #1723)', async () => {
+        const f = fakes(), all = [{ id: 'a', workspaceId: 'tynn', pid: 1, shell: 'sh', cwd: '/w/tynn/api', cwdAt: 3 }, { id: 'b', workspaceId: 'tynn', pid: 2, shell: 'sh' }, { id: 'c', workspaceId: 'fancy', pid: 3, shell: 'sh', cwd: '/w/fancy' }];
+        const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } });
+        expect(await api.invoke('terminals.list', ['tynn'])).toStrictEqual([{ id: 'a', pid: 1, shell: 'sh', cwd: '/w/tynn/api' }, { id: 'b', pid: 2, shell: 'sh' }]);
+    });
+
     it('From Tynn’s confirm carries the CHOSEN project with the parent folder', async () => {
         const f = fakes();
         expect(await buildHostApi(f.deps).invoke('workspaces.confirmAddFromTynn', ['/w', '42'])).toEqual({ ok: true });

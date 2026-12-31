@@ -135,7 +135,7 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
                                 <>
                                     <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2 text-[11px] text-[var(--fg-3)]">
                                         <Icon name={KIND_ICON[cell.kind]} size="xs" />
-                                        <span title={`${KIND_LABEL[cell.kind]}${cell.ref ? ` · ${cell.ref}` : ''}`} className="min-w-0 truncate">{KIND_LABEL[cell.kind]}{cell.ref ? ` · ${cell.ref}` : ''}</span>
+                                        <span data-panel-name="" title={`${KIND_LABEL[cell.kind]}${cell.ref ? ` · ${cell.ref}` : ''}`} className="min-w-0 truncate">{KIND_LABEL[cell.kind]}{cell.ref ? ` · ${cell.ref}` : ''}</span>
                                         {looking ? null : <Button variant="ghost" size="xs" type="button" data-action="clear-cell" aria-label="Remove this panel" title="Remove this panel" disabled={busy} onClick={() => ask(clearCell(tabs, tab.id, i))} className="ml-auto shrink-0 rounded px-1 hover:bg-[var(--bg-2)]">✕</Button>}
                                     </div>
                                     <div data-panel={cell.kind} className="flex min-h-0 flex-1 flex-col overflow-auto">{renderPanel(cell)}</div>
