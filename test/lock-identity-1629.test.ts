@@ -12,6 +12,9 @@ const status = (code: string | null) => ({ code, sampled: code === null, sample_
 it('a reading that failed is one line in the log: what may wait, how long this one took, when it is tried again, and that the reason is not known', () => {
     expect(lockIdentityLine(status('file_lock_identity_unavailable'))).toBe('lock identity not read: this computer refused or did not answer the reading of its start (took 7413 ms, tried again after 30000 ms). Every chat write may wait for it; the reason is not known.');
 });
+it('with no time for another try the line names none', () => {
+    expect(lockIdentityLine({ ...status('file_lock_identity_unavailable'), retry_after_ms: null })).toBe('lock identity not read: this computer refused or did not answer the reading of its start (took 7413 ms). Every chat write may wait for it; the reason is not known.');
+});
 it('a reading that worked says nothing', () => {
     expect(lockIdentityLine(status(null))).toBeNull();
 });
