@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { REDACTED, redactSecrets } from './deploy-audit.js';
+import { REDACTED, redactSecrets, withoutSecretTexts } from './deploy-audit.js';
 import { otherAccountWords, type AccountIdentity } from '../core/deploy-account.js';
 import type { ProgramAsk } from './deploy-program.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type Failure, type HttpAnswer, type HttpRequest, type OpenSignIn, type ProviderAdapter, type ProviderSession, type ProviderStep, type Ran, type ReadByPost, type Reply, type SignInPorts } from './deploy-provider.js';
@@ -256,10 +256,10 @@ export class ProviderSessions {
         });
     }
 
-    /** The text without the account's own sign-in, and without what is shaped like one. */
-    async without(account: AccountHandle, text: string): Promise<string> {
+    /** A text, or each text of an answer, without the account's own sign-in, and without what is shaped like one. */
+    async without<T>(account: AccountHandle, answer: T): Promise<T> {
         const read = await account.kept.read().catch(() => null);
-        return String(redactSecrets(text, read?.ok && read.kept !== null ? signInTexts(read.kept) : []));
+        return withoutSecretTexts(answer, read?.ok && read.kept !== null ? signInTexts(read.kept) : []);
     }
 
     /** As `forget`, and what is being opened for it is stopped: the account is gone, or has another sign-in now. */

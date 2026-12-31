@@ -185,7 +185,7 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             if (refused !== null || !action) return err(refused ?? 'There is no such action.');
             try {
                 const done = await act(caller, by, action, args);
-                const text = await desk.withoutSecrets(caller.workspaceId, JSON.stringify(done.ok ? done : { ok: false, error: done.reason }));
+                const text = JSON.stringify(await desk.withoutSecrets<object>(caller.workspaceId, done.ok ? done : { ok: false, error: done.reason }));
                 return { text, isError: !done.ok };
             } catch (error) {
                 deps.log?.(`deploy ${action} failed: ${error instanceof Error ? error.name : typeof error}`);
