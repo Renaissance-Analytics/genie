@@ -140,7 +140,7 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
             g.first().events.onTurnEnd?.(END);
             return hostTynnRecovery({
                 names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id), onlyTry: (id) => g.host.onlyTry(id) },
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id) },
             }).recover();
         },
     },
@@ -530,7 +530,7 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
             const refused = new Promise<void>((resolve) => { done = resolve; });
             void hostTynnRecovery({
                 names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id), onlyTry: (id) => g.host.onlyTry(id) },
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id) },
             }).recover();
             await refused;
         },
