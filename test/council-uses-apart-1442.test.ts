@@ -62,12 +62,12 @@ describe('the reading in a worker', () => {
     });
 });
 
-it('what has not changed is not taken apart again; a changed file is, and one that cannot be read is tried again', async () => {
+it('what has not changed is not taken apart again; a changed file is', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'genie-uses-kept-')), kept: Kept = new Map(), write = (name: string): void => writeFileSync(join(dir, 'package.json'), JSON.stringify({ name }));
     dirs.push(dir);
     write('one');
     await readUses(dir, {}, kept);
-    const [[key, first]] = [...kept] as [[string, { reading: Reading }]];
+    const [key, first] = [...kept][0]!;
     expect((await readUses(dir, {}, kept)).makes.map((m) => m.name)).toEqual(['one']);
     expect(kept.get(key)).toBe(first);
     await new Promise((r) => setTimeout(r, 20));

@@ -376,7 +376,7 @@ describe('what is kept of who was not asked', () => {
         expect(r.waits(ref)).toEqual({});
         r.world.now = START + 72 * HOUR;
         // Closed by whoever comes first after its end, here a member that votes too late: Genie looks before it is closed.
-        await r.vote('e', ref);
+        await expect(r.vote('e', ref)).rejects.toThrow('is escalated, so there is nothing to vote on');
         expect([r.state(ref), r.reason(ref), r.waits(ref)]).toEqual(['escalated', 'not_asked', { f: 'places' }]);
         expect(await r.verify()).toEqual({ ok: true });
     });
