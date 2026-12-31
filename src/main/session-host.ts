@@ -1071,8 +1071,6 @@ export class SessionHost {
     /** A previous run's processes that a stop could not end: no new run starts beside them. */
     readonly #leftovers = new Map<AgentId, readonly ProcessInfo[]>();
     readonly #onThreadId: ((agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void) | undefined;
-    /** Each agent's newest run: an earlier one that still speaks says nothing of its record (Tynn #1685). */
-    readonly #newestRun = new Map<AgentId, string>();
     readonly #onCarryOverSent: ((agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void) | undefined;
     readonly #onRedockSent: ((agentId: AgentId, at: string) => void) | undefined;
     readonly #comms: ((agentId: AgentId, since: number) => Comms | null) | undefined;
@@ -1899,7 +1897,7 @@ export class SessionHost {
                 if (own) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
                     else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
-                        current.heldGenie = { text: record.provider === 'codex' ? own.codexPromptText ?? own.promptText : own.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => { if (this.#newestRun.get(record.id) === current.runId) this.#markGenieWords?.(record.id); } };
+                        current.heldGenie = { text: record.provider === 'codex' ? own.codexPromptText ?? own.promptText : own.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
                         this.#holdAll(current);
                     }
                 }
@@ -2151,7 +2149,6 @@ export class SessionHost {
                     this.unusableThreadIds.set(record.id, threadId);
                     return;
                 }
-                if (this.#newestRun.get(record.id) !== runId) return;
                 this.#onThreadId?.(record.id, threadId, record.provider);
             },
             onEvent: (event: StreamEvent, meta) => {
@@ -2212,7 +2209,6 @@ export class SessionHost {
 
         entry.session = session;
         this.#running.set(record.id, entry);
-        this.#newestRun.set(record.id, runId);
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
         // An account's first use (Tynn #1084): its usage is read now if it has none of its own (the probe's rules decide).
         if (account) { try { this.#onAccountUsed?.(account); } catch { /* a reader's failure is not the launch's */ } }
