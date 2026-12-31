@@ -368,6 +368,13 @@ describe('a sign-in that renews itself', () => {
         expect(w.asked.at(-1)!.headers['authorization']).toBe('Bearer new-key-1');
     });
 
+    it('an open sign-in serves only calls of that sign-in: one of the new key is never signed with the old', async () => {
+        const w = world(provider(['app:read']), [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({ authorization: `Bearer ${kept}` }) }) }]);
+        const call = async (signIn: string, kept: string) => { await w.sessions.call(w.adapter, { ...keyed, signIn, kept: { read: async () => ({ ok: true, kept }) as const, write: async () => ({ ok: true }) as const } }, (s) => w.adapter.identity(s)); return w.asked.at(-1)!.headers['authorization']; };
+        // Nothing is closed between them: so it is between the row of the new sign-in and the end of the old.
+        expect([await call('one', 'key-number-1'), await call('two', 'key-number-2')]).toEqual(['Bearer key-number-1', 'Bearer key-number-2']);
+    });
+
     it('nothing of a sign-in is in the account file', async () => {
         const w = await start();
         const text = readFileSync(w.file, 'utf8');

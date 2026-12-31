@@ -95,9 +95,11 @@ import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
+import type { AddedLater } from './adding.js';
 import { GenieMailPage, mailCame } from './components/PersonInbox.js';
 import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
+import { openYours, pressOfFeature } from '../core/feature-press.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -122,6 +124,7 @@ import { SafeModeBanner } from './components/SafeModeBanner.js';
 import { mcpRetryOf } from './components/StartHeld.js';
 import { HangNoticeBar } from './components/HangNoticeBar.js';
 import { RendererNoticeBar } from './components/RendererNoticeBar.js';
+import { TynnEndedBar, useTynnEnded } from './components/TynnEndedBar.js';
 import type { Attachment } from '../core/prompt-content.js';
 import type { ChatSendOutcome } from '../core/chat-send.js';
 import type { GAppListing, GAppsApi } from '../core/gapps.js';
@@ -254,6 +257,8 @@ export interface ShellProps {
     mailAt?: string | undefined;
     /** The host's file picker for attachments (§6.4); absent = no Attach button. */
     pickFiles?: (() => Promise<string[]>) | undefined;
+    /** Says in the window, until it is closed, what came after its button was gone (Tynn #1285). */
+    onLater?: ((said: AddedLater) => void) | undefined;
     /** The browser surface's box, for main to place the view over. */
     onBrowserBounds?: ((b: { x: number; y: number; width: number; height: number }) => void) | undefined;
     /** NOT DRAWN since 2026-10-19 (the chat holds the side for good); the pin model is removed in its own cleanup row. */
@@ -583,6 +588,7 @@ function ShellBody({
     featureAsk,
     mailAt,
     pickFiles,
+    onLater,
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
     agentResolved,
@@ -759,6 +765,8 @@ function ShellBody({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
+    // This machine's own sign-in: a window that drives another, or a pop-out, does not say it.
+    const tynnEnded = useTynnEnded(remote || scoped ? null : features.integrations);
     // WHAT WAITS ABOUT WHAT THE PAGE IS ON (Tynn #519, #867) is given to it. While the page draws it, it is no card over it: the
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
@@ -885,16 +893,6 @@ function ShellBody({
     // The native window buttons: the space they take, and the theme's colours on them (the owner: content covered, wrong colours).
     const controlsInset = useControlsInset(windowChrome?.overlay === true);
     useOverlayColors(windowChrome);
-    // The AgentInbox composer's picked files (§6.4): held here, cleared after a send.
-    const [attachments, setAttachments] = useState<readonly string[]>([]);
-    const inboxCompose = pickFiles
-        ? {
-              attachments,
-              onPick: () => { void pickFiles().then((paths) => setAttachments((a) => [...a, ...paths.filter((p) => !a.includes(p))])); },
-              onRemove: (path: string) => setAttachments((a) => a.filter((p) => p !== path)),
-              onClear: () => setAttachments([]),
-          }
-        : undefined;
     /** The workspace a route names, from the snapshot — `null` both for unknown and not-yet-loaded; the caller tells them apart. */
     const workspaceFor = (id: string) => snapshot.workspaces?.find((w) => w.id === id) ?? null;
     // The hibernated workspace this page is of (Tynn #1285): it is in no list the pages read, so it is looked for on its own.
@@ -1144,6 +1142,9 @@ function ShellBody({
 
             {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
 
+            {/* TYNN ENDED THIS SIGN-IN (Tynn #1587): until they sign in again or close it. */}
+            {tynnEnded.shown ? <TynnEndedBar onSignIn={() => onNavigate('genie://settings/tynn')} onClose={tynnEnded.close} /> : null}
+
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
@@ -1264,7 +1265,8 @@ function ShellBody({
                                 // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
                                 githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
                                 // Signed in to Tynn when the integrations section says so; `null` until it has been read.
-                                tynnSignedIn: features.integrations?.tynnSignedIn ?? null,
+                                // Not called optional beside the bar that says Tynn ended it.
+                                tynnSignedIn: tynnEnded.shown ? null : features.integrations?.tynnSignedIn ?? null,
                             }}
                             onAddWorkspace={onAddWorkspace}
                             onAddWorkspaceFromGit={onAddWorkspaceFromGit}
@@ -1515,6 +1517,7 @@ function ShellBody({
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
                             onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
+                            yoursOf={(host) => pressOfFeature(openYours(features.hosting?.sites ?? [], host))}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}
@@ -1671,7 +1674,8 @@ function ShellBody({
                     <InboxFlyout
                         value={inboxOpen ? parsed.inbox ?? '' : null}
                         inbox={features.inbox}
-                        compose={inboxCompose}
+                        pickFiles={pickFiles}
+                        onLater={onLater}
                         loadThread={(req) => featureAsk({ kind: 'inbox.thread', ...req }).then((d) => d.inbox?.thread ?? null)}
                         searchThread={(key, query) => featureAsk({ kind: 'inbox.search', key, query }).then((d) => d.inbox?.search ?? null)}
                         loadQuestion={(questionId) => featureAsk({ kind: 'inbox.question', questionId }).then((d) => d.inbox?.question ?? null)}

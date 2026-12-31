@@ -917,7 +917,7 @@ export interface ServerConnection extends ClientTransport {
     readonly preAuth?: PreAuth;
     /**
      * ASK AGAIN whether what admitted this connection still holds (Tynn #1268): null = it does, else why not, and the
-     * connection has ended. Absent = this transport cannot ask, so what needs it is refused.
+     * connection has ended, or could not be confirmed now and goes on for a moment (Tynn #1587). Absent = this transport cannot ask, so what needs it is refused.
      */
     readonly recheck?: () => Promise<string | null>;
     /** The most one frame's text may be, when this transport takes less than REMOTE_FRAME_MAX_BYTES (the Tynn relay, sealed). */

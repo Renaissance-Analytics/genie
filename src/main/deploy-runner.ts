@@ -212,7 +212,7 @@ export class DeployRunner {
         const want = this.#marked(await this.#atCommit(ask.want), account.id, values), hidden = secretsIn(want, values, HIDE_FROM);
         const handle = handleOf(accounts, account);
         const failed = (reply: { readonly why: string; readonly reason: string }): No => {
-            if (reply.why === 'sign-in-again') accounts.markSignInAgain(account.id);
+            if (reply.why === 'sign-in-again') accounts.markSignInAgain(account.id, account.signIn);
             return no(String(redactSecrets(reply.reason, hidden)));
         };
         const same = await this.#sameAccount(adapter, handle, account.identity.id);
@@ -240,7 +240,7 @@ export class DeployRunner {
         if (account.how !== 'tool') return null;
         const who = await this.#ports.sessions.call(adapter, account, (s) => adapter.identity(s), this.#stop.signal);
         if (who.ok && who.identity.id === whose) return null;
-        if (who.ok || who.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(account.accountId);
+        if (who.ok || who.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(account.accountId, account.signIn);
         if (who.ok) this.#ports.sessions.forget(account.accountId);
         return who.ok ? 'The program of the provider is signed in to another account now.' : who.reason;
     }
@@ -344,7 +344,7 @@ export class DeployRunner {
             const end = !done.ok ? { state: done.made === 'nothing' ? 'failed' as const : 'unknown' as const, reason: done.reason }
                 : done.state === 'done' ? { state: 'done' as const, reason: null }
                 : await this.#follow(read, step, done.made, hidden);
-            if (!done.ok && done.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(read.account.accountId);
+            if (!done.ok && done.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(read.account.accountId, read.account.signIn);
             this.#step(id, at, { ...end, stays: done.ok ? done.stays ?? [] : [] });
             const mine = done.ok && step.kind === 'create' ? done.made : null;
             const written = await this.#record(item, actor, `${place}: ${name}`, `${end.state}${mine === null ? '' : `, made ${mine.id}`}${end.reason === null ? '' : `: ${end.reason}`}`, approvalId, done.requestId ?? undefined);
@@ -375,7 +375,7 @@ export class DeployRunner {
                 if (reply.followed.state === 'done') return { state: 'done', reason: null };
                 if (reply.followed.state === 'failed') return { state: 'failed', reason: String(redactSecrets(reply.followed.reason, hidden)) };
             } else if (reply.why === 'sign-in-again' || reply.why === 'no-access') {
-                if (reply.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(read.account.accountId);
+                if (reply.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(read.account.accountId, read.account.signIn);
                 return { state: 'unknown', reason: `It was begun, and Genie cannot see how it goes on: ${reply.reason}` };
             } else if (reply.retryAt !== undefined) next = Math.max(next, Math.min(reply.retryAt, until) - this.#now());
             if (this.#now() >= until) return { state: 'unknown', reason: 'It was begun, and Genie did not see it end. Look at the provider.' };
