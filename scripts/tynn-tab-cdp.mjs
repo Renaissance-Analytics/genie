@@ -869,7 +869,9 @@ try {
     await section('releases');
     await waitFor('rel-26 signed', `document.querySelector('[data-release-waiting="rel-26"] [data-release-decision]')?.getAttribute('data-release-decision') === 'signed'`, 30_000);
     const w26After = (await releasesSeen()).waiting?.find((w) => w.id === 'rel-26');
-    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.includes(tynn.rel26SignedAt.slice(0, 10)) && w26After.link === null,
+    // The day it is for the person who reads it, in this window's own zone, not the day in UTC (Tynn #1640).
+    const signedDay = await ev((at) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }), tynn.rel26SignedAt);
+    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.endsWith(` · ${signedDay}`) && w26After.link === null,
         'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
     await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3c-release-just-signed');

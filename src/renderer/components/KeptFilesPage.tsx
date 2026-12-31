@@ -2,6 +2,7 @@ import { Button, Icon, Modal, Select } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { amountWords, FIRST_RULE, KEEP_DAYS, laterWords, LIMIT_GB, setWords, unsureWords, type KeepRule, type KeptPlan, type KeptView } from '../../core/kept-files.js';
 import { formatBytes } from '../../core/workspace-storage.js';
+import { momentDay } from '../day.js';
 import type { ActOutcome, FeatureAction } from '../features.js';
 import { useOnlyLook } from '../only-look.js';
 import { HostChoice, SAID } from './HostChoice.js';
@@ -20,7 +21,7 @@ export interface KeptFilesPageProps {
 const SECTION = 'flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4';
 const NOTE = 'flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm';
 const SHOWN = 5;
-const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const day = (at: number): string => momentDay(at, { year: true });
 const when = (at: number): string => (new Date(at).toDateString() === new Date().toDateString() ? `today at ${new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : `on ${day(at)}`);
 
 export function KeptFilesPage({ view, machine, onAction: send }: KeptFilesPageProps) {

@@ -98,7 +98,7 @@ describe('every Start and Restart control in the window calls the ONE restart', 
         expect(app.match(/\.openAgent\(/g) ?? []).toHaveLength(1);
         expect(app).toMatch(/onOpenAgent=\{\(id\) => \{[\s\S]{0,600}?resolvedBridge\?\.openAgent\(id\);/);
         // Both answer the button that asked (Tynn #1285), so what they do has a name.
-        expect(app).toMatch(/const startSaid = \(agentId: string\): Promise<void> => restartOne\(agentId\)/);
+        expect(app).toMatch(/const startSaid = \(agentId: string\): Promise<void> => \{[^{}]*?overOnDock\([^{}]*?return restartOne\(agentId\)\.then\(/);
         expect(app).toContain('onStartAgent={startSaid}');
         expect(app).toContain('onRestartAgent={startSaid}');
     });

@@ -67,6 +67,19 @@ describe('the Services tab', () => {
         expect(html).toContain('Switching postgres from 16 to 17: each version keeps its own data volume, so 17 starts EMPTY. Nothing in 16 is deleted; switch back any time.');
     });
 
+    it('two engines of the SAME version (Tynn #1674): Genie 1’s shared Mailpit beside Genie’s own is no switch, and no row speaks of one', () => {
+        const mail = (id: string, active: boolean): ServiceInstance => ({ id, engine: 'mailpit', version: '1.30', scope: { kind: 'shared' }, publishedPort: 4101, credentials: {}, active, publishedPorts: { ui: 4102 } });
+        const html = render({ ...base, services: { instances: [{ instance: mail('svc_v1', true), status: 'running' }, { instance: mail('svc_own', false), status: 'running' }], adding: null } });
+        expect(html).toContain('data-service="svc_own"');
+        expect(html).not.toMatch(/Switching|starts EMPTY/);
+    });
+
+    it('two of the same version of ONE workspace: the other can still be made active, and its row says that its data is its own', () => {
+        const html = render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), status: 'running' }, { instance: { ...pg('17', false, 54302), id: 'svc_17b', variant: 'pgvector' } as ServiceInstance, status: 'running' }], adding: null } });
+        expect(html).not.toMatch(/Switching|starts EMPTY/);
+        expect(html).toContain('Its data is its own, apart from the active postgres 17. Making it active deletes nothing; switch back any time.');
+    });
+
     it('with the engine form open it renders inside the surface and the list stays visible', () => {
         const html = render(base, { adding: { kind: 'service', workspaceId: 'tynn', defaults: serviceFormDefaults({ workspaceId: 'tynn' }), problems: [{ field: 'major', message: 'postgres 12 is not a version Genie knows (14, 15, 16, 17, 18).' }], consent: null } });
         expect(html).toContain('data-form="add-service"');
