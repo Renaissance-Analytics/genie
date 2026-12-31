@@ -545,6 +545,8 @@ try {
     tynn.mode = 'drop';
     await click(p, '[data-ask-every-time] button');
     check(await until(async () => /No answer came from Tynn.*It may have been done all the same/s.test(await refusal('contacts.setting') ?? ''), 30_000), '5r-a-lost-answer-is-not-called-nothing', await refusal('contacts.setting'));
+    const lostWords = await refusal('contacts.setting') ?? '';
+    check(lostWords !== '' && !/127[.]0[.]0[.]1|E[A-Z]{4,}|proxy/.test(lostWords), '5r1-no-address-and-no-code-is-said', lostWords);
     await pictures(p, '3e-answer-lost');
     await click(p, '[data-action-refused="contacts.setting"] [data-action="refusal-dismiss"]');
     check(await gone(p, '[data-action-refused="contacts.setting"]', 5_000), '5r2-and-it-goes-when-it-is-read');

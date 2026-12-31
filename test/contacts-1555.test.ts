@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { doorOf, mayWrite, missedKnocks, overWith, parseContacts, type Contact } from '../src/core/contacts.js';
 import { ContactBook, type ContactBookPorts, type TynnAnswer } from '../src/main/contact-book.js';
+import { ProxyRouteError } from '../src/main/host-https-fetch.js';
 import { CHANNEL_RETRY_MS, WorkstationChannel, type WorkstationChannelPorts } from '../src/main/workstation-channel.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { rmHome } from './helpers/mail.js';
@@ -223,11 +224,13 @@ describe('the contact store', () => {
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
         expect(b.logged.join()).toContain('no route');
+        b.answers['POST /r1/knocks'] = () => { throw new ProxyRouteError('tynn.example could not be reached through the proxy old.example:3128 (ECONNREFUSED).', 'old.example:3128', true); };
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again. This computer’s settings name the proxy old.example:3128, and Genie cannot get through it. Check the proxy settings.' });
         b.answers['POST /r1/knocks'] = { status: 502, body: null };
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not answer this just now. Look at your contacts, then try again in a moment.' });
         expect(b.logged.join()).toContain('502');
         // Whatever became of it, the list shown is asked for anew.
-        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(4);
+        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(5);
     });
 
     it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {

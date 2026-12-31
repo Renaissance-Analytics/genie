@@ -1805,6 +1805,7 @@ async function main(): Promise<void> {
         contacts: () => hostContactsNow,
         agents: () => hostRegistry.ownAgents(),
         onChange: () => { for (const listener of contactChanges) listener(); },
+        log: say,
     });
     void tynnOpening.then((account) => { account.onChange(() => contactsPort.accountChanged()); }, () => {});
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.

@@ -1,5 +1,6 @@
 import { mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
 import { isTynnTooOld } from '../core/tynn-too-old.js';
+import { technical, theirsToDo, TYNN_FAILED } from './tynn-unreached.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
 /**
@@ -167,16 +168,20 @@ export class ContactBook {
         } catch (error) {
             if (isTynnTooOld(error)) return { ok: false, reason: `${error.message} Nothing was changed.` };
             // Tynn may have taken it: only its answer is known to be lost.
+            this.#ports.log?.(`contacts: no answer from Tynn to ${method}: ${technical(error)}`);
             await this.refresh();
-            return { ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' };
+            const todo = theirsToDo(error);
+            return { ok: false, reason: `No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.${todo === null ? '' : ` ${todo}`}` };
         }
         // Also after a refusal: it says that what is shown here is not how it is.
         await this.refresh();
         if (good(answer.status)) return { ok: true };
         const refusal = answer.body as { message?: unknown; next_at?: unknown } | null;
         const said = refusal?.message;
+        const worded = typeof said === 'string' && said !== '';
+        if (!worded && answer.status !== 404) this.#ports.log?.(`contacts: Tynn answered ${method} with HTTP ${answer.status}`);
         const next = typeof refusal?.next_at === 'string' ? Date.parse(refusal.next_at) : NaN;
-        return { ok: false, reason: typeof said === 'string' && said !== '' && answer.status !== 404 ? said : answer.status === 404 ? 'This is no longer there.' : `Tynn answered with HTTP ${answer.status}.`, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
+        return { ok: false, reason: answer.status === 404 ? 'This is no longer there.' : worded ? said : TYNN_FAILED, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
     }
 
     async #read(): Promise<boolean> {

@@ -5,6 +5,7 @@ import { TynnVersionMismatch } from '../core/tynn-api-version.js';
 import { isTynnTooOld, tynnTooOld } from '../core/tynn-too-old.js';
 import type { ContactBook, ContactResult } from './contact-book.js';
 import { saysRemoved } from './tynn-network.js';
+import { technical, theirsToDo, TYNN_FAILED, wrongProxyWords } from './tynn-unreached.js';
 import { SIGNED_OUT } from './who-has-access.js';
 
 /**
@@ -19,13 +20,15 @@ export interface ContactsPagePorts {
     /** Settles once this host knows its account, or that it cannot open it. */
     readonly ready: () => Promise<unknown>;
     readonly account: () => { readonly host: () => string; readonly signedIn: () => boolean; readonly tooOld: () => string | null; readonly request: (path: string, init: { method: Method; body?: unknown }) => Promise<Response> } | null;
-    readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined } | null;
+    readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly unreached?: { readonly proxy: string | null } | undefined } | null;
     readonly machine: () => string;
     readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'listed' | 'unsaved' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents: () => readonly OwnAgent[] | null;
     /** Something the page shows has changed. */
     readonly onChange: () => void;
+    /** What broke, with its address and its code: a person reads only what they can do about it. */
+    readonly log: (line: string) => void;
 }
 
 const AT = '/api/v1/this-workstation/relationships';
@@ -58,8 +61,9 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
         const here = ports.workstation();
         if (here?.registered !== true) {
             if (here?.removed === true) return failed('This computer is not on Tynn any more.', { kind: 'removed' });
-            const why = here?.reason ?? 'Genie has not finished adding it';
-            return failed(`This computer is not on Tynn yet: ${why}.`, { kind: 'not-registered', why });
+            const why = !here ? 'Genie has not finished adding it' : !here.unreached ? here.reason : here.unreached.proxy === null ? 'Tynn could not be reached. Genie tries again by itself' : wrongProxyWords(here.unreached.proxy);
+            if (here?.unreached) ports.log(`contacts: this computer is not on Tynn yet: ${here.reason}`);
+            return failed(`This computer is not on Tynn yet: ${why.replace(/[.]+$/, '')}.`, { kind: 'not-registered', why });
         }
         try {
             const res = await account.request(`${AT}${path}`, { method, ...(body === undefined ? {} : { body }) });
@@ -72,14 +76,18 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             // A refusal has a name; a 404 without one is a Tynn that does not know the call.
             if (res.status === 404 && typeof answer?.['error'] !== 'string') return path === '' || path.startsWith('/open') || path === '/accept' || path === '/decline' ? failed(NOT_YET, { kind: 'not-yet' }) : failed('This is no longer there.');
             const said = answer?.['message'];
-            return failed(typeof said === 'string' && said.trim() !== '' ? said.trim() : `Tynn answered with HTTP ${res.status}.`);
+            if (typeof said === 'string' && said.trim() !== '') return failed(said.trim());
+            ports.log(`contacts: Tynn answered ${method} with HTTP ${res.status}`);
+            return failed(TYNN_FAILED);
         } catch (error) {
             // Tynn may have taken it: only its answer is known to be lost. Not where it speaks another version: that does nothing.
-            const lost = `No answer came from Tynn (${words(error)})`;
-            const reason = method === 'GET' || path === '/open' || isTynnTooOld(error) || error instanceof TynnVersionMismatch ? `Tynn could not be reached (${words(error)}). Nothing was changed.`
-                : path === '' ? `${lost}, so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.`
-                    : `${lost}. It may have been done all the same: look at your contacts, they are read again.`;
-            return failed(reason, { kind: 'offline', why: words(error), ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) });
+            const versions = isTynnTooOld(error) || error instanceof TynnVersionMismatch, todo = theirsToDo(error), end = todo === null ? '' : ` ${todo}`;
+            ports.log(`contacts: no answer from Tynn to ${method}: ${technical(error)}`);
+            const reason = versions ? `Tynn could not be reached (${words(error)}). Nothing was changed.`
+                : method === 'GET' || path === '/open' ? `Tynn could not be reached. Nothing was changed.${end}`
+                    : path === '' ? `No answer came from Tynn, so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.${end}`
+                        : `No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.${end}`;
+            return failed(reason, { kind: 'offline', why: todo ?? 'Check your connection, then try again', ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) });
         }
     };
     const readInvitations = async (): Promise<void> => {
