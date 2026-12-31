@@ -2342,6 +2342,8 @@ export class AgentSession {
     carry(carryOver: CarryOver): void {
         this.#carryOver = carryOver;
     }
+    /** The one the agent's chat has told of already, with its text: the prompt that takes it leaves no second line (Tynn #1244). */
+    #carryTold: CarryOver | null = null;
 
     /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, what stands folded in the chat, nor a word beside its work (`aside`). */
     get toldByGenie(): boolean {
@@ -2462,7 +2464,7 @@ export class AgentSession {
         }
         // What the turn carried, marked where it happened: the exact text sent, opened from the chat — never your message.
         if (redock) void this.#emitRow({ kind: 'notice', level: 'info', message: redock });
-        if (carry) void this.#emitRow({ kind: 'notice', level: 'info', message: carriedLabel(carry), carried: { from: carry.from, turns: carry.turns, text: carry.text } });
+        if (carry && carry !== this.#carryTold) void this.#emitRow({ kind: 'notice', level: 'info', message: carriedLabel(carry), carried: { from: carry.from, turns: carry.turns, text: carry.text } });
         if (rateWarning) void this.#emitRow({ kind: 'notice', level: 'warning', message: rateWarning });
         // YOUR MESSAGE, recorded as it is sent. Claude does not echo a prompt back, so waiting for the wire's
         // `user_message_chunk` left the owner's own words out of the thread. A peer's prompt is that peer's message.
@@ -2962,9 +2964,12 @@ export class AgentSession {
     }
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
-     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] } } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }) });
+     * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. `carries`: it tells of this
+     * carry-over (`carry`), and opens to its exact text (Tynn #1244). */
+    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] }; readonly carries?: CarryOver | null } = {}): void {
+        const carries = how.carries ?? null;
+        if (carries !== null) this.#carryTold = carries;
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(carries === null ? {} : { carried: { from: carries.from, turns: carries.turns, text: carries.text } }), ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }) });
         this.#changed();
     }
 
