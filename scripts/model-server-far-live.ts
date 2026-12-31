@@ -1,7 +1,7 @@
 /**
  * Tynn #1610: the servers a person added, against a REAL Ollama and a REAL LM Studio on ANOTHER machine.
  *   npx tsx scripts/model-server-far-live.ts <address of the other machine> <model of Ollama> <model of LM Studio>
- * For two test machines: the other one runs scripts/_live/far-server.mjs and starts and stops its servers when it is told.
+ * For two test machines: the other one runs scripts/model-server-far-other.mjs and starts and stops its servers when it is told.
  */
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
