@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { atThreadEnd } from '../core/chat-width.js';
 
 export interface FollowEnd {
@@ -8,6 +9,8 @@ export interface FollowEnd {
     readonly toEnd: () => void;
     /** The scroller moved, or its event came: whether it still follows. */
     readonly scrolled: (el: HTMLElement) => boolean;
+    /** Opens or closes something inside the chat by the person's press: what they read stays, and it follows on only where the end is still in view. */
+    readonly hold: (draw: () => void) => void;
 }
 
 /**
@@ -28,6 +31,7 @@ export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd
         if (on.current && !end) put(el); else left.current = el.scrollTop;
         return on.current;
     };
+    const hold = (draw: () => void): void => { on.current = false; flushSync(draw); if (scroller.current) scrolled(scroller.current); };
     // After each draw, for the scroller may be another one: the phone's goes with its panel.
     useLayoutEffect(() => {
         const el = scroller.current;
@@ -46,5 +50,5 @@ export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd
         inside.current = now;
     });
     useLayoutEffect(() => () => { watch.current?.disconnect(); watch.current = null; watched.current = null; }, []);
-    return { on, toEnd, scrolled };
+    return { on, toEnd, scrolled, hold };
 }

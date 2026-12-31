@@ -548,7 +548,7 @@ function ChatFlyoutBody({
      * new messages do not drag them back down. Opening a thread starts at its end.
      */
     const scrollRef = useRef<HTMLDivElement>(null);
-    const { on: followRef, toEnd, scrolled } = useFollowEnd(scrollRef);
+    const { on: followRef, toEnd, scrolled, hold } = useFollowEnd(scrollRef);
     /*
      * UNDO SEND (Tynn #745, core/send-grace.ts): a message typed to a busy agent waits out the window here, drawn at the end
      * of its thread with Undo and Send now; then it goes as any send does. Nothing typed is lost when the chat goes away.
@@ -1005,6 +1005,7 @@ function ChatFlyoutBody({
                     refs={replyRefs}
                     mailOnly={mailOnly}
                     onOpenMail={onOpenMail}
+                    onHold={(draw) => { hold(draw); setAtEnd(followRef.current); if (scrollRef.current) keepPlace(scrollRef.current); }}
                     onDiscardDraft={onDiscardDraft}
                     onSendAgain={onSendAllKept ? (m) => { setAgain(m.id); onSendAllKept([{ id: m.id, text: m.text }]); } : undefined}
                     sendingKept={sending?.running === true}
@@ -1271,6 +1272,8 @@ export interface ChatMessagesProps {
     /** An observed agent (a Take Over window): your mail shows whether it was read. */
     readonly mailOnly: boolean;
     readonly onOpenMail?: ((messageId: string) => void) | undefined;
+    /** Draws what a press opens or closes here without moving what is read (follow-end.ts `hold`). */
+    readonly onHold?: ((draw: () => void) => void) | undefined;
     readonly onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /** Send again, on your message that may not have been read (Tynn #1214). Absent: not offered. */
     readonly onSendAgain?: ((message: ChatThreadMessage) => void) | undefined;
@@ -1290,6 +1293,8 @@ export interface ChatMessagesProps {
     readonly onOpenHelper?: ((helperId: string) => void) | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+    /** Drawn for a finger (the phone page): what is pressed is a finger high. */
+    readonly touch?: boolean | undefined;
 }
 
 export interface ChatEarlierProps {
@@ -1341,7 +1346,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onHold, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper, touch }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1358,7 +1363,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
             ) : null}
             {withMailLines(messages, mailOnly).map((entry) => {
                 // Agents' mail between two messages: one line, however many (Tynn #1772).
-                if (entry.mails) return <ChatMailLine key={entry.id} id={entry.id} mails={entry.mails} agentId={thread?.agentId} onOpenMail={onOpenMail} touch={touch} />;
+                if (entry.mails) return <ChatMailLine key={entry.id} id={entry.id} mails={entry.mails} agentId={thread?.agentId} onOpenMail={onOpenMail} onHold={onHold} touch={touch} />;
                 const m = entry.m;
                 const who = m.who ?? (m.from === 'you' ? 'you' : 'agent');
                 const stamp = m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="font-mono">{clock(m.at)}</span> : null;

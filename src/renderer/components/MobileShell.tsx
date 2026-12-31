@@ -558,7 +558,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
-    const { on: following, toEnd, scrolled } = useFollowEnd(chatScroll);
+    const { on: following, toEnd, scrolled, hold } = useFollowEnd(chatScroll);
     const place = useRef<Place>([]);
     const agentRows = agents?.rows ?? null;
     // Keyed on what the thread reads of the agents (ids, names, fidelity), not on the snapshot's array, which is new
@@ -716,7 +716,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onHold={(draw) => { hold(draw); if (chatScroll.current) place.current = following.current ? [] : messagesInView(chatScroll.current); }} onOpenHelper={openHelper} touch />
                             <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}

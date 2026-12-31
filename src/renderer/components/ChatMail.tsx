@@ -15,12 +15,12 @@ const refusalOf = (m: MailRow) => (!m.delivered && m.reason ? <p data-mail-refus
  * WHAT CAME BETWEEN TWO MESSAGES, AS ONE THIN LINE (Tynn #1772; the owner's chat was a wall of mail cards). How many and from when to when;
  * one alone says what it is. A press opens the list, and each entry its message in the AgentInbox. It keeps its height whatever comes.
  */
-export function ChatMailLine({ id, mails, agentId, onOpenMail, touch = false }: { id: string; mails: readonly MailRow[]; agentId?: string | undefined; onOpenMail?: OpenMail; touch?: boolean | undefined }) {
+export function ChatMailLine({ id, mails, agentId, onOpenMail, onHold = (draw) => { draw(); }, touch = false }: { id: string; mails: readonly MailRow[]; agentId?: string | undefined; onOpenMail?: OpenMail; onHold?: ((draw: () => void) => void) | undefined; touch?: boolean | undefined }) {
     const [open, setOpen] = useState(false);
     const { words, when, lost } = mailLineWords(mails, mailSubject, clock);
     return (
         <div data-chat-message={id} data-who="mail" data-mail-line={mails.length} className="flex min-w-0 flex-col">
-            <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-action="mail-line" aria-expanded={open} title={open ? 'Close the list' : 'Show these messages'} onClick={() => setOpen(!open)}
+            <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-action="mail-line" aria-expanded={open} title={open ? 'Close the list' : 'Show these messages'} onClick={() => onHold(() => setOpen(!open))}
                 className={`group flex w-full min-w-0 items-center justify-start gap-1.5 whitespace-nowrap p-0 text-left font-mono text-[11px] font-normal text-[var(--fg-3)] hover:bg-transparent hover:text-[var(--fg-2)] ${touch ? 'min-h-11' : 'h-5'}`}>
                 <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0" />
                 <Icon name="mail" size="xs" className="shrink-0" />
