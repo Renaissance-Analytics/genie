@@ -133,6 +133,19 @@ export const DOCK_SLOTS = 1;
  */
 export type DockNotice =
     | { kind: 'replaced'; replaced: DockPanel; pinned: DockPanel | null }
-    | { kind: 'refused'; reason: string; workspaceId: string | null }
+    /** Of a workspace's file panel, or of an agent's Start. */
+    | { kind: 'refused'; reason: string; workspaceId: string | null; agentId?: string }
     /** A Start that waits and goes ahead by itself (core/start-refused.ts): progress, gone once that agent runs. */
     | { kind: 'held'; reason: string; agentId: string };
+
+/** What was refused is for the person to act on, a file panel and a Start alike: it stays until it is put away or over. */
+export const noticeStays = (notice: DockNotice): boolean => notice.kind === 'refused';
+/** What was said about that workspace's file panel: over once the panel was moved. */
+export const ofPanel = (notice: DockNotice, workspaceId: string): boolean => notice.kind === 'refused' && notice.workspaceId === workspaceId;
+const sameSubject = (a: DockNotice, b: DockNotice): boolean => a.kind === 'refused' && b.kind === 'refused' && a.workspaceId === b.workspaceId && a.agentId === b.agentId;
+/** There is one place for them and the last is shown. What only passes is in front for its time, and nothing that stays is lost by it. */
+export const withNotice = (all: readonly DockNotice[], next: DockNotice): readonly DockNotice[] =>
+    [...all.filter((n) => (noticeStays(n) || noticeStays(next)) && !sameSubject(n, next)), next];
+const RUNS_NOT: readonly string[] = ['stopped', 'broken', 'starting', 'remote'];
+/** That agent runs now and did not before: a refused Start of it is over. A Restart that was refused is not, it runs on as it did. */
+export const beganToRun = (before: string | undefined, now: string): boolean => before !== undefined && RUNS_NOT.includes(before) && !RUNS_NOT.includes(now);

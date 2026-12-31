@@ -977,6 +977,12 @@ function sameScope(a: ServiceInstance, b: ServiceInstance): boolean {
     return a.scope.kind === b.scope.kind && (a.scope.kind === 'shared' || (b.scope.kind === 'dedicated' && a.scope.workspaceId === b.scope.workspaceId));
 }
 
+/** What making `to` active would cost, said on its row; two of one version are no switch of version (Tynn #1674), and shared ones are not made active here. */
+function activeWarning(to: ServiceInstance, from: ServiceInstance): string | null {
+    if (from.version !== to.version) return switchActiveWarning({ engine: to.engine, from: from.version, to: to.version });
+    return to.scope.kind === 'dedicated' ? `Its data is its own, apart from the active ${engineName(from)}. Making it active deletes nothing; switch back any time.` : null;
+}
+
 /** Where a Mailpit row's Open inbox goes: the Inbox page for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
 export function inboxUrlOf(i: ServiceInstance): string | null {
     return opensInInbox(i) ? INBOX_PAGE : mailpitInboxUrl(i);
@@ -1080,7 +1086,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 <ul className="divide-y divide-[var(--border-1)]">
                     {services.instances.map(({ instance: i, status, note }) => {
                         const activeSibling = services.instances.find((o) => o.instance.engine === i.engine && o.instance.active && sameScope(o.instance, i))?.instance;
-                        const warning = !i.active && activeSibling ? switchActiveWarning({ engine: i.engine, from: activeSibling.version, to: i.version }) : null;
+                        const warning = !i.active && activeSibling ? activeWarning(i, activeSibling) : null;
                         const scope = i.scope;
                         const inbox = inboxUrlOf(i);
                         const myLog = logs?.serviceId === i.id ? logs : null;

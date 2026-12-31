@@ -85,6 +85,7 @@ try {
     copyFileSync(resolve('scripts/stub-codex.mjs'), stub); copyFileSync(resolve('scripts/provider-ticks.mjs'), join(root, 'provider-ticks.mjs')); chmodSync(stub, 0o755);
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub, GENIE_PLAYWRIGHT_AUTO_INSTALL: '0' };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
+    writeFileSync(join(workspace, 'project.json'), JSON.stringify({ ...json(join(workspace, 'project.json')), tynn: { projectId: 'proj-storefront' } }));
     const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
     demand(wren, 'the seeded codex agent');
     if (COST) {
@@ -105,7 +106,7 @@ try {
     const home = join(root, '.genie'), LOG = join(home, 'logs', 'genie-updater.log'); mkdirSync(join(home, 'logs'), { recursive: true });
     writeFileSync(LOG, 'updater: the update was not installed');
     writeFileSync(join(runtime, 'update-failed.json'), JSON.stringify({ at: started - 60_000, reason: 'Genie was still running from its install after 30 s. Nothing was replaced; open Genie and install the update again.', log: LOG, to: '2.0.0-beta.99', from: json('package.json').version }));
-    writeFileSync(join(home, 'security-notices.json'), JSON.stringify({ alerts: [{ key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: started - 4 * 60_000, handled: null, github: { state: 'open', reason: null } }], dismissed: [] }));
+    writeFileSync(join(home, 'security-notices.json'), JSON.stringify({ alerts: [{ projects: ['proj-storefront'], key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: started - 4 * 60_000, handled: null, github: { state: 'open', reason: null } }], dismissed: [] }));
     const ask = (header, question, options) => ({ header, question, options: options.map(([label, description]) => ({ label, description })) });
     if (FORM) writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [{
         id: 'q_form1435', key: 'form1435', agentId: `agent_${'e5'.repeat(16)}`, agentName: 'rowan', workspaceId: 'tynn', priority: 'normal', askedAt: new Date(started - 5 * 60_000).toISOString(),
