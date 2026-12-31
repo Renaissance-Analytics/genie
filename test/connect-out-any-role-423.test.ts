@@ -54,7 +54,7 @@ describe('a drone connects out like any machine', () => {
         const reason = 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you';
         const p = protocol({ openRelay: async () => ({ ok: false as const, stage: 'tynn' as const, refusal: { ok: false as const, reason, refusedByTynn: true as const } }) });
         const opened = await p.call('window-1', 'openRelay', ['ws_desk']) as { ok: boolean; reason: string; stage?: string };
-        expect(opened).toEqual({ ok: false, reason, stage: 'tynn' });
+        expect(opened).toEqual({ ok: false, reason, stage: 'tynn', refused: true });
         expect(opened.reason).not.toMatch(DRONE_SENTENCE);
     });
 });
