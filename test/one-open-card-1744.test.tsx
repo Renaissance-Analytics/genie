@@ -295,3 +295,80 @@ describe('what a person writes in a card', () => {
         expect(heard).toEqual(['a']);
     });
 });
+
+/**
+ * A CARD HIGHER THAN ITS ROOM, as in a window of 480 at a zoom of 125 %. The column is laid out from its bottom, as the browser does it for
+ * `flex-col-reverse`: at a scrollTop of 0 the END of the open card is in view.
+ */
+describe('a card that is higher than its room', () => {
+    const room = { high: 389, card: 499, line: 0 };
+    const column = () => q('[data-toast-column]')!;
+    const top = () => Math.round(q('[data-toast-open]')!.getBoundingClientRect().top);
+    const moved = () => act(() => { column().dispatchEvent(new Event('scroll')); });
+    const byPerson = (to: number) => act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
+    const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
+    beforeEach(() => {
+        Object.assign(room, { high: 389, card: 499, line: 0 });
+        vi.useFakeTimers();
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
+            const scrolled = this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0;
+            if (this.hasAttribute('data-toast-column')) return at(0, room.high);
+            if (this.closest('[data-toast-open]')) return at(room.high - room.card - scrolled, room.card);
+            // It stays at the top edge while the card behind it is scrolled.
+            if (this.hasAttribute('data-urgent')) return at(0, room.line);
+            return at(0, 0);
+        });
+    });
+
+    it('CONTROL: laid out as the browser does, its end is what stands in view', () => {
+        show([approval(1)]);
+        column().scrollTop = 0;
+        expect(top()).toBe(-110);
+    });
+    it('opens at its top, and can be answered once it has rested', () => {
+        show([approval(1)]);
+        expect(top()).toBe(0);
+        expect(button('appr_1', 'allow').disabled).toBe(true);
+        later();
+        expect(button('appr_1', 'allow').disabled).toBe(false);
+    });
+    it('so does the one a line opens', () => {
+        show([approval(1), approval(2)]);
+        byPerson(0);
+        openLine('appr_2'); later();
+        expect([corner(), top()]).toEqual([['appr_2'], 0]);
+    });
+    it('drawn higher a moment later, it is at its top again; not once the person has moved it', () => {
+        room.card = 300;
+        show([approval(1)]);
+        room.card = 499; drawnAgain();
+        expect(top()).toBe(0);
+        byPerson(-50); room.card = 520; drawnAgain();
+        expect(column().scrollTop).toBe(-50);
+    });
+    it('what was jumped over holds the answers until it has been in view', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        expect([top(), button('appr_1', 'allow').disabled]).toEqual([0, false]);
+        byPerson(0);
+        expect(button('appr_1', 'allow').disabled).toBe(true);
+        for (const to of [-611, -300, 0]) byPerson(to);
+        expect([top(), button('appr_1', 'allow').disabled]).toEqual([-611, false]);
+    });
+    it('a line of something more urgent stays at the top edge, and the card opens below it', () => {
+        show([approval(1)]); later(); byPerson(0);
+        room.line = 28;
+        const deploy = approval(5, { priority: 'urgent' });
+        show([approval(1), deploy]);
+        const line = q('[data-toast-line="appr_5"]')!;
+        expect([line.hasAttribute('data-urgent'), line.closest('[data-toast-fold]')!.classList.contains('sticky'), column().scrollTop]).toEqual([true, true, 0]);
+    });
+    it('opened while such a line stands there, its title is not under it', () => {
+        room.line = 28;
+        show([approval(1), approval(2), approval(5, { priority: 'urgent' })]);
+        openLine('appr_2');
+        expect(q('[data-urgent]')).not.toBeNull();
+        expect(top()).toBe(28);
+    });
+});
