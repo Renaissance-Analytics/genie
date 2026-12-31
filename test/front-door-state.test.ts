@@ -209,8 +209,8 @@ describe('the hosts file', () => {
         services = await compose(null);
         await settle();
         expect(hosts.content()).toBe('127.0.0.1 localhost\n');
-        expect(services.externalFrontDoor).toEqual({ running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
-        await expect(services.syncHosts()).rejects.toThrow(/no bundled Caddy/);
+        expect(services.externalFrontDoor).toEqual({ running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' });
+        await expect(services.syncHosts()).rejects.toThrow(/^A part of Genie is missing on this machine/);
     });
 });
 
@@ -562,7 +562,7 @@ describe('Trust: one elevation, judged by the store', () => {
 
     it('with no bundled Caddy the answer says why', async () => {
         services = await compose(null);
-        expect(await services.trustCertificate()).toEqual({ ok: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
+        expect(await services.trustCertificate()).toEqual({ ok: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' });
         expect(elevated).toEqual([]);
     });
 });

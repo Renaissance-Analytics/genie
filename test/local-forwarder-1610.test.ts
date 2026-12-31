@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createServer, request as ask, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createSecure } from 'node:https';
-import { connect, type AddressInfo } from 'node:net';
+import { connect, createServer as createSocket, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { carryRequest, giveBack } from '../src/core/local-request.js';
@@ -16,7 +16,7 @@ import { startForwarder, type Forwarder } from '../src/main/local-forwarder.js';
 
 const say = (role: string, text: string) => ({ type: 'message', role, content: [{ type: 'input_text', text }] });
 const system = (text: string): string => JSON.stringify(say('system', text));
-const carried = (body: string, server: 'ollama' | 'lmstudio' = 'ollama') => { const r = carryRequest(body, server); if (!r.ok) throw new Error(r.reason); return r; };
+const carried = (body: string, server: 'ollama' | 'lmstudio' = 'ollama') => { const r = carryRequest(body, server, 'linux'); if (!r.ok) throw new Error(r.reason); return r; };
 
 describe('the instructions of a request', () => {
     it('every one goes into one message at the start, in order, nothing left out or shortened', () => {
@@ -31,6 +31,25 @@ describe('the instructions of a request', () => {
         expect(got.input).toEqual([say('system', 'one\n\ntwo\n\nthree'), say('user', 'a'), say('assistant', 'b'), say('user', 'c'), say('user', 'd')]);
     });
 
+    it('a note about running commands stays where it stands: what the server has read stays the same, so it reads only what is new', () => {
+        const note = '<command_sessions>running 81146</command_sessions>', before = [say('developer', 'one'), say('user', 'a'), { type: 'function_call_output', call_id: 'c1', output: 'x' }];
+        const start = JSON.parse(carried(JSON.stringify({ input: before })).body) as { input: unknown[] }, got = JSON.parse(carried(JSON.stringify({ input: [...before, say('developer', note), say('user', 'b')] })).body) as { input: unknown[] };
+        expect(got.input).toEqual([...start.input, say('user', note), say('user', 'b')]);
+        // An instruction that only speaks of it, or holds more than it, is one like the others.
+        for (const other of [`Be careful. ${note}`, `${note}\nBe careful.`, `${note} Be careful. ${note}`, '<command_sessions>running 81146'])
+            expect((JSON.parse(carried(JSON.stringify({ input: [...before, say('developer', other)] })).body) as { input: unknown[] }).input[0]).toEqual(say('system', `one\n\n${other}`));
+    });
+
+    it('a later instruction Genie does not know goes to the start as ever, and the log says that this is slow; no word of it is in the log', () => {
+        const late = (text: string) => carried(JSON.stringify({ input: [say('developer', 'one'), say('user', 'a'), say('developer', text)] }));
+        const other = late('<shell_sessions>heron 7</shell_sessions>');
+        expect((JSON.parse(other.body) as { input: unknown[] }).input).toEqual([say('system', 'one\n\n<shell_sessions>heron 7</shell_sessions>'), say('user', 'a')]);
+        expect(other.late).toContain('reads the whole conversation again');
+        expect(other.late).not.toContain('heron');
+        expect(late('<command_sessions>running 1</command_sessions>').late).toBeUndefined();
+        expect(carried(JSON.stringify({ input: [say('developer', 'one'), say('developer', 'two'), say('user', 'a')] })).late).toBeUndefined();
+    });
+
     it('all else stays as it was written, to the byte: odd spaces, escapes, numbers and tool calls', () => {
         const call = '{ "type":"function_call" , "name":"exec_command","arguments":"{\\"cmd\\":\\"echo \\\\u00e9 \\u00e9 ]}\\"}","call_id":"c1", "n":1.0, "big":12345678901234567890 }';
         const out = '{"type":"function_call_output","call_id":"c1","output":"[{\\"role\\":\\"developer\\"}] \\ud83d\\ude00"}';
@@ -40,6 +59,11 @@ describe('the instructions of a request', () => {
         expect(got).toContain(out);
         expect(got.slice(0, body.indexOf('['))).toBe(body.slice(0, body.indexOf('[')));
         expect(got.endsWith(body.slice(body.indexOf(' "tools"')))).toBe(true);
+    });
+
+    it('an instruction is known by its role, also when it does not say that it is a message', () => {
+        const got = JSON.parse(carried(JSON.stringify({ input: [{ role: 'user', content: 'a' }, { role: 'developer', content: 'x' }, { role: 'system', content: 'y' }] })).body) as { input: unknown[] };
+        expect(got.input).toEqual([say('system', 'x\n\ny'), { role: 'user', content: 'a' }]);
     });
 
     it('without instructions the request is not touched', () => {
@@ -53,7 +77,7 @@ describe('the instructions of a request', () => {
     });
 
     it.each(['', 'x', '[]', '{}', '{"input":"text"}', '{"input":[],"input":[]}', JSON.stringify({ input: [{ type: 'message', role: 'developer', content: [{ type: 'input_image', image_url: 'SECRET' }] }] })])('what it cannot carry whole is refused, without a word of it: %j', (body) => {
-        const got = carryRequest(body, 'ollama');
+        const got = carryRequest(body, 'ollama', 'linux');
         expect(got.ok).toBe(false);
         if (!got.ok) expect(got.reason).not.toContain('SECRET');
     });
@@ -71,6 +95,15 @@ describe('groups of tools, which LM Studio does not know', () => {
         expect(got.input[0]).toEqual(say('system', 'one\n\nmcp__genie: What Genie can do.'));
     });
 
+    it('a group without a tool is left out, for the server does not know the word; what it says of itself is kept', () => {
+        const empty = { type: 'namespace', name: 'mcp__quiet', description: 'Nothing yet.', tools: [] };
+        for (const tools of [[empty], [GROUPS[0], empty]]) {
+            const got = JSON.parse(carried(JSON.stringify({ input: [say('user', 'a')], tools }), 'lmstudio').body) as { tools: unknown[]; input: unknown[] };
+            expect(got.tools).toEqual(tools.filter((t) => t !== empty));
+            expect(got.input[0]).toEqual(say('system', 'mcp__quiet: Nothing yet.'));
+        }
+    });
+
     it('an earlier call of one is written the same way; Ollama knows groups, so there nothing changes', () => {
         const call = { type: 'function_call', name: 'agentinbox', namespace: 'mcp__genie', arguments: '{"to":"birch"}', call_id: 'c' }, body = JSON.stringify({ input: [call], tools: GROUPS });
         expect((JSON.parse(carried(body, 'lmstudio').body) as { input: unknown[] }).input.at(-1)).toEqual({ type: 'function_call', name: 'mcp__genie__agentinbox', arguments: '{"to":"birch"}', call_id: 'c' });
@@ -79,13 +112,18 @@ describe('groups of tools, which LM Studio does not know', () => {
 
     it('two tools that would get one name are refused, not mixed up', () => {
         const tools = [{ type: 'namespace', name: 'a', tools: [{ type: 'function', name: 'b__c' }] }, { type: 'namespace', name: 'a__b', tools: [{ type: 'function', name: 'c' }] }];
-        expect(carryRequest(JSON.stringify({ input: [], tools }), 'lmstudio').ok).toBe(false);
+        expect(carryRequest(JSON.stringify({ input: [], tools }), 'lmstudio', 'linux').ok).toBe(false);
     });
 
     it('a call that comes back has its group again, and not a byte else is changed', () => {
         const { groups } = carried(JSON.stringify({ input: [], tools: GROUPS }), 'lmstudio');
         const line = 'data: {"type":"response.output_item.done", "item":{"type":"function_call","name":"mcp__genie__agentinbox","arguments":"{\\"text\\":\\"mcp__genie__plan \\\\u00e9\\"}", "n":1.0}}';
         expect(giveBack(line, groups)).toBe(line.replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
+        // The rule for such streams allows a line without the space.
+        expect(giveBack(line.replace('data: ', 'data:'), groups)).toBe(line.replace('data: ', 'data:').replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
+        // The last event says them all again.
+        const last = 'data: {"type":"response.completed","response":{"id":"r","output":[{"type":"message","content":[]},{"type":"function_call","name":"mcp__genie__plan","arguments":"{}"},{"name":"mcp__genie__agentinbox","type":"function_call"}]}}';
+        expect(giveBack(last, groups)).toBe(last.replace('"name":"mcp__genie__plan"', '"name":"plan","namespace":"mcp__genie"').replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
         for (const same of ['', 'event: x', 'data: [DONE]', 'data: {"type":"function_call","name":"exec_command"}', 'data: {"delta":"mcp__genie__plan"}', 'data: {broken mcp__genie__plan']) expect(giveBack(same, groups)).toBe(same);
     });
 });
@@ -152,6 +190,19 @@ describe('the forwarder', () => {
         for (const name of ['authorization', 'cookie', 'origin', 'forwarded', 'x-forwarded-host', 'x-anything']) expect(headers[name], name).toBeUndefined();
     });
 
+    it('the key saved for the server goes there and nowhere else; the one of this run stays here', async () => {
+        const serverKey = ['saved', 'for', 'one', 'server'].join('-'), other = await local(), { at, seen } = await local((_req, res) => { res.writeHead(307, { location: `${other.at}/v1/responses` }); res.end(); });
+        const f = await startForwarder({ to: at, server: 'ollama', serverKey }); forwarders.push(f);
+        const got = await send(f);
+        expect(seen.map((s) => s.headers.authorization)).toEqual([`Bearer ${serverKey}`]);
+        expect(JSON.stringify(seen)).not.toContain(f.key);
+        expect([got.status, other.seen.length]).toEqual([502, 0]);
+        expect(got.body.toString() + JSON.stringify(got.headers)).not.toContain(serverKey);
+        expect((await send(f, { key: serverKey })).status).toBe(401);
+        const bare = await local(); await send(await forward(bare.at));
+        expect(bare.seen[0]!.headers.authorization).toBeUndefined();
+    });
+
     it('a server that points somewhere else is not followed, and Codex is not told to go there', async () => {
         const other = await local(), mine = await local((_q, res) => { res.writeHead(307, { location: `${other.at}/v1/responses` }); res.end(); }), f = await forward(mine.at), got = await send(f);
         expect(got.status).toBe(502);
@@ -173,6 +224,15 @@ describe('the forwarder', () => {
         await send(f, { body: JSON.stringify({ input: [say('developer', 'Gr\u00fc\u00dfe'), say('developer', 'two'), say('user', 'a')] }) });
         expect(JSON.parse(seen[0]!.body)).toEqual({ input: [say('system', 'Gr\u00fc\u00dfe\n\ntwo'), say('user', 'a')] });
         expect(Number(seen[0]!.headers['content-length'])).toBe(Buffer.byteLength(seen[0]!.body));
+    });
+
+    it('each thing worth a line in the log is said once, also when another was said before', async () => {
+        const lines: string[] = [], s = await local((_q, res) => { res.end('{}'); }), f = await startForwarder({ to: s.at, server: 'ollama', system: 'linux', log: (l) => { lines.push(l); } }); forwarders.push(f);
+        const post = async (input: unknown[]): Promise<void> => { await send(f, { body: JSON.stringify({ input }) }); };
+        const words = say('developer', 'Use apply_patch.'), late = say('developer', 'late');
+        await post([words, say('user', 'a')]); await post([words, say('user', 'a'), late]); await post([words, say('user', 'a'), late]);
+        expect(lines.filter((l) => l.includes('apply_patch'))).toHaveLength(1);
+        expect(lines.filter((l) => l.includes('reads the whole conversation again'))).toHaveLength(1);
     });
 
     it('a streamed answer goes back byte for byte, each piece as it comes', async () => {
@@ -200,6 +260,50 @@ describe('the forwarder', () => {
         expect((await send(await forward(at))).cut).toBe(true);
     });
 
+    it('LM Studio: broken off in the middle of a line that is held, it is broken off too, and the piece is not sent', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\ndata: {"type":"function_call","na'); setTimeout(() => { res.destroy(); }, 30); });
+        const got = await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) });
+        expect(got.cut).toBe(true);
+        expect(got.body.toString('utf8')).toBe('data: {}\n\n');
+    });
+
+    it('LM Studio: a call in a last line without an end gets its group too', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end('data: {"type":"response.output_item.done","item":{"type":"function_call","name":"mcp__genie__plan"}}'); });
+        expect((await send(await forward(at, 'lmstudio'), { body: JSON.stringify({ input: [], tools: GROUPS }) })).body.toString('utf8')).toBe('data: {"type":"response.output_item.done","item":{"type":"function_call","name":"plan","namespace":"mcp__genie"}}');
+    });
+
+    // The forwarder lives in Genie's own process: what is thrown there would end Genie, and here the test run.
+    // Genie's own process reads it: a line that takes long to look through holds up every agent and the window.
+    it('an answer nested without measure holds nothing up: it goes on as it is, and so does the next request', async () => {
+        const deep = `data: {"type":"function_call","x":${'['.repeat(200_000)}${']'.repeat(200_000)}}\n\n`;
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(deep); }), f = await forward(at, 'lmstudio');
+        const t = Date.now(), got = await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) });
+        expect(got.body.toString()).toBe(deep);
+        expect(Date.now() - t).toBeLessThan(2_000);
+        expect((await send(f)).status).toBe(200);
+    });
+
+    it('a status that is none is an error, and not the end of Genie', async () => {
+        const bad = createSocket((socket) => { socket.once('data', () => { socket.end('HTTP/1.1 099 No\r\nContent-Length: 0\r\n\r\n'); }); });
+        await new Promise<void>((done) => { bad.listen(0, '127.0.0.1', done); });
+        const f = await forward(`http://127.0.0.1:${(bad.address() as AddressInfo).port}`), said = await send(f).then((g) => g.status, () => 'cut');
+        await new Promise((done) => { bad.close(done); });
+        expect([502, 'cut']).toContain(said);
+    });
+
+    it('a line that never ends is not kept in memory without measure', async () => {
+        const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); const more = (): void => { while (!res.destroyed && res.write('x'.repeat(1_000))); if (!res.destroyed) res.once('drain', more); }; more(); });
+        const f = await startForwarder({ to: at, server: 'lmstudio', limits: { line: 100_000 } }); forwarders.push(f);
+        expect((await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) })).cut).toBe(true);
+    });
+
+    it('a request that is too large is told so, and does not see a broken connection', async () => {
+        const { at, seen } = await local(), f = await startForwarder({ to: at, server: 'ollama', limits: { request: 1_000_000 } }); forwarders.push(f);
+        const got = await send(f, { body: JSON.stringify({ input: [say('user', 'x'.repeat(20_000_000))] }) });
+        expect(got.status).toBe(413);
+        expect(seen).toEqual([]);
+    });
+
     it('a server with a certificate is reached when this computer trusts it, and not otherwise', async () => {
         const from = new Date(Date.now() - 86_400_000), until = new Date(Date.now() + 86_400_000), company = issueCa({ commonName: 'A company', organization: 'A company', notBefore: from, notAfter: until }), leaf = issueLeaf(company, ['localhost'], from, until);
         let came = 0;
@@ -212,6 +316,18 @@ describe('the forwarder', () => {
 
     it('a Stop ends the work of the server', async () => {
         const ended = new Promise<void>((done) => { void local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: {}\n\n'); res.on('close', done); }).then(async ({ at }) => { const f = await forward(at), r = ask({ host: '127.0.0.1', port: Number(new URL(f.address).port), method: 'POST', path: '/v1/responses', headers: { authorization: `Bearer ${f.key}` } }, () => { r.destroy(); }); r.on('error', () => undefined); r.end('{"input":[]}'); }); });
+        await ended;
+    });
+
+    it('a Stop before the first word, as while a model reads, ends the work of the server too', async () => {
+        let asked: () => void = () => undefined, over: () => void = () => undefined;
+        const came = new Promise<void>((done) => { asked = done; }), ended = new Promise<void>((done) => { over = done; });
+        const { at } = await local((_q, res) => { res.on('close', over); asked(); }), f = await forward(at);
+        const r = ask({ host: '127.0.0.1', port: Number(new URL(f.address).port), method: 'POST', path: '/v1/responses', headers: { authorization: `Bearer ${f.key}` } });
+        r.on('error', () => undefined);
+        r.end(JSON.stringify({ input: [] }));
+        await came;
+        r.destroy();
         await ended;
     });
 
@@ -254,13 +370,16 @@ describe('the forwarder', () => {
 
 describe('the question whether the instructions arrive', () => {
     const never = new AbortController().signal;
-    /** A stand-in of a server that gives its model only these roles; the model says all it read, and thinks of the rest. */
-    const reading = async (roles: readonly string[], seen: Seen[], status = 'completed'): Promise<string> => {
+    const event = (e: unknown): string => `data: ${JSON.stringify(e)}\n\n`;
+    /** A stand-in of a server that gives its model only these roles: the model says all it read, in pieces, as `as`. The whole request comes back in the first event, as the real ones do. */
+    const reading = async (roles: readonly string[], seen: Seen[], { end = 'response.completed', as = 'response.output_text.delta' }: { readonly end?: string | null; readonly as?: string } = {}): Promise<string> => {
         const s = await local((_q, res) => {
             const last = s.seen.at(-1)!, text = (JSON.parse(last.body) as { input: { role: string; content: { text: string }[] }[] }).input.filter((m) => roles.includes(m.role)).map((m) => m.content[0]!.text).join(' ');
             seen.push(last);
-            res.writeHead(200, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ status, output: [{ type: 'reasoning', content: [{ type: 'reasoning_text', text: last.body }] }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] }));
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(event({ type: 'response.created', response: { status: 'in_progress', instructions: last.body } }));
+            for (const delta of text.match(/.{1,3}/gs) ?? []) res.write(event({ type: as, delta }));
+            res.end(end === null ? '' : event({ type: end, response: { status: 'completed', input: last.body } }));
         });
         return s.at;
     };
@@ -275,7 +394,7 @@ describe('the question whether the instructions arrive', () => {
         expect(seen).toHaveLength(1);
     });
 
-    it('lost, when it does not; what it only thought does not count; the word is another one each time', async () => {
+    it('lost, when it does not, though the server repeats the request in its own events; the word is another one each time', async () => {
         const seen: Seen[] = [], f = await forward(await reading(['user'], seen));
         expect(await instructionsArrive(f, 'm', never)).toBe('lost');
         const words = seen.map((s) => /heron-[0-9]{5}/.exec(s.body)![0]);
@@ -283,10 +402,37 @@ describe('the question whether the instructions arrive', () => {
         expect(words[0]).not.toBe(words[1]);
     });
 
+    it('a model that thinks the word has read it: asked no further, however long it would go on thinking', async () => {
+        let cut = false;
+        const s = await local((_q, res) => {
+            const word = /heron-[0-9]{5}/.exec(s.seen.at(-1)!.body)![0];
+            res.on('close', () => { cut = true; });
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            for (const delta of ['The user asks for ', word.slice(0, 8), word.slice(8), ', but wait']) res.write(event({ type: 'response.reasoning_summary_text.delta', delta }));
+        });
+        expect(await instructionsArrive(await forward(s.at), 'm', never)).toBe('arrived');
+        await expect.poll(() => cut).toBe(true);
+    }, 10_000);
+
+    it('the whole word counts, however the hyphen is written: not its number alone, not a piece of it, not one that goes on', async () => {
+        const answers = async (say: (digits: string) => readonly string[]): Promise<string> => {
+            const s = await local((_q, res) => {
+                const digits = /heron-([0-9]{5})/.exec(s.seen.at(-1)!.body)![1]!;
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                for (const delta of say(digits)) res.write(event({ type: 'response.output_text.delta', delta }));
+                res.end(event({ type: 'response.completed', response: { status: 'completed' } }));
+            });
+            return instructionsArrive(await forward(s.at), 'm', never);
+        };
+        for (const right of [(d: string) => ['heron-', d], (d: string) => ['It is **Heron\u2011', d, '**.'], (d: string) => ['heron ', d.slice(0, 2), d.slice(2), '\n']]) expect(await answers(right)).toBe('arrived');
+        for (const wrong of [(d: string) => [d], (d: string) => ['heron-', d.slice(0, 4)], (d: string) => ['heron-', d, '7'], (d: string) => ['heron-1', d], (d: string) => ['sheron-', d, '.'], (d: string) => ['heron: a bird. ', d]]) expect(await answers(wrong)).toBe('lost');
+    });
+
     it('a server that fails, is gone, answers half or is called off gives no verdict on the model', async () => {
         expect(await instructionsArrive(await forward((await local((_q, res) => { res.writeHead(500); res.end('{}'); })).at), 'm', never)).toBe('no-answer');
         expect(await instructionsArrive(await forward('http://127.0.0.1:1'), 'm', never)).toBe('no-answer');
-        expect(await instructionsArrive(await forward(await reading(['user'], [], 'incomplete')), 'm', never)).toBe('no-answer');
+        expect(await instructionsArrive(await forward(await reading(['user'], [], { end: 'response.incomplete' })), 'm', never)).toBe('no-answer');
+        expect(await instructionsArrive(await forward(await reading(['user'], [], { end: null })), 'm', never)).toBe('no-answer');
         const stop = new AbortController(), silent = await forward((await local(() => undefined)).at);
         setTimeout(() => { stop.abort(); }, 50);
         expect(await instructionsArrive(silent, 'm', stop.signal)).toBe('no-answer');

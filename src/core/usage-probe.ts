@@ -257,9 +257,9 @@ export class UsageProbes {
         this.#failed.delete(accountId); this.#askedAt.delete(accountId);
     }
 
-    /** A forgotten account leaves (Tynn #484). */
     /** When the account's last read that worked was ASKED for (Tynn #1643): what it says is not older than that. `null`: none since Genie started. */
     readAt(accountId: string): number | null { return this.#readAt.get(accountId) ?? null; }
 
+    /** A forgotten account leaves (Tynn #484). */
     forget(accountId: string): void { this.#readAt.delete(accountId); this.#stopWaiting(accountId); this.#askedAt.delete(accountId); this.#failed.delete(accountId); }
 }
