@@ -1700,6 +1700,8 @@ export class SessionHost {
             if (again.tries === 0 && this.#startsAgain.get(agentId) === again && !this.#blockedStarts.has(agentId)) this.#startsAgain.delete(agentId);
         };
     }
+    /** Since such a stop nobody stopped it for good, and nobody else is starting it again. */
+    onlyTry(agentId: AgentId): boolean { return this.#startsAgain.get(agentId)?.tries === 1; }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
         this.#shutdownPending = false;

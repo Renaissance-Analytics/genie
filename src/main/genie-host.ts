@@ -4056,7 +4056,7 @@ async function main(): Promise<void> {
         account: () => hostTynn?.userId() ?? null, recheck: async () => { await hostTynn?.recheck(); },
         host: {
             probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
-            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id), onlyTry: (id) => host.onlyTry(id),
         },
         record: (id) => phoneRegistry.find(id as AgentId) ?? hostRegistry.find(id),
         cwdFor: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome,
