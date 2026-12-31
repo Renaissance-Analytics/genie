@@ -1,5 +1,4 @@
 import { catalogEditors, catalogPanels } from '../core/catalog-projections.js';
-import { tynnGate } from '../core/integrations.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
@@ -35,7 +34,7 @@ export function githubAccountOf(ports: Pick<MachineFeaturePorts, 'githubAccount'
     return ports.githubAccount;
 }
 
-/** Tynn in Settings → Integrations: who is signed in where, the sign-in under way, and the rows Tynn gates. */
+/** Tynn in Settings → Integrations: who is signed in where, and the sign-in under way. */
 export function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
     const status: TynnStatus = account?.status() ?? { signedIn: false };
 
@@ -43,11 +42,13 @@ export function tynnIntegration(state: FeatureState, account: TynnAccountPort | 
     // Out of reach through a proxy reads as that: the sign-in stands, whatever the status says for now.
     const through = account?.unreachableThrough?.() ?? null;
     const tooOld = !status.signedIn ? status.tooOld ?? null : null;
+    const ended = status.signedIn || tooOld ? null : account?.ended?.() ?? null;
     return {
         tynnSignedIn: status.signedIn,
         // Too old for Tynn (Tynn #1106): the notice says it, so no second line repeats it or says "unreachable".
-        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld },
-        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn, tooOld: tooOld !== null }),
+        tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld, ...(ended !== null ? { ended } : {}) },
+        // A window older than this reads a list here.
+        gated: [],
     };
 }
 

@@ -7,9 +7,10 @@ import type { StreamEvent } from './stream-event.js';
  *
  * The whole text goes where the reply began, and the row that carried it is gone. A `continues` row whose beginning is not
  * in `rows` (a window that starts after it) is a whole reply as it stands. A turn marker always ends a reply, so nothing
- * is joined across one.
+ * is joined across one. A thought cut in two is one as well ({@link joinThoughts}).
  */
-export function wholeReplies<R extends { readonly event: StreamEvent }>(rows: readonly R[]): readonly R[] {
+export function wholeReplies<R extends { readonly event: StreamEvent }>(cut: readonly R[]): readonly R[] {
+    const rows = joinThoughts(cut);
     if (!rows.some((r) => continuesReply(r.event))) return rows;
     const out: R[] = [];
     let reply = -1;
@@ -22,6 +23,30 @@ export function wholeReplies<R extends { readonly event: StreamEvent }>(rows: re
         }
         if (e.kind === 'turn') reply = -1;
         else if (e.kind === 'message' && e.speaker === 'agent') reply = out.length;
+        out.push(row);
+    }
+    return out;
+}
+
+/** More of a thought, put to the words of it that came before. */
+export function moreOfThought<T extends { readonly event: StreamEvent }>(row: T, more: StreamEvent): T {
+    if (row.event.kind !== 'think' || more.kind !== 'think') return row;
+    return { ...row, event: { ...row.event, text: row.event.text + more.text, ...(typeof more.estimate === 'number' ? { estimate: more.estimate } : {}) } };
+}
+
+/**
+ * ONE THOUGHT, WHOLE (Tynn #1542): a row arrived in the middle of it (a helper started), and its next words are a row that `joins` it. They go
+ * where the thought began, whatever stands between. With no beginning in `rows` (a window that starts after it) they stand as they are.
+ */
+export function joinThoughts<R extends { readonly event: StreamEvent }>(rows: readonly R[]): readonly R[] {
+    if (!rows.some((r) => r.event.kind === 'think' && r.event.joins === true)) return rows;
+    const out: R[] = [];
+    let thought = -1;
+    for (const row of rows) {
+        if (row.event.kind === 'think') {
+            if (row.event.joins === true && thought >= 0) { out[thought] = moreOfThought(out[thought]!, row.event); continue; }
+            thought = out.length;
+        }
         out.push(row);
     }
     return out;

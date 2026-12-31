@@ -35,8 +35,8 @@ import {
  * was not told. Pure logic lives in `core/files-panel.ts`; this file owns the filesystem and the ports.
  */
 
-/** Only what is not there may be written without looking (Tynn #1308). */
-const notSaved = (error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${error instanceof Error ? error.message : String(error)} Nothing was saved; you can try again.` });
+/** Only what is not there may be written without looking (Tynn #1308). Another try is offered where it can end differently. */
+const notSaved = (error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${error instanceof Error ? error.message : String(error)} Nothing was saved${error instanceof LeftAlone && error.stays ? '.' : '; you can try again.'}` });
 /** Not said to be as it was: it is written in place, and a full disk may have cut it short. */
 const notWritten = (full: string, error: unknown): { ok: false; reason: string } => ({ ok: false, reason: `${basename(full)} ${couldNotBe('written', full, error)}. You can try again.` });
 
@@ -102,6 +102,8 @@ const SKIP = IGNORED_NAMES;
 const OUTSIDE = 'that path is outside the workspace; Genie opens nothing there';
 const CHANGES_OUTSIDE = 'that path is outside the workspace; Genie changes nothing there';
 const taken = (full: string): Promise<boolean> => access(full).then(() => true, () => false);
+/** Without the name: who asked for it says that. */
+const thereAlready = async (full: string): Promise<string> => `a ${await stat(full).then((s) => s.isDirectory(), () => false) ? 'folder' : 'file'} of that name is there already`;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class FilesHost {
@@ -246,7 +248,7 @@ export class FilesHost {
             const bytes = await bytesOf(full);
             onDisk = bytes === null ? null : bytes.toString('utf8');
             // Opened as text, each letter that is none is shown as a question mark, and would be saved as one.
-            if (bytes !== null && !Buffer.from(onDisk!, 'utf8').equals(bytes)) throw new LeftAlone(full, 'is not UTF-8 text');
+            if (bytes !== null && !Buffer.from(onDisk!, 'utf8').equals(bytes)) throw new LeftAlone(full, 'is not UTF-8 text', true);
         } catch (error) { return notSaved(error); }
         if (onDisk !== null && expectedSha !== null && shaOf(onDisk) !== expectedSha) {
             return { ok: false, reason: `${rel} changed on disk since you opened it; nothing was discarded — keep yours, take theirs, or merge`, conflict: { path: rel, onDisk, sha: shaOf(onDisk) } };
@@ -366,7 +368,7 @@ export class FilesHost {
     async create(workspaceId: string, path: string, kind: 'file' | 'folder'): Promise<FileOpResult> {
         const t = this.#target(workspaceId, path);
         if (!t.ok) return t;
-        if (await taken(t.full)) return { ok: false, reason: `${t.rel} already exists` };
+        if (await taken(t.full)) return { ok: false, reason: await thereAlready(t.full) };
         try {
             if (kind === 'folder') await makeFolders(t.root, t.full);
             else {
@@ -376,7 +378,7 @@ export class FilesHost {
             }
             return { ok: true, path: t.rel };
         } catch (error) {
-            return { ok: false, reason: (error as NodeJS.ErrnoException).code === 'EEXIST' ? `${t.rel} already exists` : messageOf(error) };
+            return { ok: false, reason: (error as NodeJS.ErrnoException).code === 'EEXIST' ? await thereAlready(t.full) : messageOf(error) };
         }
     }
 

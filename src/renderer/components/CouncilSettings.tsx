@@ -7,6 +7,7 @@ import { PRESETS } from '../../core/council/presets.js';
 import type { NoVote, Severity } from '../../core/council/types.js';
 import type { CouncilsState } from '../use-councils.js';
 import { Choice, LABEL, Name, ON, PANEL, Said } from './council-parts.js';
+import { HelpButton } from './HelpButton.js';
 
 /**
  * ONE COUNCIL'S SETTINGS (Tynn #867 part 2, spec §7): its own rules, and how each kind of proposal is decided (its
@@ -86,15 +87,13 @@ function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; 
 
 /** Some of a few: each can be on or off. */
 function Some<T extends string>({ name, label, options, value, onChange, help }: { name: string; label: string; /** One sentence behind a ?. */ help?: string; options: readonly { readonly id: T; readonly label: ReactNode }[]; value: readonly T[]; onChange: (value: readonly T[]) => void }) {
-    const [helped, setHelped] = useState(false);
     return (
         <div role="group" aria-label={label} className="flex flex-col gap-1.5">
             {help ? (
                 <span className="flex items-center gap-1"><span className={LABEL}>{label}</span>
-                    <Button type="button" size="xs" variant="ghost" icon="circle-help" data-council-ask-help={name} aria-expanded={helped} aria-label="What this is" title="What this is" onClick={() => setHelped(!helped)} />
+                    <HelpButton label={`What this is: ${label}`} title={label} marks={{ 'data-council-ask-help': name }}><p data-council-help={name}>{help}</p></HelpButton>
                 </span>
             ) : <span className={LABEL}>{label}</span>}
-            {help && helped ? <p data-council-help={name} className="text-xs text-[var(--fg-3)]">{help}</p> : null}
             <div className="flex flex-wrap gap-2">
                 {options.map((o) => { const on = value.includes(o.id); return <Button key={o.id} type="button" size="sm" aria-pressed={on} data-council-some={`${name}/${o.id}`} className={on ? ON : ''} onClick={() => onChange(on ? value.filter((v) => v !== o.id) : options.map((x) => x.id).filter((id) => id === o.id || value.includes(id)))}>{o.label}</Button>; })}
             </div>

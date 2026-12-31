@@ -91,10 +91,11 @@ export function callEndedText(call: RunningCall, cause: 'you' | 'timeout', now: 
     return `Genie ended your tool call ${what}: ${why}. It did not finish, so do not rely on its result. If you still need it, run it again with a timeout or in the background, or say what it is waiting on.`;
 }
 
-/** The chat's own line for it. */
-export function callEndedNotice(call: RunningCall, cause: 'you' | 'timeout', ended: number, now: number): string {
+/** The chat's own line for it. `told`: whether the agent has it `now`, gets it `later` (what is sent waits), or not at all (`no`: it does not run). */
+export function callEndedNotice(call: RunningCall, cause: 'you' | 'timeout', ended: number, now: number, told: 'now' | 'later' | 'no'): string {
+    const agent = told === 'now' ? 'The agent was told and its turn goes on.' : told === 'later' ? 'Its turn goes on, and the agent is told as soon as it can take a message.' : 'The agent does not run any more, so it was not told.';
     const command = commandLine(call.command);
-    return `${cause === 'you' ? 'You stopped' : 'Genie’s no-output timeout ended'} ${call.label}${command ? ` \`${command}\`` : ''} after ${minutesWords(now - call.since)} (${ended} process${ended === 1 ? '' : 'es'} ended). The agent was told and its turn goes on.`;
+    return `${cause === 'you' ? 'You stopped' : 'Genie’s no-output timeout ended'} ${call.label}${command ? ` \`${command}\`` : ''} after ${minutesWords(now - call.since)} (${ended} process${ended === 1 ? '' : 'es'} ended). ${agent}`;
 }
 
 /**

@@ -3,6 +3,7 @@ import type { ReleaseKind } from '../../core/release-kind.js';
 import { sliceStateLabel } from '../../core/slice-state.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import type { DecisionItem, Release, ReleaseDecisionView, ReleasesView, TynnPageState, WaitingRelease } from '../../core/tynn-pages.js';
+import { momentDay, plainDay } from '../day.js';
 import { ReleaseKindMark } from './ReleaseKindMark.js';
 import { LiveMark } from './TynnBoardPanel.js';
 
@@ -83,7 +84,7 @@ function Decision({ d }: { d: ReleaseDecisionView }) {
                 <p data-decision-signer="" data-decision-status={d.problem ? 'problem' : d.signed ? 'signed' : 'unsigned'} className={`flex min-w-0 flex-1 items-center gap-1 text-[11px] ${d.problem ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
                     <Icon name={d.signed && !d.problem ? 'check-check' : 'pencil'} size="xs" />
                     {d.problem
-                        ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${d.signedAt.slice(0, 10)}` : ''}` : 'Not signed yet.')}
+                        ?? (d.signed ? `Signed by ${d.signedBy ?? 'the release signer'}${d.signedAt ? ` · ${momentDay(d.signedAt, { year: true })}` : ''}` : 'Not signed yet.')}
                 </p>
                 {d.signUrl && !(d.signed && d.valid) ? (
                     <Button data-decision-sign-link="" variant="default" size="sm" href={d.signUrl} target="_blank" rel="noreferrer" icon="external-link">Open in Tynn to sign</Button>
@@ -109,6 +110,7 @@ function WaitingCard({ w }: { w: WaitingRelease }) {
 }
 
 function Card({ release: r }: { release: Release }) {
+    const shipped = r.releasedAt ? momentDay(r.releasedAt, { year: true }) : plainDay(r.date, { year: true });
     return (
         <div data-release={r.id} className="flex flex-col gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -117,7 +119,7 @@ function Card({ release: r }: { release: Release }) {
                 <ReleaseKindMark release={r.kind === null ? null : { kind: r.kind, colour: null }} />
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]"><Icon name="rocket" size="xs" /> Released</span>
                 {r.pr ? <span data-release-pr="" className="inline-flex items-center gap-0.5 text-[11px] text-[var(--fg-3)]"><Icon name="git-pull-request" size="xs" />{`#${r.pr}`}</span> : null}
-                {r.date ? <span className="text-right text-[11px] text-[var(--fg-3)]"><span className="block text-[9px] tracking-wide uppercase">Released</span>{r.date}</span> : null}
+                {shipped ? <span className="text-right text-[11px] text-[var(--fg-3)]"><span className="block text-[9px] tracking-wide uppercase">Released</span>{shipped}</span> : null}
             </div>
             {r.description ? <p className="text-[12px] whitespace-pre-wrap text-[var(--fg-2)]">{r.description}</p> : null}
             {r.top.length > 0 || r.sliceCount > 0 ? (
