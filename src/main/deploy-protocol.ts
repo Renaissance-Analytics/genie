@@ -62,7 +62,7 @@ export function readAct(v: unknown): DeployAct | null {
         case 'connect':
             return typeof v.provider === 'string' && v.provider in CLOUD_NAMES && isHow(v.how) && areTexts(v.workspaces) && (v.key === undefined || isText(v.key)) && (v.expiresAt === undefined || isText(v.expiresAt))
                 ? { do: 'connect', provider: v.provider as keyof typeof CLOUD_NAMES, how: v.how, workspaces: v.workspaces, ...(v.key === undefined ? {} : { key: v.key }), ...(v.expiresAt === undefined ? {} : { expiresAt: v.expiresAt }) } : null;
-        case 'stop-connecting': return { do: v.do };
+        case 'stop-connecting': case 'rules-again': return { do: v.do };
         case 'check': case 'disconnect': return isText(accountId) ? { do: v.do, accountId } : null;
         case 'share': return isText(accountId) && areTexts(v.workspaces) ? { do: v.do, accountId, workspaces: v.workspaces } : null;
         case 'add': { const place = readPlace(v.place); return place === null ? null : { do: v.do, place }; }
@@ -82,7 +82,7 @@ export function readAct(v: unknown): DeployAct | null {
 /** For a guest of the workspace: how its places are. Not whose accounts, not what they may do, no other workspace, no plan with its prices. */
 export const guestsPage = (page: DeployPage): DeployPage => ({
     ...page, accounts: page.accounts.map((a) => ({ ...a, label: '', other: null, may: [], warnings: [], expiresAt: null, workspaces: [], costs: false })),
-    plans: [], ended: [], providers: [], workspaces: [], connecting: null, rules: null, problem: null,
+    plans: [], ended: [], providers: [], workspaces: [], connecting: null, rules: null, rulesFound: null, problem: null,
 });
 
 /** The browser of the window that asks, for this host's own windows. */

@@ -1,5 +1,6 @@
 import { CLOUD_NAMES, accountWarnings, type CloudName } from '../core/deploy-account.js';
 import { monthEnd, type AccountCosts, type Acted, type Change, type DeployAct, type DeployAnswer, type DeployPage, type DeployQuestion, type LogLines, type NewPlace, type PageAccount, type PageConnecting, type PageEnded, type PagePlace, type PagePlan, type PageRepo, type PageRules, type PlaceNow, type RulesOf, type Said } from '../core/deploy-page.js';
+import type { OwnRules } from '../core/deploy-rules.js';
 import { sumMoney } from '../core/deploy-estimate.js';
 import { deployPlanView, deployTitle } from '../core/deploy-view.js';
 import type { CloudAccount } from './deploy-accounts.js';
@@ -80,6 +81,7 @@ export class DeployPageHost {
 
     async page(workspaceId: string): Promise<Said<{ readonly page: DeployPage }>> {
         const { deployment, adapters, workspaces } = this.#ports, { accounts, targets, rules, runner, desk } = deployment, now = this.#now();
+        await rules.ready(workspaceId);
         const repos = await this.#ports.repos(workspaceId), mine = targets.forWorkspace(workspaceId), items = runner.items(workspaceId);
         const connecting = this.#connecting?.workspaceId === workspaceId && (this.#connecting.now.state === 'waiting' || now - this.#connecting.at < CONNECTED_FOR_MS) ? this.#connecting.now : null;
         const ended = mine.flatMap((t): PageEnded[] => {
@@ -99,11 +101,11 @@ export class DeployPageHost {
                 repos,
                 plans: items.filter((i) => i.state === 'waiting').map((item): PagePlan => {
                     const read = planRead(item, { accounts, targets, rulesFor: (t) => rules.rulesFor(t) });
-                    return { id: item.id, placeId: item.targetId, at: item.at, title: deployTitle(read, item.by.kind === 'person' ? null : whoWords(item.by), item.cleans !== null), said: item.said, mine: item.by.kind === 'person', agent: item.by.kind === 'agent' && item.by.workspace === workspaceId ? item.by.name : null, view: deployPlanView(read, now) };
+                    return { id: item.id, placeId: item.targetId, at: item.at, title: deployTitle(read, item.by.kind === 'person' ? null : whoWords(item.by), item.cleans !== null && item.unsure ? 'unknown' : item.cleans !== null), said: item.said, mine: item.by.kind === 'person', agent: item.by.kind === 'agent' && item.by.workspace === workspaceId ? item.by.name : null, view: deployPlanView(read, now) };
                 }),
                 ended,
                 providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })), variables: a.variables ?? null })),
-                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine), problem: desk.problem() ?? runner.problem(),
+                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine, (place) => rules.own(place)), rulesFound: this.#rules(workspaceId, repos, mine, (place) => rules.found(place)), problem: desk.problem() ?? runner.problem(),
             },
         };
     }
@@ -218,6 +220,7 @@ export class DeployPageHost {
                 if (done.ok && item.by.kind === 'person' && target && target.service === null && !runner.items(workspaceId).some((i) => i.targetId === target.id)) targets.remove(target.id);
                 return done;
             }
+            case 'rules-again': return rules.startAgain(workspaceId, PERSON);
             case 'rules': {
                 const place = this.#rulePlace(workspaceId, act.for);
                 return place === null ? no(NOT_HERE) : rules.set(place, act.own, PERSON, act.was);
@@ -300,10 +303,10 @@ export class DeployPageHost {
         return { id: a.id, provider: a.provider, label: a.label, how: a.how, status: a.status, other: a.other, may: a.capabilities, warnings: accountWarnings(a, now), expiresAt: a.expiresAt, workspaces: a.workspaces, costs: this.#adapters.get(a.provider)?.can.costs === true };
     }
 
-    #rules(workspaceId: string, repos: readonly PageRepo[], places: readonly KeptTarget[]): PageRules | null {
-        const { rules } = this.#ports.deployment, workspace = rules.own({ workspaceId, of: 'workspace' });
+    #rules(workspaceId: string, repos: readonly PageRepo[], places: readonly KeptTarget[], at: (place: RulePlace) => OwnRules | null): PageRules | null {
+        const workspace = at({ workspaceId, of: 'workspace' });
         if (workspace === null) return null;
-        const set = <T>(all: readonly T[], key: (one: T) => string, place: (one: T) => RulePlace) => Object.fromEntries(all.map((one) => [key(one), rules.own(place(one)) ?? {}] as const).filter(([, own]) => Object.keys(own).length > 0));
+        const set = <T>(all: readonly T[], key: (one: T) => string, place: (one: T) => RulePlace) => Object.fromEntries(all.map((one) => [key(one), at(place(one)) ?? {}] as const).filter(([, own]) => Object.keys(own).length > 0));
         const urls = [...new Set([...repos.flatMap((r) => (r.url === null ? [] : [r.url])), ...places.flatMap((t) => (t.repo === null || repoAt(repos, t.repo.url) !== null ? [] : [t.repo.url]))])];
         return { workspace, repos: set(urls, (url) => url, (repo) => ({ workspaceId, of: 'repo', repo })), places: set(places, (t) => t.id, (t) => ({ workspaceId, of: 'target', targetId: t.id })) };
     }

@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import type { Acted, DeployAct, DeployPage, PagePlace, RulesOf } from '../../core/deploy-page.js';
 import { moneyWords } from '../../core/deploy-estimate.js';
 import type { Leave, OwnRules, RuleName } from '../../core/deploy-rules.js';
-import { fromWords, LEAVE_WORDS, looserWords, ownPlaces, ownWith, ownWithout, placeName, priceWords, ruleAt, ruleLayers, ruleRepos, rulesPlace, sameRulesOf, typedAmount, valueWords, type RuleLayer, type RuleValue } from '../../core/deploy-rules-view.js';
+import { fromWords, LEAVE_WORDS, looserWords, ownPlaces, ownWith, ownWithout, placeName, priceWords, ruleAt, ruleLayers, ruleRepos, rulesAgain, rulesPlace, sameRulesOf, typedAmount, valueWords, type RuleAgain, type RuleLayer, type RuleValue } from '../../core/deploy-rules-view.js';
 import { momentDay } from '../day.js';
 import { useOnlyLook } from '../only-look.js';
 
@@ -22,6 +22,8 @@ const KINDS: readonly (readonly [Exclude<RuleName, 'over' | 'notKnown' | 'tidy'>
     ['destroy', 'trash-2', 'Destroy services', 'Also databases, with the data in them'],
 ];
 
+const NAMES: Readonly<Record<RuleName, string>> = { ...Object.fromEntries(KINDS.map(([rule, , name]) => [rule, name])) as Record<typeof KINDS[number][0], string>, over: 'Over an amount', notKnown: 'When the price is not known', tidy: 'Clean up after a failed deploy' };
+
 /** What was pressed: another value for a rule here, or (`null`) the wider place's again. */
 interface Asked { readonly at: RulesOf; readonly rule: RuleName; readonly to: RuleValue | null }
 
@@ -30,6 +32,8 @@ export function DeployRules({ page, start, act, touch = false }: { page: DeployP
     const [saving, setSaving] = useState<{ readonly at: RulesOf; readonly rule: RuleName | 'managing' } | null>(null), under = useRef(false);
     const [refused, setRefused] = useState<{ readonly at: RulesOf; readonly rule: RuleName | 'managing'; readonly reason: string } | null>(null);
     const [typed, setTyped] = useState<{ readonly amount: string; readonly currency: string } | null>(null);
+    /** What the person has still to allow again, of the rules that did not count. */
+    const [review, setReview] = useState<readonly RuleAgain[]>([]), [reviewing, setReviewing] = useState<{ readonly one: RuleAgain | null; readonly reason: string | null } | null>(null);
     const looking = useOnlyLook() !== null, size = touch ? 'md' : 'sm', thumb = touch ? 'min-h-11 min-w-11' : '';
     const of = rulesPlace(page, picked), layers = ruleLayers(page, of), place = of.of === 'place' ? page.places.find((one) => one.id === of.placeId) ?? null : null;
     const repos = ruleRepos(page), repo = of.of === 'repo' ? of.repo : place?.repo?.url ?? null, off = saving !== null;
@@ -53,6 +57,26 @@ export function DeployRules({ page, start, act, touch = false }: { page: DeployP
     };
 
     const header = <h2 className="text-[15px] font-medium">What may be done without you</h2>;
+
+    /** One press at a time, here as at a rule. */
+    const ask = async (one: RuleAgain | null, what: DeployAct): Promise<void> => {
+        if (under.current) return;
+        const found = page.rulesFound;
+        under.current = true; setReviewing({ one, reason: null });
+        const done = await act(what).catch(() => ({ ok: false as const, reason: 'Genie did not answer. Look at what is shown now before you try again.' }));
+        under.current = false; setReviewing(done.ok ? null : { one, reason: done.reason });
+        if (done.ok) setReview((all) => (one !== null ? all.filter((other) => other !== one) : found === null ? all : rulesAgain(page, found)));
+    };
+    const waiting = reviewing !== null && reviewing.reason === null, notSaved = (one: RuleAgain | null) => (reviewing?.reason != null && reviewing.one === one ? <p role="alert" className="text-xs text-[var(--danger)] [overflow-wrap:anywhere]">Not saved. {reviewing.reason}</p> : null);
+    if (layers === null && page.rulesFound !== null) return (
+        <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-doubted="">
+            <div className="flex flex-col gap-3 text-[13px]">
+                <p>Rules are changed on this page, and these were not, so none of them counts. Until you have gone through them again, agents ask you for everything.</p>
+                {looking ? null : <span><Button type="button" size={size} icon="list-checks" data-action="rules-again" loading={waiting} disabled={waiting} className={thumb} onClick={() => { void ask(null, { do: 'rules-again' }); }}>Go through them again</Button></span>}
+                {notSaved(null)}
+            </div>
+        </Callout></Frame>
+    );
     if (layers === null) return (
         <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-unread=""><p className="text-[13px]">Genie cannot read your rules just now, so they cannot be changed. Until it can, agents ask you for everything.</p></Callout></Frame>
     );
@@ -117,9 +141,24 @@ export function DeployRules({ page, start, act, touch = false }: { page: DeployP
     const pickFor = (value: string): void => go(value.startsWith('repo:') ? { of: 'repo', repo: value.slice(5) } : value.startsWith('place:') ? { of: 'place', placeId: value.slice(6) } : { of: 'workspace' });
     const has = ownPlaces(page), marked = (one: RulesOf, name: string): string => (has.some((other) => sameRulesOf(other.of, one)) ? `${name} (own rules)` : name);
     const repoName = repo === null ? '' : repos.find((one) => one.url === repo)?.name ?? repo;
+    const allow = (one: RuleAgain): void => { const own = ruleLayers(page, one.of)?.at(-1)?.own; if (own !== undefined) void ask(one, { do: 'rules', for: one.of, was: own, own: ownWith(own, one.rule, one.value) }); };
     return (
         <Frame>
             {header}
+            {review.length === 0 || looking ? null : (
+                <section data-rules-again="" className="flex flex-col gap-2">
+                    <h3 className="text-sm font-medium">Allow these again?</h3>
+                    <ul className={LIST}>{review.map((one) => (
+                        <li key={JSON.stringify([one.of, one.rule])} data-rule-again={one.rule} className="flex flex-wrap items-center gap-3 px-3 py-2 text-[13px]">
+                            <span className="flex min-w-52 flex-1 flex-col gap-0.5 [overflow-wrap:anywhere]"><span className="text-sm">{NAMES[one.rule]}: {valueWords(one.value)}</span><span className={MUTED}>{one.name}</span><span>{one.words}</span>{notSaved(one)}</span>
+                            <span className="flex flex-wrap gap-2">
+                                <Button type="button" size={size} color="red" data-action="again-allow" loading={waiting && reviewing?.one === one} disabled={off || waiting} className={thumb} onClick={() => allow(one)}>Allow it</Button>
+                                <Button type="button" size={size} data-action="again-leave" disabled={off || waiting} className={thumb} onClick={() => setReview((all) => all.filter((other) => other !== one))}>Leave it at {LEAVE_WORDS.ask}</Button>
+                            </span>
+                        </li>
+                    ))}</ul>
+                </section>
+            )}
             <div className="grid grid-cols-2 gap-3 @max-[30rem]:grid-cols-1">
                 <Select size={size} label="For" value={at} onValueChange={pickFor} list={[
                     { value: 'workspace', label: 'The whole workspace' },

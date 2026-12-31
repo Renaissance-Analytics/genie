@@ -82,7 +82,7 @@ export interface RunnerPorts {
     readonly sessions: ProviderSessions;
     readonly accounts: CloudAccountBook;
     readonly targets: TargetBook;
-    readonly rules: Pick<RuleBook, 'rulesFor'>;
+    readonly rules: Pick<RuleBook, 'rulesFor'> & Partial<Pick<RuleBook, 'ready'>>;
     readonly audit: Pick<DeployAudit, 'append'>;
     adapter(provider: CloudProvider): ProviderAdapter | null;
     readonly newestCommit: ApplyPorts['newestCommit'];
@@ -237,6 +237,7 @@ export class DeployRunner {
         if (!adapter) return no('Genie does not deploy to this provider.');
 
         await sessions.ready();
+        await this.#ports.rules.ready?.(ask.workspaceId);
         const want = this.#marked(await this.#atCommit(ask.want), account.id, values), hidden = secretsIn(want, values, HIDE_FROM);
         const handle = handleOf(accounts, account);
         const failed = (reply: { readonly why: string; readonly reason: string; readonly other?: string }): No => {

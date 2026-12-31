@@ -1,4 +1,4 @@
-import type { DeployPage, PagePlace, RulesOf } from './deploy-page.js';
+import type { DeployPage, PagePlace, PageRules, RulesOf } from './deploy-page.js';
 import { exceeds, moneyWords, type Money } from './deploy-estimate.js';
 import { DEEDS, EACH_PLAN, LOOSER_WORDS, USUAL, type Deed, type DeployRules, type Leave, type OwnRules, type RuleName } from './deploy-rules.js';
 
@@ -95,6 +95,22 @@ export function looserWords(rule: RuleName, was: RuleValue, to: RuleValue): stri
     // Another currency cannot be compared, so it counts as more.
     const words = [...(exceeds({ notKnown: false, monthly: [to.amount], once: [] }, was.amount) ? [more(to.amount)] : []), ...(STRICT[to.then] < STRICT[was.then] ? [MAY_ASK] : [])];
     return words.length === 0 ? null : words.join(' ');
+}
+
+const RULES: readonly RuleName[] = [...DEEDS, 'over', 'notKnown'];
+/** What of a place's own rules lets agents do more than at the start. */
+export function looserOf(own: OwnRules): readonly { readonly rule: RuleName; readonly value: RuleValue; readonly words: string }[] {
+    return RULES.flatMap((rule) => { const value = valueIn(own, rule), words = value === undefined ? null : looserWords(rule, usual(rule), value); return value === undefined || words === null ? [] : [{ rule, value, words }]; });
+}
+/** One rule for the person to allow again. */
+export interface RuleAgain { readonly of: RulesOf; readonly name: string; readonly rule: RuleName; readonly value: RuleValue; readonly words: string }
+export function rulesAgain(page: Pick<DeployPage, 'repos' | 'places'>, found: PageRules): readonly RuleAgain[] {
+    const each = (of: RulesOf, name: string, own: OwnRules | undefined): RuleAgain[] => looserOf(own ?? {}).map((one) => ({ of, name, ...one }));
+    return [
+        ...each({ of: 'workspace' }, 'The whole workspace', found.workspace),
+        ...ruleRepos(page).flatMap(({ url, name }) => each({ of: 'repo', repo: url }, name, found.repos[url])),
+        ...page.places.flatMap((place) => each({ of: 'place', placeId: place.id }, placeName(place), found.places[place.id])),
+    ];
 }
 
 const overWords = ({ amount, then }: Over): string => `${LEAVE_WORDS[then]} over ${moneyWords(amount)}`;

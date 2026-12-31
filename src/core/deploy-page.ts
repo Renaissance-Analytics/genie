@@ -78,6 +78,8 @@ export interface DeployPage {
     readonly workspaces: readonly { readonly id: string; readonly name: string }[];
     readonly connecting: PageConnecting | null;
     readonly rules: PageRules | null;
+    /** What stands there and does not count, until the person has gone through it again. Null: nothing of the kind. */
+    readonly rulesFound: PageRules | null;
     /** The accounts cannot be read just now: why. */
     readonly problem: string | null;
 }
@@ -165,6 +167,7 @@ export type DeployAct =
     | { readonly do: 'approve'; readonly planId: string; readonly typed: readonly string[]; readonly manage: boolean }
     | { readonly do: 'reject'; readonly planId: string }
     /** `was`: what the window showed as set there. When it is another by now, nothing is set. */
+    | { readonly do: 'rules-again' }
     | { readonly do: 'rules'; readonly for: RulesOf; readonly was: OwnRules; readonly own: OwnRules };
 /** `says`: what the person has to know of it. `planId`: it waits for their yes. `accountId`: the account it was about. */
 export type Acted = Said<{ readonly says?: string; readonly pageUrl?: string | null; readonly planId?: string; readonly accountId?: string }>;

@@ -66,7 +66,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     const folder = join(ports.home, 'deploy'), file = (name: string): string => join(folder, name), listeners = new Set<() => void>();
     const accounts = cloudAccountBook(file('accounts.json'), ports.keychain), targets = targetBook(file('targets.json'));
     // What a session knows is taken out of all it answers, before anything is written down (deploy-session.ts).
-    const audit = new DeployAudit(file('audit.jsonl'), { knownSecrets: () => [] }), rules = deployRuleBook(file('rules.json'), audit);
+    const audit = new DeployAudit(file('audit.jsonl'), { knownSecrets: () => [] }), rules = deployRuleBook(file('rules.json'), audit, ports.keychain);
     const adapters = new Map<CloudProvider, ProviderAdapter>(ports.adapters.map((adapter) => [adapter.provider, adapter]));
     const programs = ports.program ? providerPrograms({ root: file('sign-ins'), program: ports.program, run: execInProcess, parent: process.env }) : null;
     const sessions = new ProviderSessions({
