@@ -78,15 +78,22 @@ export class ModelServers {
         });
     }
 
+    /** What a change would make of it, or why it is refused. Nothing is changed. */
+    would(id: string, fields: Partial<ServerFields>): { readonly ok: true; readonly old: SavedServer; readonly next: SavedServer } | Extract<ServerSaved, { readonly ok: false }> {
+        const old = this.all.find((s) => s.id === id);
+        if (!old) return no('That server was removed.');
+        const next = this.#read({ ...old, ...fields });
+        if (typeof next === 'string') return no(next);
+        if (next.address !== old.address && old.hasKey && fields.key === undefined) return { ok: false, needsKey: true, reason: 'This is another address. Type its key again, or leave it empty.' };
+        return { ok: true, old, next };
+    }
+
     /** `key`: absent leaves the one there is, an empty one takes it away. */
     change(id: string, fields: Partial<ServerFields>): Promise<ServerSaved> {
         return this.#alone(async () => {
-            const old = this.all.find((s) => s.id === id);
-            if (!old) return no('That server was removed.');
-            const next = this.#read({ ...old, ...fields });
-            if (typeof next === 'string') return no(next);
-            const moved = next.address !== old.address;
-            if (moved && old.hasKey && fields.key === undefined) return { ok: false, needsKey: true, reason: 'This is another address. Type its key again, or leave it empty.' };
+            const read = this.would(id, fields);
+            if (!read.ok) return read;
+            const { old, next } = read, moved = next.address !== old.address;
             const key = fields.key === undefined ? old.hasKey : await this.#keep(next, fields.key);
             if (typeof key === 'string') return no(key);
             const server = { ...next, hasKey: key };

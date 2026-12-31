@@ -55,7 +55,7 @@ export class ModelServersHost {
     /** A new one, or with `id` a change of one. */
     async save(fields: Partial<ServerFields>, id?: string): Promise<ServerSaved> {
         const old = this.o.servers.all.find((s) => s.id === id);
-        const done = id === undefined ? await this.o.servers.add({ ...fields, name: fields.name ?? '', address: fields.address ?? '' }) : await this.o.rooms.change(id, fields);
+        const done = id === undefined ? await this.o.servers.add({ ...fields, name: fields.name ?? '', address: fields.address ?? '' }) : await this.o.rooms.change(id, fields, () => { this.#of(id).check?.off.abort(); });
         if (done.ok && old) {
             const s = this.#of(done.server.id);
             // What was seen is about the address and the key it was seen with, and a check about the room it was made with.

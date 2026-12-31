@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { readLocalAddress, type LocalServer } from '../core/local-models.js';
+import type { LocalServer } from '../core/local-models.js';
 import { changesUntried } from '../core/local-words.js';
 import { instructionsArrive, type Arrival } from './instructions-arrive.js';
 import { FarLmStudio, type FarCopy } from './lmstudio-far.js';
@@ -48,6 +48,10 @@ interface Model { readonly server: LocalServer; readonly max: number | null; rea
 export class ServerRooms {
     readonly #last = new Map<string, Promise<unknown>>();
     readonly #turns = new Map<string, string[]>();
+    /** Turns that get their room now, or wait for it. */
+    readonly #starting = new Map<string, number>();
+    /** Another address is being saved: a change that comes after it waits. */
+    readonly #moving = new Map<string, number>();
 
     constructor(private readonly o: ServerRoomsOptions) {}
 
@@ -69,7 +73,7 @@ export class ServerRooms {
 
     /** What is really loaded, and the name to send to. */
     beforeTurn(id: string, model: string): Promise<ServerTurn> {
-        return this.#alone(id, async () => {
+        return this.#counted(this.#starting, id, () => this.#alone(id, async () => {
             const at = await this.#at(id);
             if ('ok' in at) return at;
             const m = await this.#model(at, model);
@@ -85,27 +89,40 @@ export class ServerRooms {
             await this.#others(at, m, model, name);
             let over = false;
             return { ok: true, name, context, ...this.#given(at, m), end: () => { if (over) return; over = true; const left = [...(this.#turns.get(id) ?? [])]; left.splice(left.indexOf(name), 1); this.#turns.set(id, left); } };
-        });
+        }));
     }
 
-    /** As the person typed it. Another address takes Genie's names at the one of before away first. */
-    change(id: string, fields: Partial<ServerFields>): Promise<ServerSaved & { readonly left?: number }> {
-        return this.#alone(id, async () => {
-            const old = this.o.servers.all.find((s) => s.id === id), typed = fields.address === undefined ? null : readLocalAddress(fields.address);
-            const moved = old !== undefined && typed?.ok === true && typed.tries.length === 1 && typed.tries[0] !== old.address;
-            if (!moved) return this.o.servers.change(id, fields);
-            if (this.#busy(id)) return { ok: false, reason: `An agent works on ${old.name} now. Stop it, or wait until it is done.` };
+    /**
+     * As the person typed it, and no load holds it up: that can take twenty minutes. Only another address has to wait until nothing is
+     * under way there, for Genie's names at the one of before go first. `stop` ends what the person started; an agent's turn is not
+     * ended, it refuses the change. What would be refused ends nothing.
+     */
+    async change(id: string, fields: Partial<ServerFields>, stop: () => void = () => undefined): Promise<ServerSaved & { readonly left?: number }> {
+        const first = this.o.servers.would(id, fields);
+        if (!first.ok) return first;
+        const moves = first.next.address !== first.old.address;
+        if (!moves && !this.#moving.has(id)) return this.o.servers.change(id, fields);
+        if (moves && (this.#busy(id) || this.#starting.has(id))) return this.#works(first.old);
+        if (moves) stop();
+        return this.#counted(this.#moving, id, () => this.#alone(id, async () => {
+            // Another change may have come before this one.
+            const now = this.o.servers.would(id, fields);
+            if (!now.ok) return now;
+            if (now.next.address === now.old.address) return this.o.servers.change(id, fields);
+            if (this.#busy(id)) return this.#works(now.old);
             const left = await this.#away(id), done = await this.o.servers.change(id, fields);
             if (done.ok) this.#forget(id);
             return done.ok ? { ...done, left } : done;
-        });
+        }));
     }
 
-    remove(id: string): Promise<ServerRemoved> {
+    async remove(id: string): Promise<ServerRemoved> {
+        const there = this.o.servers.all.find((s) => s.id === id);
+        if (there && (this.#busy(id) || this.#starting.has(id))) return this.#works(there);
         return this.#alone(id, async () => {
             const old = this.o.servers.all.find((s) => s.id === id);
             if (!old) return { ok: true, left: 0 };
-            if (this.#busy(id)) return { ok: false, reason: `An agent works on ${old.name} now. Stop it, or wait until it is done.` };
+            if (this.#busy(id)) return this.#works(old);
             // The names first: after the server is gone from the list nobody knows where they are.
             const left = await this.#away(id), done = await this.o.servers.remove(id);
             if (!done.ok) return done;
@@ -120,6 +137,11 @@ export class ServerRooms {
     }
 
     #busy(id: string): boolean { return (this.#turns.get(id) ?? []).length > 0; }
+    #works({ name }: SavedServer): { readonly ok: false; readonly reason: string } { return { ok: false, reason: `An agent works on ${name} now. Stop it, or wait until it is done.` }; }
+    async #counted<T>(of: Map<string, number>, id: string, run: () => Promise<T>): Promise<T> {
+        of.set(id, (of.get(id) ?? 0) + 1);
+        try { return await run(); } finally { const left = of.get(id)! - 1; if (left === 0) of.delete(id); else of.set(id, left); }
+    }
     #file(id: string): string { return join(this.o.folder, `${id}.json`); }
     #forget(id: string): void { rmSync(this.#file(id), { force: true }); }
     get #roots(): { readonly roots?: () => readonly string[] } { return this.o.roots === undefined ? {} : { roots: this.o.roots }; }
