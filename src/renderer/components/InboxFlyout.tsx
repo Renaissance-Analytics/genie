@@ -765,7 +765,7 @@ export function InboxFlyout({ value, inbox, pickFiles, onLater, loadThread, sear
         before.current = openKey;
         if (left === openKey || (at !== null && at !== document.body && at.getClientRects().length > 0)) return;
         const to = openKey === null ? [...(flyout?.querySelectorAll('[data-inbox-thread]') ?? [])].find((row) => row.getAttribute('data-inbox-thread') === left) : flyout?.querySelector('[data-inbox-back]');
-        if (to instanceof HTMLElement) to.focus();
+        if (to instanceof HTMLElement) to.focus({ preventScroll: true });
     }, [openKey]);
 
     // A different thread starts without a search; its words are its own.
