@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChatFlyout, type ChatThread, type ChatThreadMessage } from '../src/renderer/components/ChatFlyout.js';
-import { ChatHeldSends } from '../src/renderer/components/ChatHeldSend.js';
+import { SendGrace } from '../src/core/send-grace.js';
 
 /**
  * A LONG MESSAGE IS NEVER CUT OFF ON THE LEFT (Tynn issue #784, the owner's screenshot 2026-12-13): a message holding setup
@@ -101,13 +101,16 @@ describe('a long message is never cut off on the left (Tynn #784)', () => {
     });
 
     it("a message held in the send buffer is the same bubble, with the same rules (it is drawn where the message will be)", () => {
-        act(() => root.render(<div data-chat-log="" className="flex min-w-0 flex-col [overflow-wrap:anywhere]"><ChatHeldSends held={[{ id: 'h1', chat: 'agent_b', text: SETUP, until: at + 5_000, sending: false }]} now={at} onUndo={() => {}} onSendNow={() => {}} /></div>));
-        const held = host.querySelector('[data-chat-held="h1"]')!;
+        const sends = new SendGrace(() => {});
+        const { id } = sends.hold('agent_b', SETUP);
+        act(() => root.render(<ChatFlyout thread={{ ...thread, messages: [] }} sends={sends} onSend={() => {}} onClose={() => {}} widthStorage={null} />));
+        const held = host.querySelector(`[data-chat-held="${id}"]`)!;
         const text = held.querySelector('[data-chat-user-text]')!;
         expect(text.textContent).toContain(TOKEN);
         expect(effectiveWrap(text)).toBe('anywhere');
         expect(classes(text)).toEqual(expect.arrayContaining(['max-w-full', 'min-w-0', 'whitespace-pre-wrap']));
         expect(classes(held)).toContain('min-w-0');
+        sends.undo(id);
     });
 
     it("an agent's code block and table are held to the prose's width and scroll sideways inside their own box", () => {

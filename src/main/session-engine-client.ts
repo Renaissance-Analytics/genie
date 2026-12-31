@@ -890,9 +890,9 @@ export class SessionEngineClient {
         return this.#value<{ queued: string | null } | null>('engine.handOff', [agentId, text, by, context], null);
     }
 
-    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you'): Promise<{ ok: true } | { ok: false; reason: string | null }> {
+    promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you', sendId?: string): Promise<{ ok: true } | { ok: false; reason: string | null }> {
         const wire: WireAttachment[] = attachments.map(toWireAttachment);
-        return this.#value('engine.promptWith', [agentId, text, wire, by], { ok: false, reason: NOT_CONNECTED });
+        return this.#value('engine.promptWith', [agentId, text, wire, by, ...(sendId === undefined ? [] : [sendId])], { ok: false, reason: NOT_CONNECTED });
     }
 
     cancel(agentId: AgentId, by: string | null = 'you', intent: CancelIntent = 'stop'): Promise<CancelOutcome> {

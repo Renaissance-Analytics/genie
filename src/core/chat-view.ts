@@ -17,6 +17,7 @@ import { compactionWords, joinCompactions, saidTwice } from './compaction.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
+import type { HeldSend } from './send-grace.js';
 import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
 import { ledgerCut, type OlderPages } from './older-chat.js';
@@ -100,6 +101,10 @@ export interface ChatMessage {
     silentSince?: number | null;
     /** Taken back by the person while it was queued (Tynn #843): never delivered, kept in the thread to edit or remove. */
     withdrawn?: boolean;
+    /** The id the window gave it as it was sent (Tynn #1718), from the host's row or on the window's own copy (`send`): one key for both. */
+    sendId?: string;
+    /** This window's own copy, until the host's row is here (core/sent-rows.ts). */
+    send?: HeldSend;
     /** Its durable queue id, for restarting/sending or discarding an unsent draft. */
     promptId?: string;
     /** A failed Send/Discard press, kept beside the draft so it can be tried again. */
@@ -212,6 +217,8 @@ export interface ChatThreadView {
     fidelity: Fidelity;
     unread: number | null;
     messages: readonly ChatMessage[];
+    /** Sends the host has in a row that is no message here: a command it ran (Tynn #1718). */
+    taken?: readonly string[];
     /** `null` until the agent's detail has been read — not "Idle". */
     context: ChatContext | null;
     /** WHAT THE AGENT IS DOING, for the end of the chat (Tynn #1549), until it has answered. `null` = nothing, or its last line says it. */
@@ -488,6 +495,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         const withdrawn = delivery === 'withdrawn';
         const waits = who === 'you' && delivered ? waiting.get(row.id) : undefined;
         out.push({ id: row.id, who, from, text: e.text, delivered, at: row.at,
+            ...(e.sendId === undefined ? {} : { sendId: e.sendId }),
             ...(withdrawn ? { withdrawn: true } : {}),
             ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
             ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
@@ -634,12 +642,14 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     const activity = read ? chatActivity(read, start > 0 ? read.rows.slice(start) : read.rows, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
+    const taken = conversation ? commandsTaken(conversation.rows) : [];
     return {
         agentId: subjectId,
         name: detail?.agent.name ?? row?.name ?? subjectId,
         fidelity: detail?.agent.fidelity ?? row?.fidelity ?? 'declared',
         unread: null,
         messages,
+        ...(taken.length > 0 ? { taken } : {}),
         context: detail ? chatContext(detail, coming) : null,
         activity,
         loaded: conversation !== null && !waiting,
@@ -653,6 +663,9 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}), ...(detail.session.account.movesTo.holds ? { holds: detail.session.account.movesTo.holds } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
+
+/** Of the newest rows, the sends the host ran as a command, which the chat draws no message for (Tynn #1718). */
+const commandsTaken = (rows: readonly TimedEvent[]): string[] => rows.slice(-200).flatMap(({ event: e }) => (e.kind === 'notice' && e.sendId !== undefined ? [e.sendId] : []));
 
 /** When the newest row that `is` one came; `null` = there is none, or it carried no time. */
 const lastAt = (rows: readonly TimedEvent[], is: (e: StreamEvent) => boolean): number | null => rows.findLast((r) => is(r.event))?.at ?? null;

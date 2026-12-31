@@ -396,7 +396,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             stopToolCall: (id, toolCallId) => engine().stopToolCall(id, toolCallId, 'you'),
             resumeLimit: (provider, accountId) => engine().resumeLimit(provider, accountId),
             prompt: (id, text, by) => engine().prompt(id, text, by),
-            promptWith: (id, text, attachments, by) => engine().promptWith(id, text, attachments, by),
+            promptWith: (id, text, attachments, by, sendId) => engine().promptWith(id, text, attachments, by, sendId),
             resolvePrompt: (id, promptId, action) => engine().resolvePrompt(id, promptId, action),
             answerApproval: (id, optionId, note, request) => engine().answerApproval(id, optionId, note ?? '', request),
             subscribe: (listener) => ports.engine()?.subscribe(listener) ?? (() => {}),

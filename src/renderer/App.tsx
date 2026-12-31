@@ -47,6 +47,8 @@ import { FilesWindow } from './components/FilesWindow.js';
 import { conflictMessage, pauseMessage, resumeMessage } from '../core/files-popout.js';
 import { dockHolder, ofPanel, pinPanel, routeAfterPin, type PinnedPanel } from '../core/dock.js';
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
+import { SendGrace, keepRefused } from '../core/send-grace.js';
+import { seenNow } from '../core/sent-rows.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
 import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
@@ -1084,7 +1086,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // A sent image's thumbnail, from the host (Tynn #642), as the desktop reads it: one function per agent.
     const attachment = useMemo(() => (bridge && agentId !== null ? (attachmentId: string) => bridge.agents.attachment(agentId, attachmentId) : undefined), [bridge, agentId]);
     const [sending, setSending] = useState(false);
-    const [sendRefusal, setSendRefusal] = useState<string | null>(null);
+    // What this page sent and the host's rows do not have yet (Tynn #1718): it outlives the agent's page.
+    const [phoneSends] = useState(() => new SendGrace(() => {}));
     const weigh = useWeighBy(bridge?.councils);
     // What is pinned (Tynn #1611). Its own page and the count that leads there have it; the chat does not, so a message has no pin here.
     const pinned = usePins(bridge?.pins);
@@ -1175,22 +1178,21 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 refusedAnswer={refusedAnswer}
                 answering={inFlight}
                 onAnswer={answer}
-                sendRefusal={sendRefusal ?? note}
+                sendRefusal={note}
                 onBack={() => { window.history.back(); }}
-                onSend={(text, files) => {
+                sends={phoneSends}
+                onSend={(text, files, sendId) => {
                     setSending(true);
-                    setSendRefusal(null);
                     // What became of it: the page keeps the words and files of a send that did not go (Tynn #1159).
                     return Promise.all(files.map(photoForChat))
-                        .then((attachments) => bridge.prompt(agentId, text, attachments.length > 0 ? attachments : undefined))
+                        .then((attachments) => bridge.prompt(agentId, text, attachments.length > 0 ? attachments : undefined, sendId))
                         .then((r): ChatSendOutcome => {
                             if (r.ok) return { kind: 'sent' };
                             // A hold is no refusal: the page says it as progress, and what to do about the message.
                             if (r.held && r.reason) return { kind: 'failed', reason: r.reason, held: true };
-                            const reason = r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`;
-                            setSendRefusal(reason);
-                            return { kind: 'failed', reason };
-                        }, (error: unknown): ChatSendOutcome => { const reason = (error as Error).message; setSendRefusal(reason); return { kind: 'failed', reason }; })
+                            // Said on the message itself, which stays in the chat (Tynn #1718).
+                            return { kind: 'failed', reason: r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent` };
+                        }, (error: unknown): ChatSendOutcome => ({ kind: 'failed', reason: (error as Error).message }))
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).
@@ -1499,6 +1501,14 @@ function DesktopApp({ bridge }: AppProps) {
     // An alert's own sound file is read by main, by key (Tynn #766 B2): the one player asks through this bridge.
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
+    // What this window sent and the host's rows do not have yet (Tynn #1718): kept here, so it outlives the chat it was typed in.
+    const [chatSends] = useState(() => new SendGrace(() => {}));
+    useEffect(() => {
+        if (keptDrafts === undefined || keptDrafts === 'loading') return undefined;
+        const keep = (): void => { keepRefused(chatSends, keptDrafts); keptDrafts.flush(); };
+        window.addEventListener('pagehide', keep);
+        return () => { window.removeEventListener('pagehide', keep); };
+    }, [keptDrafts, chatSends]);
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
     const { alertToasts, setAlertToasts, dismissAlert, showAlert: raiseAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     const showAlert = useAlertFrom(raiseAlert, shownAt, remote.state?.host ?? remote.boundName);
@@ -2409,19 +2419,19 @@ function DesktopApp({ bridge }: AppProps) {
             (error: unknown) => problem(error instanceof Error ? error.message : String(error)));
     };
     const [paletteOpen, setPaletteOpen] = useState(false);
-    const keepDraft = (agentId: string, text: string, attachments: readonly Attachment[], reason?: string): void => setDrafts((d) => [...d, { id: `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, agentId, text, at: Date.now(), ...(attachments.length > 0 ? { attachments } : {}), ...(reason ? { reason } : {}) }]);
+    const keepDraft = (agentId: string, text: string, attachments: readonly Attachment[], reason?: string, sendId?: string): void => setDrafts((d) => [...d.filter((x) => x.id !== sendId), { id: sendId ?? `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, agentId, text, at: Date.now(), ...(attachments.length > 0 ? { attachments } : {}), ...(reason ? { reason } : {}) }]);
     /**
-     * One message to an agent, and what became of it (core/chat-send.ts). The composer hands the outcome to react-fancy
-     * (5.70's acknowledged send): a failure stays in the composer, with its reason; an agent not running keeps it here as
+     * One message to an agent, and what became of it (core/chat-send.ts). The chat's own copy of it (`chatSends`) is told the
+     * outcome: a failure stays there, with its reason; an agent not running keeps it here as
      * not delivered, with the chat's Restart (genie#1238). A Take Over window has no session to prompt: its mail goes to
      * its inbox, which its TUI reads over MCP.
      */
-    const send = (agentId: string, text: string, attachments: readonly Attachment[] = []): Promise<ChatSendOutcome> => {
+    const send = (agentId: string, text: string, attachments: readonly Attachment[] = [], sendId?: string): Promise<ChatSendOutcome> => {
         const row = snapshot.agents.find((r) => r.id === agentId);
         return deliverChat(row ? chatSendFor(row) : { kind: 'prompt' }, text, attachments, {
-            prompt: resolvedBridge ? (t, files) => resolvedBridge.prompt(agentId, t, files) : null,
+            prompt: resolvedBridge ? (t, files) => resolvedBridge.prompt(agentId, t, files, sendId) : null,
             mail: async (to, t) => { await shownHost.act({ kind: 'inbox.send', to, text: t }); },
-            keepUndelivered: () => keepDraft(agentId, text, attachments),
+            keepUndelivered: () => keepDraft(agentId, text, attachments, undefined, sendId),
         });
     };
     /**
@@ -2548,8 +2558,8 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { setPromptPlatform(detectPlatform(browserPlatformHints()) === 'apple' ? 'darwin' : 'generic'); }, []);
     const sendToAgentInFront = (text: string): void => {
         const to = promptTarget({ chat: chatDetail?.agent.id ?? chatSubject, agentOnScreen: parsed.surface === 'agent' ? parsed.agentId : null });
-        // No composer holds a saved prompt: one that fails is kept in the chat as not delivered, with its reason.
-        void send(to, text).then((out) => { if (out.kind === 'failed') keepDraft(to, text, [], out.reason); });
+        // In its chat from the press on, as what is typed there (Tynn #1718); one that fails stays there with the reason.
+        chatSends.send(to, text, { ...(chatThread?.agentId === to ? { seen: seenNow(chatThread, text) } : {}), deliver: (h) => send(to, text, [], h.id) });
         if (parsed.chat !== to) navigate(formatRoute({ ...parsed, chat: to }));
     };
     const sendSavedPrompt = (prompt: SavedPrompt): void => sendToAgentInFront(prompt.text);
@@ -2888,7 +2898,8 @@ function DesktopApp({ bridge }: AppProps) {
             // The AgentInbox flyout reads its actions' answers (a thread, an attachment) and a send's refusal.
             mailAt={shownAt}
             featureAsk={(action) => shownHost.act(isReadAlone(action) ? { ...action, alone: true } : action)}
-            onSend={(id, text, attachments) => (id ? send(id, text, attachments ?? []) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
+            chatSends={chatSends}
+            onSend={(id, text, attachments, sendId) => (id ? send(id, text, attachments ?? [], sendId) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}

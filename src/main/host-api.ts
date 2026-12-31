@@ -30,6 +30,7 @@ import type { PtyOpened, TerminalOptions } from './terminal-host.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartForWork as StartForWorkAnswer } from './start-on-demand.js';
 import { attachmentKind, type Attachment } from '../core/prompt-content.js';
+import { sendIdOf } from '../core/send-id.js';
 import type { BytesResult, FileOpResult, OpenResult } from './files-host.js';
 import type { TreeNode } from '../core/files-panel.js';
 import type { TynnRole } from '../core/tynn-role.js';
@@ -149,7 +150,7 @@ export interface HostApiDeps {
         /** `Resume now`: the login held for its rate limit opens (Tynn #794) — one account's when named (Tynn #478). */
         resumeLimit(provider: string, accountId?: string): void;
         /** Your message WITH files — the chat composer's attach (`SessionHost.promptWith`); absent = files are refused. */
-        promptWith?(agentId: AgentRecord['id'], text: string, attachments: readonly Attachment[], by: string | null): ({ ok: true } | { ok: false; reason: string | null }) | Promise<{ ok: true } | { ok: false; reason: string | null }>;
+        promptWith?(agentId: AgentRecord['id'], text: string, attachments: readonly Attachment[], by: string | null, sendId?: string): ({ ok: true } | { ok: false; reason: string | null }) | Promise<{ ok: true } | { ok: false; reason: string | null }>;
         subscribe(listener: (agentId: string) => void): () => void;
     };
     /**
@@ -535,6 +536,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             case 'prompt': {
                 const r = agent(args[0]);
                 const text = str(args[1]);
+                // The id the window gave it (Tynn #1718), for its row.
+                const sendId = sendIdOf(args[3]), as: [string?] = sendId === undefined ? [] : [sendId];
                 // With files (a phone's photo, genie#1346): the chat's own attach path, by YOU — never sent without them.
                 let attachments: Attachment[] | null = null;
                 if (Array.isArray(args[2])) {
@@ -557,13 +560,13 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
                 }
                 if (attachments !== null && r) {
                     if (!deps.host.promptWith) return { ok: false, reason: 'this host does not take files in a message' };
-                    const sent = await deps.host.promptWith(r.id, text, attachments, 'you');
+                    const sent = await deps.host.promptWith(r.id, text, attachments, 'you', ...as);
                     return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
                 }
                 // Text alone goes the composer's way too when the host has it, so a refusal (a slash command the agent
                 // does not offer, Tynn #440) comes back with its reason rather than a bare `false`.
                 if (r !== null && text.length > 0 && deps.host.promptWith) {
-                    const sent = await deps.host.promptWith(r.id, text, [], 'you');
+                    const sent = await deps.host.promptWith(r.id, text, [], 'you', ...as);
                     return sent.ok ? { ok: true } : { ok: false, ...(sent.reason ? { reason: sent.reason } : {}) };
                 }
                 return { ok: r !== null && text.length > 0 && (await deps.host.prompt(r.id, text, 'you')) };

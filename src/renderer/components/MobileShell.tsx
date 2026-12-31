@@ -32,7 +32,10 @@ import { ChatActivityLine } from './ChatActivityLine.js';
 import { PinnedTab } from './PinnedTab.js';
 import { usePinned } from '../use-pins.js';
 import { pinsFresh, pinsShown } from '../../core/pins.js';
-import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
+import { ChatEarlier, ChatMessages, type ChatThreadMessage } from './ChatFlyout.js';
+import { useStartedSince, type SendActions } from './ChatHeldSend.js';
+import { SendGrace, type HeldSend } from '../../core/send-grace.js';
+import { seenNow, sentRows, withSends } from '../../core/sent-rows.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { PhoneOlder } from '../older-chat.js';
 import { ChatProse } from './ChatProse.js';
@@ -426,7 +429,9 @@ export interface MobileAgentProps {
     sending: boolean;
     onBack: () => void;
     /** The message, and the photos/files attached to it (the chat's own attach path on the host). What became of it: one that failed stays in the box; nothing returned = sent. */
-    onSend: (text: string, files: File[]) => void | Promise<ChatSendOutcome>;
+    onSend: (text: string, files: File[], sendId?: string) => void | Promise<ChatSendOutcome>;
+    /** What this page sent and the host's rows do not have yet (Tynn #1718); its owner keeps it, so it outlives this agent's page. */
+    sends?: SendGrace | undefined;
     onStart: () => unknown;
     /** Claude Code did not start (Tynn #1220): the one button of its card. */
     onFixStart?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined;
@@ -531,19 +536,23 @@ function ownsSideways(target: EventTarget | null, stop: Element): boolean {
  *
  * Only the panel in view is drawn, so the screen keeps its one bounded scroller (mobile-scroll.test.tsx).
  */
-export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
+export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack, onSend, sends, onStart, onFixStart, onRenewTynnKey, onSettleSync, hostName, fullControl = true, readOnly = false, onResumeLimit, needs = [], refusedAnswer, answering = null, onAnswer, onAnswerForm, onTell, sendRefusal = null, reconnecting = false, agents, workspaces, initialPanel = 'chat', loadToolOutput, loadAttachment, older, readProblem, draft = '', onDraftTaken }: MobileAgentProps) {
     const [pending, setPending] = useState<File[]>([]);
-    // THE UNSENT MESSAGE STAYS (Tynn #1159): the box emptied on every send, refused or not. `unsent` = the last send failed, so
-    // the box is kept on screen though the agent is not running; `heldSend` = its agent was held, with why, until the words go;
-    // `started` once it was seen down and then up (what the phone shows can lag the host's answer).
+    // THE UNSENT MESSAGE STAYS (Tynn #1159, #1718): in the chat, from the press on, with why it was not sent. `unsent` = words that
+    // came back into the box, which is then on screen though the agent is not running.
     const [text, setText] = useState(draft);
     const [unsent, setUnsent] = useState(draft !== '');
     // Once, as it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (draft !== '') onDraftTaken?.(); }, []);
-    const [heldSend, setHeldSend] = useState<{ reason: string; down: boolean; started: boolean } | null>(null);
+    const [ownSends] = useState(() => new SendGrace(() => {}));
+    const grace = sends ?? ownSends;
+    const [, setSent] = useState(0);
+    useEffect(() => grace.subscribe(() => setSent((n) => n + 1)), [grace]);
+    const onSendRef = useRef(onSend);
+    onSendRef.current = onSend;
+    const deliver = (h: HeldSend) => Promise.resolve(onSendRef.current(h.text, (h.attachments ?? []).flatMap((a) => (a.file ? [a.file] : [])), h.id)).then((o) => o ?? { kind: 'sent' as const });
     const up = detail?.session?.running === true;
-    useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
     // The helper opened (Tynn #1426): its report and its own steps, on the work page.
@@ -565,7 +574,13 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     // A plan's limit reading in the ledger: its costs read as API prices, in the plan (Tynn #747).
     const detailOnPlan = useMemo(() => (detail ? headroomOf(detail.rows) !== null : false), [detail]);
     const calls = useCallsNow(detail?.session ?? null, detail?.agent.fidelity);
-    const followKey = chatFollowKey(thread?.agentId ?? null, thread?.messages ?? []);
+    // One row from the press to the end, as on the desktop (core/sent-rows.ts).
+    const mine = thread ? grace.held(thread.agentId) : [];
+    const messages = thread ? withSends<ChatThreadMessage>(thread, mine) : [];
+    const arrived = thread ? [...sentRows(thread, mine).keys()].join(' ') : '';
+    useEffect(() => { if (arrived !== '') grace.arrived(arrived.split(' ')); }, [arrived, grace]);
+    const startedSince = useStartedSince(mine, up);
+    const followKey = chatFollowKey(thread?.agentId ?? null, messages);
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
         const el = chatScroll.current;
@@ -615,19 +630,25 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
         const typed = String(new FormData(e.currentTarget).get('text') ?? '');
         const files = pending;
         if (sending || (typed.trim().length === 0 && files.length === 0)) return;
-        setHeldSend(null);
-        // Sent: its words and files leave the box, and what was typed or picked meanwhile stays.
-        const went = () => { setUnsent(false); setText((t) => (t.startsWith(typed) ? t.slice(typed.length) : t)); setPending((p) => p.filter((f) => !files.includes(f))); };
-        const answer = onSend(typed.trim(), files);
-        if (!answer) return went();
-        void answer.then((outcome) => {
-            if (outcome.kind !== 'failed') return went();
-            setUnsent(true);
-            if (outcome.held) setHeldSend({ reason: outcome.reason, down: false, started: false });
-        });
+        // In the chat from here on, whatever becomes of it: the box is empty at once.
+        const said = typed.trim();
+        grace.send(detail.agent.id, said, { seen: seenNow(thread, said), attachments: files.map((file, i) => ({ id: `${i}`, name: file.name, file })), deliver });
+        setUnsent(false);
+        setText('');
+        setPending([]);
     };
     const attach = 'flex size-11 cursor-pointer items-center justify-center rounded-full border border-[var(--border-1)] active:bg-[var(--bg-2)]';
-    const messages = thread?.messages ?? [];
+    const sendActions: SendActions = {
+        onUndo: (id) => {
+            const h = grace.undo(id);
+            if (!h) return;
+            setUnsent(true);
+            setText((t) => (t.trim() === '' ? h.text : `${h.text}\n${t}`));
+            setPending((p) => [...(h.attachments ?? []).flatMap((a) => (a.file ? [a.file] : [])), ...p]);
+        },
+        onSendNow: (id) => { grace.sendNow(id, deliver); },
+        onRemove: (id) => { grace.undo(id); },
+    };
     return (
         <div
             data-mobile-agent-view={detail.agent.id}
@@ -703,16 +724,16 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     // downward, into the scroll; a short chat still sits at the bottom.
                     className={`${SCROLL} relative`}
                 >
-                    {!thread?.loaded && readProblem ? <AgentReadState name={thread?.name ?? 'This agent'} problem={readProblem} what="chat" /> : !thread?.loaded ? (
+                    {!thread?.loaded && readProblem ? <AgentReadState name={thread?.name ?? 'This agent'} problem={readProblem} what="chat" /> : !thread?.loaded && messages.length === 0 ? (
                         // Its history is still on its way (Tynn #659 `rowsPending`): loading, never "Nothing yet.", which
                         // says the agent has no conversation.
                         <p data-mobile-chat-loading="" aria-busy className="py-4 text-center text-[13px] text-[var(--fg-3)]">Loading the chat…</p>
-                    ) : messages.length === 0 && thread.earlierProblem === undefined ? (
+                    ) : messages.length === 0 && thread?.earlierProblem === undefined ? (
                         <p className="py-4 text-center text-[13px] text-[var(--fg-3)]">Nothing yet.</p>
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
-                            <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
+                            <ChatEarlier thread={thread} undrawn={0} behind={thread?.earlier === true} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} sendActions={sendActions} startedSince={startedSince} startRefusal={detail.refusalHeld === true ? null : detail.refusal} touch />
                             <ChatActivityLine activity={thread?.activity} />
                         </div>
                     )}
@@ -764,12 +785,11 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     <OnlyLookLine className="mb-2" />
                     {running || unsent ? (
                         <LookOff><form data-mobile-composer onSubmit={submit} className="flex flex-col gap-2">
-                            {heldSend ? <ComposerSendError chat={detail.agent.id} name={detail.agent.name} error={heldSend.reason} held started={heldSend.started} startRefusal={detail.refusalHeld === true ? null : detail.refusal} /> : null}
                             {sendRefusal ? <p data-send-refusal className="text-xs text-[var(--danger)]">{sendRefusal}</p> : null}
                             <PendingAttachments files={pending} onRemove={(i) => setPending((p) => p.filter((_, j) => j !== i))} />
                             <textarea name="text" rows={2} aria-label={`Message ${detail.agent.name}`} placeholder={`Tell ${detail.agent.name} what to do next`} className="rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[16px]"
                                 value={text}
-                                onChange={(e) => { setText(e.target.value); if (e.target.value.trim() === '' && pending.length === 0) setHeldSend(null); }}
+                                onChange={(e) => { setText(e.target.value); }}
                                 onKeyDown={(e) => {
                                     // A hardware keyboard only (Tynn issue #697): on a touch keyboard Enter stays a new line, and Send is the button.
                                     if (!hasHardwareKeyboard()) return;

@@ -70,7 +70,7 @@ export type StreamEvent =
      * message). Its text is the WHOLE reply so far, and it takes the place of the agent's message before it in the turn:
      * `core/whole-replies.ts`. Set only by the session that joined them.
      */
-    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; /** One handed over at once: what a `prompt_delivery` after it is about (Tynn #1214). */ promptId?: string; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string; /** The same, inside the line that says the agent goes on (Tynn #1537); this line where there is none. */ behind?: string; /** See the notice's. */ ofRun?: string }
+    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; /** One handed over at once: what a `prompt_delivery` after it is about (Tynn #1214). */ promptId?: string; /** The id the window that sent it gave it (Tynn #1718, core/send-id.ts). */ sendId?: string; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string; /** The same, inside the line that says the agent goes on (Tynn #1537); this line where there is none. */ behind?: string; /** See the notice's. */ ofRun?: string }
     /**
      * A queued message's receipt. Separate rows preserve the original message, time and append-only wire. `unconfirmed`:
      * steered into a running turn with an uncertain outcome (Codex, Tynn #440), or in a run that ended and nothing says whether it was
@@ -218,6 +218,8 @@ export type StreamEvent =
           commandRun?: CommandRunRef;
           /** The provider's own command this row says was run (Tynn #1549): `compact`. Minted by the session, never read off the wire. */
           ran?: string;
+          /** `ran`: the id the window that sent it gave it (Tynn #1718). */
+          sendId?: string;
           /** Said in the agent's chat too, as a line of its own (Tynn #1248): the steps of an account move. Absent = the Stream only. */
           chat?: true;
           /**

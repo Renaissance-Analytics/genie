@@ -1,24 +1,20 @@
 import type { Attachment } from './prompt-content.js';
 
 /**
- * WHAT BECAME OF ONE MESSAGE FROM THE CHAT COMPOSER (react-fancy 5.70.0, acknowledged send).
- *
- * The composer's `onSubmit` returns the send, and react-fancy keeps the draft until it resolves: it empties on success,
- * keeps the draft on `{ ok: false }`, refuses a second send while one is in flight, and keeps text typed meanwhile.
- * So every outcome has to say where the message now lives — in exactly ONE place:
+ * WHAT BECAME OF ONE MESSAGE FROM THE CHAT COMPOSER. The message is in the thread from the press on (Tynn #1718, core/send-grace.ts), so the
+ * composer is empty at once, and every outcome says where the message now lives, in exactly ONE place:
  *
  * - `sent`: the host took it — delivered, or queued for the current turn or a provider's resume (genie#1143/#1144,
- *   which the thread shows from the host's own record). The composer empties.
+ *   which the thread shows from the host's own record). The window's copy stays until that record is in the thread.
+ * - `waiting`: the host has it and it waits there, for this reason. The copy says so.
  * - `kept`: the agent is not running. The window keeps it in the thread as not delivered, with the chat's Restart, which
- *   sends every such message in order (genie#1238). The composer empties — keeping it there too would have Restart
- *   send it while the composer still offers it, and a second press send it twice.
+ *   sends every such message in order (genie#1238).
  * - `failed`: nobody holds it — a refusal with a reason (a file the provider cannot take), an error, a window not
- *   connected to Genie, a Take Over window's mail that failed. The COMPOSER keeps it, and says why; no undelivered
- *   bubble is drawn beside it.
+ *   connected to Genie, a Take Over window's mail that failed. The copy stays with the reason, to be sent again or edited.
  *
  * PURE: the host is reached through the ports.
  */
-export type ChatSendOutcome = { kind: 'sent' } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true };
+export type ChatSendOutcome = { kind: 'sent' } | { kind: 'waiting'; reason: string } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true };
 
 /** Where the composer sends (core/chat-view.ts `chatSendFor`). */
 export type ChatRoute = { kind: 'prompt' } | { kind: 'inbox'; to: string };
@@ -63,24 +59,15 @@ export async function deliverChat(route: ChatRoute, text: string, attachments: r
     }
 }
 
-/** react-fancy 5.70's `SubmitResult`: nothing empties the composer; `{ ok: false }` keeps the draft. */
-export type ComposerAck = undefined | { ok: false; error: string };
-
-/** What the composer is told about an outcome. */
-export function composerAck(outcome: ChatSendOutcome): ComposerAck {
-    return outcome.kind === 'failed' ? { ok: false, error: outcome.reason } : undefined;
-}
-
 /**
  * One composer send: read the attachments, send, and — only once the message holds its bytes somewhere — release the
- * draft's stored files (genie#1261). A failure releases nothing: the kept draft, files and all, is what a restart comes
- * back to. A host `onSend` that returns nothing (the doctor window) is taken as sent, as before.
+ * draft's stored files (genie#1261). A failure releases nothing: it is sent again, or edited, with its files. A host `onSend` that returns nothing (the doctor window) is taken as sent, as before.
  */
 export async function submitFromComposer(steps: {
     read: () => Promise<readonly Attachment[]>;
     send: (attachments: readonly Attachment[]) => void | Promise<ChatSendOutcome>;
     release: () => void;
-}): Promise<ComposerAck> {
+}): Promise<ChatSendOutcome> {
     let outcome: ChatSendOutcome;
     try {
         const files = await steps.read();
@@ -89,5 +76,5 @@ export async function submitFromComposer(steps: {
         outcome = { kind: 'failed', reason: errorWords(error) };
     }
     if (outcome.kind !== 'failed') steps.release();
-    return composerAck(outcome);
+    return outcome;
 }

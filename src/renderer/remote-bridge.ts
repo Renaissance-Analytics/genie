@@ -24,7 +24,7 @@ import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
-import { UPDATED_ON_TYNN, CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { UPDATED_ON_TYNN, CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_SEND_ID, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
@@ -785,11 +785,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // The answer comes back to the caller (an undelivered draft is kept, §4.4) AND a host refusal (the lock, a
         // scope) still lands in `lastRefusal` as it did when this was fire-and-forget.
         // Files do not cross to a remote workstation yet: said, never dropped.
-        prompt: (agentId, text, attachments) => attachments && attachments.length > 0
+        prompt: (agentId, text, attachments, sendId) => attachments && attachments.length > 0
             // Files cross as staged BYTES from any remote window — a phone's camera or a desktop's picked file — never a path
             // on the host (genie#1356 refuses those): the host hands them to the composer's own attach path.
-            ? promptWithFiles(agentId, text, attachments)
-            : call('prompt', agentId, text).then((r) => {
+            ? promptWithFiles(agentId, text, attachments, sendId)
+            : call('prompt', agentId, text, ...named(sendId)).then((r) => {
             // With why, or a phone says that the agent is not running (Tynn #1351).
             if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
             return promptAnswer(r.value);
@@ -987,18 +987,22 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         },
     };
 
-    /** A phone's message with photos/files: each staged in chunks, then the prompt names them (genie#1346). */
-    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string; held?: true }> {
-        return oneAtATime(() => sendWithFiles(agentId, text, attachments));
+    /** The id of a message after its words, for a host that takes one: from before Tynn #1718 it reads that place as files and refuses. */
+    function named(sendId: string | undefined, files?: readonly unknown[]): unknown[] {
+        return sendId !== undefined && supports(state.protocol, CAP_SEND_ID) ? [files ?? null, sendId] : files ? [files] : [];
     }
-    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[]): Promise<{ ok: boolean; reason?: string; held?: true }> {
+    /** A phone's message with photos/files: each staged in chunks, then the prompt names them (genie#1346). */
+    function promptWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }> {
+        return oneAtATime(() => sendWithFiles(agentId, text, attachments, sendId));
+    }
+    async function sendWithFiles(agentId: string, text: string, attachments: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }> {
         const refs: Array<{ staged: string; type: string }> = [];
         for (const a of attachments) {
             const staged = await stage(a.name, a.bytes);
             if (!staged.ok) { unstage(refs.map((x) => x.staged)); return { ok: false, reason: `${a.name}: ${staged.reason}` }; }
             refs.push({ staged: staged.id, type: a.type });
         }
-        const r = await call('prompt', agentId, text, refs);
+        const r = await call('prompt', agentId, text, ...named(sendId, refs));
         if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
         return promptAnswer(r.value);
     }
@@ -1170,9 +1174,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         };
         // P4 family 9b (Tynn #563): the composer keeps a host's reason (a slash command the agent does not offer, Tynn #440).
         Object.assign(bridge, {
-            prompt: (agentId: string, text: string, attachments?: readonly { name: string; type: string; bytes: Uint8Array }[]) => (attachments && attachments.length > 0
-                ? promptWithFiles(agentId, text, attachments)
-                : answer<{ ok: boolean; reason?: string; held?: true }>('prompt', agentId, text)),
+            prompt: (agentId: string, text: string, attachments?: readonly { name: string; type: string; bytes: Uint8Array }[], sendId?: string) => (attachments && attachments.length > 0
+                ? promptWithFiles(agentId, text, attachments, sendId)
+                : answer<{ ok: boolean; reason?: string; held?: true }>('prompt', agentId, text, ...named(sendId))),
         });
         const featureListeners = new Set<(data: FeatureData) => void>();
         let rereading = false, again = false;

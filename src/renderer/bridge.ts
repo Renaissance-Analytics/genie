@@ -385,7 +385,8 @@ export interface GenieBridge {
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
      */
-    prompt(agentId: string, text: string, attachments?: readonly Attachment[]): Promise<{ ok: boolean; reason?: string; held?: true }>;
+    /** `sendId`: the window's id for it, which its row then carries (Tynn #1718). */
+    prompt(agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }>;
     resolvePrompt(agentId: string, promptId: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Answer a parked approval, with the PROVIDER'S own option id.

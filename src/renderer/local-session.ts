@@ -210,7 +210,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         resumeLimit: (id) => answered((b) => b.resumeLimit(id)),
         cancelTurn: (id, intent) => answered((b) => b.cancelTurn(id, intent)),
         stopToolCall: (id, toolCallId) => answered((b) => b.stopToolCall ? b.stopToolCall(id, toolCallId) : Promise.resolve({ ok: false as const, reason: 'this Genie cannot stop one call; Stop the turn instead' })),
-        prompt: (id, text, attachments) => answered((b) => b.prompt(id, text, attachments)),
+        prompt: (id, text, attachments, sendId) => answered((b) => b.prompt(id, text, attachments, sendId)),
         resolvePrompt: (id, promptId, action) => answered((b) => b.resolvePrompt(id, promptId, action)) as never,
         answerApproval: (id, optionId, note, request) => answered((b) => b.answerApproval(id, optionId, note, request)),
         addAgent: (workspaceId, input) => answered((b) => b.addAgent(workspaceId, input)),

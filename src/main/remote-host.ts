@@ -1735,7 +1735,7 @@ export class RemoteHost {
             if (!file) return { ok: false, reason: 'that upload is not finished on this connection; send it again' };
             return { ok: true, args: [args[0], args[1], file] };
         }
-        if (method === 'prompt' && args.length > 2 && args[2] !== undefined) {
+        if (method === 'prompt' && args.length > 2 && args[2] !== undefined && args[2] !== null) {
             if (!Array.isArray(args[2])) return { ok: false, reason: 'attachments are a list' };
             const files: Array<{ name: string; type: string; bytes: Uint8Array }> = [];
             for (const a of args[2] as unknown[]) {
