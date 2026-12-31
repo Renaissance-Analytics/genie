@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { screenFor, sizer } from '../scripts/real-window.mjs';
 
@@ -24,12 +25,10 @@ describe('the window', () => {
         expect([w.sent, w.asked]).toEqual([['Emulation.clearDeviceMetricsOverride'], [[1440, 900]]]);
         expect(size.said()).toEqual({ ok: true, words: "Genie's window really was this wide: 1440; the page was only told so: none" });
     });
-    it('is waited for: its page is there before the window is shown', async () => {
-        const w = over([1440]); let asked = 0; const shownAfter = (times: number) => ({ evaluate: async () => { asked += 1; return asked > times ? 1440 : null; } });
-        await sizer({ ...w, main: shownAfter(3), win: true, screen: LARGE })(1440);
-        expect(asked).toBe(4);
-        asked = 0; await expect(sizer({ ...over([]), main: shownAfter(Infinity), win: true, screen: LARGE })(1440)).rejects.toThrow('Genie shows no window');
+    it('that is not shown is a failure, which says so', async () => {
+        await expect(sizer({ ...over([1440]), main: { evaluate: async () => null }, win: true, screen: LARGE })(1440)).rejects.toThrow('Genie shows no window');
     });
+    it('is not hidden by the check that starts Genie', () => { expect(readFileSync('scripts/title-bar-calm-cdp.mjs', 'utf8')).toMatch(/app = spawn[(].*windowsHide: false/); });
     it('that did not become so is a failure', async () => { await expect(sizer({ ...over([]), win: true, screen: LARGE })(1440)).rejects.toThrow('the window is 1025 wide, not 1440'); });
     it('CONTROL: without a screen for it the page is given its size', async () => {
         const w = over([]); await sizer({ ...w, win: true, screen: null })(480);

@@ -22,7 +22,7 @@ export function screenFor(width, height, { run = (args) => execFileSync('powersh
     return { width: w, height: h };
 }
 
-/** In Genie's own window process: the size of what is in the window. `null`: none is shown yet. */
+/** In Genie's own window process: the size of what is in the window. `null`: none is shown. */
 const SIZE = (width, height) => {
     const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron');
     const w = BrowserWindow.getAllWindows().find((x) => x.isVisible());
@@ -42,8 +42,7 @@ export function sizer({ page, main, screen, win = WIN, settle = (ms) => new Prom
     const size = async (width, height = 900) => {
         if (!screen || screen.width < width || screen.height < height) { given.add(width); await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); return; }
         await page.send('Emulation.clearDeviceMetricsOverride');
-        // The page is ready before the window is shown.
-        for (let i = 0; await main.evaluate(SIZE, width, height) === null; i++) { if (i === 100) throw new Error('Genie shows no window'); await settle(100); }
+        if (await main.evaluate(SIZE, width, height) === null) throw new Error('Genie shows no window: one started with `windowsHide` stays hidden');
         let now = 0;
         for (let i = 0; i < 50; i++) { now = await page.evaluate(() => window.innerWidth); if (now === width) { real.add(width); return; } await settle(100); }
         throw new Error(`the window is ${now} wide, not ${width}`);
