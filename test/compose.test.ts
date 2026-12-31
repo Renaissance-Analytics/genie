@@ -162,6 +162,6 @@ describe('the front door for EXTERNAL browsers — Genie’s own Caddy on 443', 
 
         await services.shutdown();
         services = await composeServices({ userData: dir, pty: pty.port, v1Settings: () => null, caddyBin: null, frontDoorPort: 0 });
-        expect(services.externalFrontDoor).toEqual({ running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' });
+        expect(services.externalFrontDoor).toEqual({ running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' });
     });
 });

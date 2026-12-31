@@ -117,7 +117,7 @@ describe('the threads pane', () => {
         const out = html(props());
         expect(out.indexOf(`data-inbox-thread="${agentsKey}"`)).toBeLessThan(out.indexOf(`data-inbox-thread="${humanKey}"`));
         expect(out).toMatch(new RegExp(`data-inbox-thread="${esc(humanKey)}"[\\s\\S]*?atlas[\\s\\S]*?atlas: Shipped — \\*\\*diff attached\\*\\*[\\s\\S]*?data-thread-unread="1"`));
-        expect(out).toMatch(/atlas ⇄ wren[\s\S]*?waiting on wren · 1m/);
+        expect(out).toMatch(/title="atlas ⇄ wren"[\s\S]*?waiting on wren · 1m/);
         expect(out).toContain('data-inbox-unread="1"');
         expect(out).toContain('data-inbox-uncollected="1"');
     });

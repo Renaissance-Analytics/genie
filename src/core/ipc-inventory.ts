@@ -32,6 +32,7 @@ export const WINDOW_CAPABILITIES = [
     'unsaved-file', // what is typed in a file and not saved, kept on this device (Tynn #1360)
     'unsent-answer', // what the person has written in a question and not sent, kept on this device (Tynn #1250)
     'unsent-form', // what is typed in a form and not saved, kept on this device the same way (Tynn #1287)
+    'workbook-read', // a workbook read in a process of the window's own, never in the page (Tynn #1660)
     'host-wait', // the windows shown while genie-host does not answer or there is none (the wait, the host directory): they cannot be on the protocol
 ] as const;
 export type WindowCapability = (typeof WINDOW_CAPABILITIES)[number];
@@ -87,6 +88,9 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:files-reveal', 'window:os-shell'],
     // The picker is the window's; its copy step moves to the host in P5.
     ['genie:files-export', 'window:file-dialog'],
+    ['genie:workbook-over', 'window:workbook-read'],
+    ['genie:workbook-begin', 'window:workbook-read'],
+    ['genie:workbook-stop', 'window:workbook-read'],
     // This machine's own Genie browser, over the window that asked (Tynn #739). A window driving a Tynn workstation opens
     // that workstation's over its own session since 2f-2 (Tynn #941: deviceLink.openBrowser, genie-host's).
     ['genie:browser-window-open', 'window:feature-effect'],

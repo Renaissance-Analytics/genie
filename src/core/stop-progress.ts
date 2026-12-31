@@ -8,7 +8,8 @@ import { join } from 'node:path';
  * shutdown and as its processes go, and the launcher ends it only when that file stands still.
  *
  * Progress is the step and what is left in it changing, never a clock: a host stuck in one step with the same count left
- * is a stall however often it writes.
+ * is a stall however often it writes. ONE step counts down while it waits, for it has its own limit: the copy of the mail
+ * (main/mail-copy.ts, Tynn #1684). It also says in words what the person waits for.
  */
 export const STOP_PROGRESS_FILE = 'host-stopping.json';
 
@@ -19,6 +20,8 @@ export interface StopProgressRecord {
     /** What is still to stop in that step (sessions, processes, ...); 0 when the step has nothing to count. */
     readonly remaining: number;
     readonly at: number;
+    /** What it is at, for the person who waits. */
+    readonly said?: string;
 }
 
 export interface StopProgressPorts {
@@ -29,18 +32,18 @@ export interface StopProgressPorts {
 }
 
 export interface StopProgress {
-    step(step: string, remaining?: number): void;
+    step(step: string, remaining?: number, said?: string): void;
 }
 
 export function stopProgress(runtimeDir: string, ports: StopProgressPorts): StopProgress {
     const file = stopProgressFile(runtimeDir);
     let last: string | null = null;
     return {
-        step(step, remaining = 0) {
-            const key = `${step}\u0000${remaining}`;
+        step(step, remaining = 0, said) {
+            const key = `${step}\u0000${remaining}\u0000${said ?? ''}`;
             if (key === last) return;
             last = key;
-            const record: StopProgressRecord = { pid: ports.pid, step, remaining, at: ports.now() };
+            const record: StopProgressRecord = { pid: ports.pid, step, remaining, at: ports.now(), ...(said === undefined ? {} : { said }) };
             try { ports.write(file, JSON.stringify(record)); } catch { /* a stop is never held by its own progress note */ }
         },
     };

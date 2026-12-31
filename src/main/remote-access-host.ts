@@ -5,7 +5,7 @@ import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, MODEL_SERVERS_EVENT, PINS_EVENT, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
@@ -83,6 +83,8 @@ export interface HostRemoteApiPorts {
     readonly councils?: { onChange(listener: () => void): () => void };
     /** That something was pinned, changed or taken off (Tynn #1611): each client reads the pins again. */
     readonly pins?: { onChange(listener: () => void): () => void };
+    /** That a model server changed, or what is seen of it (Tynn #1610). */
+    readonly modelServers?: { onChange(listener: () => void): () => void };
     /** That the accounts changed (Tynn #1285): a window on another machine reads them again; this machine's windows hear it as an action. */
     readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
@@ -131,13 +133,14 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
             const offPins = ports.pins?.onChange(() => { revision += 1; listener(PINS_EVENT, { revision }); listener(LOCAL_EVENTS.pins, { revision }); });
+            const offServers = ports.modelServers?.onChange(() => { revision += 1; listener(MODEL_SERVERS_EVENT, { revision }); listener(LOCAL_EVENTS.modelServers, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
             // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
             let accountsRevision = 0;
             const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offPins?.(); offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offServers?.(); offPins?.(); offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
