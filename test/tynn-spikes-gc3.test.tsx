@@ -290,7 +290,7 @@ describe('the Spikes panel', () => {
         expect(g.querySelector('[data-spike-question]')?.textContent).toContain('Which sync engine');
         expect(g.querySelector('[data-spike-boundary]')?.textContent).toContain('Under 2 s');
         expect(g.querySelector('[data-spike-baseline]')?.textContent).toContain('Today: 9 s');
-        expect(g.querySelector('[data-spike-timebox]')?.textContent).toContain('2026-12-20');
+        expect(g.querySelector('[data-spike-timebox]')?.textContent).toContain(new Date('2026-12-20T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
         const spikes = [...g.querySelectorAll('[data-spike]')];
         expect(spikes.map((s) => [s.getAttribute('data-spike'), s.getAttribute('data-spike-state')])).toEqual([['61', 'awaiting_review'], ['62', 'awaiting_review']]);
         expect(spikes[0]!.querySelector('[data-spike-result]')?.textContent).toContain('Rescan 1.4 s on 10k files');
