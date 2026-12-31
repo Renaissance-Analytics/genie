@@ -314,7 +314,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(changes).toEqual([false]);
         expect(account.savedUserId(), 'the credential is kept').toBe('7');
         expect(JSON.parse(await readFile(t.ports.file, 'utf8')), 'and kept on disk').toMatchObject({ state: 'signed-in' });
-        expect(s.timers.filter((x) => x.live).map((x) => x.ms), 'the backoff re-check is scheduled').toEqual([30_000]);
+        expect(s.timers.filter((x) => x.live).map((x) => x.ms), 'a second look, and the backoff re-check').toEqual([5_000, 30_000]);
     });
 
     it('then Tynn answers 200 for the same account: signed in again by the re-check, with no new pairing (genie#1234)', async () => {
@@ -343,7 +343,8 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         t.endSession();
         await account.request('/api/v1/projects', { method: 'GET' });
         let fired = 0; while (await s.fire()) { if (++fired > 10) break; }
-        expect(s.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000]);
+        // The one second look after the first no (Tynn #1587), then the backoff.
+        expect(s.timers.map((x) => x.ms)).toEqual([5_000, 30_000, 120_000, 600_000, 1_800_000]);
         expect(account.savedUserId()).toBe('7');
     });
 

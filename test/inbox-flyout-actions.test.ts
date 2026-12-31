@@ -91,6 +91,13 @@ describe('attachments', () => {
         expect(Buffer.from(served.base64, 'base64').toString('utf8')).toBe('# the plan');
         await expect(handleFeatureAction(services, { kind: 'inbox.attachment', attachmentId: 'att_nope' }, state)).rejects.toThrow('no attachment att_nope');
     });
+    it('a file that is not on the disk any more says so by its name, and names no path (Tynn #1285)', async () => {
+        const file = join(dir, 'plan.md');
+        await writeFile(file, '# the plan');
+        const msg = await services.inbox.send({ from: 'agent_atlas' as never, to: 'human' as never, text: 'see attached', attachments: [file], workspaceRoot: dir });
+        await rm(services.inbox.attachmentsDir, { recursive: true, force: true });
+        await expect(handleFeatureAction(services, { kind: 'inbox.attachment', attachmentId: msg.attachments[0]!.id }, state)).rejects.toThrow(/^plan[.]md is not kept any more[.]$/);
+    });
 });
 
 describe('read and delete', () => {
