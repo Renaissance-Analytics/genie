@@ -528,6 +528,40 @@ describe('an agent on such an account', () => {
             expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
         }, 60_000);
 
+        it.each([['is refused', false], ['is refused, and Genie itself is started again before their own Start', true]] as const)('its new start %s: their own Start tells it once that its turn was cut', async (_how, anew) => {
+            let held: string | null = null;
+            host = makeHost({ heldElsewhere: () => held });
+            await begin('ask'); await give(0, 'first');
+            held = 'It is held elsewhere.';
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect([host.refusals.get(record.id), host.startedIds()]).toEqual([held, []]); }, slow);
+            await tick(300);
+            held = null;
+            if (anew) { host.stopAll(); await host.settled(); host = makeHost(); }
+            expect([runs.length, host.start(record, ws)]).toEqual([1, { ok: true }]);
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(200);
+            expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
+        }, 60_000);
+
+        it('its old process does not end: the same', async () => {
+            host = makeHost({ stopGraceMs: 0, processTree: { snapshot: () => [...processes], killTree: () => ({ killed: 0, refused: false }) } });
+            await begin('ask'); await give(0, 'first');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.refusals.get(record.id)).toBeDefined(); expect(host.startedIds()).toEqual([]); }, { timeout: 30_000 });
+            await tick(300);
+            expect(runs).toHaveLength(1);
+            processes = processes.slice(0, 1);
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(200);
+            expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
+        }, 60_000);
+
         it('the same with a message it had not read: that goes to it again, and nothing is said of a cut', async () => {
             const u = updating(true);
             await begin('ask'); await give(0, 'first'); written('first'); await replied(0); await give(0, 'second');

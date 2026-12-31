@@ -630,6 +630,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(host.start(record, ws)).toEqual({ ok: true });
                 await second(); await host.deliverOwed(record.id);
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+                // And that its turn was cut, which Genie did.
+                await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
                 expect(runs[1]).toMatchObject({ unasked: false, launched: 'block' });
             }, 40_000);
 
