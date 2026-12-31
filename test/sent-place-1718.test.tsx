@@ -72,9 +72,33 @@ describe('the line that says where it is', () => {
         show([yours(1), yours(2), ...many(3, 6)]);
         expect(line()!.textContent).toContain('my message 2');
     });
-    it('is gone once the agent has written after it', () => {
+    it('is gone once the agent has answered: it wrote after it, and is at rest', () => {
         show([yours(2), ...many(3, 6), agent(9)]);
         expect(line()).toBeNull();
+    });
+    it('stays while the agent is at work: what it writes between its steps is no answer yet', () => {
+        over = { busy: true };
+        show([yours(2), ...many(3, 6), agent(9)]);
+        expect(line()?.textContent).toContain('my message 2');
+    });
+    it('a sliver of the message left at the edge is out of view; two lines of it are in view, and nothing is said beside them', () => {
+        show([agent(1), yours(2), ...many(3, 6)]);
+        top = 190;
+        show([agent(1), yours(2), ...many(3, 6)]);
+        expect(line()?.dataset['sentPlace'], '10 of its 100 px are left').toBe('above');
+        top = 160;
+        show([agent(1), yours(2), ...many(3, 6)]);
+        expect(line(), '40 px are left').toBeNull();
+    });
+    it('one at a time: a newer message than the one refused is the one it is about', async () => {
+        const sends = new SendGrace(() => {});
+        over = { sends, busy: true };
+        sends.send('agent_a', 'the one refused', { deliver: async () => ({ kind: 'failed', reason: 'no' }), seen: { last: null, at: null, same: [] } });
+        await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+        show([yours(2), ...many(3, 6)]);
+        expect(box.querySelectorAll('[data-sent-place]')).toHaveLength(1);
+        expect(line()!.textContent).toContain('my message 2');
+        expect(line()!.textContent).not.toContain('the one refused');
     });
     it('one that was not sent is said until something is done about it, whatever came after it', async () => {
         const sends = new SendGrace(() => {});
