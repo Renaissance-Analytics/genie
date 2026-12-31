@@ -227,6 +227,19 @@ describe('who a package concerns', () => {
         expect(because.get('broken')).toEqual([{ kind: 'unread', file: 'broken/package.json', why: expect.any(String) }]);
     });
 
+    it('looks at each package a workspace has once, however many are asked about: a real lockfile has thousands, and genie-host waits', () => {
+        let looks = 0;
+        const many = (n: number): Reading => ({ makes: Array.from({ length: 5 }, (_, i) => ({ ecosystem: 'npm', name: `@kit/of-${n}-${i}`, file: 'package.json', needs: [] })), unread: [],
+            uses: Array.from({ length: 200 }, (_, i) => ({ ecosystem: 'npm', get name() { looks += 1; return `some-${i}`; }, file: 'package-lock.json', through: i === 0 ? null : 'some-0' })) });
+        const readings = new Map(Array.from({ length: 12 }, (_, n) => [`m${n}`, many(n)]));
+        const { because, strange } = whoUses(readings, ['some-7', 'some-8', 'some-9', 'some-10', 'nobody-has-it']);
+        expect([[...because.values()].every((b) => b.length === 4), strange]).toEqual([true, ['nobody-has-it']]);
+        expect(looks).toBeLessThanOrEqual(2 * 12 * 200);
+        looks = 0;
+        expect(asksFit(readings, ['of']).asks).toBe('subject');
+        expect(looks).toBeLessThanOrEqual(2 * 12 * 200);
+    });
+
     it('packages that need each other in a circle are gone through once', () => {
         const readings = kit();
         readings.set('ring', folder({ 'package.json': { name: '@kit/ring', dependencies: { '@kit/chain': '1' } } }, 'ring'));
