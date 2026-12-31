@@ -187,3 +187,59 @@ describe('what came while a look ran', () => {
         expect(answer!.toolchain!.tools.length).toBeGreaterThan(0);
     });
 });
+
+describe('one that did not answer a check in time (Tynn #1769)', () => {
+    it('comes into its own row later, and no check runs again for it', async () => {
+        goOn(); await act({ kind: 'toolchain.check', force: true });
+        Object.assign(f.toolchain, { checkTool: async (name: string) => (name === 'composer' ? null : f.toolchain.probeTool!(name)) });
+        const over = await act({ kind: 'toolchain.checkUpdates' });
+        expect(row(over, 'composer')).toMatchObject({ installed: '2.0.0', checking: true });
+        expect(over.toolchain!.checkRun?.running).toBe(false);
+        f.versions['composer'] = 'Composer version 2.11.4';
+        f.service.toolFound('composer');
+        await f.settle();
+        const seen = await read();
+        expect(row(seen, 'composer')).toMatchObject({ installed: '2.11.4' });
+        expect(row(seen, 'composer')!.checking).toBeUndefined();
+        expect(seen.toolchain!.checkRun?.running ?? false).toBe(false);
+    });
+
+    /** A check of Composer alone, which does not answer; `during`: what happens before (`false`) or after (`true`) it is asked. */
+    async function checkWith(during: (asked: boolean) => Promise<void> | void): Promise<{ readonly over: FeatureData; readonly again: string[] }> {
+        goOn(); await act({ kind: 'toolchain.check', force: true });
+        const probeTool = f.toolchain.probeTool!, again: string[] = [];
+        Object.assign(f.toolchain, {
+            probeTool: async (name: string) => { again.push(name); return probeTool(name); },
+            checkTool: async (name: string) => { if (name !== 'composer') return probeTool(name); await during(true); return null; },
+            languages: undefined,
+            checking: (run: { rows: Record<string, { state: string }> } | null) => { if (run?.rows['composer']?.state === 'waiting') void during(false); },
+        });
+        return { over: await act({ kind: 'toolchain.checkUpdates', tool: 'composer' }), again };
+    }
+
+    it('an answer to an older question, there before it is asked anew, does not end "Still checking", and is not waited for again', async () => {
+        const { over, again } = await checkWith((asked) => { if (!asked) f.service.toolFound('composer'); });
+        expect(row(over, 'composer')).toMatchObject({ checking: true });
+        expect(again).toEqual(['composer']);
+    });
+
+    it('its own late answer, there before the check is over, is its row, and it is asked no second time', async () => {
+        const { over, again } = await checkWith(async (asked) => { if (asked) { f.versions['composer'] = 'Composer version 2.11.4'; f.service.toolFound('composer'); await f.settle(); } });
+        expect(row(over, 'composer')).toMatchObject({ installed: '2.11.4' });
+        expect(row(over, 'composer')!.checking).toBeUndefined();
+        expect(again).toEqual(['composer']);
+    });
+
+    it('an older reading that ends after a newer check writes over nothing', async () => {
+        goOn(); await act({ kind: 'toolchain.check', force: true });
+        const probeTool = f.toolchain.probeTool!;
+        let old = (_: ToolStatus): void => {};
+        Object.assign(f.toolchain, { probeTool: () => new Promise<ToolStatus>((r) => { old = r; }), checkTool: probeTool });
+        f.service.toolFound('composer');
+        f.versions['composer'] = 'Composer version 2.11.4';
+        expect(row(await act({ kind: 'toolchain.checkUpdates', tool: 'composer' }), 'composer')).toMatchObject({ installed: '2.11.4' });
+        old({ tool: 'composer', installed: null, latest: null, tone: 'unknown', source: null, unanswered: true });
+        await f.settle();
+        expect(row(await read(), 'composer')).toMatchObject({ installed: '2.11.4' });
+    });
+});
