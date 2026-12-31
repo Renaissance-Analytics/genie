@@ -237,7 +237,7 @@ describe('a damaged database', () => {
     };
     /** As the store opens it, with what writes mail.json and what the time is. */
     const openDb = async (writeJson: (mail: unknown) => Promise<void>, now = NOW) => MailDb.open({
-        dir: box(), now: () => now, say: (line) => { said.push(line); }, waits: [], writeJson,
+        dir: box(), now: () => now, say: (line: string) => { said.push(line); }, waits: [], writeJson,
         readJson: async () => (existsSync(at('mail.json')) ? JSON.parse(readFileSync(at('mail.json'), 'utf8')) : { messages: [], cursors: {} }),
     } as never);
     const refuse = async (): Promise<void> => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
