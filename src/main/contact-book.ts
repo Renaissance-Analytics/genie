@@ -1,4 +1,5 @@
 import { mayWrite, parseContacts, type AgentRef, type Contact, type ContactAgent } from '../core/contacts.js';
+import { isTynnTooOld } from '../core/tynn-too-old.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
 /**
@@ -31,6 +32,8 @@ export class ContactBook {
     readonly #ports: ContactBookPorts;
     #list: readonly Contact[] | null = null;
     readonly #cut = new Set<string>();
+    /** Cut in this run alone: neither the disk nor Tynn has it yet. */
+    readonly #unsure = new Set<string>();
     /** The cuts on disk are not the ones here: writing them failed. */
     #unkept = false;
     #reading: Promise<boolean> | null = null;
@@ -56,6 +59,11 @@ export class ContactBook {
 
     contacts(): readonly Contact[] {
         return (this.#list ?? []).filter((c) => !this.#cut.has(c.id));
+    }
+
+    /** For the person's list: with those whose cut would not outlast this run, so that they can be cut again. They may do nothing meanwhile. */
+    listed(): readonly Contact[] {
+        return (this.#list ?? []).filter((c) => !this.#cut.has(c.id) || this.#unsure.has(c.id));
     }
 
     mayWrite(id: string, ours: AgentRef, theirs: AgentRef): boolean {
@@ -122,11 +130,17 @@ export class ContactBook {
     /** `told`: Tynn has heard it. If not, it is told again on every read. Rejects when only this run of Genie knows of it. */
     async cut(id: string): Promise<{ readonly ok: true; readonly told: boolean }> {
         this.#cut.add(id);
+        this.#unsure.add(id);
         this.#ports.onChange();
         const kept = await this.#keep();
         const told = await this.#tellCut(id);
-        if (!kept && !told) throw new Error('It is cut for now, but that could not be written down here and Tynn could not be reached. Cut it again when one of them works.');
+        if (!kept && !told) throw new Error('It is over here as long as Genie runs, but it could not be written down and Tynn did not answer. Cut it again in a while, or it is back when Genie starts again.');
         return { ok: true, told };
+    }
+
+    /** The cut lasts: it leaves the list too. */
+    #sure(...ids: string[]): void {
+        if (ids.filter((id) => this.#unsure.delete(id)).length > 0) this.#ports.onChange();
     }
 
     #find(id: string): Contact | null {
@@ -138,8 +152,11 @@ export class ContactBook {
         let answer: TynnAnswer;
         try {
             answer = await this.#ports.host(method, `/${enc(id)}${path}`, body);
-        } catch {
-            return { ok: false, reason: 'Tynn could not be reached. Nothing was changed.' };
+        } catch (error) {
+            if (isTynnTooOld(error)) return { ok: false, reason: `${error.message} Nothing was changed.` };
+            // Tynn may have taken it: only its answer is known to be lost.
+            await this.refresh();
+            return { ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' };
         }
         // Also after a refusal: it says that what is shown here is not how it is.
         await this.refresh();
@@ -180,7 +197,7 @@ export class ContactBook {
     async #settleCuts(list: readonly Contact[]): Promise<void> {
         const listed = new Set(list.map((c) => c.id));
         const over = [...this.#cut].filter((id) => !listed.has(id));
-        for (const id of over) this.#cut.delete(id);
+        for (const id of over) { this.#cut.delete(id); this.#unsure.delete(id); }
         if (over.length > 0 || this.#unkept) await this.#keep();
         for (const id of this.#cut) await this.#tellCut(id);
     }
@@ -188,6 +205,7 @@ export class ContactBook {
     async #tellCut(id: string): Promise<boolean> {
         try {
             const { status } = await this.#ports.host('DELETE', `/${enc(id)}`);
+            if (good(status)) this.#sure(id);
             return good(status);
         } catch {
             return false;
@@ -199,6 +217,7 @@ export class ContactBook {
         try {
             await writeJsonAtomic(this.#ports.file, { cut: [...this.#cut] });
             this.#unkept = false;
+            this.#sure(...this.#unsure);
             return true;
         } catch (error) {
             this.#unkept = true;

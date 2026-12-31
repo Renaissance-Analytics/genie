@@ -482,6 +482,7 @@ try {
     await p.evaluate((q) => { document.querySelector(q).scrollIntoView({ block: 'center' }); return true; }, PERSON('full2'));
     await pictures(p, '1d-ended-and-not-answered');
     await p.evaluate(() => { document.querySelector('[data-contacts]').scrollTop = 0; return true; });
+    const inView = (s) => p.evaluate((q) => { const e = document.querySelector(q), b = e?.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight && e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); }, s);
     /** What is cut short says itself whole when the mouse is on it. */
     const mute = () => p.evaluate(() => [...document.querySelectorAll('[data-contacts] li *, [data-contacts] li')].filter((e) => getComputedStyle(e).textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1).map((e) => ({ text: e.textContent.slice(0, 40), whole: (e.closest('[title]')?.getAttribute('title') ?? '').includes(e.textContent) })));
     for (const width of [1440, 480]) {
@@ -492,7 +493,6 @@ try {
         // An agent's name has the line to itself where there is little room: its workspace is under it there, beside it else.
         const named = await p.evaluate(() => [...document.querySelectorAll('[data-contact-agent]')].flatMap((e) => { const [name, at] = [...e.querySelectorAll('.truncate')]; if (!at) return []; const a = name.getBoundingClientRect(), b = at.getBoundingClientRect(); return [{ under: b.top >= a.bottom - 1, cut: name.scrollWidth > name.clientWidth + 1, name: name.textContent.slice(0, 24) }]; }));
         check(named.length >= 5 && named.every((n) => n.under === (width === 480)) && named.some((n) => !n.cut), `5j2-the-workspace-is-${width === 480 ? 'under' : 'beside'}-the-name-at-${width}`, JSON.stringify(named));
-        const inView = (s) => p.evaluate((q) => { const e = document.querySelector(q), b = e?.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight && e.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); }, s);
         check(await inView(act('invite')) && await inView(act('answer')), `5k-inviting-is-in-view-at-the-top-at-${width}`);
         // FAR DOWN, INTO ONE AND BACK: the person is where they were.
         const door = `${PERSON(LAST)} ${act('open')}`;
@@ -515,8 +515,18 @@ try {
         await p.evaluate(() => { document.querySelector('[data-contacts]').scrollTop = 0; return true; });
     }
     await wide(p);
-    await click(p, `${PERSON('full0')} ${act('open')}`);
-    await has(p, ONE('full0'));
+    // Its name opens it as the arrow does.
+    await click(p, `${PERSON('full0')} [data-contact-head] [title="maximiliana.oyelaran-featherstonehaugh@accounts.northern-lights-bookkeeping.example.com"]`);
+    check(await has(p, ONE('full0'), 10_000), '5p-the-whole-head-of-a-contact-opens-it');
+    // Every agent here is seen by them: the list scrolls by itself, and Cut stays in view.
+    const theySee = () => p.evaluate(() => { const l = document.querySelector('[data-own-agents]'); return { n: l?.children.length ?? 0, scrolls: !!l && l.scrollHeight > l.clientHeight + 4 }; });
+    await until(async () => (await theySee()).n === 25, 30_000);
+    for (const width of [1440, 480]) {
+        await p.size(width, 900); await sleep(400);
+        const list = await theySee();
+        check(list.n === 25 && list.scrolls && await inView(act('cut')), `5q-cut-is-in-view-under-25-agents-at-${width}`, JSON.stringify(list));
+    }
+    await wide(p);
     await pictures(p, '3d-relationship-long-names');
     await click(p, act('back'));
     await has(p, PERSON('mara'));

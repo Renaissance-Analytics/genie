@@ -219,6 +219,8 @@ describe('the contact store', () => {
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'They are offline. Knock when they are back.' });
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
+        // Whatever became of it, the list shown is asked for anew.
+        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(3);
     });
 
     it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {
@@ -290,6 +292,12 @@ describe('the contact store', () => {
         await rm(file, { recursive: true, force: true });
         expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
         expect(b.store.listed()).toEqual([]);
+        // Tynn alone is enough too.
+        const other = join(home, 'other.json'), heard = await book({ file: other, cut: async () => ({ status: 200, body: { cut: true } }) });
+        await heard.store.refresh();
+        await mkdir(join(other, 'in-the-way'), { recursive: true });
+        expect(await heard.store.cut('r1')).toEqual({ ok: true, told: true });
+        expect(heard.store.listed()).toEqual([]);
     });
 
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {

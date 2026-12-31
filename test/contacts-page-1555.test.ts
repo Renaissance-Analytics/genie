@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OwnAgent } from '../src/core/contacts.js';
 import { invitationTokenOf } from '../src/core/contacts-page.js';
 import { CONTACTS_METHODS, capabilityOf, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
+import { TynnVersionMismatch } from '../src/core/tynn-api-version.js';
+import { TynnTooOldError } from '../src/core/tynn-too-old.js';
 import type { ContactBook, ContactResult } from '../src/main/contact-book.js';
 import { contactsOwnAnswers, contactsPage, NOT_YET } from '../src/main/contacts-page.js';
 import { parseContacts } from '../src/core/contacts.js';
@@ -19,7 +21,7 @@ const relationship = (over: object = {}) => ({
 });
 const invitation = (over: object = {}) => ({ id: 'rel_9', role: 'team', agents: [], rights: { on: 'yours', capability: 'readonly', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], asked_each_visit: false }, expires_at: '2027-01-05T10:00:00Z', created_at: '2026-12-29T10:00:00Z', ...over });
 
-type Said = { status: number; body?: unknown } | 'no-answer';
+type Said = { status: number; body?: unknown } | 'no-answer' | Error;
 function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
     const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
     const list = parseContacts({ relationships: [relationship()] })!;
@@ -31,6 +33,7 @@ function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signed
             asked.push([`${init.method} ${path}`, init.body]);
             const said = (await answers[`${init.method} ${path}`]) ?? { status: 404 };
             if (said === 'no-answer') throw new Error('the network is not there');
+            if (said instanceof Error) throw said;
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => ((over.registered ?? true) ? { registered: true, workstationId: 'ws_1' } : { registered: false, reason: 'its key could not be read' }),
@@ -68,6 +71,13 @@ describe('an answer that was lost', () => {
         expect(changed).toHaveBeenCalled();
         await api.read(false);
         await vi.waitFor(() => expect(asked.filter(([a]) => a === INDEX)).toHaveLength(2));
+    });
+    it.each([
+        ['this Genie is too old', new TynnTooOldError({ minGenie: null, reason: 'Update Genie.' })],
+        ['Tynn speaks another version', new TynnVersionMismatch('update-genie', 'Update Genie.')],
+    ])('CONTROL: a call Tynn refused because %s changed nothing, and that is said', async (_, error) => {
+        const said = await page({ [INDEX]: list(), [`POST ${AT}/accept`]: error }).api.accept(input);
+        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached (Update Genie.). Nothing was changed.' });
     });
     it('CONTROL: looking at an invitation changes nothing, and is not said to', async () => {
         const said = await lost(`POST ${AT}/open`).api.open(TOKEN);

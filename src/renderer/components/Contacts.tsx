@@ -155,11 +155,12 @@ function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void 
     const name = nameOf(contact);
     return (
         <li data-contact={contact.id} className={`${RULE} px-5 pt-2.5 pb-1.5`}>
-            <div className="flex items-center gap-2.5">
+            {/* All of it opens the contact; the arrow is what the keys and a reader of the screen use. Words that are being marked open nothing. */}
+            <div data-contact-head="" className="-mx-2 flex cursor-pointer items-center gap-2.5 rounded-md px-2 hover:bg-[var(--bg-1)]" onClick={() => { if (!window.getSelection()?.toString()) onOpen(); }}>
                 <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
                 <Person name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
                 <RoleBadge role={contact.role} />
-                <Button type="button" size="xs" variant="ghost" icon="chevron-right" data-action="contacts-open" aria-label={`The relationship with ${name}`} title={`The relationship with ${name}`} onClick={onOpen} />
+                <Button type="button" size="xs" variant="ghost" icon="chevron-right" data-action="contacts-open" aria-label={`The relationship with ${name}`} title={`The relationship with ${name}`} onClick={(e) => { e.stopPropagation(); onOpen(); }} />
             </div>
             <ul className="pl-[38px]">
                 {contact.theirs.length === 0 ? <li className={`${TONE} py-2`}>You see none of their agents.</li> : null}
@@ -278,7 +279,7 @@ const calledHere = (a: { readonly id: string; readonly name: string }, agents: r
     return `${a.name}, ${workspaces.find((w) => at.includes(w.id))?.name ?? 'elsewhere'}`;
 };
 /** More than this many stand in columns, in a box that scrolls by itself. */
-const FEW = 8;
+const FEW = 8, BOXED = 'grid max-h-52 grid-cols-1 gap-x-4 gap-y-2 overflow-y-auto rounded-md border border-[var(--border-1)] p-2.5 sm:grid-cols-2';
 
 /** AGENTS THEY CAN WRITE TO: the same short list wherever this person visits the other's workstation. */
 function AgentPick({ agents: known, picked, unlisted = false, workspaces, add, off = false, onPick }: { agents: readonly OwnAgentHere[] | null; picked: readonly string[]; /** They see one that cannot be found here right now. */ unlisted?: boolean; workspaces: Workspaces; add: (() => void) | undefined; off?: boolean; onPick: (ids: string[]) => void }) {
@@ -289,7 +290,7 @@ function AgentPick({ agents: known, picked, unlisted = false, workspaces, add, o
     return (
         <div data-agents-they-write-to="" className="flex min-w-0 flex-col gap-2">
             <div className="flex items-baseline justify-between gap-3"><Heading>Agents they can write to</Heading>{many ? <span className={TONE}>{on.length} of {agents.length} picked</span> : null}</div>
-            {agents.length > 0 ? <div data-agents-list="" className={many ? 'grid max-h-52 grid-cols-1 gap-x-4 gap-y-2 overflow-y-auto rounded-md border border-[var(--border-1)] p-2.5 sm:grid-cols-2' : 'flex flex-wrap gap-x-4 gap-y-2'}>
+            {agents.length > 0 ? <div data-agents-list="" className={many ? BOXED : 'flex flex-wrap gap-x-4 gap-y-2'}>
                 {agents.map((a) => <Checkbox key={a.id} size="xs" className={`min-w-0 ${LINED}`} label={calledHere(a, agents, workspaces)} checked={picked.includes(a.id)} disabled={off} onCheckedChange={(tick) => onPick(agents.map((x) => x.id).filter((id) => (id === a.id ? tick : picked.includes(id))))} />)}
             </div> : null}
             {agents.length === 0 ? <NoAgents unread={known === null} workspaces={workspaces} add={add} /> : on.length === 0 && !unlisted ? <p data-agents-none="" className={TONE}>They see none of your agents.</p> : null}
@@ -359,20 +360,21 @@ function InviteDialog({ state, view, workspaces }: { state: ContactsState; view:
 function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view: ContactsView; workspaces: Workspaces }) {
     const [typed, setTyped] = useState('');
     const [wrong, setWrong] = useState<string | null>(null);
-    const [offer, setOffer] = useState<Offer | null>(null);
+    /** What was opened and with which link: the field may say another one by the time the answer is there. */
+    const [opened, setOpened] = useState<{ readonly link: string; readonly offer: Offer } | null>(null);
     const [use, setUse] = useState<Use>(() => firstUse(view, state.agentOpen, workspaces));
     const [ask, setAsk] = useState(false);
     const [picked, setPicked] = useState(() => firstPicked(view, state.agentOpen));
     const close = () => state.setDialog(null);
     const look = async () => {
         setWrong(null);
-        const answer = await state.api.open(typed);
+        const link = typed, answer = await state.api.open(link);
         if (!answer.ok) { setWrong(answer.reason); return null; }
         setAsk(answer.offer.on === 'yours' && answer.offer.askEachVisit);
-        setOffer(answer.offer);
+        setOpened({ link, offer: answer.offer });
         return answer;
     };
-    if (offer === null) return (
+    if (opened === null) return (
         <Modal open onClose={close} size="md">
             <Modal.Header>I have an invitation</Modal.Header>
             <Modal.Body>
@@ -387,15 +389,15 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
             </Modal.Footer>
         </Modal>
     );
-    const { person } = offer, first = firstName(person), here = offer.on === 'yours';
+    const { link, offer } = opened, { person } = offer, first = firstName(person), here = offer.on === 'yours';
     const settle = (asked: Promise<ContactsAnswer>, done: string) => asked.then(async (answer) => {
         if (answer.ok) { state.say(done); close(); }
         await state.read(false);
         return answer;
     });
     const accept = () => settle(state.api.accept(here
-        ? { link: typed, on: 'yours', whole: use.whole, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] }
-        : { link: typed, on: 'theirs', whole: offer.whole, workspaces: offer.workspaces.map((w) => w.id), askEachVisit: false, agents: picked }), `${person} is your contact now`);
+        ? { link, on: 'yours', whole: use.whole, workspaces: use.whole ? [] : use.workspaces, askEachVisit: ask, agents: [] }
+        : { link, on: 'theirs', whole: offer.whole, workspaces: offer.workspaces.map((w) => w.id), askEachVisit: false, agents: picked }), `${person} is your contact now`);
     const machine = here ? view.machine : offer.workstation;
     const what = here ? 'what you tick below' : usedWords(offer, offer.workstation);
     return (
@@ -427,7 +429,7 @@ function AnswerDialog({ state, view, workspaces }: { state: ContactsState; view:
                 </div>
             </Modal.Body>
             <Modal.Footer className="[&>*]:flex-1 sm:[&>*]:flex-none">
-                <HostButton action="contacts.decline" size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-decline" run={() => settle(state.api.decline(typed), `Declined. ${person} is not your contact`)}>Decline</HostButton>
+                <HostButton action="contacts.decline" size="sm" type="button" variant="ghost" className={OUTLINE} data-action="contacts-decline" run={() => settle(state.api.decline(link), `Declined. ${person} is not your contact`)}>Decline</HostButton>
                 <HostButton action="contacts.accept" size="sm" color="blue" icon="check" data-action="contacts-accept" disabled={here && !usable(use)} run={accept}>Accept</HostButton>
             </Modal.Footer>
         </Modal>
@@ -445,6 +447,7 @@ const SECTION = `${RULE} px-5 py-4`;
 export function RelationshipPage({ state, contact, workspaces }: { state: ContactsState; contact: Contact; workspaces: Workspaces }) {
     const [cutting, setCutting] = useState(false);
     const name = nameOf(contact), first = firstName(name), view = state.view!, here = contact.rights.on === 'yours';
+    const many = contact.ours.length > FEW;
     const verb = contact.rights.control ? 'open and change' : 'look at';
     const cut = async () => {
         const answer = await state.api.cut(contact.id);
@@ -479,8 +482,8 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
             ) : null}
             <section className={SECTION}>
                 {here ? <>
-                    <h2 className="pb-1 text-sm font-semibold">Your agents they see</h2>
-                    <ul>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex min-h-[38px] items-center gap-2 text-[13px] ${RULE} last:border-b-0`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={`min-w-0 ${WHOLE}`}>{calledHere(a, view.agents ?? [], workspaces)}</span></li>)}</ul>
+                    <div className={`flex items-baseline justify-between gap-3 ${many ? 'pb-2' : 'pb-1'}`}><h2 className="text-sm font-semibold">Your agents they see</h2>{many ? <span className={TONE}>{contact.ours.length}</span> : null}</div>
+                    <ul data-own-agents="" className={many ? BOXED : ''} {...(many ? { tabIndex: 0, 'aria-label': 'Your agents they see' } : {})}>{contact.ours.map((a) => <li key={a.id} data-own-agent={a.id} className={`flex items-center gap-2 text-[13px] ${many ? 'min-w-0' : `min-h-[38px] ${RULE} last:border-b-0`}`}><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={`min-w-0 ${WHOLE}`}>{calledHere(a, view.agents ?? [], workspaces)}</span></li>)}</ul>
                     {contact.ours.length === 0 ? <p className={TONE}>None. There is no agent in what they may use.</p> : null}
                 </> : (
                     <HostChoice<string[]> action="contacts.setting" of={`${contact.id} agents`} className="w-full" value={mine} run={(ids) => state.api.show(contact.id, ids, mine.filter((id) => !ids.includes(id)))}>
@@ -489,7 +492,6 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                 )}
             </section>
             <section className="px-5 py-4">
-                <div data-place="pause" className="h-[50px]" />
                 <div className="flex flex-wrap items-center gap-3">
                     <div className="min-w-0 flex-1">
                         <h2 className="text-[13px] font-semibold">Cut the relationship</h2>

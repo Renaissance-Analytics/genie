@@ -1,6 +1,7 @@
 import { shownAgents, type Contact, type ContactAgent, type OwnAgent } from '../core/contacts.js';
 import { invitationsOf, invitationTokenOf, invitationUrl, isInvitedAs, offerOf, type AcceptInput, type ContactChange, type ContactsAnswer, type ContactsApi, type ContactsTrouble, type InviteInput, type OpenInvitation, type Reach, type Refusal } from '../core/contacts-page.js';
 import { CONTACTS_METHODS, type CallContext, type ContactsMethod, type RemoteMethod } from '../core/remote-protocol.js';
+import { TynnVersionMismatch } from '../core/tynn-api-version.js';
 import { isTynnTooOld, tynnTooOld } from '../core/tynn-too-old.js';
 import type { ContactBook, ContactResult } from './contact-book.js';
 import { saysRemoved } from './tynn-network.js';
@@ -20,7 +21,7 @@ export interface ContactsPagePorts {
     readonly account: () => { readonly host: () => string; readonly signedIn: () => boolean; readonly tooOld: () => string | null; readonly request: (path: string, init: { method: Method; body?: unknown }) => Promise<Response> } | null;
     readonly workstation: () => { readonly registered: true; readonly workstationId: string } | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined } | null;
     readonly machine: () => string;
-    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'contacts' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
+    readonly contacts: () => { readonly book: Pick<ContactBook, 'known' | 'listed' | 'refresh' | 'cut'>; show(id: string, agents: readonly string[], off: readonly string[]): Promise<ContactResult> } | null;
     /** Every agent of this workstation, or null while that cannot be said for sure. */
     readonly agents: () => readonly OwnAgent[] | null;
     /** Something the page shows has changed. */
@@ -72,7 +73,12 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             const said = answer?.['message'];
             return failed(typeof said === 'string' && said.trim() !== '' ? said.trim() : `Tynn answered with HTTP ${res.status}.`);
         } catch (error) {
-            return failed(`Tynn could not be reached (${words(error)}). Nothing was changed.`, { kind: 'offline', why: words(error), ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) });
+            // Tynn may have taken it: only its answer is known to be lost. Not where it speaks another version: that does nothing.
+            const lost = `No answer came from Tynn (${words(error)})`;
+            const reason = method === 'GET' || path === '/open' || isTynnTooOld(error) || error instanceof TynnVersionMismatch ? `Tynn could not be reached (${words(error)}). Nothing was changed.`
+                : path === '' ? `${lost}, so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.`
+                    : `${lost}. It may have been done all the same: look at your contacts, they are read again.`;
+            return failed(reason, { kind: 'offline', why: words(error), ...(isTynnTooOld(error) ? { tooOld: true as const } : {}) });
         }
     };
     const readInvitations = async (): Promise<void> => {
@@ -130,7 +136,7 @@ export function contactsPage(ports: ContactsPagePorts): ContactsApi & { changed(
             stood ??= standing();
             return {
                 machine: ports.machine(), trouble, invitations,
-                contacts: contacts?.book.known() ? contacts.book.contacts() : null,
+                contacts: contacts?.book.known() ? contacts.book.listed() : null,
                 agents: ports.agents()?.map((a) => ({ id: a.id, name: a.name, workspaceIds: a.ids })) ?? null,
             };
         },
