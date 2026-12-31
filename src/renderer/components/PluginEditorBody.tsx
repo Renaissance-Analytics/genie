@@ -6,6 +6,7 @@ import { joinFrontMatter, parseFrontMatter, supportsFrontMatter, type ParsedFron
 import { VETTED_FANCY_EDITORS } from '../../core/plugin-editors.js';
 import type { GenieBridge } from '../bridge.js';
 import type { WorkbookSource } from '../plugin-documents.js';
+import { HostButton } from './HostButton.js';
 
 /**
  * THE BODY OF A PLUGIN EDITOR TAB (beta.33 item 14; Genie 1 renderer/components/Plugins/PluginEditorBody.tsx).
@@ -25,6 +26,9 @@ const DeckEditorLazy = lazy(() => import('@particle-academy/fancy-slides').then(
 const SlideViewerLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.SlideViewer })));
 const documents = () => import('../plugin-documents.js');
 
+/** `true` once all of it is on disk, or why it was not saved; `false` where that is said here (a conflict) or more was typed meanwhile. */
+export type PluginSave = () => Promise<boolean | { readonly ok: false; readonly reason: string }>;
+
 export interface PluginEditorBodyProps {
     readonly pluginId: string;
     readonly fancyExport: string;
@@ -33,8 +37,8 @@ export interface PluginEditorBodyProps {
     readonly path: string;
     readonly files: GenieBridge['files'];
     readonly onDirtyChange: (dirty: boolean) => void;
-    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. `true` once it is on disk. */
-    readonly registerSave: (save: () => Promise<boolean>) => void;
+    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. */
+    readonly registerSave: (save: PluginSave) => void;
 }
 
 type Model =
@@ -54,6 +58,8 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     // A reload (Take theirs, or the disk changed under a clean tab) re-reads by bumping this.
     const [rev, setRev] = useState(0);
     const sha = useRef<string | null>(null);
+    // Saves are numbered: one that answers after a later one did has nothing more to say (Tynn #1285).
+    const saves = useRef({ last: 0, answered: 0 });
     const modelRef = useRef<Model | null>(null);
     modelRef.current = model;
     const dirtyRef = useRef(onDirtyChange);
@@ -82,6 +88,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             }
             if (!alive) return;
             sha.current = read.sha;
+            saves.current.answered = saves.current.last;
             setConflict(null);
             setModel(next);
             dirtyRef.current(false);
@@ -89,38 +96,39 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         return () => { alive = false; };
     }, [vetted, files, workspaceId, pluginId, path, fancyExport, rev]);
 
-    const write = useCallback(async (expected: string | null): Promise<boolean> => {
+    const write = useCallback(async (expected: string | null): ReturnType<PluginSave> => {
         const m = modelRef.current;
-        if (!m || !files.writeBytes) return false;
-        try {
-            const docs = await documents();
-            let bytes: Uint8Array;
-            let written: string | null = null;
-            if (m.kind === 'doc') {
-                written = m.split ? joinFrontMatter(m.split, m.frontMatter, m.body) : m.body;
-                bytes = docs.bytesFromMarkdown(path, written);
-            } else if (m.kind === 'sheet') {
-                bytes = docs.bytesFromWorkbook(path, m.workbook, m.source);
-            } else {
-                bytes = docs.bytesFromDeck(m.deck);
-            }
-            const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
-            if (!r.ok) {
-                if (r.conflict) setConflict({ sha: r.conflict.sha });
-                setError(r.reason);
-                return false;
-            }
-            sha.current = r.sha;
-            setConflict(null);
-            setError(null);
-            // Re-anchor the front-matter split on what is now on disk, so the next untouched save stays byte-exact.
-            if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel({ ...m, split, frontMatter: split.frontMatter, body: split.body }); }
-            dirtyRef.current(false);
-            return true;
-        } catch (e) {
-            setError(words(e));
+        if (!m || !files.writeBytes) return { ok: false, reason: 'This window cannot save this file.' };
+        const id = (saves.current.last += 1);
+        const docs = await documents();
+        let bytes: Uint8Array;
+        let written: string | null = null;
+        if (m.kind === 'doc') {
+            written = m.split ? joinFrontMatter(m.split, m.frontMatter, m.body) : m.body;
+            bytes = docs.bytesFromMarkdown(path, written);
+        } else if (m.kind === 'sheet') {
+            bytes = docs.bytesFromWorkbook(path, m.workbook, m.source);
+        } else {
+            bytes = docs.bytesFromDeck(m.deck);
+        }
+        const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
+        if (id <= saves.current.answered) return false;
+        if (!r.ok) {
+            if (!r.conflict) return { ok: false, reason: r.reason };
+            saves.current.answered = id;
+            setConflict({ sha: r.conflict.sha }); setError(r.reason);
             return false;
         }
+        saves.current.answered = id;
+        sha.current = r.sha;
+        setConflict(null);
+        setError(null);
+        // What was typed while it was written is not saved yet. The front-matter split starts from what is on disk now either way,
+        // so the next untouched save stays byte-exact.
+        const typed = modelRef.current !== m;
+        if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel((now) => (now === m ? { ...m, split, frontMatter: split.frontMatter, body: split.body } : now?.kind === 'doc' ? { ...now, split } : now)); }
+        if (!typed) dirtyRef.current(false);
+        return !typed;
     }, [files, workspaceId, pluginId, path]);
 
     useEffect(() => { registerSave(() => write(sha.current)); }, [registerSave, write]);
@@ -133,11 +141,11 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     const opening = <p data-plugin-opening={path} className="p-4 text-sm text-[var(--fg-3)]">Opening {baseName(path)}…</p>;
     const banner = error ? (
         <div data-plugin-error={path} className="m-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--danger)] p-2 text-xs">
-            <span className="min-w-0 flex-1">{conflict ? error : model ? `Not saved: ${error}` : `${baseName(path)} could not be opened: ${error}`}</span>
+            <span className="min-w-0 flex-1">{conflict ? error : `${baseName(path)} could not be opened: ${error}`}</span>
             {conflict ? (
                 <>
                     <Button size="sm" onClick={() => setRev((r) => r + 1)}>Reload from disk</Button>
-                    <Button size="sm" variant="ghost" onClick={() => void write(conflict.sha)}>Keep mine</Button>
+                    <HostButton action="files.save" of={`${workspaceId}:${path}`} size="sm" variant="ghost" data-action="keep-mine" run={() => write(conflict.sha)}>Keep mine</HostButton>
                 </>
             ) : null}
         </div>
