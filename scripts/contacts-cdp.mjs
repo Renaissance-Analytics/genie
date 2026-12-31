@@ -622,6 +622,46 @@ try {
     await click(p, `${PERSON('mara')} ${act('open')}`); await has(p, ONE('mara'));
     await pictures(p, '10c-relationship-agents-running');
     await click(p, act('back'));
+    // A CARD STANDS OVER THE END OF A LONG LIST: the end can be scrolled clear of it, as on every page (renderer/toast-scrollers.ts).
+    const both = [...crowd, ...crowd.map((r) => ({ ...r, id: `${r.id}b` }))], END = both.at(-1).id;
+    tynn.relations = [...kept.relations, ...both];
+    await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
+    check(await has(p, PERSON(END), 30_000) && await until(async () => await text(p, '[data-contacts-count]') === String(kept.relations.length + both.length), 10_000) && kept.relations.length + both.length >= 25, '10d-CONTROL-25-and-more-contacts', await text(p, '[data-contacts-count]'));
+    /** Where it stands, and the cards it touches; as scripts/councils-page-cdp.mjs asks it. */
+    const besideCards = (sel) => p.evaluate((q) => {
+        const el = [...document.querySelectorAll(q)].at(-1), a = el?.getBoundingClientRect(), column = document.querySelector('[data-toast-column]')?.getBoundingClientRect();
+        if (!a || !column) return null;
+        const cards = [...document.querySelectorAll('[data-approval-toast],[data-notice-toast],[data-alert-toast],[data-toast-more]')].map((c) => c.getBoundingClientRect()).filter((b) => b.height > 0);
+        return { cards: cards.length, top: Math.round(a.top), bottom: Math.round(a.bottom), firstCard: Math.round(Math.min(...cards.map((b) => b.top))), clear: a.height > 0 && a.top >= 0 && a.bottom <= innerHeight && !cards.some((b) => a.left < b.right && b.left < a.right && a.top < Math.min(b.bottom, column.bottom) && Math.max(b.top, column.top) < a.bottom) };
+    }, sel);
+    /** As far down as it goes, whatever scrolls around it. */
+    const toEnd = async (sel) => { for (let n = 0; n < 3; n += 1) { await p.evaluate((q) => { for (let e = [...document.querySelectorAll(q)].at(-1)?.parentElement; e; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight; return true; }, sel); await sleep(400); } };
+    const themed = async (name) => {
+        for (const theme of ['dark', 'light']) {
+            await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), theme);
+            await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, theme === 'dark'), 10_000);
+            await sleep(300);
+            await p.shot(join(OUT, `${name}-${theme}.png`));
+        }
+    };
+    for (const width of [1440, 480]) {
+        await p.size(width, 900); await sleep(600);
+        await toEnd(PERSON(END));
+        const whole = await besideCards(PERSON(END)), door = `${PERSON(END)} ${act('open')}`;
+        check(whole !== null && whole.cards > 0 && whole.clear && await inView(door), `10e-the-last-contact-and-its-button-scroll-clear-of-the-cards-at-${width}`, JSON.stringify(whole));
+        await themed(`10e-contacts-end-clear-of-cards-${width}`);
+    }
+    // The Agents tab the same way: only said here, it is not this page's.
+    await click(p, '[data-dashboard-tab="agents"]'); await has(p, '[data-dashboard-list] [data-agent]');
+    for (const width of [1440, 480]) {
+        await p.size(width, 900); await sleep(600);
+        await toEnd('[data-dashboard-list] [data-agent]');
+        console.log(`### contacts 10f-MEASURED-the-last-agents-row-at-${width}  ${JSON.stringify(await besideCards('[data-dashboard-list] [data-agent]'))}`);
+        await themed(`10f-agents-end-${width}`);
+    }
+    await wide(p);
+    Object.assign(tynn, kept);
+    await click(p, '[data-dashboard-tab="contacts"]'); await gone(p, PERSON(END), 30_000);
 
     // ── A TYNN WITHOUT CONTACTS, AND SIGNED OUT ──
     const reopen = async (mode) => { tynn.mode = mode; await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]'); };

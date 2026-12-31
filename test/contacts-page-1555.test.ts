@@ -82,7 +82,7 @@ describe('an answer that was lost', () => {
         ['Tynn speaks another version', new TynnVersionMismatch('update-genie', 'Update Genie.')],
     ])('CONTROL: a call Tynn refused because %s changed nothing, and that is said', async (_, error) => {
         const said = await page({ [INDEX]: list(), [`POST ${AT}/accept`]: error }).api.accept(input);
-        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached (Update Genie.). Nothing was changed.' });
+        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached (Update Genie). Nothing was changed.' });
     });
     it('CONTROL: looking at an invitation changes nothing, and is not said to', async () => {
         const said = await lost(`POST ${AT}/open`).api.open(TOKEN);
