@@ -53,7 +53,7 @@ import { doctorHoldNow } from './genie-running-file.js';
 import { genieRunningFile } from '../core/genie-running.js';
 import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
-import { trustRestart as trustRestartOf } from './trust-restart.js';
+import { stopToStartAgain, trustRestart as trustRestartOf } from './trust-restart.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
@@ -2409,6 +2409,8 @@ async function main(): Promise<void> {
             }
             else if (action.kind === 'move-now') {
                 // Tynn #1084: "Restart on <active> now": the person's go for the agents still on another account.
+                const refused = host.moveRefused();
+                if (refused !== null) return { ok: false, reason: refused };
                 const moved = host.moveNow(action.provider, action.agentId as AgentId | undefined, action.fresh === true ? { fresh: true } : {});
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
@@ -3462,11 +3464,7 @@ async function main(): Promise<void> {
                 cliDrains.delete(scoped);
             }
         },
-        stop: async (id) => {
-            host.stop(id as AgentId);
-            const verdict = await host.ended(id as AgentId);
-            return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-        },
+        ...stopToStartAgain(host),
         start: async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
@@ -3770,11 +3768,7 @@ async function main(): Promise<void> {
                     cliDrains.delete(scoped);
                 }
             },
-            stop: async (id) => {
-                host.stop(id as AgentId);
-                const verdict = await host.ended(id as AgentId);
-                return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-            },
+            ...stopToStartAgain(host),
             start: async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
@@ -3981,6 +3975,7 @@ async function main(): Promise<void> {
         providerProblem: (provider) => providerHealth.problem(provider),
         providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
+        providerNow: (provider) => (providerHealth.latest(provider) === null ? 'not-looked' : !providerHealth.installed(provider) ? 'missing' : !providerHealth.signedIn(provider) ? 'signed-out' : 'here'),
         attention: own.attention,
         approvals,
         deckItems: featureDeckItems,
@@ -4061,10 +4056,10 @@ async function main(): Promise<void> {
         watchWake: wallClockJumps,
         names: (asked) => agentKeys.recovery(asked),
         waiting: () => agentKeys.waiting(),
-        recheck: async () => { await hostTynn?.recheck(); },
+        account: () => hostTynn?.userId() ?? null, recheck: async () => { await hostTynn?.recheck(); },
         host: {
-            probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id) => host.stop(id),
-            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id),
+            probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id),
         },
         record: (id) => hostRegistry.find(id),
         threadOf: (id) => threadsHeard.get(id) ?? null,

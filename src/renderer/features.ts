@@ -38,7 +38,7 @@ import type { FrontDoorStatus } from '../main/compose.js';
 import type { PairRequest } from '../core/pair-confirm.js';
 import type { PinEnded } from '../core/remote.js';
 import type { DriveMode } from '../core/connected-here.js';
-import type { AnnotatedRow, SyncResult } from '../core/integrations.js';
+import type { SyncResult } from '../core/integrations.js';
 import type { GithubView } from '../core/github.js';
 import type { PluginEntry } from '../main/plugin-host.js';
 import type { Device } from '../main/remote-devices.js';
@@ -273,7 +273,8 @@ export interface IntegrationsSection {
         readonly ended?: string };
     /** GitHub as this Genie's sign-in read it from GitHub (main/github-account.ts): never the token. */
     readonly github: GithubView;
-    readonly gated: readonly AnnotatedRow[];
+    /** Always empty; an older window reads it as a list (Tynn #1635). */
+    readonly gated: readonly never[];
     readonly lastSync: { workspaceId: string; results: readonly SyncResult[] } | null;
     /** Genie's own MCP server (§6.9): where it listens, and whether a real server/discover answered at boot (§6.4). */
     readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[];
