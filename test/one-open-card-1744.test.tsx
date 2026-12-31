@@ -270,7 +270,11 @@ describe('what a person writes in a card', () => {
         const heard: string[] = [], hears = (e: KeyboardEvent) => { heard.push(e.key); };
         window.addEventListener('keydown', hears);
         try {
+            const press = () => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); act(() => { (document.activeElement ?? document.body).dispatchEvent(e); }); return e.defaultPrevented; };
             show([approval(2), approval(3)]);
+            // What the Dashboard itself does with the key while nobody types.
+            const usual = press();
+            expect(heard.splice(0)).toEqual([key]);
             more();
             beginNote('and');
             act(() => { note()!.focus(); });
@@ -278,10 +282,9 @@ describe('what a person writes in a card', () => {
             show([approval(3)]);
             expect(open()).toEqual(['appr_3']);
             expect(q('[data-approval-toast="appr_3"]')!.contains(document.activeElement)).toBe(false);
-            const press = () => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); act(() => { (document.activeElement ?? document.body).dispatchEvent(e); }); return e.defaultPrevented; };
             expect([press(), press(), heard, answered]).toEqual([true, true, [], []]);
             act(() => { vi.advanceTimersByTime(1_100); });
-            expect([press(), heard]).toEqual([false, [key]]);
+            expect([press(), heard]).toEqual([usual, [key]]);
         } finally { window.removeEventListener('keydown', hears); }
     });
 

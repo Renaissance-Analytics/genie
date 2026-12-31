@@ -46,10 +46,12 @@ export type OpenCard = readonly [string | null, (id: string | null) => void];
  * `urgent` than it. `wantedId` is one that is to be open now (an answer that came back, a link to it), which opens once each time it becomes another.
  */
 export function useOpenCard(items: readonly DeckItem[], wantedId: string | null): { card: OpenCard; urgent: (item: DeckItem) => boolean; always: (item: DeckItem) => boolean } {
-    const [open, setOpen] = useState<string | null>(null), [asked, setAsked] = useState<string | null>(null);
+    const [had, setOpen] = useState<string | null>(null), [asked, setAsked] = useState<string | null>(null);
+    // In this very drawing: `useToastRoom` puts the first card in the place of one that is not chosen, and it would win over the one asked for.
+    const open = asked !== wantedId && wantedId !== null ? cardOf(wantedId) : had;
     if (asked !== wantedId) {
         setAsked(wantedId);
-        if (wantedId !== null) setOpen(cardOf(wantedId));
+        if (open !== had) setOpen(open);
     }
     const isOpen = (item: DeckItem): boolean => cardOf(item.id) === open, now = open === null ? undefined : items.find(isOpen);
     const urgent = (item: DeckItem): boolean => now !== undefined && noticeClass(item) === 'action' && urgency(item, now) < 0;
