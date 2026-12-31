@@ -166,6 +166,7 @@ import { TERMINAL_NEEDS_YOU } from '../core/terminal-surface.js';
 import { clearGenieRunning, markGenieRunning } from './genie-running-file.js';
 import { followWorkspaceColors, WorkspaceColors, type Kept } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
+import { serveWorkbookReads } from './workbook-reads-electron.js';
 import { installContextMenu, type MenuWebContents } from './context-menu.js';
 
 /**
@@ -1583,6 +1584,7 @@ async function boot(): Promise<void> {
         },
         downloads: () => app.getPath('downloads'),
     });
+    serveWorkbookReads();
     ipcMain.handle('genie:files-export', (event, workspaceId: unknown, path: unknown) =>
         typeof workspaceId === 'string' && typeof path === 'string' ? exporter.export(workspaceId, path, BrowserWindow.fromWebContents(event.sender)) : { ok: false, reason: 'bad arguments' });
     // The rail's Browser row (beta.35 item 36): the Genie browser window, a typed address checked by its own rule.

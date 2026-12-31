@@ -25,6 +25,7 @@ const SheetWorkbookLazy = lazy(() => import('@particle-academy/fancy-sheets').th
 const DeckEditorLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.DeckEditor })));
 const SlideViewerLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.SlideViewer })));
 const documents = () => import('../plugin-documents.js');
+const beside = () => import('../workbook-beside.js');
 
 /** `true` once all of it is on disk, or why it was not saved; `false` where that is said here (a conflict) or more was typed meanwhile. */
 export type PluginSave = () => Promise<boolean | { readonly ok: false; readonly reason: string }>;
@@ -68,6 +69,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     useEffect(() => {
         if (!vetted) return;
         let alive = true;
+        const closed = new AbortController();
         setError(null);
         void (async () => {
             if (!files.readBytes) throw new Error('this window cannot open plugin files (no host files)');
@@ -82,7 +84,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
                 const split = supportsFrontMatter(path) ? parseFrontMatter(markdown) : null;
                 next = { kind: 'doc', body: split ? split.body : markdown, split, frontMatter: split ? split.frontMatter : null };
             } else if (kind === 'sheet') {
-                next = { kind: 'sheet', ...docs.workbookFromBytes(path, bytes) };
+                next = { kind: 'sheet', ...await (await beside()).workbookBeside(path, bytes, docs.workbookFromBytes, closed.signal, window.genie?.workbooks) };
             } else {
                 next = { kind: 'deck', deck: docs.deckFromBytes(bytes) };
             }
@@ -93,7 +95,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             setModel(next);
             dirtyRef.current(false);
         })().catch((e: unknown) => { if (alive) setError(words(e)); });
-        return () => { alive = false; };
+        return () => { alive = false; closed.abort(); };
     }, [vetted, files, workspaceId, pluginId, path, fancyExport, rev]);
 
     const write = useCallback(async (expected: string | null): ReturnType<PluginSave> => {
@@ -148,6 +150,8 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
                     <HostButton action="files.save" of={`${workspaceId}:${path}`} size="sm" variant="ghost" data-action="keep-mine" run={() => write(conflict.sha)}>Keep mine</HostButton>
                 </>
             ) : null}
+            {/* A workbook that does not open here can still be opened: the same as "Open in external editor" on the file. */}
+            {!model && fancyExport === 'SheetWorkbook' && files.openExternal ? <HostButton action="file.open-external" of={path} type="button" size="sm" icon="external-link" data-action="open-file-outside" run={() => files.openExternal!(workspaceId, path)}>Open in its own program</HostButton> : null}
         </div>
     ) : null;
     if (!model) return error ? banner : opening;
