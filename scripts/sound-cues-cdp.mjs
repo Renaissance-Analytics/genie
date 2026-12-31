@@ -369,7 +369,7 @@ try {
             const chip = bar.querySelector('[data-title-outside]'); const all = [...bar.querySelectorAll('*')];
             const off = [...bar.children].filter((c) => getComputedStyle(c).position !== 'absolute' && c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().right > inner + 1).map((c) => c.outerHTML.slice(0, 80));
             const first = Math.max(0, ...[...bar.children].map((c) => [getComputedStyle(c).position, c.getBoundingClientRect()]).filter(([p, b]) => p !== 'absolute' && b.width > 0 && b.height > 0 && b.top - box.top < 30).map(([, b]) => Math.round(b.right)));
-            const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
+            const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), exact: bar.querySelector('[data-workstation-health]')?.getBoundingClientRect().width ?? null, logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
             if (!chip) return { ...base, chip: null };
             const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
             return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), sender: Math.round(chip.querySelector('[data-title-outside-from]')?.getBoundingClientRect().width ?? 0), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
@@ -477,7 +477,8 @@ try {
             const [b, t, l] = [bare[width], tight[width], long[width]];
             check(l.chip !== null && l.off.length === 0 && l.machine.right === l.inner && t.machine.right === t.inner && l.machine.width === t.machine.width, `25. at ${width} with the longest names it truncates; nothing beside it leaves the bar`, JSON.stringify({ tight: t, long: l }));
             // The message gives way, never the workstation's name (Tynn #1643): the sender's is cut, and still there.
-            check(b.machine.left === t.machine.left && b.machine.width === t.machine.width && b.machine.left === l.machine.left && b.inbox.left === l.inbox.left && l.sender > 0, `25c. at ${width} the workstation's name and the inbox stand where they stood without a message, and its sender is still named`, JSON.stringify({ rows: [b.second, t.second, l.second], bare: b.machine, tight: t.machine, long: l.machine, sender: [t.sender, l.sender] }));
+            // Not rounded: a hundredth of a pixel less, and its last letters are an ellipsis.
+            check(b.exact === t.exact && b.exact === l.exact && b.machine.left === t.machine.left && b.machine.width === t.machine.width && b.machine.left === l.machine.left && b.inbox.left === l.inbox.left && l.sender > 0, `25c. at ${width} the workstation's name and the inbox stand where they stood without a message, and its sender is still named`, JSON.stringify({ rows: [b.second, t.second, l.second], exact: [b.exact, t.exact, l.exact], bare: b.machine, tight: t.machine, long: l.machine, sender: [t.sender, l.sender] }));
             clearOfButtons(l, width);
             await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2);
         }
