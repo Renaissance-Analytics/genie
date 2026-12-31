@@ -255,7 +255,7 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         await g.host.ended(atlas.id);
         await wait(300);
         if (how === 'goes on') await g.ends(); else { g.drain.release(); await wait(500); }
-        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual([1, how === 'goes on' ? [busy.id] : []]);
+        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual([1, []]);
     });
 
     it('one that was started again before the update, or stopped for good, is not taken for one between two runs', async () => {

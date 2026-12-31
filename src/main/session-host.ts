@@ -1705,14 +1705,15 @@ export class SessionHost {
         this.#returns?.(agentId, true, between ? between.cut !== undefined : entry.startAgain?.cut === true, true);
         this.#emit(agentId);
     }
+    #waitsNoMore(agentId: AgentId, reason: string): void {
+        this.#blockedStarts.delete(agentId);
+        if (this.refusals.get(agentId) === reason) this.refusals.delete(agentId);
+    }
     /** Whoever takes it: its restart ends there, and a start of it that waited no longer does. */
     #takeBetween(agentId: AgentId): Between | undefined {
         const between = this.#betweenStarts.get(agentId), waits = this.#blockedStarts.get(agentId);
         if (!between && waits?.how.why !== 'settings') return undefined;
-        if (waits) {
-            this.#blockedStarts.delete(agentId);
-            if (this.refusals.get(agentId) === waits.reason) this.refusals.delete(agentId);
-        }
+        if (waits) this.#waitsNoMore(agentId, waits.reason);
         if (between) { between.taken = true; this.#betweenStarts.delete(agentId); this.#moving.delete(agentId); }
         return between;
     }
@@ -1735,6 +1736,9 @@ export class SessionHost {
         if (!again || this.#running.has(agentId)) return;
         if (!this.#endedReady.has(agentId)) this.#endedReady.set(agentId, { accepts: again.accepts, writing: 0 });
         if (again.failed && !again.failed.kept) { again.failed.kept = true; this.#keepFailed(agentId, again.failed.prompt); }
+        // Its start for a new setting waited for something short: it waits for the update now, and the page says that.
+        const waits = this.#blockedStarts.get(agentId);
+        if (waits?.how.why === 'settings') this.#waitsNoMore(agentId, waits.reason);
         // What waited in the run that ended goes to the next one, as this start would have given it.
         void this.#keptBecomes(agentId, 'carried').catch(() => undefined);
         this.#returns?.(agentId, true, again.cut);
