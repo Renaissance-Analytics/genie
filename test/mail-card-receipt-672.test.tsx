@@ -67,8 +67,7 @@ describe('Tynn672/6318: the recipient card is its notification, with two receipt
         const { html, thread } = await view();
         expect(cards(html)).toHaveLength(1);
         expect(thread.messages[0]!.id).toBe(mail.id);
-        expect(html).toContain('data-mail-receipt="delivered"');
-        expect(html).toContain('Delivered');
+        expect(html).toContain('title="Delivered"');
         expect(html).not.toContain('data-mail-receipt="read"');
         expect(inbox.all()[0]!.readAt).not.toBeNull();
     });
@@ -77,11 +76,11 @@ describe('Tynn672/6318: the recipient card is its notification, with two receipt
         const mail = await inbox.send({ from: sender, to: recipient, text: 'Still waiting.' });
         await inbox.recordDeliveryRefusal(recipient, [mail.id], { attempts: 5, reason: 'Provider <busy> & not ready' });
         const waiting = (await view()).html;
-        expect(waiting).toContain('data-mail-receipt="waiting"');
+        expect(waiting).toContain('data-mail-receipt="refused"');
         expect(waiting).toContain('Provider &lt;busy&gt; &amp; not ready');
         expect(waiting).not.toContain('<busy>');
         await inbox.markDelivered(recipient, [mail.id]);
-        expect((await view()).html).toContain('data-mail-receipt="delivered"');
+        expect((await view()).html).toContain('title="Delivered"');
         expect((await view()).html).not.toContain('not ready');
     });
 
@@ -126,7 +125,7 @@ describe('Tynn672/6318: the recipient card is its notification, with two receipt
         const html = await render();
         expect(cards(html)).toHaveLength(1);
         expect(html).toContain(`data-mail-entry="${mail.id}"`);
-        expect(html).toContain('data-mail-receipt="delivered"');
+        expect(html).toContain('title="Delivered"');
         expect(html).not.toContain('data-chat-read=');
     });
 });
