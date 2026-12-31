@@ -53,7 +53,7 @@ describe('the snapshot', () => {
         // The flows section also carries Genie's tool kinds for the editor window (genie#1204): one per offered tool.
         expect(snap.flows).toMatchObject({ flows: [], adding: null });
         expect(snap.flows!.toolKinds!.map((k) => k.name)).toContain('@genie/knowledge');
-        expect(snap.hosting).toEqual({ sites: [], processes: [], adding: null, editing: null, frontDoor: { running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' }, problems: [] });
+        expect(snap.hosting).toEqual({ sites: [], processes: [], adding: null, editing: null, frontDoor: { running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' }, problems: [] });
         // The AgentInbox flyout's threads (beta.33 item 19) are measured too: none yet, nothing uncollected; a thread and an
         // attachment are answers to their own actions, never in a snapshot.
         expect(snap.inbox).toEqual({ unread: [], peers: [], recent: [], threads: [], uncollected: 0, thread: null, servedAttachment: null, search: null, question: null });

@@ -214,6 +214,13 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('pins.list', 'refuse'),
         row('pins.act', 'refuse', [{ kind: 'off', id: 'pin_1' }]),
     ],
+    // The model servers (Tynn #1610) are the host's owner's.
+    'the model servers': [
+        row('modelServers.list', 'refuse'),
+        row('modelServers.save', 'refuse', [{ name: 'Studio machine', address: 'http://192.168.1.20:11434' }]),
+        row('modelServers.try', 'refuse', [{ address: 'http://192.168.1.20:11434' }]),
+        row('modelServers.act', 'refuse', [{ kind: 'look', id: 'srv_1' }]),
+    ],
     // Compliance (Tynn #510): the shared workspace's own, read and answered; never another's.
     compliance: [
         row('compliance.scope', 'allow', ['tynn'], [['fancy']]),
