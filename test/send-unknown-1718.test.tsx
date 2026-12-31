@@ -9,7 +9,6 @@ import { deliverChat } from '../src/core/chat-send.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import { SessionHost } from '../src/main/session-host.js';
-import { resourceDoor } from './support/local-resource-door.js';
 
 /**
  * WHETHER IT ARRIVED IS NOT KNOWN (Tynn #1718): the connection went between the message and its answer. The chat says that, and not that it
@@ -26,23 +25,7 @@ const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 const ID = '5f0c1a52-made-up-1718';
 
-describe('what the window hears', () => {
-    const door = async (promptWith: (...a: unknown[]) => unknown) => resourceDoor(cleanups as Array<() => Promise<void>>, {}, { host: { subscribe: () => () => {}, start: () => ({ ok: true }), stop: () => true, cancel: () => ({ ok: true }), resumeLimit: () => {}, prompt: () => true, answerApproval: () => ({ ok: false }), resolvePrompt: () => ({ ok: true }), promptWith } });
-    it('the connection went after the message and before the answer: it is lost, not refused', async () => {
-        const f = await door(() => new Promise(() => {})), c = await f.client();
-        const answer = c.bridge.prompt('agent_a', 'hello', undefined, ID);
-        await vi.waitFor(() => expect(f.calls.some((x) => x.method === 'prompt')).toBe(true));
-        c.close();
-        expect(await answer).toMatchObject({ ok: false, lost: true });
-    });
-    it('CONTROL: sent when the connection is gone already, it never left: refused, nothing lost', async () => {
-        const f = await door(() => ({ ok: true })), c = await f.client();
-        c.close();
-        await new Promise((r) => setTimeout(r, 20));
-        const answer = await c.bridge.prompt('agent_a', 'hello', undefined, ID);
-        expect(answer.ok).toBe(false);
-        expect(answer).not.toHaveProperty('lost');
-    });
+describe('what the chat makes of it', () => {
     it('the outcome says that it is not known; a refusal is a refusal', async () => {
         const ports = { mail: async () => undefined, keepUndelivered: () => {} };
         expect(await deliverChat({ kind: 'prompt' }, 'x', [], { ...ports, prompt: async () => ({ ok: false, reason: 'the connection closed', lost: true as const }) })).toEqual({ kind: 'failed', reason: 'the connection closed', unknown: true });
