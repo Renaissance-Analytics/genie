@@ -8,6 +8,7 @@
  * folder a while later. One ended in between leaves a number behind that is no longer taken: the sign-in is lost.
  *
  * `how.json` beside this file: `beforeMs` between renewing and saving when it renews before it answers, `afterMs` when it answers first,
+ * `startMs` before anything at all, for a machine on which a program takes long to start,
  * `deaf: true` for one that never answers and does not end when its input does.
  * `log.jsonl` beside this file has what happened: began, renewing, saved, refused, ended. Neither says anything of a real account.
  */
@@ -23,6 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1378aaaa0001', usage = { input_tokens: 0, output_tokens: 0 };
 
+if (how.startMs) await sleep(how.startMs);
 note('began');
 if (how.deaf) setInterval(() => {}, 1_000);
 
