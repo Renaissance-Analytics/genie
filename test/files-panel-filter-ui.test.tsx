@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { changedGroups } from '../src/core/files-panel.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { control } from './helpers/control-markup.js';
 
@@ -62,5 +63,39 @@ describe('the Changed filter', () => {
         // The `data-changes` marker lives on the All | Changed switch while there are changes (absent when quiet).
         expect(html).toMatch(/<div(?=[^>]*data-files-filter="")[^>]*data-changes=""/);
         expect(render({ state: { ...state, changed: null, unreported: [], files: [] }, filter: 'all', onFilter: () => {} })).not.toContain('data-changes');
+    });
+});
+
+describe('one number of changed files (Tynn #1678)', () => {
+    /** The groups as the host makes them from the same reports. */
+    const told = (reports: readonly { path: string; by: readonly string[] }[], mine: readonly string[], unreported: readonly string[]): NonNullable<FilesPanelProps['state']> => {
+        const files = reports.map(({ path, by }) => ({ path, agents: by.map((name) => ({ id: `id-${name}`, name })), count: by.length, inFlight: false }));
+        return { files, activity: [], unreported, changed: changedGroups(new Map(files.map((f) => [f.path, f])), { mine, unreported }) };
+    };
+    const numbers = (now: FilesPanelProps['state']) => {
+        const html = render({ state: now, filter: 'changed', onFilter: () => {} });
+        return { top: />Changed( \d+)?</.exec(html)?.[1]?.trim() ?? null, foot: />(\d+) changed in this workspace/.exec(html)?.[1] ?? null };
+    };
+
+    it('one of yours, one that two agents changed and one nobody reported are 3, at the top and at the foot', () => {
+        expect(numbers(told([{ path: 'src/a.ts', by: ['atlas', 'wren'] }], ['config/auth.php'], ['notes.md']))).toEqual({ top: '3', foot: '3' });
+    });
+
+    it('a file that you and an agent changed is one file', () => {
+        expect(numbers(told([{ path: 'src/a.ts', by: ['atlas'] }], ['src/a.ts'], []))).toEqual({ top: '1', foot: '1' });
+    });
+
+    it('only yours: the foot says so too', () => {
+        expect(numbers(told([], ['src/a.ts', 'src/b.ts'], []))).toEqual({ top: '2', foot: '2' });
+    });
+
+    it('the number beside each name stays: a file of two agents is in both groups', () => {
+        const html = render({ state: told([{ path: 'src/a.ts', by: ['atlas', 'wren'] }], ['config/auth.php'], ['notes.md']), filter: 'changed', onFilter: () => {} });
+        for (const words of ['you · 1 file', 'atlas · 1 file', 'wren · 1 file', 'not attributed · 1 file']) expect(html).toContain(words);
+        expect((html.match(/data-changed-file="src\/a\.ts"/g) ?? []).length).toBe(2);
+    });
+
+    it('nothing changed: no number anywhere', () => {
+        expect(numbers(told([], [], []))).toEqual({ top: null, foot: null });
     });
 });

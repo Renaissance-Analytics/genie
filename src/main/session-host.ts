@@ -23,7 +23,7 @@ import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, n
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
-import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp } from '../core/headroom.js';
+import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp, type RefusedWindow } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
@@ -1075,8 +1075,8 @@ export class SessionHost {
     readonly #verdicts = new Map<AgentId, StopVerdict>();
     /** A previous run's processes that a stop could not end: no new run starts beside them. */
     readonly #leftovers = new Map<AgentId, readonly ProcessInfo[]>();
-    readonly #onThreadId: ((agentId: AgentId, threadId: string) => void) | undefined;
-    readonly #onCarryOverSent: ((agentId: AgentId) => void) | undefined;
+    readonly #onThreadId: ((agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void) | undefined;
+    readonly #onCarryOverSent: ((agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void) | undefined;
     readonly #onRedockSent: ((agentId: AgentId, at: string) => void) | undefined;
     readonly #comms: ((agentId: AgentId, since: number) => Comms | null) | undefined;
     readonly #heldElsewhere: ((record: AgentRecord) => string | null) | undefined;
@@ -1108,9 +1108,9 @@ export class SessionHost {
          * ever writes a thread id down and every restart begins a new conversation while every
          * test about resume passes.
          */
-        onThreadId?: (agentId: AgentId, threadId: string) => void;
-        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. */
-        onCarryOverSent?: (agentId: AgentId) => void;
+        onThreadId?: (agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void;
+        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. `sent` is which one. */
+        onCarryOverSent?: (agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void;
         onRedockSent?: (agentId: AgentId, at: string) => void;
         /**
          * The agent's record AS IT IS NOW (the registry's), for what is decided per call rather than at start — a Claude
@@ -1700,6 +1700,8 @@ export class SessionHost {
             if (again.tries === 0 && this.#startsAgain.get(agentId) === again && !this.#blockedStarts.has(agentId)) this.#startsAgain.delete(agentId);
         };
     }
+    /** Since such a stop nobody stopped it for good, and nobody else is starting it again. */
+    onlyTry(agentId: AgentId): boolean { return this.#startsAgain.get(agentId)?.tries === 1; }
     /** Resume held work only if shutdown is abandoned or this host survived it. */
     releaseAfterShutdown(): void {
         this.#shutdownPending = false;
@@ -2099,7 +2101,7 @@ export class SessionHost {
             clock: () => this.#clock(),
             ...(record.threadId ? { resumeSessionId: record.threadId } : {}),
             // A provider switch's carry-over, attached once to this run's first prompt that goes (Tynn story #380).
-            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id) } : {}),
+            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id, record.carryOver!) } : {}),
             ...(record.redockAt ? { redockAt: record.redockAt, onRedockSent: (at: string) => this.#onRedockSent?.(record.id, at) } : {}),
             ...(this.#processTree ? { processTree: this.#processTree } : {}),
             onSpawned: (processes) => this.#lifecycle?.spawned(record.id, entry.run, processes),
@@ -2216,7 +2218,7 @@ export class SessionHost {
                     this.unusableThreadIds.set(record.id, threadId);
                     return;
                 }
-                this.#onThreadId?.(record.id, threadId);
+                this.#onThreadId?.(record.id, threadId, record.provider);
             },
             onEvent: (event: StreamEvent, meta) => {
                 // A TURN TOOK ITS NUMBER: kept on the record now, so a turn cut off before it ends is never numbered again.
@@ -2631,10 +2633,16 @@ export class SessionHost {
     /** Tynn #1089: what the held agents on each provider's spent ACTIVE account are shown (core/active-out.ts); absent = nothing. */
     readonly #activeOut = new Map<string, import('../core/active-out.js').ActiveOutView>();
 
-    /** The reset until which the provider refuses this login by its own reading (the gate), or `null` (Tynn #1089). */
+    /** The window the provider refuses this login for by its own reading (the gate), and until which reset, or `null` (Tynn #1089, #1643). */
+    refusedWindow(provider: string, accountId: string): RefusedWindow | null {
+        const login = this.#loginOf(provider, accountId), view = this.#gate.view(login, this.#clock());
+        if (view.state !== 'paused') return null;
+        const at = this.#gate.refusedAt(login, view.window);
+        return { window: view.window, resetsAtMs: view.resetsAtMs, ...(at === undefined ? {} : { at }) };
+    }
+
     refusedUntil(provider: string, accountId: string): number | null {
-        const view = this.#gate.view(this.#loginOf(provider, accountId), this.#clock());
-        return view.state === 'paused' ? view.resetsAtMs : null;
+        return this.refusedWindow(provider, accountId)?.resetsAtMs ?? null;
     }
 
     /** Whether an agent of this provider is held on the limit on the ACTIVE account (the one a switch would move it off). */

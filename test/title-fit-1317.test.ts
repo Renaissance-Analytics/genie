@@ -9,9 +9,12 @@ const w = (over: Partial<TitleWidths> = {}): TitleWidths => ({ bar: 1440, contro
 const AROUND = 20 + 138;
 
 describe('how many rows', () => {
-    it('one from 880 px of room beside the window’s own buttons, two below', () => {
+    it('one from 860 px of room beside the window’s own buttons, two below', () => {
         expect([titleFit(w({ bar: ONE_ROW + AROUND })).second, titleFit(w({ bar: ONE_ROW + AROUND - 1 })).second]).toEqual([null, 'end']);
+        expect(ONE_ROW).toBe(860);
         expect(titleFit(w({ bar: 1000, controls: 0 })).second).toBeNull();
+        // The size Genie opens in on a small screen, with the window's own buttons in it: one row, as before (its bar is 36 px, scripts/smoke-cdp.mjs 11).
+        for (const controls of [0, 137, 138, 144]) expect(titleFit(w({ bar: 1024, controls })).second, `${controls}`).toBeNull();
     });
 
     it('whatever comes, goes or grows in it: only the address and what is beside the flows give way', () => {

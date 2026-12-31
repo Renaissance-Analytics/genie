@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -67,7 +67,7 @@ $Rows = @(
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'browser-buttons', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'inbox-narrow', 'browser-buttons', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -264,6 +264,21 @@ function Need-TestMachine {
 $script:App = $null
 $script:AppHome = ''
 $script:AppState = ''
+# WHAT THAT APP AND THE ROWS THAT DRIVE IT ARE TOLD, for one command and taken back after it, as linux.sh tells it. Left set, it
+# reached every later row: feature-actions looks for Codex on PATH, and was red after smoke with nothing of it in its log.
+$script:AppTold = @{}
+function With-AppTold([scriptblock]$cmd) {
+    $was = @{}
+    foreach ($k in $script:AppTold.Keys) { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        foreach ($k in $script:AppTold.Keys) { Set-Item -Path "env:$k" -Value $script:AppTold[$k] }
+        & $cmd
+    } finally {
+        foreach ($k in $was.Keys) {
+            if ($null -eq $was[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -Path "env:$k" -Value $was[$k] }
+        }
+    }
+}
 function Need-App {
     if ($script:AppState -eq 'ok') { return }
     if ($script:AppState) { Block $script:AppState }
@@ -275,8 +290,9 @@ function Need-App {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:9222/json/version' | Out-Null; Block $script:AppState } catch { if ($script:Blocked) { throw } }
     $script:AppHome = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-ci-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
-    $env:SMOKE_PROGRAMS = "$($script:AppHome)\programs"
-    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $env:SMOKE_PROGRAMS)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    $programs = "$($script:AppHome)\programs"
+    $script:AppTold = @{ GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"; GENIE_PAGE_PROBE = '1'; SMOKE_PROGRAMS = $programs }
+    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $programs)) { New-Item -ItemType Directory -Force $d | Out-Null }
     Write-Output "--- the app's own home: $($script:AppHome)"
     $saved = @{ PATH = $env:PATH; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
     try {
@@ -285,13 +301,13 @@ function Need-App {
         $script:AppState = 'the seed could not be written'
         node scripts/smoke-seed.mjs *> (Join-Path $Setup 'seed.out')
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $Setup 'seed.out') -Tail 20; Block $script:AppState }
-        $env:GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"
-        $env:GENIE_PAGE_PROBE = '1'
-        $env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
+        $env:PATH = "$programs;$($env:PATH)"
         # Electron by its own path, not through npx: npm would look for its cache and config under the moved APPDATA.
         # node itself is C:\tools\node on the machine PATH and reads nothing from APPDATA to run the seed.
-        $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        With-AppTold {
+            $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        }
     } finally {
         foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
     }
@@ -405,9 +421,9 @@ function Row-unit {
 
 function Row-build { Need-Build }
 function Row-seed { Need-App }
-function Row-no-pty { Need-App; Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } }
-function Row-smoke { Need-App; Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } }
-function Row-layout { Need-App; Run 'layout-sweep' { node scripts/layout-sweep.mjs } }
+function Row-no-pty { Need-App; With-AppTold { Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } } }
+function Row-smoke { Need-App; With-AppTold { Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } } }
+function Row-layout { Need-App; With-AppTold { Run 'layout-sweep' { node scripts/layout-sweep.mjs } } }
 function Row-app-stopped {
     if (-not $script:App) { Block 'the app was not opened in this run (no row before this one opened it)' }
     Stop-App
@@ -518,6 +534,7 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp' { node scripts/file-at-line-cdp.mjs } }
 function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { node scripts/kept-files-cdp.mjs } }
+function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -573,6 +590,7 @@ function Row-dashboard-buttons { Two-Genies 'dashboard-buttons' 'scripts/dashboa
 function Row-workspace-buttons { Two-Genies 'workspace-buttons' 'scripts/workspace-buttons-cdp.mjs' }
 function Row-add-workspace { Two-Genies 'add-workspace' 'scripts/add-workspace-cdp.mjs' }
 function Row-inbox-buttons { Two-Genies 'inbox-buttons' 'scripts/inbox-buttons-cdp.mjs' }
+function Row-inbox-narrow { Two-Genies 'inbox-narrow' 'scripts/inbox-narrow-cdp.mjs' }
 function Row-browser-buttons { Two-Genies 'browser-buttons' 'scripts/browser-buttons-cdp.mjs' }
 function Row-files-buttons { Two-Genies 'files-buttons' 'scripts/files-buttons-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
@@ -881,6 +899,7 @@ function Ceiling([string]$name) {
         'accounts-popover' { return 540 }
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'kept-files' { return 600 }
+        'lived-in-pages' { return 1680 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'pinned' { return 840 }
@@ -930,7 +949,7 @@ function Ceiling([string]$name) {
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
-        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'files-buttons' } { return 1020 }
+        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
