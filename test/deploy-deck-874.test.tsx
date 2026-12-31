@@ -68,7 +68,7 @@ describe('what looks like a key (Tynn #876)', () => {
         expect([html.includes('data-deploy-keys="not-looked"'), markupText(html).includes('could not look for keys'), html.includes('Approve only if')]).toEqual([true, true, false]);
     });
     it('in a notice they scroll with the plan and stand before its steps, so many keys never push the answers out', () => {
-        const html = renderToStaticMarkup(view(withKeys({ looked: true, lines: ['A key of web is in the code.'] }), { bounded: true })), at = (part: string) => html.indexOf(part);
+        const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), { bounded: true })), at = (part: string) => html.indexOf(part);
         expect(at('overflow-y-auto') < at('data-deploy-keys') && at('data-deploy-keys') < at('data-deploy-step') && at('data-deploy-step') < at('data-deploy-answer')).toBe(true);
     });
     it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
