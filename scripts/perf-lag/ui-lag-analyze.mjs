@@ -132,7 +132,7 @@ export function budgetVerdict(gaps, budgetMs) {
  *
  * ALMOST NO SAMPLE is no sample too, where the sampler samples every hold (`samplesEveryHold`, Tynn #1629): one "(program)"
  * sample in 102.7 ms was read as busy for all of it. Measured on Windows in native and system calls with every processor busy:
- * never fewer than one sample in 4 ms on average, never silent for more than 28.5 ms. So: fewer than one in 50 ms, and none
+ * never fewer than one sample in 7.2 ms on average, never silent for more than 28.5 ms. So: fewer than one in 50 ms, and none
  * that shows JavaScript or GC. On Linux a large file read alone silences the sampler for longer than that.
  */
 const SILENT_MS_A_SAMPLE = 50;

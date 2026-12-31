@@ -44,8 +44,8 @@ describe('one sample over a whole late moment', () => {
     it('stays Genie\'s when that sample shows a call of Genie\'s, or its memory being cleaned up', () => {
         for (const kind of [JS, GC]) expect(late(kind, [1001]).cause).toBe('genie');
     });
-    it('stays Genie\'s in native code that is sampled, also as thinly as was ever measured, and five times more thinly', () => {
-        for (const step of [1, 1.6, 4, 20]) expect(late(PROGRAM, every(step)).cause, `one every ${step} ms`).toBe('genie');
+    it('stays Genie\'s in native code that is sampled, also as thinly as was ever measured, and more than twice as thinly', () => {
+        for (const step of [1, 1.6, 7.2, 20]) expect(late(PROGRAM, every(step)).cause, `one every ${step} ms`).toBe('genie');
     });
     it('the row says it on Windows alone', () => {
         const row = readFileSync(resolve('scripts/ui-lag-cdp.mjs'), 'utf8');
