@@ -50,7 +50,7 @@ describe('the first run', () => {
     });
 
     it('signed in to Tynn: the same one invitation, with the Contacts tab beside it (Tynn #1555); signed out, no tab', () => {
-        const contacts = { read: async () => ({ machine: 'alphar', contacts: [], invitations: [], agents: [], trouble: null }), subscribe: () => () => {} } as unknown as ContactsBridge;
+        const contacts = { read: async () => ({ machine: 'alphar', contacts: [], unsaved: [], invitations: [], agents: [], trouble: null }), subscribe: () => () => {} } as unknown as ContactsBridge;
         const signed = (tynnSignedIn: boolean) => render(snapshot({ workspaces: [], agents: [] }), { contacts, features: { ...EMPTY_FEATURES, integrations: { tynnSignedIn, tynn: { user: null }, github: { status: 'signed-out' } } as unknown as FeatureData['integrations'] } });
         expect(signed(true)).toContain('data-dashboard-tab="contacts"');
         expect(invitations(signed(true))).toBe(1);

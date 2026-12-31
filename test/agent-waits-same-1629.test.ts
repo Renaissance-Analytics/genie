@@ -46,6 +46,21 @@ function any(seed: number): Case {
     return { ids, waiters, at, waits: (id) => all.get(id)!, show: show(ids, waiters, at, (id) => all.get(id)!) };
 }
 
+/** Who still works of those that `b` waits for, itself or through others; the one that asks does not count. `null` = nobody. */
+function workFrom(b: string, me: string, waits: (id: string) => readonly Wait[], at: ReadonlyMap<string, HelperAt>, now: number): string | null {
+    const all = new Set([b]);
+    for (const id of all) for (const w of waits(id)) {
+        if (w.on === null) { if (w.until !== null && w.until > now) return `${id}, for ${w.what!}`; continue; }
+        if (w.onlyWhileItWorks || w.on === me) continue;
+        const how = at.get(w.on)!;
+        if (how === 'works' || how === 'asks') return w.on;
+        if (how === 'rests' && w.read) all.add(w.on);
+    }
+    return null;
+}
+/** The rule of Genie, with the second one deciding every case, however small. */
+class Second extends AgentWaits { constructor(ports: AgentWaitsPorts) { super({ ...ports, steps: { most: -1, few: -1 } }); } }
+
 /** What each of them hears at each look, nothing else changing. */
 function heard(c: Case, Rule: new (ports: AgentWaitsPorts) => { read(id: string): Reading }): string[][] {
     let now = NOW;
@@ -60,13 +75,24 @@ function heard(c: Case, Rule: new (ports: AgentWaitsPorts) => { read(id: string)
 /** The same through the look at everybody: who is told what, who goes on, what each page says. One that is told works from then on, now and then ends its turn, and is not told of the same again. */
 class World {
     readonly #c: Case; readonly #roll: () => number; readonly #idle: number;
-    readonly at: Map<string, HelperAt>; readonly told = new Set<string>(); readonly log: string[] = []; readonly rule: { check(): void; words(id: string): string | null };
+    readonly at: Map<string, HelperAt>; readonly told = new Set<string>(); readonly log: string[] = [];
+    /** How often one was told that another one rests, how often of the same wait again, and those told while that one's work could still be waited for. */
+    readonly rests = { told: 0, twice: 0, early: [] as string[] };
+    readonly rule: { check(): void; words(id: string): string | null };
     #now = NOW; #out: string[] = [];
     constructor(c: Case, Rule: new (ports: AgentWaitsPorts) => { check(): void; words(id: string): string | null }, seed: number) {
         this.#c = c; this.#roll = dice(seed); this.#idle = seed % 2 === 0 ? 0 : 0.05; this.at = new Map(c.at);
         const at = this.at, out = (line: string): void => { this.#out.push(line); };
         this.rule = new Rule({ now: () => this.#now, schedule: () => () => undefined, waiters: () => c.waiters.filter((id) => at.get(id) === 'rests'), waits: (id) => this.waits(id), helper: (id) => at.get(id)!, busy: (id) => at.get(id) === 'works', name: (id) => id,
-            tell: (id, text) => { out(`${id} told ${text}`); at.set(id, 'works'); return true; }, markTold: (id, w) => { this.told.add(this.#key(id, w)); }, resume: (id) => { out(`${id} goes on`); }, log: (line) => { this.log.push(line); } });
+            tell: (id, text) => { out(`${id} told ${text}`); at.set(id, 'works'); return true; }, markTold: (id, w) => {
+                if (w.on !== null && w.read && at.get(w.on) === 'rests') {
+                    this.rests.told += 1;
+                    const work = workFrom(w.on, id, (x) => this.waits(x), at, this.#now);
+                    if (work !== null) this.rests.early.push(`${id} was told of ${w.on}, and ${work} works`);
+                }
+                if (this.told.has(this.#key(id, w))) this.rests.twice += 1;
+                this.told.add(this.#key(id, w));
+            }, resume: (id) => { out(`${id} goes on`); }, log: (line) => { this.log.push(line); } });
     }
     #key(id: string, w: Wait): string { return `${id} ${w.on!} ${w.mail ?? w.since}`; }
     waits(id: string): readonly Wait[] { return this.#c.waits(id, this.#now).map((w) => (w.on !== null && this.told.has(this.#key(id, w)) ? { ...w, told: true } : w)); }
@@ -122,5 +148,48 @@ describe('the answers are those of before, but where nobody was ever told', () =
         expect(asked, 'one asked about alone').toEqual([]);
         expect({ sooner: n.sooner, other: n.other }).toEqual({ sooner: 0, other: 0 });
         expect(lines, 'the first rule decided them all').toEqual([]);
+    }, 1_500_000);
+});
+
+/** The cases above are small, so the first rule decided them all. Here the second one does: it may tell of a wait at another look than the first, but never while there is work that it could still wait for. */
+describe('the second rule, on the same small cases: nobody is told while work can still be reached', () => {
+    it('CONTROL: that is seen', () => {
+        const wait = (on: string): Wait => ({ on, what: null, mail: `m${on}`, since: NOW, until: null, read: true, told: false, onlyWhileItWorks: false }), waits = (id: string): readonly Wait[] => ({ a: [wait('b')], b: [wait('c'), wait('a')], c: [] }[id] ?? []);
+        expect(workFrom('b', 'a', waits, new Map([['a', 'rests'], ['b', 'rests'], ['c', 'works']]), NOW)).toBe('c');
+        expect(workFrom('b', 'a', waits, new Map([['a', 'works'], ['b', 'rests'], ['c', 'rests']]), NOW)).toBeNull();
+    });
+    for (const [kind, make] of [['waits from mail', byMail], ['any waits', any]] as const) it(kind, () => {
+        const CASES = 40_000, early: string[] = [], firsts: string[] = [];
+        let told = 0, twice = 0, other = 0;
+        for (let seed = 1; seed <= CASES; seed += 1) {
+            const c = make(seed * 7_919);
+            // Asked about alone, look after look, nothing else changing.
+            let now = NOW;
+            const w = new Second({ now: () => now, schedule: () => () => undefined, waiters: () => c.waiters, waits: (id) => c.waits(id, now), helper: (id) => c.at.get(id)!, busy: (id) => c.at.get(id) === 'works', name: (id) => id, tell: () => true, markTold: () => undefined, resume: () => undefined });
+            for (let i = 0; i < LOOKS; i += 1) {
+                for (const id of c.waiters) {
+                    const r = w.read(id);
+                    if (r.state === 'tell') for (const e of r.ended) if (e.why === 'rest' || e.why === 'circle') {
+                        told += 1;
+                        const work = workFrom(e.wait.on!, id, (x) => c.waits(x, now), c.at, now);
+                        if (work !== null) early.push(`seed ${seed}, look ${i + 1}: ${id} is told of ${e.wait.on!}, and ${work} works; ${c.show}`);
+                    }
+                }
+                now += REST_MS;
+            }
+            other += Number(JSON.stringify(heard(c, Second)) !== JSON.stringify(heard(c, AgentWaits)));
+            // And all of them, with turns that begin and end.
+            const world = new World(c, Second, seed);
+            for (let i = 0; i < 2 * LOOKS; i += 1) { world.look(); world.pass(); }
+            told += world.rests.told; twice += world.rests.twice;
+            for (const line of world.rests.early) early.push(`seed ${seed}: ${line}; ${c.show}`);
+            if (world.log.length !== 1 || !world.log[0]!.includes('second rule')) firsts.push(c.show);
+        }
+        console.log(`SEEN ${kind}, the second rule: ${CASES} cases, told ${told} times that another one rests, ${early.length} of them while it could still wait for work, ${twice} twice; other words than the first rule at some look in ${other} cases`);
+        for (const line of early.sort((x, y) => x.length - y.length).slice(0, 5)) console.log(`CASE early, ${kind}: ${line}`);
+        expect(told, 'the cases have something to say').toBeGreaterThan(CASES / 10);
+        expect(firsts.slice(0, 3), 'the second rule decided them all').toEqual([]);
+        expect(early.slice(0, 5)).toEqual([]);
+        expect(twice).toBe(0);
     }, 1_500_000);
 });
