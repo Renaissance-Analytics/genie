@@ -424,9 +424,9 @@ probe "a-stopped-agent-stays-stopped" src/main/host-tynn-recovery.ts \
     "        if (!live || live.running === false) { owed.delete(id); since.delete(id); return; }" "" \
     test/host-tynn-recovery.test.ts "A STOPPED AGENT IS NOT STARTED"
 
-probe "the-heard-thread-is-resumed" src/main/host-tynn-recovery.ts \
-    "threadId: ports.threadOf(id) ?? known.threadId" "threadId: known.threadId" \
-    test/host-tynn-recovery.test.ts "A THREAD THE HOST HEARD WITH NO WINDOW"
+probe "the-conversation-on-the-record-is-resumed" src/main/host-tynn-recovery.ts \
+    "        const record = ports.record(id);" "        const kept = ports.record(id), record = kept && { ...kept, threadId: null };" \
+    test/host-tynn-recovery.test.ts "the conversation on its record is the one it goes on with"
 
 probe "it-keeps-asking-while-someone-waits" src/main/host-tynn-recovery.ts \
     "            await ports.recheck().catch(() => {});" "" \

@@ -925,14 +925,20 @@ const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagen
 
 /** An agent that was ended in order to be started again, and is not up yet (`SessionHost.#startsAgain`). `stopped`: by the person since. */
 interface StartsAgain {
+    /** How many are at it now, and how many were taken since that stop. */
     tries: number;
+    taken: number;
     readonly accepts: PromptAccepts;
     readonly cut: boolean;
     readonly failed?: { readonly prompt: OverloadedPrompt; kept: boolean } | undefined;
     stopped?: { readonly cutting: boolean; readonly kept: Set<string> } | undefined;
 }
-/** One try to start such an agent again. `over`: it ended, with a start or without. `wanted`: asked right before the start; not once the person pressed Stop. */
-export interface AgainTry { over(): void; wanted(): boolean }
+/**
+ * One try to start such an agent again. `over`: it ended, with a start or without. `wanted`: asked right before the start; not once the person
+ * pressed Stop. One that `yields` is not wanted either once the agent was started, or a later try was taken since the same stop (Tynn #1685);
+ * that later one still is.
+ */
+export interface AgainTry { over(): void; wanted(how?: { readonly yields: true }): boolean }
 
 export class SessionHost {
     /** Serialises one agent's draft actions: two rapid Send presses must never deliver the same draft twice. */
@@ -1087,8 +1093,8 @@ export class SessionHost {
     readonly #verdicts = new Map<AgentId, StopVerdict>();
     /** A previous run's processes that a stop could not end: no new run starts beside them. */
     readonly #leftovers = new Map<AgentId, readonly ProcessInfo[]>();
-    readonly #onThreadId: ((agentId: AgentId, threadId: string) => void) | undefined;
-    readonly #onCarryOverSent: ((agentId: AgentId) => void) | undefined;
+    readonly #onThreadId: ((agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void) | undefined;
+    readonly #onCarryOverSent: ((agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void) | undefined;
     readonly #onRedockSent: ((agentId: AgentId, at: string) => void) | undefined;
     readonly #comms: ((agentId: AgentId, since: number) => Comms | null) | undefined;
     readonly #heldElsewhere: ((record: AgentRecord) => string | null) | undefined;
@@ -1120,9 +1126,9 @@ export class SessionHost {
          * ever writes a thread id down and every restart begins a new conversation while every
          * test about resume passes.
          */
-        onThreadId?: (agentId: AgentId, threadId: string) => void;
-        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. */
-        onCarryOverSent?: (agentId: AgentId) => void;
+        onThreadId?: (agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void;
+        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. `sent` is which one. */
+        onCarryOverSent?: (agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void;
         onRedockSent?: (agentId: AgentId, at: string) => void;
         /**
          * The agent's record AS IT IS NOW (the registry's), for what is decided per call rather than at start — a Claude
@@ -1704,8 +1710,9 @@ export class SessionHost {
      */
     againTry(agentId: AgentId): AgainTry {
         const again = this.#startsAgain.get(agentId);
-        if (!again) return { over: () => undefined, wanted: () => true };
+        if (!again) return { over: () => undefined, wanted: (how) => how?.yields !== true };
         again.tries += 1;
+        const mine = again.taken += 1;
         let over = false;
         return {
             over: () => {
@@ -1716,7 +1723,7 @@ export class SessionHost {
                 if (this.#stoppedTries.get(agentId) === again) this.#stoppedTries.delete(agentId);
                 if (this.#startsAgain.get(agentId) === again && !this.#blockedStarts.has(agentId)) this.#startsAgain.delete(agentId);
             },
-            wanted: () => again.stopped === undefined,
+            wanted: (how) => again.stopped === undefined && (how?.yields !== true || (again.taken === mine && this.#startsAgain.get(agentId) === again)),
         };
     }
     /**
@@ -2156,7 +2163,7 @@ export class SessionHost {
             clock: () => this.#clock(),
             ...(record.threadId ? { resumeSessionId: record.threadId } : {}),
             // A provider switch's carry-over, attached once to this run's first prompt that goes (Tynn story #380).
-            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id) } : {}),
+            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id, record.carryOver!) } : {}),
             ...(record.redockAt ? { redockAt: record.redockAt, onRedockSent: (at: string) => this.#onRedockSent?.(record.id, at) } : {}),
             ...(this.#processTree ? { processTree: this.#processTree } : {}),
             onSpawned: (processes) => this.#lifecycle?.spawned(record.id, entry.run, processes),
@@ -2273,7 +2280,7 @@ export class SessionHost {
                     this.unusableThreadIds.set(record.id, threadId);
                     return;
                 }
-                this.#onThreadId?.(record.id, threadId);
+                this.#onThreadId?.(record.id, threadId, record.provider);
             },
             onEvent: (event: StreamEvent, meta) => {
                 // A TURN TOOK ITS NUMBER: kept on the record now, so a turn cut off before it ends is never numbered again.
@@ -4709,7 +4716,7 @@ export class SessionHost {
 
         if (options.again === true) {
             const { session } = entry, move = this.#moving.has(agentId) ? this.#cutByMove.get(agentId) : undefined;
-            this.#startsAgain.set(agentId, { tries: 0, accepts: entry.accepts, cut: move ? move.of.turnCut : (session.inTurn && !session.limitIdle) || (options.setting === true && !session.running && entry.midTurn === true), failed: options.failed });
+            this.#startsAgain.set(agentId, { tries: 0, taken: 0, accepts: entry.accepts, cut: move ? move.of.turnCut : (session.inTurn && !session.limitIdle) || (options.setting === true && !session.running && entry.midTurn === true), failed: options.failed });
         }
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
