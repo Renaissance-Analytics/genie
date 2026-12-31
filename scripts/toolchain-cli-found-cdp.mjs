@@ -469,7 +469,8 @@ try {
     await goTo('#genie://settings/toolchain');
     const idle = `Boolean(document.querySelector('[data-action="toolchain-check-updates"]:not([disabled])'))`;
     const over4 = await waitFor(cdp, idle, 60_000);
-    program(broken, 'codex', `setTimeout(() => {}, 600_000);`);
+    const askedPids = join(root, 'silent-codex.txt');
+    program(broken, 'codex', `if (process.argv[2] === '--version') require('node:fs').appendFileSync(${JSON.stringify(askedPids)}, process.pid + ' '); setTimeout(() => {}, 600_000);`);
     check(over4 && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
     // It holds nobody up (Tynn #1769): the check is over with the others, and its own card goes on alone.
     const pressed5 = Date.now();
@@ -477,6 +478,11 @@ try {
     const over5 = await waitFor(cdp, idle, 60_000), took5 = Date.now() - pressed5, alone = await says('codex');
     check(began5 && over5 && /Still checking/.test(alone.card ?? ''), '5g-the-check-is-over-and-its-card-goes-on-alone', JSON.stringify({ took: took5, card: alone.card }));
     await part(cdp, '[data-tool-card="codex"]', '20-card-still-checking');
+    // Pressed again and again it is asked anew, and the run before is ended: they do not pile up.
+    let pressed = 1;
+    while (pressed < 5 && await click(cdp, '[data-action="toolchain-check-updates"]') && await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50) && await waitFor(cdp, idle, 60_000)) pressed += 1;
+    const runs5 = readOr(askedPids).split(' ').filter(Boolean).map(Number), alive5 = runs5.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+    check(pressed === 5 && runs5.length >= 5 && alive5.length <= 1, '5i-five-presses-leave-one-run-of-it', JSON.stringify({ pressed, started: runs5.length, alive: alive5.length }));
     await cdp.evaluate(() => { window.__stop1769 = 0; new MutationObserver(() => { if (document.querySelector('[data-action="toolchain-check-stop"]')) window.__stop1769 += 1; }).observe(document.body, { subtree: true, childList: true, attributes: true }); return true; });
     const silent = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('did not answer in time') === true`, 180_000, 500);
     const quiet = await says('codex');

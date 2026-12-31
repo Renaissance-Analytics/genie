@@ -71,6 +71,20 @@ describe('what is newest, while a page waits (Tynn #984)', () => {
         expect(newest.drop('codex')).toBe(false);
     });
 
+    it('asked anew: the first question is ended, and whoever still waits for it gets the newer answer (Tynn #1769)', async () => {
+        const answers: Array<(v: Latest | null) => void> = [], signals: AbortSignal[] = [];
+        const newest = new Soon<Latest>((_tool, _installed, signal) => new Promise((resolve) => { answers.push(resolve); signals.push(signal); }), () => {});
+        const waits = newest.fully('codex');
+        void newest.soon('codex');
+        expect(answers).toHaveLength(1);
+        newest.drop('codex');
+        void newest.soon('codex');
+        expect(signals.map((s) => s.aborted)).toEqual([true, false]);
+        await vi.advanceTimersByTimeAsync(0);
+        answers[1]!(NEW);
+        expect(await waits).toEqual(NEW);
+    });
+
     it('an answer for one version is not another’s', async () => {
         const { newest, answers } = asked();
         void newest.soon('php', '8.4.1');

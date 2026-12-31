@@ -13,6 +13,7 @@ import { diagnose, switchDriver, type AgentOpsPorts } from '../src/main/agent-op
 import { runCliRepair } from '../src/main/cli-repair.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { ProviderHealthBook, checkProviderHealth, realProviderHealthPorts, type ProviderHealthPorts } from '../src/main/provider-health.js';
+import { execFileRunner, setExecRoute } from '../src/main/toolchain-runner.js';
 import { missingCli, providerBinary, providerStartProblem } from '../src/main/session-host.js';
 
 /*
@@ -374,6 +375,39 @@ describe('a check of many waits a few seconds for each', () => {
             await vi.waitFor(() => expect(came).toEqual(['codex']), 5_000);
             expect(await tc.probeTool!('codex')).toMatchObject({ tool: 'codex', installed: null, unanswered: true });
         } finally { rmSync(home, { recursive: true, force: true }); }
+    }, 60_000);
+
+    // Each press asks anew, and `codex --version` may take a minute: without an end to the one before, ten of them ran side by side.
+    it('pressed again and again, one silent program runs once at a time, not once for each press', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'genie-1769-'));
+        let running = 0, most = 0, started = 0;
+        setExecRoute({
+            exec: (binary, args, options) => {
+                if (!/codex/.test([binary, ...args].join(' '))) return Promise.reject(Object.assign(new Error(`spawn ${binary} ENOENT`), { code: 'ENOENT' }));
+                if (options?.signal?.aborted) return Promise.reject(Object.assign(new Error('ended'), { code: 'ABORT_ERR' }));
+                running += 1; started += 1; most = Math.max(most, running);
+                return new Promise((_, reject) => {
+                    const end = (code: string) => { clearTimeout(timer); running -= 1; reject(Object.assign(new Error(code), { code })); };
+                    const timer = setTimeout(() => end('ETIMEDOUT'), options?.timeoutMs ?? 20_000);
+                    options?.signal?.addEventListener('abort', () => end('ABORT_ERR'), { once: true });
+                });
+            },
+            stream: () => ({ stop: () => {} }),
+        });
+        try {
+            const book = new ProviderHealthBook(async (provider, _own, signal) => { await execFileRunner('codex', ['--version'], { timeoutMs: 60_000, ...(signal ? { signal } : {}) }).catch(() => null); return { ...silent, provider }; });
+            const tc = nativeFeatureToolchain({
+                home, providerHealth: book, busy: () => {}, activity: async () => ({ agents: [], processes: [], services: [] }) as never, download: async () => { throw new Error('offline'); },
+            });
+            for (let i = 0; i < 5; i++) expect(await tc.checkTool!('codex')).toBeNull();
+            expect({ most, running, started: started >= 5 }).toEqual({ most: 1, running: 1, started: true });
+            // The health check's own question ends the same way.
+            void book.refresh('claude');
+            await Promise.resolve();
+            const before = running;
+            book.askAnew('claude');
+            expect(running).toBe(before - 1);
+        } finally { setExecRoute(null); rmSync(home, { recursive: true, force: true }); }
     }, 60_000);
 
     // Genie looks after its Composer by itself, half a minute after its start: that says nothing of Codex, which was then asked for a second minute.
