@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { withCodex } from '../scripts/two-genies-relay.mjs';
 import { linuxRow, linuxRows, linuxSh, windowsFunction, windowsPs1, windowsRows } from './helpers/ci-scripts.js';
 
 /*
@@ -121,6 +122,19 @@ describe('composer-page, asked for by name', () => {
         expect(body).toMatch(/if \(\$LASTEXITCODE -ne 0\) \{ throw 'no PHP/);
         expect(body).toContain("node scripts/ci/counted-row.mjs 'composer-page' node scripts/composer-page-cdp.mjs (Join-Path $Out 'composer-page')");
         expect(windowsCeiling('composer-page')).toBeGreaterThan(cap('composer-page'));
+    });
+});
+
+describe('which Codex a Genie of a pair is given', () => {
+    // On Windows the rows of one run share an environment, and the row that starts the app leaves its own Codex chosen there.
+    const left = { PATH: 'a', GENIE2_CODEX_BINARY: 'left by an earlier row' };
+    it('none when the row chooses none, whatever an earlier row left (Tynn #1629)', () => {
+        expect(withCodex(left, null, 'stub')).toEqual({ PATH: 'a' });
+        expect(left.GENIE2_CODEX_BINARY).toBe('left by an earlier row');
+    });
+    it('the stand-in, or the one the row names', () => {
+        expect(withCodex(left, undefined, 'stub')).toEqual({ PATH: 'a', GENIE2_CODEX_BINARY: 'stub' });
+        expect(withCodex({ PATH: 'a' }, 'its own', 'stub')).toEqual({ PATH: 'a', GENIE2_CODEX_BINARY: 'its own' });
     });
 });
 

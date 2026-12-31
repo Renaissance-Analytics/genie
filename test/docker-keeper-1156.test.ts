@@ -136,3 +136,57 @@ describe('Docker goes away with Genie running', () => {
         expect(w.starts).toBe(0);
     });
 });
+
+describe('Start Docker pressed in Genie where Docker needs a password (Linux): the start is another’s, and the Services tab says it (Tynn #1629)', () => {
+    /** The start under way until `done`; Docker answers from then on, or does not. */
+    const pressed = (x: ReturnType<typeof world>) => {
+        let done!: (up: boolean) => void;
+        const start = new Promise<boolean>((r) => { done = r; }).then((up) => { x.w.up = up; return up ? 'started' : 'refused'; });
+        return { said: x.keeper.startedBy(() => start), done };
+    };
+    it('“Docker is starting” from the press until it answers, never “not running”; then the engines are looked at, once', async () => {
+        const x = world({ canStart: false });
+        await x.keeper.ensure('boot');
+        const p = pressed(x);
+        expect(x.keeper.view()).toEqual({ state: 'starting', since: 1_000_000 });
+        // Whoever looks meanwhile does not take the words away, and does not wait for the person's password.
+        expect((await x.keeper.look()).ok).toBe(false);
+        expect((await x.keeper.ensure('work')).ok).toBe(false);
+        expect(x.keeper.view()).toMatchObject({ state: 'starting' });
+        p.done(true);
+        expect(await p.said).toBe('started');
+        x.keeper.seen();
+        expect([x.keeper.view(), x.w.cameUp, x.w.starts]).toEqual([null, 1, 0]);
+        expect(x.w.views.map((v) => v?.state ?? null)).toEqual(['down', 'starting', null]);
+    });
+    it('nobody had asked for Docker before: the same', async () => {
+        const x = world({ canStart: false });
+        const p = pressed(x);
+        expect(x.keeper.view()).toMatchObject({ state: 'starting' });
+        p.done(true);
+        await p.said;
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
+    });
+    it('it answers before the start itself has ended: no longer “starting”, and the engines are looked at once', async () => {
+        const x = world({ canStart: false });
+        await x.keeper.ensure('boot');
+        const p = pressed(x);
+        x.w.up = true;
+        x.keeper.seen();
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
+        p.done(true);
+        await p.said;
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
+        expect(x.w.views.map((v) => v?.state ?? null)).toEqual(['down', 'starting', null]);
+    });
+    it('the password was not given, or the start failed: Docker is down again, as it was said before', async () => {
+        const x = world({ canStart: false });
+        await x.keeper.ensure('boot');
+        const before = x.keeper.view(), p = pressed(x);
+        p.done(false);
+        expect(await p.said).toBe('refused');
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([before, 0]);
+        await expect(x.keeper.startedBy(async () => { throw new Error('no window'); })).rejects.toThrow('no window');
+        expect(x.keeper.view()).toEqual(before);
+    });
+});
