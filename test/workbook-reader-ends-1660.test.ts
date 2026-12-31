@@ -36,7 +36,7 @@ function begun() {
     void (ask('genie:workbook-over', [], id) as Promise<unknown>).then((end) => { heard.push(end); });
     ask('genie:workbook-begin', [port()], id);
     const child = at.forked.at(-1)?.child as Child;
-    const starts = () => { child.pid = 2_147_000_000 + count; child.emit('spawn'); };
+    const starts = () => { child.pid = 2_147_000_000 + count; child.emit('spawn'); child.emit('message', 'here'); };
     return { id, heard, child, starts, exits: async (code: number) => { child.emit('exit', code); await Promise.resolve(); await Promise.resolve(); } };
 }
 beforeAll(() => { serveWorkbookReads(); });
@@ -56,6 +56,8 @@ describe('what the page hears', () => {
     it('one that is gone before it began was not started; one that is gone later ended by itself', async () => {
         const never = begun(); await never.exits(1);
         expect(never.heard).toEqual(['not-started']);
+        const broken = begun(); broken.child.emit('spawn'); await broken.exits(1);
+        expect(broken.heard).toEqual(['not-started']);
         const later = begun(); later.starts(); await later.exits(1);
         expect(later.heard).toEqual(['crashed']);
     });
@@ -93,8 +95,23 @@ describe('how it is started and ended', () => {
         await early.exits(0);
     });
 
+    it('what app says a moment after one of them is gone is still about it; after that it is about another', async () => {
+        const one = begun(); one.starts();
+        ask('genie:workbook-stop', [], one.id, false);
+        vi.useFakeTimers();
+        one.child.emit('exit', 0);
+        const said = { name: 'Genie workbook reader', reason: 'killed' };
+        expect([readerEnds.has(said), readerEnds.has(said), readerEnds.has({ ...said })]).toEqual([true, true, false]);
+        const next = begun(); next.starts();
+        ask('genie:workbook-stop', [], next.id, false);
+        next.child.emit('exit', 0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(readerEnds.has({ ...said })).toBe(false);
+    });
+
     it('it ends when the page has closed its channel', () => {
         expect(readFileSync('src/main/workbook-process.ts', 'utf8')).toContain("port.on('close', () => { process.exit(0); });");
+        expect(readFileSync('src/main/workbook-process.ts', 'utf8')).toContain("process.parentPort.postMessage('here');");
     });
 });
 
@@ -115,17 +132,26 @@ describe('what is kept of it', () => {
         expect([k.records, k.lines]).toEqual([[], []]);
     });
 
-    it.each([['crashed', gone('crashed')], ['out of memory', gone('oom')], ['ended by something else', gone('killed')], ['another process of Genie', gone('killed', 'Audio Service')]] as const)('one that is %s is recorded and in the log', (_name, details) => {
+    it.each([['crashed', gone('crashed')], ['out of memory', gone('oom')], ['ended by something else', gone('killed')]] as const)('one that is %s is recorded and in the log', (_name, details) => {
         const ends = new OwnEnds(NAME), k = kept(ends);
         ends.ended(); k.says(gone('killed'));
         k.says(details);
         expect([k.records.length, k.lines]).toEqual([1, [details.reason]]);
     });
 
-    it('one that crashes while another is being ended is recorded', () => {
+    it('one that Genie ended, of which nothing is said, does not hide the next one', () => {
+        vi.useFakeTimers();
+        const ends = new OwnEnds(NAME), k = kept(ends), gone1 = ends.ended();
+        gone1();
+        vi.advanceTimersByTime(1_000);
+        k.says(gone('killed'));
+        expect([k.records.length, k.lines]).toEqual([1, ['killed']]);
+    });
+
+    it.each([['one that crashes', gone('crashed')], ['another process of Genie', gone('killed', 'Audio Service')]] as const)('%s while a reader is being ended is recorded', (_name, details) => {
         const ends = new OwnEnds(NAME), k = kept(ends);
-        ends.ended(); k.says(gone('crashed')); k.says(gone('killed'));
-        expect([k.records.length, k.lines]).toEqual([1, ['crashed']]);
+        ends.ended(); k.says(details); k.says(gone('killed'));
+        expect([k.records.length, k.lines]).toEqual([1, [details.reason]]);
     });
 
     it('the window asks it in both places', () => {

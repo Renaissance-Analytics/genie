@@ -12,3 +12,4 @@ process.parentPort.once('message', (event: { readonly ports: readonly MessagePor
     port.on('close', () => { process.exit(0); });
     port.start();
 });
+process.parentPort.postMessage('here');
