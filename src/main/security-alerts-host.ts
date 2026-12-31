@@ -10,6 +10,8 @@ export interface SecurityAlertsPorts {
     readonly book: SecurityNoticeBook;
     /** An alert's own record on GitHub, on the person's sign-in; it throws when GitHub cannot be read. */
     readonly read: (path: string) => Promise<unknown>;
+    /** The Tynn projects with an awake workspace here (main/awake-projects.ts, Tynn #1662). Absent = every project is here. */
+    readonly awake?: () => ReadonlySet<string>;
     readonly every?: (run: () => void, ms: number) => () => void;
 }
 
@@ -22,17 +24,40 @@ export interface SecurityAlertsPorts {
 export class SecurityAlertsHost implements IssueWatchSecurity {
     readonly #ports: SecurityAlertsPorts;
     #pass: Promise<void> | null = null;
+    #awake: ReadonlySet<string> | null = null;
+    readonly #woke = new Set<(projectIds: readonly string[]) => void>();
 
     constructor(ports: SecurityAlertsPorts) {
         this.#ports = ports;
+        this.look();
+    }
+
+    /** Which workspaces are awake, read again: at the start, when one falls asleep or wakes, and with the clock. */
+    look(): void {
+        if (!this.#ports.awake) return;
+        const now = this.#ports.awake(), was = this.#awake;
+        this.#awake = now;
+        const back = this.#ports.book.here(now);
+        if (back.length > 0) this.#reread(back);
+        const woke = [...now].filter((id) => was !== null && !was.has(id));
+        if (woke.length > 0) for (const l of [...this.#woke]) l(woke);
+    }
+
+    here(projectId: string): boolean {
+        return this.#awake?.has(projectId) ?? true;
+    }
+
+    onWoke(listener: (projectIds: readonly string[]) => void): () => void {
+        this.#woke.add(listener);
+        return () => { this.#woke.delete(listener); };
     }
 
     heard(alerts: readonly SecurityAlert[]): void {
         if (this.#ports.book.add(alerts)) this.#reread(alerts.map((a) => a.key));
     }
 
-    listed(keys: readonly string[]): void {
-        const again = this.#ports.book.listed(keys);
+    listed(projectId: string, keys: readonly string[]): void {
+        const again = this.#ports.book.listed(keys, projectId);
         if (again.length > 0) this.#reread(again);
     }
 
@@ -69,7 +94,7 @@ export class SecurityAlertsHost implements IssueWatchSecurity {
     /** The passes and the clock, from now; the answer stops them. */
     start(): () => void {
         const every = this.#ports.every ?? ((run, ms) => { const timer = setInterval(run, ms); timer.unref?.(); return () => { clearInterval(timer); }; });
-        const stops = [every(() => { this.#all(); }, SECURITY_RECHECK_MS), every(() => { this.#ports.book.tick(); }, SECURITY_TICK_MS)];
+        const stops = [every(() => { this.#all(); }, SECURITY_RECHECK_MS), every(() => { this.look(); this.#ports.book.tick(); }, SECURITY_TICK_MS)];
         this.#all();
         return () => { for (const stop of stops) stop(); };
     }
