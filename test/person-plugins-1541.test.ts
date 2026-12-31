@@ -126,6 +126,12 @@ describe('the plugins of the account', () => {
         expect((await persons()).allowed).toContainEqual({ path: one, source: 'alpha@synced' });
     });
 
+    it('an account’s folder that is reached through a link: each is given by its real folder', async () => {
+        const one = fetched('alpha');
+        symlinkSync(own.home, join(root, 'way'), 'junction');
+        expect(await persons({ configDir: join(root, 'way', '.claude') })).toEqual({ allowed: [{ path: one, source: 'alpha@synced' }], leftOut: [] });
+    });
+
     it('a folder of that name in the project is not the account’s', async () => {
         fetched('kit', 'kit', join(ws, '.claude', 'plugins', 'synced', ID));
         expect(await persons()).toEqual({ allowed: [], leftOut: [] });
@@ -498,6 +504,22 @@ describe('an agent on such an account', () => {
             expect(host.stop(record.id)).toBe(true);
             u.letItEnd(); await tick(400);
             expect(runs).toHaveLength(1);
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            await host.deliverOwed(record.id);
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(200);
+            expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
+        }, 60_000);
+
+        it('the same, and Genie itself is started again before their own Start: it is still told, once', async () => {
+            const u = await stillEnding(false);
+            expect(host.stop(record.id)).toBe(true);
+            u.letItEnd();
+            await vi.waitFor(() => { expect(chat()).toContain(SYNCED_CUT); }, slow);
+            host.stopAll(); await host.settled();
+            expect(runs).toHaveLength(1);
+            host = makeHost();
             expect(host.start(record, ws)).toEqual({ ok: true });
             await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
             await host.deliverOwed(record.id);
