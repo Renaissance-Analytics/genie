@@ -332,7 +332,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
         {beside ? (
             // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): asked beside the chip, open or not, with one click to switch. The way back to
             // the account that was left is offered in the same place (Tynn #1428), and is a warning only when it failed.
-            <span data-accounts-active-out="" role="status" data-title-fits="" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
+            <span data-accounts-active-out="" role="status" data-title-fits="" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${LESS.kept} ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className={`min-w-20 max-w-[26rem] truncate ${LESS.words}`} title={beside.words}>{beside.words}</span>
                 <HostButton action="accounts.switch" of={beside.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account" className="shrink-0 whitespace-nowrap" labelClassName="whitespace-pre"
                     aria-label={beside.back ? 'Switch back' : `Switch to ${beside.switchTo.label}`}

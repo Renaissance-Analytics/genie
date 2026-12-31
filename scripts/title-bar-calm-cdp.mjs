@@ -420,6 +420,9 @@ try {
             // The window's own buttons: three on Windows, 138 px in a window of that width.
             if (WIN) check(`${name}-${width}-own-buttons`, b.inset >= 120 && b.inset <= 160, 'the window’s own buttons take the room they have in a window of this width', { inset: b.inset });
             // A window of 1024 has one row, also with its own buttons in it, whatever stands there.
+            // On one row there is room to say which account it is, beside its figure and the Switch.
+            const names = await page.evaluate((s) => Math.round(document.querySelector(`${s} [data-account-chip-label]`)?.getBoundingClientRect().width ?? 0), CHIP);
+            if (width >= 1024) check(`${name}-${width}-names-the-account`, names >= 60, 'the pill says which account it is', { px: names });
             if (width >= 1024) check(`${name}-${width}-one-row`, b.height === 36 && !b.second, 'one row of 36 px', { height: b.height, second: b.second });
             for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
             await theme('light');
