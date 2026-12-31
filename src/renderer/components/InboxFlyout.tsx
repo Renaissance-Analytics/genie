@@ -13,6 +13,7 @@ import type { AskedRecord } from '../../main/attention-store.js';
 import type { InboxMessage } from '../../main/inbox-store.js';
 import type { InboxSearchResult, InboxSection, InboxThreadView } from '../features.js';
 import type { AddedLater } from '../adding.js';
+import { CHOSEN_IN_DARK } from './button-tints.js';
 import { formatSize } from './FeatureSurfaces.js';
 import { HostButton, lineLost } from './HostButton.js';
 import { pressOfFeature } from '../../core/feature-press.js';
@@ -277,6 +278,7 @@ function ThreadName({ names, className }: { names: readonly string[]; className:
 }
 /** What can be pressed in the inbox's own bars looks like it: a bare word or icon does not (Tynn #1646). */
 const EDGE = 'border border-[var(--border-2)]';
+const CHOSEN = `border border-[var(--violet-400)] bg-[var(--violet-500)]/15 dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}`;
 const THREAD_PRESS = pressOfFeature({ kind: 'inbox.thread', limit: THREAD_PAGE });
 
 /** Hook-free: everything on screen comes in as props, so a test can render and press it. */
@@ -454,7 +456,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                         <Input data-inbox-search="" value={p.query} placeholder="Search names and messages…" onValueChange={p.onQuery} aria-label="Search the AgentInbox" />
                         <div className="flex flex-wrap gap-1">
                             {THREAD_FILTERS.map((f) => (
-                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)} className={EDGE}>
+                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)} className={p.filter === f ? CHOSEN : EDGE}>
                                     {`${FILTER_LABEL[f]} ${counts[f]}`}
                                 </Button>
                             ))}
