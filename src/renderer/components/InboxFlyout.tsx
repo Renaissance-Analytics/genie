@@ -263,8 +263,20 @@ function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((
     );
 }
 
-/** A thread's name: the agent of a direct one, both of the others. */
-const titleOf = (t: ThreadSummary): string => (t.withHuman ? (t.a === HUMAN ? t.bName : t.aName) : `${t.aName} ⇄ ${t.bName}`);
+/** Whose thread it is: the agent of a direct one, both of the others. */
+const namesOf = (t: ThreadSummary): readonly string[] => (t.withHuman ? [t.a === HUMAN ? t.bName : t.aName] : [t.aName, t.bName]);
+/** A thread's name on one line, whole in its tooltip. Of two names each is cut by itself: a short one keeps its width, the long one has the rest, and the arrow is always there. */
+function ThreadName({ names, className }: { names: readonly string[]; className: string }) {
+    const [first, second] = names;
+    if (second === undefined) return <span data-thread-name="" title={first} className={`min-w-0 max-w-full truncate ${className}`}>{first}</span>;
+    return (
+        <span data-thread-name="" title={`${first} ⇄ ${second}`} className={`grid min-w-0 max-w-full grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)] ${className}`}>
+            <span className="truncate">{first}</span><span className="whitespace-pre">{' ⇄ '}</span><span className="truncate">{second}</span>
+        </span>
+    );
+}
+/** What can be pressed in the inbox's own bars looks like it: a bare word or icon does not (Tynn #1646). */
+const EDGE = 'border border-[var(--border-2)]';
 const THREAD_PRESS = pressOfFeature({ kind: 'inbox.thread', limit: THREAD_PAGE });
 
 /** Hook-free: everything on screen comes in as props, so a test can render and press it. */
@@ -276,7 +288,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const [a, b] = p.openKey ? (p.openKey.split('|') as [string, string]) : ['', ''];
     const withHuman = p.openKey !== null && (a === HUMAN || b === HUMAN);
     const nameOf = (id: string): string => (id === HUMAN ? 'you' : summary ? (id === summary.a ? summary.aName : summary.bName) : p.peers.find((x) => x.agentId === id)?.name ?? UNNAMED_AGENT);
-    const agentOfThread = p.openKey ? otherOf(a, b) : null, threadName = withHuman ? nameOf(agentOfThread!) : `${nameOf(a)} ⇄ ${nameOf(b)}`;
+    const agentOfThread = p.openKey ? otherOf(a, b) : null, threadNames = withHuman ? [nameOf(agentOfThread!)] : [nameOf(a), nameOf(b)];
     const sendsTo = p.peers.find((x) => x.agentId === agentOfThread)?.address ?? agentOfThread ?? '';
     const reachable = p.peers.filter((x) => x.reachable && x.agentId);
     const order: ThreadOrder = p.order ?? 'newest';
@@ -286,10 +298,10 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const messages = p.thread ? inViewOrder(p.thread.messages, order) : [];
 
     const loadOlder = p.thread?.more ? (
-        <Button type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'chevrons-down' : 'chevrons-up'} data-action="inbox-load-older" loading={p.loadingOlder === true} disabled={p.loadingOlder === true} onClick={p.onLoadOlder} className="self-center">Load older</Button>
+        <Button type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'chevrons-down' : 'chevrons-up'} data-action="inbox-load-older" loading={p.loadingOlder === true} disabled={p.loadingOlder === true} onClick={p.onLoadOlder} className={`${EDGE} self-center`}>Load older</Button>
     ) : null;
     const backToNewest = p.thread?.newer ? (
-        <HostButton {...THREAD_PRESS} during={`newest ${p.thread.key}`} run={() => p.onBackToNewest?.()} type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'arrow-up-to-line' : 'arrow-down-to-line'} data-action="inbox-back-to-newest" className="self-center">Newest</HostButton>
+        <HostButton {...THREAD_PRESS} during={`newest ${p.thread.key}`} run={() => p.onBackToNewest?.()} type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'arrow-up-to-line' : 'arrow-down-to-line'} data-action="inbox-back-to-newest" className={`${EDGE} self-center`}>Newest</HostButton>
     ) : null;
 
     const card = (m: InboxMessage): ReactNode => {
@@ -355,7 +367,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 {m.attachments.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                         {m.attachments.map((att) => (
-                            <HostButton key={att.id} {...pressOfFeature({ kind: 'inbox.attachment', attachmentId: att.id })} run={() => p.onDownload(att.id, att.name)} type="button" size="xs" variant="ghost" icon="paperclip" iconTrailing="download" data-inbox-attachment={att.id} title={`Download ${att.name}`}>
+                            <HostButton key={att.id} {...pressOfFeature({ kind: 'inbox.attachment', attachmentId: att.id })} run={() => p.onDownload(att.id, att.name)} type="button" size="xs" variant="ghost" icon="paperclip" iconTrailing="download" data-inbox-attachment={att.id} title={`Download ${att.name}`} className={EDGE}>
                                 {`${att.name} · ${formatSize(att.size)}`}
                             </HostButton>
                         ))}
@@ -432,7 +444,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                     {p.unread > 0 ? <Badge data-inbox-unread={p.unread} color="amber" variant="soft" size="sm">{`${p.unread} unread`}</Badge> : null}
                     {p.uncollected > 0 ? <Badge data-inbox-uncollected={p.uncollected} color="violet" variant="soft" size="sm">{`${p.uncollected} waiting for agents`}</Badge> : null}
                     <span className="ml-auto" />
-                    {p.unread > 0 ? <HostButton {...pressOfFeature({ kind: 'inbox.markAllRead' })} run={() => p.onMarkAllRead()} type="button" size="sm" variant="ghost" data-action="inbox-mark-all-read">Mark all read</HostButton> : null}
+                    {p.unread > 0 ? <HostButton {...pressOfFeature({ kind: 'inbox.markAllRead' })} run={() => p.onMarkAllRead()} type="button" size="sm" variant="ghost" data-action="inbox-mark-all-read" className={EDGE}>Mark all read</HostButton> : null}
                 </div>
             </Drawer.Header>
             <div className="flex min-h-0 flex-1">
@@ -477,7 +489,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                     <span className="flex items-center gap-2 text-[13px]">
                                         {/* Each agent's workspace colour beside its name (genie#1300): whose thread this is. */}
                                         {(t.withHuman ? [t.a === HUMAN ? t.b : t.a] : [t.a, t.b]).map((id) => (readAppSender(id) ? <AppMark key={id} id={id} /> : <WorkspaceSwatch key={id} color={agentColors[id]} />))}
-                                        <span data-thread-name="" title={titleOf(t)} className={`min-w-0 truncate ${t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>{titleOf(t)}</span>
+                                        <ThreadName names={namesOf(t)} className={t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'} />
                                         {t.withHuman || readAppSender(t.a) || readAppSender(t.b) ? null : <span data-thread-lock="" className="inline-flex shrink-0"><Icon name="lock" size="xs" className="text-[var(--fg-4)]" /></span>}
                                         {t.attachments > 0 ? <Icon name="paperclip" size="xs" className="text-[var(--fg-4)]" /> : null}
                                         <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--fg-4)]">{Number.isNaN(t.lastAt) ? '' : ago(t.lastAt, p.now)}</span>
@@ -500,9 +512,9 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                     ) : (
                         <>
                             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
-                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className="border border-[var(--border-2)] @[740px]:hidden" />
+                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className={`${EDGE} @[740px]:hidden`} />
                                 <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-2">
-                                    <span data-thread-name="" title={threadName} className="max-w-full truncate text-[13px] font-semibold">{threadName}</span>
+                                    <ThreadName names={threadNames} className="text-[13px] font-semibold" />
                                     <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
                                     {summary?.waiting ? <span className="font-mono text-[11px] text-[var(--violet-400)]">{`${summary.waiting.count} not collected by ${summary.waiting.agent} · ${ago(summary.waiting.since, p.now)}`}</span> : null}
                                 </div>
@@ -529,8 +541,9 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                         aria-label={ORDER_LABEL[order]}
                                         title={`${ORDER_LABEL[order]} · press for ${ORDER_LABEL[order === 'newest' ? 'oldest' : 'newest'].toLowerCase()}`}
                                         onClick={() => p.onOrder?.(order === 'newest' ? 'oldest' : 'newest')}
+                                        className={EDGE}
                                     />
-                                    {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)}>Delete thread</Button> : null}
+                                    {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)} className={EDGE}>Delete thread</Button> : null}
                                 </div>
                             </div>
                             <div ref={p.scrollRef} data-inbox-messages="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
@@ -551,7 +564,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                         <div className="flex flex-wrap gap-1">
                                             {p.compose.attachments.map((path) => {
                                                 const base = path.split(/[\\/]/).pop() ?? path;
-                                                return <Button key={path} type="button" size="xs" variant="ghost" iconTrailing="x" data-action="inbox-remove-file" data-attached={base} aria-label={`remove ${base}`} onClick={() => p.compose!.onRemove(path)}>{base}</Button>;
+                                                return <Button key={path} type="button" size="xs" variant="ghost" iconTrailing="x" data-action="inbox-remove-file" data-attached={base} aria-label={`remove ${base}`} onClick={() => p.compose!.onRemove(path)} className={EDGE}>{base}</Button>;
                                             })}
                                         </div>
                                     ) : null}
@@ -564,7 +577,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                             e.currentTarget.closest('[data-inbox-composer]')?.querySelector<HTMLButtonElement>('[data-action="inbox-send"]')?.click();
                                         }} />
                                     <div className="flex items-center gap-2">
-                                        {p.compose ? <HostButton action="inbox.attach" of={p.openKey} run={(theirs) => p.compose!.onPick(theirs)} type="button" size="sm" variant="ghost" icon="paperclip" data-action="attach-files">Attach…</HostButton> : null}
+                                        {p.compose ? <HostButton action="inbox.attach" of={p.openKey} run={(theirs) => p.compose!.onPick(theirs)} type="button" size="sm" variant="ghost" icon="paperclip" data-action="attach-files" className={EDGE}>Attach…</HostButton> : null}
                                         <span className="ml-auto" />
                                         <HostButton {...pressOfFeature({ kind: 'inbox.send', to: sendsTo, text: '' })} run={() => p.onSend()} busyWords="Sending…" type="button" size="sm" data-action="inbox-send" disabled={p.draft.trim() === ''}>Send</HostButton>
                                     </div>
@@ -573,7 +586,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                 <div data-inbox-readonly="" className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
                                     <span className="flex items-center gap-2"><Icon name="lock" size="xs" /><span>Agent-to-agent thread · read-only. You are observing.</span></span>
                                     <span className="flex flex-wrap items-center gap-2">{[a, b].map((id) => (
-                                        <Button key={id} type="button" size="xs" variant="ghost" className="border border-[var(--border-2)]" data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
+                                        <Button key={id} type="button" size="xs" variant="ghost" className={EDGE} data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
                                     ))}</span>
                                 </div>
                             )}
