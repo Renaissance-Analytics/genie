@@ -43,7 +43,7 @@ const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content:
 const H1 = 'a336841d170a4a15b', H2 = 'a1da01a0c0b835d6a';
 const WAIT = 'bash wait-for-build.sh';
 
-interface Driver { prompts: string[]; events: DriverEvents; dead: boolean; gone: () => void; frame: number; answer: (yes: boolean) => void }
+interface Driver { prompts: string[]; events: DriverEvents; dead: boolean; gone: () => void; frame: number; answer: (yes: boolean) => void; refuses?: boolean }
 const textOf = (content: unknown): string => (Array.isArray(content) ? content.map((b: { text?: string }) => b.text ?? '').join('') : String(content));
 
 describe('a new process and the background work of the one before (Tynn #1119)', { timeout: 30_000 }, () => {
@@ -74,7 +74,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             drivers.push(d);
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); },
-                prompt: (content) => { d.prompts.push(textOf(content)); },
+                prompt: (content) => { if (d.refuses) throw new Error('it takes nothing now'); d.prompts.push(textOf(content)); },
                 cancel: () => Promise.resolve(),
                 kill: () => {
                     // Claude Code ends what it had running as it is told to go, and says so.
@@ -105,6 +105,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             say: (...updates: Record<string, unknown>[]) => { for (const u of updates) last().events.onUpdate?.(u); },
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
             crash: () => { last().dead = true; last().gone(); },
+            /** A process of the agent's, begun now. */
+            child: () => { processes.push({ pid: process.pid + 6_000_000, ppid: process.pid + 5_000_000 + drivers.length, started: Date.now(), name: 'bash' }); },
             minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
             quiet: () => { for (const t of timers.filter((x) => x.ms === QUIET_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
             waitsForQuiet: () => timers.some((t) => t.ms === QUIET_MS),
@@ -827,6 +829,93 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             await later();
             expect(told(w)).toBe(1);
             expect(w.last().prompts).toHaveLength(3);
+        });
+
+        /** What Genie says of the turn it is in gives the agent no work: ended there, it stood still, and the chat said that it goes on (the review of #1537). */
+        const endedLine = (w: World) => w.host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'notice' && /^(You stopped|Genie.s no-output timeout ended) Bash/.test(r.event.message) ? [r.event.message] : []));
+        const LATER = 'Its turn goes on, and the agent is told as soon as it can take a message.', NOW = 'The agent was told and its turn goes on.';
+        const hangs = (w: World) => {
+            w.say({ sessionUpdate: 'tool_call', toolCallId: 'hangs', name: 'Bash', title: 'Bash', status: 'pending' }, { sessionUpdate: 'tool_call_update', toolCallId: 'hangs', status: 'in_progress', rawInput: { command: 'bash look.sh' } });
+            w.child();
+        };
+
+        it.each(['you', 'timeout'] as const)('a call of the first turn is ended (%s): it is told of that and to go on, in one message, as what waits is', async (cause) => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            hangs(w);
+            expect(await w.host.stopToolCall(record.id, 'hangs', cause)).toEqual({ ok: true, ended: 1 });
+            expect(w.last().prompts).toHaveLength(1);
+            // The line says what is true now: it has not been told yet.
+            expect(endedLine(w)).toEqual([expect.stringContaining(LATER)]);
+            expect(endedLine(w)[0]).not.toContain('was told');
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next).toContain('Genie ended your tool call');
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('a call of a first turn of more than a minute is ended: told of that in the turn, and to go on once it is over', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.minute();
+            hangs(w);
+            expect(await w.host.stopToolCall(record.id, 'hangs', 'timeout')).toEqual({ ok: true, ended: 1 });
+            expect(await asked(w, 2)).toMatch(/^Genie ended your tool call/);
+            expect(endedLine(w)).toEqual([expect.stringContaining(NOW)]);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 3)).toMatch(GO_ON);
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(1);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('a call is ended and the provider takes nothing in the middle of a turn: the line does not say that the agent was told', async () => {
+            const w = busy();
+            w.host.prompt(record.id, 'more work', 'you');
+            hangs(w);
+            w.last().refuses = true;
+            expect(await w.host.stopToolCall(record.id, 'hangs', 'you')).toEqual({ ok: true, ended: 1 });
+            expect(endedLine(w)).toEqual([expect.stringContaining(LATER)]);
+        });
+
+        it('asked in the first turn why it is silent: still told to go on, once', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.host.prompt(record.id, 'Your turn has been silent.', 'genie', { aside: true });
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next.endsWith('Your turn has been silent.')).toBe(true);
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(1);
+        });
+
+        it('the provider does not take it: the chat does not say that it goes on, but that it was not told', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.say(says(gone));
+            w.last().refuses = true;
+            w.endTurn();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(2));
+            expect(told(w)).toBe(0);
+            expect(w.chat().filter((line) => line.includes(GOES_ON))).toEqual([]);
+            expect(w.chat().filter((line) => line.includes('it takes nothing now'))).toHaveLength(1);
+            expect(w.chat().filter((line) => line.includes('Wait for the build (what it waited for is gone)'))).toHaveLength(1);
         });
 
         it('CONTROL: one that had nothing in the background is told nothing', async () => {

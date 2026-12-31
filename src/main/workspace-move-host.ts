@@ -93,6 +93,8 @@ export interface WorkspaceMovePorts {
          */
         waitForSafe(ids: readonly string[], signal?: AbortSignal): Promise<{ readonly interrupted: readonly string[] }>;
         stop(id: string): Promise<Step>;
+        /** Of each agent `stop` was asked for, once, when the move has ended: it was started again, or is not going to be (Tynn #1542). */
+        over?(id: string): void;
         /** Start on its own conversation, in the folder the registry names now; `resume`: it was cut mid-turn and is told to carry on. */
         start(id: string, resume: boolean): Promise<Step>;
     };
@@ -122,7 +124,8 @@ const TOO_LATE = 'This move can no longer be cancelled: it is fixing paths or sw
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? '';
 
 /** A running move's Cancel (Tynn #1140). */
-interface MoveControl { readonly abort: AbortController; cancellable: boolean; cancelled: boolean; refresh: () => void }
+/** `asked`: the agents it wanted to stop. */
+interface MoveControl { readonly asked: string[]; readonly abort: AbortController; cancellable: boolean; cancelled: boolean; refresh: () => void }
 
 export class WorkspaceMoves {
     readonly #ports: WorkspaceMovePorts;
@@ -189,10 +192,10 @@ export class WorkspaceMoves {
             this.#busy.delete(workspaceId);
             return { ok: false, reason: preview.ok ? preview.problem! : preview.reason };
         }
-        const control: MoveControl = { abort: new AbortController(), cancellable: true, cancelled: false, refresh: () => {} };
+        const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: true, cancelled: false, refresh: () => {} };
         this.#control.set(workspaceId, control);
         const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files, preview.sameDisk === true, destination.trim(), control)
-            .finally(() => { this.#busy.delete(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
+            .finally(() => { for (const id of control.asked) this.#ports.agents.over?.(id); this.#busy.delete(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
         this.#running.set(workspaceId, run);
         return { ok: true };
     }
@@ -259,6 +262,7 @@ export class WorkspaceMoves {
         let refusal: string | null = null;
         for (const agent of running) {
             let step: Step;
+            control.asked.push(agent.id);
             try { step = await p.agents.stop(agent.id); } catch (error) { step = { ok: false, reason: reasonOf(error) }; }
             if (!step.ok) { refusal = `${agent.name} did not stop (${step.reason})`; break; }
             stopped.push(agent);

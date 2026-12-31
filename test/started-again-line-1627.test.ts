@@ -307,6 +307,12 @@ describe('the line of a restart, and a command that the helper wrote a little di
             expect(words).toMatch(/start only one of the two/);
         });
 
+        it('a helper started another: the agent is told of that beside the old command of the helper', () => {
+            const during = command('b2', 'npm run lint', 'Look at the style');
+            const cut = mergeCut(run(cutOf('npm run dev'), during).left, cutWork(rows(helper(), ...during), 5_000));
+            expect(askWords(cut, { why: 'You were restarted.' })).toContain('  - its command: Run it in background, command: npm run dev (after an earlier restart this helper started another command: npm run lint)');
+        });
+
         it('CONTROL: nothing was started: it is asked for as before', () => {
             const cut = next([]);
             expect(cut.tasks).toEqual(own.tasks);
