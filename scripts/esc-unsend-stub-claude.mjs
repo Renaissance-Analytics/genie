@@ -4,8 +4,8 @@
  * the suite.
  *
  * Genie's send buffer holds a message only while the chat's agent is BUSY (core/send-grace.ts), so the proof needs an
- * agent that stays mid-turn: the first `user` frame opens a turn that streams a word every second and does not end for
- * `HOLD_MS`. Every `user` frame is written down THE MOMENT IT ARRIVES, mid-turn or not, to `RECEIVED` (one JSON line
+ * agent that stays mid-turn: a `user` frame that says "start a long turn" opens one that streams a word every second and does not end for
+ * `HOLD_MS`; any other is answered at once. Every `user` frame is written down THE MOMENT IT ARRIVES, mid-turn or not, to `RECEIVED` (one JSON line
  * each: its text, the names and sizes of any files, and when). That file is what the agent actually got, which is how the
  * proof tells "never reached the agent" from "hidden in the UI".
  *
@@ -23,7 +23,7 @@ const HOLD_MS = 150_000;
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }];
 const SESSION = '7a1d3c5e-2b4f-4e6a-8c0d-1e2f3a4b5c6d';
 const CLI_VERSION = '2.1.310';
-let turn = 0;
+let turn = 0, long = false;
 
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const note = (text) => process.stderr.write(`[esc-unsend-stub] ${text}\n`);
@@ -38,16 +38,16 @@ function record(message) {
     note(`received ${JSON.stringify(text.slice(0, 80))} with ${files.length} file block(s)`);
 }
 
-async function answer(n) {
+async function answer(n, stays) {
     const id = `msg_esc_${n}`;
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: CLI_VERSION, model: 'claude-opus-5-5', tools: [], mcp_servers: [], cwd: process.cwd() });
     event({ type: 'message_start', message: { id, usage: { input_tokens: 10, output_tokens: 1 } } });
     event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-    // Turn 1 stays open (the agent is busy); any later one ends at once.
-    const words = n === 1 ? Math.ceil(HOLD_MS / 1000) : 3;
+    // The long turn stays open (the agent is busy); any other ends at once.
+    const words = stays ? Math.ceil(HOLD_MS / 1000) : 3;
     for (let i = 0; i < words; i++) {
         event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}working${i}` } });
-        await sleep(n === 1 ? 1000 : 50);
+        await sleep(stays ? 1000 : 50);
     }
     event({ type: 'content_block_stop', index: 0 });
     event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: words } });
@@ -67,8 +67,11 @@ function handle(frame) {
     if (frame?.type === 'user') {
         record(frame.message);
         const n = ++turn;
-        // The first opens the long turn; one arriving mid-turn is read by it, as the real CLI reads one at its next step.
-        if (n === 1) chain = chain.then(() => answer(1)).catch((e) => note(`turn failed: ${e?.message ?? e}`));
+        // One arriving in the long turn is read by it, as the real CLI reads one at its next step.
+        if (long) return;
+        const stays = JSON.stringify(frame.message).includes('start a long turn');
+        long = stays;
+        chain = chain.then(() => answer(n, stays)).catch((e) => note(`turn failed: ${e?.message ?? e}`)).then(() => { if (stays) long = false; });
         return;
     }
     note(`ignoring a ${String(frame?.type)} frame`);

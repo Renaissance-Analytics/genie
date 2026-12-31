@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+import { windowsAway } from './windows-away.mjs';
 
 const OUT = resolve(process.argv[2]), HERE = dirname(fileURLToPath(import.meta.url)), WIN = process.platform === 'win32';
 const failures = [];
@@ -99,31 +100,6 @@ const closePanel = async (p) => { if (await p.evaluate(PANEL)) await click(p, '[
 const mailSwitch = (p) => p.evaluate(() => { const s = document.querySelector('[data-connected-mail] [role="switch"], [data-connected-mail] input'); return s ? (s.getAttribute('aria-checked') ?? String(s.checked)) === 'true' : null; });
 const setSwitch = async (p, on) => { await click(p, '[data-connected-mail] [role="switch"], [data-connected-mail] input'); return (await until(async () => (await mailSwitch(p)) === on, 15_000)) === true; };
 
-/** Every window of both Genies off the screen, or back; what each window's own page says of itself. */
-async function windowsAway(gone, pages) {
-    if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `(New-Object -ComObject Shell.Application).${gone ? 'MinimizeAll' : 'UndoMinimizeAll'}()`], { timeout: 60_000 });
-    else for (const p of pages) {
-        const w = await p.send('Browser.getWindowForTarget').catch(() => null);
-        if (w?.result?.windowId) await p.send('Browser.setWindowBounds', { windowId: w.result.windowId, bounds: { windowState: gone ? 'minimized' : 'normal' } }).catch(() => null);
-    }
-    await sleep(2_000);
-    if (!WIN) {
-        // Hyprland has no minimised window: one that is asked for goes to a workspace nobody sees, as its users do it.
-        const hypr = (...a) => spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: 10_000 });
-        const here = JSON.parse(hypr('-j', 'activeworkspace').stdout || '{}').name ?? '1';
-        for (const c of JSON.parse(hypr('-j', 'clients').stdout || '[]').filter((x) => /genie/i.test(`${x.class} ${x.title}`))) {
-            const r = hypr('dispatch', `hl.dsp.window.move({ workspace = "${gone ? 'special:away' : here}", follow = false, window = "address:${c.address}" })`);
-            say(`  ${gone ? 'away' : 'back'}: ${c.title}: ${String(r.stdout || r.stderr).trim().slice(0, 100)}`);
-        }
-        await sleep(1_500);
-        const left = JSON.parse(hypr('-j', 'clients').stdout || '[]').filter((x) => /genie/i.test(`${x.class} ${x.title}`));
-        return left.length > 0 && left.every((x) => String(x.workspace?.name).startsWith('special') === gone);
-    }
-    const states = await Promise.all(pages.map((p) => p.evaluate('document.visibilityState')));
-    const ps = spawnSync('powershell', ['-NoProfile', '-Command', "Add-Type 'using System;using System.Runtime.InteropServices;public class I{[DllImport(\"user32.dll\")]public static extern bool IsIconic(IntPtr h);}'; (Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match 'electron|genie' } | ForEach-Object { [I]::IsIconic($_.MainWindowHandle) }) -join ','"], { encoding: 'utf8', timeout: 60_000 }).stdout.trim();
-    say(`  pages: ${states.join(', ')}; minimised: ${ps}`);
-    return ps !== '' && ps.split(',').every((x) => (x === 'True') === gone);
-}
 function screen(file) {
     if (WIN) {
         const ps = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $m.Save($env:SHOT)";
@@ -210,14 +186,14 @@ try {
 
     // 5. EVERY WINDOW MINIMISED.
     const pages = [g.host.page, g.viewer.page, remote];
-    const hidden = await windowsAway(true, pages);
+    const hidden = await windowsAway(true, pages, say);
     check(hidden, '5-CONTROL-every-window-is-off-the-screen');
     const low = await send(MINE.helper, planner, 'With the windows minimised.');
     const lowGot = await holds(HERS.planner, 'With the windows minimised.');
     const lowBack = lowGot ? await send(HERS.planner, lowGot.from, 'Answered with the windows minimised.') : { ok: false };
     check(low.ok === true && lowBack.ok === true && (await holds(MINE.helper, 'Answered with the windows minimised.')) !== null, '5b-mail-goes-both-ways-with-the-windows-minimised', `${words(low)} ${words(lowBack)}`);
     screen('5-every-window-minimised.png');
-    check(await windowsAway(false, pages), '5c-the-windows-are-back');
+    check(await windowsAway(false, pages, say), '5c-the-windows-are-back');
 
     // 6. TURNED OFF THERE, AND STILL OFF WHEN THAT GENIE STARTS AGAIN.
     check((await mailSwitch(g.host.page)) === true, '6-CONTROL-the-switch-is-on');

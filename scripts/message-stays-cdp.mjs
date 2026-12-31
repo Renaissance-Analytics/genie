@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+/**
+ * A MESSAGE THE PERSON SENT STAYS IN THE CHAT WHILE AGENTS WRITE TO EACH OTHER (Tynn #1718), in the real app: two Genies and the relay
+ * between them, and a phone on Linux, on a TEST MACHINE, never a desktop.
+ *
+ *   node scripts/message-stays-cdp.mjs [out-dir]
+ *
+ * atlas has fifty mails of 3 KB and a long chat, and gets another mail every second and a half for as long as this runs. Each page looks at
+ * every frame it draws, from before the press on: is the message there, once, and can it be seen? Sent to atlas at work, to bolt at rest,
+ * with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with every window
+ * off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
+ *
+ * One picture of each state, light and dark. `### message-stays <check>=PASS|FAIL`, then `### message-stays=`.
+ */
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
+import { windowsAway } from './windows-away.mjs';
+
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/message-stays'), PHONE_PORT = 9596;
+const ATLAS = `agent_${'17180001'.repeat(4)}`, BOLT = `agent_${'17180002'.repeat(4)}`, WREN = `agent_${'17180003'.repeat(4)}`;
+const failures = [], require = createRequire(import.meta.url), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+const check = (ok, name, detail = '') => { console.log(`### message-stays ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${JSON.stringify(detail).slice(0, 900)}`}`); if (!ok) failures.push(name); };
+let g = null, p = null, remote = null, phone = null, phoneApp = null, mail = null, ending = false;
+const over = async () => {
+    if (ending) return;
+    ending = true;
+    clearInterval(mail);
+    phone?.close(); remote?.close();
+    if (phoneApp?.pid) { try { process.kill(-phoneApp.pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (g && failures.length > 0) { console.log('--- the host log'); for (const line of g.host.log().split('\n').slice(-40)) console.log(line.slice(0, 240)); }
+    if (g) check(await g.end().catch(() => false), 'z-everything-started-is-ended');
+    console.log(`### message-stays=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
+    process.exit(failures.length === 0 ? 0 : 1);
+};
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
+setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).unref();
+mkdirSync(OUT, { recursive: true });
+
+const own = mkdtempSync(join(tmpdir(), 'message-stays-')), stub = join(own, 'claude.mjs'), bin = join(own, 'bin');
+copyFileSync(resolve('scripts/esc-unsend-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
+const received = () => { try { return readFileSync(join(own, 'esc-unsend-received.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+if (!WIN) {
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'tailscale'), `#!/bin/sh
+[ "$1" = status ] && echo '{"BackendState":"Running","Self":{"TailscaleIPs":["127.0.0.1"]},"CurrentTailnet":{"MagicDNSEnabled":false}}' && exit 0
+exit 1
+`);
+    chmodSync(join(bin, 'tailscale'), 0o755);
+    process.env.PATH = `${bin}:${process.env.PATH}`;
+}
+process.env.GENIE2_CLAUDE_BINARY = stub;
+// Its look for updates at the start is not what this is about: a message is refused until it is over.
+process.env.GENIE_TEST_STARTUP_LIMIT_MS = '4000';
+for (const name of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[name];
+
+/** Made-up words, so many characters of them. */
+const SAID = 'The suite is read against the plan before the next step; each failure gets its own note. ', words = (n) => SAID.repeat(Math.ceil(n / SAID.length)).slice(0, n);
+function seed({ runtime }) {
+    const iso = (ms) => new Date(ms).toISOString(), now = Date.now(), N = 50;
+    mkdirSync(join(runtime, 'inbox'), { recursive: true });
+    const messages = Array.from({ length: N }, (_, i) => ({ seq: i + 1, id: `msg_${String(i).padStart(32, '0')}`, from: i % 2 ? ATLAS : WREN, to: i % 2 ? WREN : ATLAS, text: words(3_000), attachments: [], sentAt: iso(now - (N - i) * 60_000), readAt: iso(now - (N - i) * 60_000) }));
+    writeFileSync(join(runtime, 'inbox', 'mail.json'), JSON.stringify({ messages, cursors: { human: N, [ATLAS]: N, [BOLT]: N, [WREN]: N }, lastSeq: N, v1Import: { at: iso(now - 864e5), sawV1: false, imported: 0, kept: 0, notes: [] } }));
+    mkdirSync(join(runtime, 'sessions'), { recursive: true });
+    for (const [id, rounds] of [[ATLAS, 300], [BOLT, 12]]) {
+        const lines = [], put = (message) => lines.push(JSON.stringify({ position: lines.length + 1, message: { ...message, writtenByRun: 'run-before' }, run_id: null, recorded_at: iso(now - 7_200_000 + lines.length * 1_000) }));
+        for (let n = 1; n <= rounds; n += 1) {
+            put({ kind: 'turn', n, by: 'you' });
+            put({ kind: 'message', speaker: 'you', peerName: null, text: `Question ${n}: what is left of part ${n}?` });
+            put({ kind: 'tool', toolCallId: `t${n}`, name: null, title: 'npm test', status: 'completed', toolKind: 'execute', rawInput: { command: 'npm test' }, output: words(700) });
+            put({ kind: 'message', speaker: 'agent', peerName: null, text: `Answer ${n}. ${words(500)}` });
+        }
+        writeFileSync(join(runtime, 'sessions', `${createHash('sha256').update(`genie:agent:${id}:thread`).digest('hex').slice(0, 32)}.jsonl`), `${lines.join('\n')}\n`);
+    }
+}
+
+const theme = (page, to) => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
+const picture = async (name, page = p) => { for (const to of ['dark', 'light']) { await theme(page, to); await page.shot(join(OUT, `${name}_${to}.png`)); } await theme(page, 'dark'); };
+const go = (page, route) => page.evaluate((r) => { window.location.hash = r; return true; }, route);
+const onDesktop = (id) => { const chat = `[data-chat="pinned"][data-chat-subject="${id}"]`, box = `${chat} [data-chat-composer] [data-react-fancy-prompt-input]`; return { chat, field: `${box} textarea, ${box} [contenteditable="true"]`, send: `${box} [data-react-fancy-prompt-input-send]`, scroll: `${chat} [data-chat-scroll]` }; };
+const ON_PHONE = { chat: '[data-mobile-panel="chat"]', field: '[data-mobile-composer] textarea', send: '[data-mobile-composer] [data-action="send-prompt"]', scroll: '[data-mobile-panel="chat"]' };
+
+/** Looks at every frame this page draws, for the message with these words: what there is of it, from when on. */
+function look(mark, at) {
+    window.__stays?.stop();
+    const from = performance.now(), log = [];
+    let on = true;
+    const frame = () => {
+        if (!on) return;
+        const chat = document.querySelector(at.chat), box = document.querySelector(at.field), view = document.querySelector(at.scroll)?.getBoundingClientRect();
+        const its = [...(chat?.querySelectorAll('[data-chat-message][data-who="you"]') ?? [])].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(mark));
+        const r = its[0]?.getBoundingClientRect(), seen = Boolean(r && view && r.height > 0 && r.bottom > view.top + 4 && r.top < Math.min(view.bottom, window.innerHeight) - 4);
+        const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? ' seen' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
+        if (log.at(-1)?.[1] !== state) log.push([Math.round(performance.now() - from), state]);
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    window.__stays = { log, stop: () => { on = false; } };
+    return true;
+}
+const logOf = (page) => page.evaluate(() => window.__stays.log);
+const last = async (page) => (await logOf(page)).at(-1)?.[1] ?? '';
+/** Types it and presses Send, as a person does; watched from before the press. */
+async function send(page, mark, at) {
+    if (!(await until(() => page.evaluate((s) => { const f = document.querySelector(s); f?.focus(); return f !== null && document.activeElement === f; }, at.field), 30_000))) throw new Error(`no message box for ${mark}`);
+    await page.send('Input.insertText', { text: mark });
+    await page.evaluate(look, mark, at);
+    await sleep(200);
+    if (!(await until(() => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, at.send), 10_000))) throw new Error(`not sent: ${mark}`);
+}
+/** From the press on: there in every frame, once, and at the end the host's own row. */
+async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false } = {}) {
+    const row = Boolean(await until(async () => / row$/.test(await last(page)), ms, 100));
+    await sleep(watch);
+    const log = await logOf(page), there = log.slice(Math.max(0, log.findIndex(([, s]) => /\d (seen|off)/.test(s)))), states = there.map(([, s]) => s);
+    check(row, `${name}-the-hosts-own-row-comes`, log);
+    check(!log.some(([, s]) => s.includes('NOWHERE')), `${name}-never-off-the-screen`, log);
+    check(!states.some((s) => /(^|\+)([2-9]|\d\d)/.test(s)), `${name}-never-twice`, states);
+    if (!off) check(states[0]?.includes('seen') && states.find((s) => / row$/.test(s))?.includes('seen'), `${name}-in-view-from-the-press-to-the-row`, states);
+    check(received().filter((r) => r.text.includes(mark)).length === 1, `${name}-CONTROL-it-reached-the-agent-once`);
+    return log;
+}
+
+try {
+    g = await twoGenies({ out: OUT, say, host: { seed, agents: [{ id: ATLAS, name: 'atlas', provider: 'claude' }, { id: BOLT, name: 'bolt', provider: 'claude' }, { id: WREN, name: 'wren', provider: 'claude' }] } });
+    p = await g.host.start();
+    await closeWhatsNew((e) => p.evaluate(e));
+    await g.viewer.start();
+    remote = await g.connect();
+    await closeWhatsNew((e) => remote.evaluate(e));
+    const act = (action) => p.evaluate((a) => window.genieTest.features.act(a).then((d) => d.remote), action);
+    const url = WIN ? null : await until(() => p.evaluate(() => window.genieTest.features.snapshot().then((d) => d.remote?.url ?? null)), 30_000), pin = url ? (await act({ kind: 'remote.issuePin' })).pin?.code : null;
+    if (url && pin) {
+        const main = join(own, 'phone.cjs'), log = openSync(join(OUT, 'phone.log'), 'a');
+        writeFileSync(main, `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => { new BrowserWindow({ width: 390, height: 844, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }).loadURL(process.env.PHONE_PAGE, { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36' }); });`);
+        phoneApp = spawn(require('electron'), [main, '--no-sandbox', ...(['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE ?? '') ? [`--ozone-platform=${process.env.XDG_SESSION_TYPE}`] : []), `--remote-debugging-port=${PHONE_PORT}`, `--user-data-dir=${join(own, 'phone-data')}`], { env: { ...process.env, PHONE_PAGE: `${String(url).replace(/^ws/, 'http').replace(/[/]genie$/, '/mobile')}#pin=${pin}` }, stdio: ['ignore', log, log], detached: true });
+        const page = await until(async () => (await (await fetch(`http://127.0.0.1:${PHONE_PORT}/json/list`)).json()).find((t) => t.type === 'page' && t.url.includes('/mobile')), 60_000);
+        if (page && await g.allow()) {
+            phone = await Page.connect(page.webSocketDebuggerUrl);
+            await phone.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+            check(Boolean(await until(() => phone.evaluate((s) => { const b = document.querySelector(s); if (!b) return false; b.click(); return true; }, `[data-mobile-agent="${BOLT}"]`), 30_000)), '0-CONTROL-the-phone-is-in');
+        }
+    }
+    if (!WIN) check(phone !== null, '0-CONTROL-a-phone');
+
+    // Mail from other programs, each with a key of its own: made up, 3 KB, to atlas.
+    const keys = [];
+    for (let k = 0; k < 8; k += 1) { const made = await p.evaluate((w, n) => window.genieTest.appInbox.createKey(w, n), WORKSPACE, `sender ${k + 1}`); if (made?.token) keys.push(made.token); }
+    const inbox = JSON.parse(readFileSync(join(g.host.genieHome, 'app-inbox-endpoint.json'), 'utf8')).url, taken = [];
+    let posted = 0;
+    const began = Date.now();
+    mail = setInterval(() => { posted += 1; fetch(new URL('/v1/inbox', inbox), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${keys[posted % keys.length]}` }, body: JSON.stringify({ to: 'atlas', subject: 'made up', body: words(3_000) }) }).then((r) => taken.push(r.status), () => taken.push(0)); }, 1_500);
+
+    // 1. TO AN AGENT AT WORK, the chat beside its page.
+    const atlas = onDesktop(ATLAS), bolt = onDesktop(BOLT);
+    await go(p, `#genie://agent/${ATLAS}?tab=stream`);
+    await send(p, 'Please start a long turn on part one.', atlas);
+    await until(async () => { if ((await last(p)).includes('refused')) await p.evaluate(() => { document.querySelector('[data-action="send-again"]')?.click(); return true; }); return p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat); }, 90_000, 1_000);
+    await judge(p, '1-the-first', 'Please start a long turn on part one.', { watch: 2_000 });
+    const held = 'Look at the header too, please.';
+    await send(p, held, atlas);
+    check(Boolean(await until(async () => (await last(p)).includes('held'), 3_000, 100)), '1-to-one-at-work-it-can-be-taken-back');
+    await picture('1-at-work-can-be-taken-back');
+    await judge(p, '1-to-one-at-work', held);
+    await picture('1-at-work-the-hosts-row');
+
+    // 2. THE READER FURTHER UP: nothing moves under the eyes, also when one of their own is sent.
+    const place = () => p.evaluate((s) => { const box = document.querySelector(s), all = [...box.querySelectorAll('[data-chat-message]')], top = box.getBoundingClientRect().top, m = all.find((x) => x.getBoundingClientRect().top >= top); return m ? { id: m.dataset.chatMessage, y: Math.round(m.getBoundingClientRect().top - top) } : null; }, atlas.scroll);
+    await p.evaluate((s) => { const box = document.querySelector(s); box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight - 2_500); return true; }, atlas.scroll);
+    await sleep(1_500);
+    const was = await place(), up = 'One more thing while I read further up.';
+    await send(p, up, atlas);
+    await judge(p, '2-further-up', up, { off: true });
+    const now = await place();
+    check(was !== null && now?.id === was.id && Math.abs(now.y - was.y) <= 1, '2-nothing-moved-for-the-reader', { was, now });
+    await picture('2-further-up');
+    await p.evaluate(() => { document.querySelector('[data-chat-jump]')?.click(); return true; }); await sleep(800);
+    check(await p.evaluate((s, mark) => [...document.querySelectorAll(`${s} [data-chat-user-text]`)].some((m) => m.textContent.includes(mark)), atlas.chat, up), '2-it-is-in-the-chat-further-down');
+
+    // 3. TO ONE AT REST: beside its page, beside the Dashboard, and over the page of a narrow window.
+    await go(p, `#genie://agent/${BOLT}?tab=stream`);
+    await send(p, 'What is left of the import?', bolt);
+    await judge(p, '3-to-one-at-rest', 'What is left of the import?');
+    await picture('3-at-rest');
+    await go(p, '#genie://dashboard'); await sleep(1_000);
+    await send(p, 'And the export, from the Dashboard?', bolt);
+    await judge(p, '3-beside-the-dashboard', 'And the export, from the Dashboard?');
+    await picture('3-beside-the-dashboard');
+    await go(p, `#genie://agent/${BOLT}?tab=stream`);
+    await p.size(700, 900); await sleep(800);
+    check(Boolean(await until(() => p.evaluate((s) => { const c = document.querySelector(s); if (c && ['docked', 'over'].includes(c.dataset.chatPlace)) return true; document.querySelector('[data-chat-strip]')?.click(); return false; }, bolt.chat), 15_000)), '3-CONTROL-the-chat-is-open-in-a-narrow-window');
+    await send(p, 'The same in a narrow window.', bolt);
+    await judge(p, '3-in-a-narrow-window', 'The same in a narrow window.');
+    await picture('3-narrow');
+    await p.size(1440, 900); await sleep(800);
+
+    // 4. EVERY WINDOW OFF THE SCREEN right after the press, and back.
+    const away = 'Sent, and the window put away.';
+    await send(p, away, bolt);
+    check(await windowsAway(true, [p], say), '4-CONTROL-the-windows-are-away');
+    await sleep(8_000);
+    check(await windowsAway(false, [p], say), '4-CONTROL-the-windows-are-back');
+    await judge(p, '4-after-the-window-was-away', away);
+    await picture('4-after-the-window-was-away');
+
+    // 5. FROM ANOTHER COMPUTER: as it is; the link lost before the answer; and no link at all.
+    await go(remote, `#genie://agent/${BOLT}?tab=stream`);
+    if (!(await until(async () => (await remote.evaluate((s) => document.querySelectorAll(s).length, `${bolt.chat} [data-chat-message]`)) > 5, 60_000))) throw new Error('the other computer does not show the chat');
+    await send(remote, 'Asked from another computer.', bolt);
+    await judge(remote, '5-another-computer', 'Asked from another computer.');
+    await picture('5-another-computer', remote);
+    g.relay.hold('answers');
+    const lost = 'The link goes before the answer.';
+    await send(remote, lost, bolt);
+    await until(() => received().some((r) => r.text.includes(lost)), 20_000);
+    await picture('5-before-the-answer', remote);
+    g.relay.drop();
+    await judge(remote, '5-the-link-lost-before-the-answer', lost, { ms: 90_000, off: true });
+    await picture('5-the-link-is-back', remote);
+    g.relay.away();
+    await sleep(1_000);
+    const none = 'Written with no link.';
+    await send(remote, none, bolt).then(async () => {
+        check(Boolean(await until(async () => (await last(remote)).includes('refused'), 60_000)), '5-no-link-it-stays-with-the-reason', await logOf(remote));
+        await picture('5-no-link', remote);
+        g.relay.back();
+        await until(() => remote.evaluate((s) => { const b = document.querySelector(`${s} [data-action="send-again"]`); if (!b || b.disabled) return false; b.click(); return true; }, bolt.chat), 60_000, 2_000);
+        for (let i = 0; i < 20 && (await last(remote)).includes('refused'); i += 1) { await sleep(3_000); if ((await last(remote)).includes('refused')) await remote.evaluate((s) => { document.querySelector(`${s} [data-action="send-again"]`)?.click(); return true; }, bolt.chat); }
+        await judge(remote, '5-sent-again-when-the-link-is-back', none, { off: true });
+        await picture('5-sent-again', remote);
+    }, async (error) => {
+        // The window may say that the other computer is not reached, and offer no box meanwhile: then nothing can be lost there.
+        say(`no message can be written with no link: ${error.message}`); await picture('5-no-link', remote); g.relay.back();
+    });
+
+    // 6. A PHONE.
+    if (phone) {
+        await send(phone, 'Asked from the phone.', ON_PHONE);
+        await judge(phone, '6-phone', 'Asked from the phone.');
+        await picture('6-phone', phone);
+        const again = await phone.evaluate((s) => document.querySelector(s)?.value ?? null, ON_PHONE.field);
+        check(again === '', '6-the-phones-box-is-empty', again);
+    }
+
+    clearInterval(mail);
+    check(Date.now() - began > 60_000 && taken.filter((s) => s >= 200 && s < 300).length >= 40, '7-CONTROL-more-than-a-minute-of-mail-arrived', { seconds: Math.round((Date.now() - began) / 1000), posted, answers: Object.fromEntries([...new Set(taken)].map((s) => [s, taken.filter((x) => x === s).length])) });
+} catch (error) {
+    check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
+    for (const [n, page] of [['window', p], ['remote', remote], ['phone', phone]]) { try { await page?.shot(join(OUT, `99-${n}-at-the-failure.png`)); } catch { /* gone */ } }
+}
+await over();
