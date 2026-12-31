@@ -139,7 +139,10 @@ export async function endOwnTree({ roots, treeRoot: treeRootGiven = null, since,
     const read = async () => {
         try {
             const rows = await ports.table(); reads += 1; unread = null;
-            for (const [pid, r] of treeOf(rows, [...rootIds, ...[...own.values()].map((p) => ({ pid: p.pid, created: p.created }))], since)) if (!own.has(pid)) own.set(pid, r);
+            // A root seen once is that process from then on: when it has gone, a process older than it that names its pid as its
+            // parent was started by an earlier holder of that pid (gate 1231-151042: the other Genie's host was ended so).
+            const known = rootIds.map((r) => (r.created === undefined && own.has(r.pid) ? { pid: r.pid, created: own.get(r.pid).created } : r));
+            for (const [pid, r] of treeOf(rows, [...known, ...[...own.values()].map((p) => ({ pid: p.pid, created: p.created }))], since)) if (!own.has(pid)) own.set(pid, r);
             // In the table now, and the same process (not its pid handed out again).
             return rows.filter((r) => own.get(r.pid)?.created === r.created);
         } catch (error) {
