@@ -7,8 +7,8 @@
  *
  * atlas has fifty mails of 3 KB and a long chat, and gets another mail every second and a half for as long as this runs. Each page looks at
  * every frame it draws, from before the press on: is the message there, once, and can it be seen, or does a line say where it is? Sent to atlas at work, to bolt at rest,
- * for more than a minute of one turn, with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with every window
- * off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
+ * for more than a minute of one turn, with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with an agent that asks,
+ * where the line that says where the message is may cover nothing, at 1440 and at 480; with every window off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
  *
  * One picture of each state, light and dark. `### message-stays <check>=PASS|FAIL`, then `### message-stays=`.
  */
@@ -23,7 +23,7 @@ import { Page, twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 import { windowsAway } from './windows-away.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/message-stays'), PHONE_PORT = 9596;
-const ATLAS = `agent_${'17180001'.repeat(4)}`, BOLT = `agent_${'17180002'.repeat(4)}`, WREN = `agent_${'17180003'.repeat(4)}`;
+const ATLAS = `agent_${'17180001'.repeat(4)}`, BOLT = `agent_${'17180002'.repeat(4)}`, WREN = `agent_${'17180003'.repeat(4)}`, ROOK = `agent_${'17180004'.repeat(4)}`;
 const failures = [], require = createRequire(import.meta.url), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
 const check = (ok, name, detail = '') => { console.log(`### message-stays ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${JSON.stringify(detail).slice(0, 900)}`}`); if (!ok) failures.push(name); };
@@ -66,9 +66,9 @@ function seed({ runtime }) {
     const iso = (ms) => new Date(ms).toISOString(), now = Date.now(), N = 50;
     mkdirSync(join(runtime, 'inbox'), { recursive: true });
     const messages = Array.from({ length: N }, (_, i) => ({ seq: i + 1, id: `msg_${String(i).padStart(32, '0')}`, from: i % 2 ? ATLAS : WREN, to: i % 2 ? WREN : ATLAS, text: words(3_000), attachments: [], sentAt: iso(now - (N - i) * 60_000), readAt: iso(now - (N - i) * 60_000) }));
-    writeFileSync(join(runtime, 'inbox', 'mail.json'), JSON.stringify({ messages, cursors: { human: N, [ATLAS]: N, [BOLT]: N, [WREN]: N }, lastSeq: N, v1Import: { at: iso(now - 864e5), sawV1: false, imported: 0, kept: 0, notes: [] } }));
+    writeFileSync(join(runtime, 'inbox', 'mail.json'), JSON.stringify({ messages, cursors: { human: N, [ATLAS]: N, [BOLT]: N, [WREN]: N, [ROOK]: N }, lastSeq: N, v1Import: { at: iso(now - 864e5), sawV1: false, imported: 0, kept: 0, notes: [] } }));
     mkdirSync(join(runtime, 'sessions'), { recursive: true });
-    for (const [id, rounds] of [[ATLAS, 300], [BOLT, 12]]) {
+    for (const [id, rounds] of [[ATLAS, 300], [BOLT, 12], [ROOK, 12]]) {
         const lines = [], put = (message) => lines.push(JSON.stringify({ position: lines.length + 1, message: { ...message, writtenByRun: 'run-before' }, run_id: null, recorded_at: iso(now - 7_200_000 + lines.length * 1_000) }));
         for (let n = 1; n <= rounds; n += 1) {
             put({ kind: 'turn', n, by: 'you' });
@@ -95,9 +95,9 @@ function look(mark, at) {
         if (!on) return;
         const chat = document.querySelector(at.chat), box = document.querySelector(at.field), view = document.querySelector(at.scroll)?.getBoundingClientRect();
         const its = [...(chat?.querySelectorAll('[data-chat-message][data-who="you"]') ?? [])].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(mark));
-        const r = its[0]?.getBoundingClientRect(), seen = Boolean(r && view && r.height > 0 && r.bottom > view.top + 4 && r.top < Math.min(view.bottom, window.innerHeight) - 4);
+        const r = its[0]?.getBoundingClientRect(), least = Math.min(24, (r?.height ?? 0) / 2), seen = Boolean(r && view && r.height > 0 && r.bottom >= view.top + least && r.top <= Math.min(view.bottom, window.innerHeight) - least);
         const line = chat?.parentElement?.querySelector('[data-sent-place]'), named = Boolean(line?.textContent.includes(mark.slice(0, 20)) || document.querySelector('[data-chat-jump]')?.textContent.includes('Your message is below'));
-        const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? ' seen' : named ? ' named' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
+        const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? (named ? ' seen, and said again' : ' seen') : named ? ' named' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
         if (log.at(-1)?.[1] !== state) log.push([Math.round(performance.now() - from), state]);
         requestAnimationFrame(frame);
     };
@@ -116,7 +116,7 @@ async function send(page, mark, at) {
     if (!(await until(() => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, at.send), 10_000))) throw new Error(`not sent: ${mark}`);
 }
 /** From the press on: there in every frame, once, and at the end the host's own row. */
-async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false } = {}) {
+async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false, reached = true } = {}) {
     const row = Boolean(await until(async () => / row$/.test(await last(page)), ms, 100));
     await sleep(watch);
     const log = await logOf(page), there = log.slice(Math.max(0, log.findIndex(([, s]) => /\d (seen|off|named)/.test(s)))), states = there.map(([, s]) => s);
@@ -127,12 +127,14 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
     // Out of view and not said where it is, for longer than a person would see.
     const lost = there.filter(([at, s], i) => s.includes(' off') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
-    check(received().filter((r) => r.text.includes(mark)).length === 1, `${name}-CONTROL-it-reached-the-agent-once`);
+    const beside = there.filter(([at, s], i) => s.includes('said again') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
+    check(beside.length === 0, `${name}-no-line-beside-the-message-itself`, beside);
+    if (reached) check(received().filter((r) => r.text.includes(mark)).length === 1, `${name}-CONTROL-it-reached-the-agent-once`);
     return log;
 }
 
 try {
-    g = await twoGenies({ out: OUT, say, host: { seed, agents: [{ id: ATLAS, name: 'atlas', provider: 'claude' }, { id: BOLT, name: 'bolt', provider: 'claude' }, { id: WREN, name: 'wren', provider: 'claude' }] } });
+    g = await twoGenies({ out: OUT, say, host: { seed, agents: [{ id: ATLAS, name: 'atlas', provider: 'claude' }, { id: BOLT, name: 'bolt', provider: 'claude' }, { id: WREN, name: 'wren', provider: 'claude' }, { id: ROOK, name: 'rook', provider: 'codex' }] } });
     p = await g.host.start();
     await closeWhatsNew((e) => p.evaluate(e));
     await g.viewer.start();
@@ -157,9 +159,9 @@ try {
     const keys = [];
     for (let k = 0; k < 8; k += 1) { const made = await p.evaluate((w, n) => window.genieTest.appInbox.createKey(w, n), WORKSPACE, `sender ${k + 1}`); if (made?.token) keys.push(made.token); }
     const inbox = JSON.parse(readFileSync(join(g.host.genieHome, 'app-inbox-endpoint.json'), 'utf8')).url, taken = [];
-    let posted = 0;
+    let posted = 0, mailTo = 'atlas';
     const began = Date.now();
-    mail = setInterval(() => { posted += 1; fetch(new URL('/v1/inbox', inbox), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${keys[posted % keys.length]}` }, body: JSON.stringify({ to: 'atlas', subject: 'made up', body: words(3_000) }) }).then((r) => taken.push(r.status), () => taken.push(0)); }, 1_500);
+    mail = setInterval(() => { posted += 1; fetch(new URL('/v1/inbox', inbox), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${keys[posted % keys.length]}` }, body: JSON.stringify({ to: mailTo, subject: 'made up', body: words(3_000) }) }).then((r) => taken.push(r.status), () => taken.push(0)); }, 1_500);
 
     // 1. TO AN AGENT AT WORK, the chat beside its page.
     const atlas = onDesktop(ATLAS), bolt = onDesktop(BOLT);
@@ -210,6 +212,43 @@ try {
     await judge(p, '3-in-a-narrow-window', 'The same in a narrow window.');
     await picture('3-narrow');
     await p.size(1440, 900); await sleep(800);
+
+    // THE LINE COVERS NOTHING THAT IS ASKED OR SAID ELSEWHERE, AND MOVES NOTHING: rook has asked, its mail goes on, two notices stand.
+    const rook = onDesktop(ROOK), asked = 'Bring the tables up to date, please.';
+    await go(p, `#genie://agent/${ROOK}?tab=stream`);
+    mailTo = 'rook';
+    await send(p, asked, rook);
+    await judge(p, '3-to-one-that-asks', asked, { watch: 25_000, reached: false });
+    check(Boolean(await until(() => p.evaluate((s) => document.querySelector(`${s} [data-chat-approval] [data-approval-option]`) !== null, rook.chat), 30_000)), '3-CONTROL-the-agent-asks-in-the-chat');
+    mailTo = 'atlas';
+    for (const [name, width] of [['1440', 1440], ['480', 480]]) {
+        await p.size(width, 900); await sleep(1_000);
+        check(Boolean(await until(() => p.evaluate((s) => { const c = document.querySelector(s); if (c && ['docked', 'over'].includes(c.dataset.chatPlace)) return true; document.querySelector('[data-chat-strip]')?.click(); return false; }, rook.chat), 15_000)), `3-${name}-CONTROL-the-chat-is-open`);
+        await p.evaluate(() => { for (const detail of ['the first notice', 'the second notice']) window.genieAlertProbe({ kind: 'finished', workspace: 'sample', agent: 'planner', agentId: null, detail }); return true; });
+        await until(async () => (await last(p)).includes('named'), 10_000, 200);
+        await sleep(1_000);
+        const found = await p.evaluate((at) => {
+            const chat = document.querySelector(at.chat), line = chat.querySelector('[data-sent-place]'), layer = chat.querySelector('[data-sent-place-layer]');
+            const box = (e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+            const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
+            const drawn = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const others = { parked: [...chat.querySelectorAll('[data-chat-context]')], card: [...chat.querySelectorAll('[data-chat-approval], [data-chat-approval] button')], composer: [...chat.querySelectorAll('[data-chat-composer]')], notices: [...document.querySelectorAll('[data-toast-column] > *')] };
+            if (!line) return { line: null };
+            const its = box(line), places = Object.fromEntries(Object.entries(others).map(([k, all]) => [k, all.filter(drawn).map(box)]));
+            const still = () => JSON.stringify([...chat.querySelectorAll('[data-chat-message], [data-chat-context], [data-chat-approval], [data-chat-composer]')].map(box));
+            const withIt = still(); layer.style.display = 'none'; const without = still(); layer.style.display = '';
+            return { line: its, thread: box(document.querySelector(at.scroll)), lines: chat.querySelectorAll('[data-sent-place]').length, places, covered: Object.entries(places).filter(([, all]) => all.some((o) => meets(its, o))).map(([k]) => k), still: withIt === without };
+        }, rook);
+        const l = found.line, t = found.thread;
+        check(l !== null && found.lines === 1, `3-${name}-one-line-is-there`, await last(p));
+        check(l !== null && ['parked', 'card', 'composer', 'notices'].every((k) => found.places[k].length > 0), `3-${name}-CONTROL-everything-it-could-cover-is-drawn`, found);
+        check(l !== null && l.x >= t.x && l.r <= t.r && l.y >= t.y && l.b <= t.b, `3-${name}-the-line-lies-inside-the-thread`, found);
+        check(l !== null && found.covered.length === 0, `3-${name}-the-line-covers-neither-the-state-nor-the-card-nor-the-box-nor-a-notice`, found);
+        check(found.still === true, `3-${name}-nothing-moves-for-the-line`);
+        await picture(`3-the-line-at-${name}`);
+    }
+    await p.size(1440, 900); await sleep(800);
+    await go(p, `#genie://agent/${BOLT}?tab=stream`); await sleep(800);
 
     // 4. EVERY WINDOW OFF THE SCREEN right after the press, and back.
     const away = 'Sent, and the window put away.';
