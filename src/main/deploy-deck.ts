@@ -46,7 +46,7 @@ export function deployDeck(ports: DeployDeckPorts): DeployDeck {
         const { by } = item, read = planRead(item, ports), view = deployPlanView(read, now()), who = by.kind === 'agent' ? by.name : 'Genie';
         return {
             id: `${DEPLOY_DECK_PREFIX}${item.id}`, source: 'agent-question', agentId: by.kind === 'agent' ? ports.agentId(by.name, by.workspace) : null, agentName: who, workspaceId: item.workspaceId,
-            title: deployTitle(read, who, item.cleans !== null), blocking: false, priority: 'high', at: item.at, forwardedFrom: null, noNote: true,
+            title: deployTitle(read, who, item.cleans !== null && (item.unsure ? 'unknown' : true)), blocking: false, priority: 'high', at: item.at, forwardedFrom: null, noNote: true,
             answer: { kind: 'inline', options: [...(view.manage === null ? [{ id: DEPLOY_APPROVE, label: 'Approve', tone: 'ok' as const }] : [{ id: DEPLOY_APPROVE_MANAGE, label: 'Approve and manage', tone: 'ok' as const }, { id: DEPLOY_APPROVE, label: 'Approve once', tone: 'ok' as const }]), { id: DEPLOY_REJECT, label: 'Reject', tone: 'bad' }] },
             lines: deployLines(view), deploy: view, ...(item.said === null ? {} : { why: item.said }),
         };

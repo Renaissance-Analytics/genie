@@ -67,6 +67,12 @@ const LOOK = () => {
 const items = (p) => p.evaluate(() => (window.genieTest ?? window.genie).snapshot().then((d) => (d?.deckItems ?? []).filter((i) => String(i.id).startsWith('genie:security:')).map((i) => ({ id: i.id, why: i.why ?? '', handled: i.handled ?? '' }))));
 /** What sounded, by kind, as the Activity tab lists it: how often. */
 const heard = (p) => p.evaluate(() => { const n = {}; for (const e of document.querySelectorAll('[data-activity] [data-activity-row]')) { const k = e.getAttribute('data-cue-kind'); if (k?.startsWith('gh')) n[k] = (n[k] ?? 0) + Number(e.getAttribute('data-cue-count') ?? 1); } return n; });
+/** Where Activity says each GitHub event was, beside the names of the workspaces. */
+const places = (p) => p.evaluate(async () => {
+    const names = ((await (window.genieTest ?? window.genie).snapshot()).workspaces ?? []).map((w) => w.name ?? w.id);
+    return [...document.querySelectorAll('[data-activity] [data-activity-row]')].filter((e) => e.getAttribute('data-cue-kind')?.startsWith('gh'))
+        .map((e) => { const cell = (c) => e.querySelector('[data-activity-col="' + c + '"]')?.innerText.trim() ?? null, text = e.innerText; return { kind: e.getAttribute('data-cue-kind'), agent: cell('agent'), workspace: cell('workspace'), named: names.filter((n) => text.includes(n)), machine: text.includes('This workstation') }; });
+});
 const goTo = (p, where) => p.evaluate((w) => { window.location.hash = `#genie://${w}`; return true; }, where);
 const PLACE = (s) => {
     const b = document.querySelector(s);
@@ -151,6 +157,8 @@ try {
     await p.evaluate(() => { document.querySelector('[data-dashboard-tab="activity"]')?.click(); return true; });
     check(await until(async () => (keptOf(HERE_NEW)?.hands ?? []).some((h) => h.name === 'atlas' && h.stage === 'has') && keptOf(ASLEEP_SECRET) !== undefined, 120_000) === true, '3-CONTROL-the-new-ones-came-and-the-awake-one-s-agent-has-its-own', file().map((a) => [a.title, a.away ?? false, a.hands?.map((h) => `${h.name} ${h.stage}`) ?? []]));
     check(await until(async () => (await heard(p)).ghsecurity === 1, 20_000) === true, '3b-CONTROL-its-row-is-in-activity', await heard(p));
+    const named = await places(p);
+    check(named.length === 1 && named[0].named.length === 1 && !named[0].machine, '3c-its-row-names-the-workspace', named);
     const later = await watch(p, 75_000);
     check(later.looks > 30 && later.seen.length === 0 && later.most <= 1, '4-longer-than-a-minute-nothing-of-the-others-and-one-counted', later);
     check((await items(p)).length === 2, '4b-two-alerts-in-all-are-listed', await items(p));
