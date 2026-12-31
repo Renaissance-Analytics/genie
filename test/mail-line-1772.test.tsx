@@ -73,6 +73,8 @@ describe('the list', () => {
         await press(document.querySelector('[data-open-mail="m3"]'));
         expect(opened).toEqual(['m3']);
         expect(document.querySelector('[data-mail-entry="m3"]')?.textContent).toMatch(/wren → atlas.*words of m3.*12:32/);
+        // That it arrived is the usual case and not said: the room is for its words.
+        expect(all('[data-mail-receipt]')).toEqual([]);
         await press(toggle());
         expect(entries()).toEqual([]);
     });

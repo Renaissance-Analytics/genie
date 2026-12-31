@@ -135,6 +135,8 @@ try {
         check(seen.rows.some((r) => r.id === ANSWER && r.says.includes('Old column: Keep it for one release')), `1-${width}-the-persons-answer-in-their-words`, seen.rows.find((r) => r.id === ANSWER));
         check(!/[{}]|"event"/.test(seen.words) && seen.sideways <= 0, `1-${width}-no-JSON-and-no-scrolling-sideways`, { sideways: seen.sideways });
         check(lines[2]?.lost === '1 not delivered' && lines.filter((l) => l.lost !== null).length === 1, `2-${width}-what-was-not-delivered-is-seen`, lines.map((l) => l.lost));
+        const cut = await p.evaluate((chat) => [...document.querySelectorAll(`${chat} [data-mail-count]`)].filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent), CHAT);
+        check(cut.length === 0, `1-${width}-how-many-is-never-cut-short`, cut);
         // The third line: the one with the council's vote and what was not delivered.
         const LINE = `${CHAT} [data-chat-message="${lines[2]?.id}"]`;
         await p.evaluate((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); }, LINE);
