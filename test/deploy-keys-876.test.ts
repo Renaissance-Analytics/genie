@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyLines, keysInText, type KeysRead } from '../src/core/deploy-keys.js';
 import { redactSecrets } from '../src/main/deploy-audit.js';
 import { keyLook, type OwnTexts } from '../src/main/deploy-keys.js';
@@ -43,8 +43,10 @@ describe('a commit that is about to be deployed', () => {
         expect(await looked(at, repo)).toBeUndefined();
         expect(readdirSync(at)).toEqual([]);
         mkdirSync(join(at, 'look-left', 'objects'), { recursive: true });
-        keyLook(at);
-        expect(readdirSync(at)).toEqual([]);
+        const again = keyLook(at, undefined, repo.env);
+        // One that starts at once is not taken with it.
+        expect(await again.look({ workspaceId: 'ws-1', url: URL_, commit: repo.commit, own: none })).toBeUndefined();
+        await vi.waitFor(() => expect(readdirSync(at)).toEqual([]));
     });
 
     it('names file, line and kind of each, and the key nowhere', async () => {

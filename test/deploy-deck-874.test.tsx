@@ -216,11 +216,21 @@ describe('prices in words', () => {
     ])('all of it: %s', (_what, prices, words) => { expect(planPriceWords(prices)).toBe(words); });
 });
 
+describe('an answer on its way', () => {
+    it.each([['approve', 'reject'], ['reject', 'approve']])('%s shows that it works, and neither takes a second press', (pressed, other) => {
+        const at = (id: string, html: string): string => new RegExp(`<button[^>]*data-approval-option="${id}".*?</button>`).exec(html)![0], ready = { typed: { 'orders-old': 'orders-old' } };
+        const html = renderToStaticMarkup(view(deck().item(), { ...ready, answering: pressed })), calm = renderToStaticMarkup(view(deck().item(), ready));
+        expect([pressed, other].map((id) => [at(id, html).includes('animate-spin'), at(id, html).includes('disabled=""')])).toEqual([[true, true], [false, true]]);
+        // CONTROL
+        expect([pressed, other].map((id) => [at(id, calm).includes('animate-spin'), at(id, calm).includes('disabled=""')])).toEqual([[false, false], [false, false]]);
+    });
+});
+
 describe('on the host', () => {
     it('starts with nothing connected, writes no file until there is something, and refuses in words', async () => {
         const home = mkdtempSync(join(tmpdir(), 'deploy-host-'));
         dirs.push(home);
-        const host = deployHost({ home, adapters: [], agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+        const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
         expect([host.deck.items(), host.accounts.list(), existsSync(join(home, 'deploy'))]).toEqual([[], [], false]);
         expect(await host.runner.propose({ workspaceId: 'ws-1', targetId: 'none', want: { kind: 'deploy', commit: 'c' }, by: { kind: 'person' } })).toMatchObject({ kind: 'refused' });
         host.stop();
@@ -230,7 +240,7 @@ describe('on the host', () => {
         const home = mkdtempSync(join(tmpdir(), 'deploy-host-')), folder = join(home, 'deploy', 'sign-ins', '11111111-1111-4111-8111-111111111111'), file = join(home, 'deploy', 'accounts.json');
         dirs.push(home);
         mkdirSync(folder, { recursive: true });
-        const open = async (): Promise<void> => { const host = deployHost({ home, adapters: [], program: async () => null, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } }); await host.swept; host.stop(); };
+        const open = async (): Promise<void> => { const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, program: async () => null, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } }); await host.swept; host.stop(); };
         writeFileSync(file, '{"accounts": [');
         await open();
         expect(existsSync(folder)).toBe(true);

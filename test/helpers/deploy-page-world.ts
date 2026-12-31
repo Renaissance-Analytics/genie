@@ -39,7 +39,7 @@ export function pageWorld(setup: Setup = {}) {
     }) as unknown as ProviderAdapter;
     const adapters = [adapterOf('laravel-cloud', 'Main team'), adapterOf('render', 'Other team')];
     const deployment = deployHost({
-        home, adapters, agentId: () => null, tell: async () => undefined, log: () => undefined, newestCommit: async () => ({ ok: true, commit: COMMIT }),
+        home, adapters, agentId: () => null, tell: async () => undefined, log: () => undefined, fetch: async () => { throw new Error('nothing is asked here'); }, newestCommit: async () => ({ ok: true, commit: COMMIT }),
         keychain: { get: async (n: string) => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }), set: async (n: string, v: string) => { held.set(n, v); return { ok: true }; }, delete: async (n: string) => { held.delete(n); return { ok: true }; } } as never,
     });
     const repos: PageRepo[] = [{ name: 'shop', url: SHOP_REPO, branch: 'main' }, { name: 'engines', url: ENGINES_REPO, branch: 'main' }], told = { changes: 0 };

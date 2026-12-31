@@ -25,6 +25,8 @@ export interface DeployHostPorts {
     readonly keychain: Pick<Keychain, 'get' | 'set' | 'delete'>;
     /** The providers this Genie can deploy to. */
     readonly adapters: readonly ProviderAdapter[];
+    /** The way to them: deploy-fetch.ts. */
+    readonly fetch: typeof fetch;
     agentId(name: string, workspaceId: string): string | null;
     /** To the agent that asked: how its plan ended. */
     tell(agentId: string, mail: { readonly key: string; readonly subject: string; readonly level: AppLevel; readonly text: string }): Promise<void>;
@@ -68,7 +70,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     const adapters = new Map<CloudProvider, ProviderAdapter>(ports.adapters.map((adapter) => [adapter.provider, adapter]));
     const programs = ports.program ? providerPrograms({ root: file('sign-ins'), program: ports.program, run: execInProcess, parent: process.env }) : null;
     const sessions = new ProviderSessions({
-        fetch: (...all) => fetch(...all),
+        fetch: ports.fetch,
         // Marks are compared only while the values are held, and those are gone with this process too.
         markKey: randomBytes(32).toString('hex'),
         run: programs?.run ?? (async () => ({ ok: false, why: 'refused', reason: 'Genie does not have the program of this provider.' })),

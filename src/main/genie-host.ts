@@ -240,6 +240,7 @@ import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
+import { deployFetch } from './deploy-fetch.js';
 import { deployHost } from './deploy-host.js';
 import { hostLegacyAdopt } from './host-legacy-adopt.js';
 import { fileMigrationBook, hostVault } from './keychain-migration.js';
@@ -3293,8 +3294,9 @@ async function main(): Promise<void> {
     });
     // DEPLOYMENT (Tynn #874): the plans that wait are on the Deck, and its `answer` is handed to the features' deck alone, as the councils' is.
     const deployAdapters: readonly ProviderAdapter[] = [];
+    const toProviders = proxyMemory.then((memory) => deployFetch({ proxyRoutes: (url) => memory.routesFor(url), log: say }));
     const deployment = deployHost({
-        home, keychain, adapters: deployAdapters, log: say,
+        home, keychain, adapters: deployAdapters, log: say, fetch: async (...all) => (await toProviders)(...all),
         agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
         tell: async (to, { key, subject, level, text }) => {
             const source = { kind: 'genie', id: 'deployment', name: 'Deployment', workspaceId: hostRegistry.anyAgent(to)?.workspaceId ?? '' } as const;
@@ -4146,7 +4148,8 @@ async function main(): Promise<void> {
     let flowStoreNow: FlowStore | null = null;
     let processBookNow: ProcessBook | null = null;
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
-    const clocks: Array<{ stop(): void }> = [marketplacePlugins, deployment];
+    const clocks: Array<{ stop(): void }> = [marketplacePlugins];
+    clocks.push(deployment);
     // This machine slept: Tynn may have changes from the time it was away (Tynn #1277).
     clocks.push({ stop: wallClockJumps(() => { void settingsQueue.look('back'); }) });
     void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});

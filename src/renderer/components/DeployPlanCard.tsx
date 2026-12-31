@@ -20,6 +20,8 @@ export interface DeployPlanCardProps {
     /** The item goes back with what was typed. */
     onAnswer: (item: DeckItem, optionId: string) => void;
     refusal?: string | null | undefined;
+    /** The answer that is on its way, where the card stays until it has ended. On the Deck it leaves when it is pressed. */
+    answering?: string | null | undefined;
     /** In a card of a set height: the steps scroll, the answers do not. */
     bounded?: boolean | undefined;
     touch?: boolean | undefined;
@@ -49,7 +51,7 @@ export function DeployPlanCard(props: DeployPlanCardProps) {
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
+export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE;
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'}`}>
@@ -88,7 +90,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
                             {/* Both stand in one place, so the buttons below stay where they are. */}
                             <span className="grid text-[var(--fg-3)]">{([[true, plan.manage.means], [false, 'Only this one time. The next change asks you again.']] as const).map(([on, text]) => <span key={text} aria-hidden={on === manage ? undefined : true} className={`[grid-area:1/1] ${on === manage ? '' : 'invisible'}`}>{text}</span>)}</span>
                         </div>
-                        {looking ? null : <Switch size={size} checked={manage} disabled={off} onCheckedChange={onManage} aria-label={plan.manage.on} />}
+                        {looking ? null : <Switch size={size} checked={manage} disabled={off || answering !== null} onCheckedChange={onManage} aria-label={plan.manage.on} />}
                     </div>
                 </div>
             ) : null}
@@ -98,8 +100,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
                 ))}
                 {refusal ? <p data-approval-refusal="" role="alert" className="shrink-0 text-xs text-[var(--danger)]">{refusal}</p> : null}
                 <div className="flex shrink-0 items-center gap-2">
-                    <Button type="button" size={size} color="blue" data-approval-option={yes} disabled={off || waits} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
-                    <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} disabled={off} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                    <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
+                    <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                 </div>
             </>}
         </div>
