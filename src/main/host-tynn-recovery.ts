@@ -1,6 +1,6 @@
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { HelperView } from '../core/helpers.js';
-import { HOLD_MS } from '../core/move-hold.js';
+import { HOLD_LATE_HELPER_MS, HOLD_MS } from '../core/move-hold.js';
 import type { StopVerdict } from '../core/session.js';
 import type { AgainTry } from './session-host.js';
 
@@ -79,6 +79,12 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const schedule = ports.schedule ?? unrefSchedule;
     /** Named, and waiting for their turn to end; and for whose key, since that says nothing of another person's. */
     const owed = new Map<string, string | null>();
+    /**
+     * Since when its present run waits, and for whose key: helpers that take turns hold the restart HOLD_LATE_HELPER_MS from then at the most.
+     * A sign-out of the same person does not begin it anew. It is not kept over a restart of the host: every agent has a new run then, which
+     * asked for its key as it started.
+     */
+    const since = new Map<string, { readonly who: string | null; readonly at: number }>();
     const restarting = new Set<string>();
     const toldWaiting = new Set<string>();
     /** A helper that shows no step for HOLD_MS hangs: the agent is looked at again then, as nothing else may say so. */
@@ -111,21 +117,23 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
 
     /** At its idle, once. */
     const settle = (id: string): void => {
-        if (!owed.has(id) || restarting.has(id)) return;
+        if (!since.has(id) || restarting.has(id)) return;
         const live = ports.host.probe(id as AgentId);
-        if (!live || live.running === false) { owed.delete(id); return; }
+        if (!live || live.running === false) { owed.delete(id); since.delete(id); return; }
+        if (!owed.has(id)) return;
         const who = ports.account();
         // Signed out, or somebody else: who should restart is asked again when a person signs in (`names`), and for that person.
         if (who === null || owed.get(id) !== who) { owed.delete(id); return; }
         // Said once per wait: an agent parked on a question the person has not answered waits as long as that takes.
         if (live.inTurn === true && !toldWaiting.has(id)) { toldWaiting.add(id); log(`tynn recovery: ${id} holds its key and waits for its turn to end before restarting`); }
         if (live.inTurn === true) return;
-        const holds = helperHoldsMs(live.helpers);
+        const holds = Math.min(helperHoldsMs(live.helpers), since.get(id)!.at + HOLD_LATE_HELPER_MS - Date.now());
         if (holds > 0) { if (!looks.has(id)) looks.set(id, schedule(holds, () => { looks.delete(id); settle(id); })); return; }
         looks.get(id)?.();
         looks.delete(id);
         toldWaiting.delete(id);
         owed.delete(id);
+        since.delete(id);
         restarting.add(id);
         void restart(id)
             .catch((error: unknown) => log(`tynn recovery: ${id}: ${error instanceof Error ? error.message : String(error)}`))
@@ -137,7 +145,12 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const recover = (asked: { readonly secretsMoved?: boolean } = {}): Promise<void> => {
         const run = async (): Promise<void> => {
             const before = ports.account(), names = await ports.names(asked);
-            for (const id of names) if (!restarting.has(id)) owed.set(id, before ?? ports.account());
+            for (const id of names) {
+                if (restarting.has(id)) continue;
+                const who = before ?? ports.account();
+                owed.set(id, who);
+                if (since.get(id)?.who !== who || !since.has(id)) since.set(id, { who, at: Date.now() });
+            }
             for (const id of [...owed.keys()]) settle(id);
         };
         const next = work.then(run, run).catch((error: unknown) => log(`tynn recovery: ${error instanceof Error ? error.message : String(error)}`));
