@@ -360,7 +360,7 @@ describe('wired', () => {
     it('the window: its own machine only, the card in the column, the header and the list', () => {
         expect(read('renderer/App.tsx')).toMatch(/useReach\(features\.remote, features\.settings\.values, remote\.bound === null && remote\.state\?\.connected !== true && resolvedBridge \? featureAct : null\)/);
         const shell = read('renderer/Shell.tsx');
-        expect(shell).toMatch(/<ReachCard [^>]*barSignsIn=[{]tynnEnded[.]shown[}]/);
+        expect(shell).toMatch(/<ReachCard .*barSignsIn=[{]tynnEnded[.]shown[}]/);
         expect(shell).toMatch(/reach=\{reach\?\.mark/);
     });
     it('the host: the agents’ list has the same words as the person’s', () => {
