@@ -492,6 +492,16 @@ try {
     const alone = await widths();
     check('D.0 the board is sized to ~400 px, and there the chat is folded to its 40 px strip', Math.abs(alone.board - 400) <= 8 && alone.chat === 40, alone);
     await lineComesAndGoes('D', 'a board beside the folded chat, ~400 px');
+    // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows, light and dark, with one agent they stopped (Tynn #1771).
+    if (process.env.DASHBOARD_TABLE_PICTURES === '1') {
+        await sizeWindow(1440);
+        await ev([(id) => { document.querySelector(`[data-stop-agent="${id}"]`).click(); return true; }, AGENTS[3].id]);
+        check('E.0 one agent is stopped by the person', await waitFor('Stopped by you', `/Stopped by you/.test(document.querySelector('[data-dashboard-list]')?.textContent ?? '')`, 20_000));
+        for (const theme of ['dark', 'light']) {
+            await ev([(value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), theme]);
+            for (const width of [1440, 1050, 480]) { await sizeWindow(width); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-${width}-${theme}`); }
+        }
+    }
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
