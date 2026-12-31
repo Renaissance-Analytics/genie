@@ -11,7 +11,7 @@ import { mintAgentId } from '../src/core/identity.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import { readMessagesBefore } from '../src/core/thread-pages.js';
 import { RUN_FIELD, threadLogFile, ThreadStore } from '../src/core/thread-store.js';
-import { ChatMessages } from '../src/renderer/components/ChatFlyout.js';
+import { ChatFlyout, ChatMessages } from '../src/renderer/components/ChatFlyout.js';
 
 /** WHAT THE PERSON'S RULES KEPT FROM AN AGENT, IN THE CHAT (Tynn #883; picture g4, picked by the owner, 2026-12-30). */
 const PLACE = { id: 'p-1', name: 'pricing', environment: 'Staging', provider: 'laravel-cloud' };
@@ -77,4 +77,16 @@ describe('the card', () => {
         end();
     });
     it('has no button where there is nowhere to open it', () => { const { host, end } = draw(); expect(host.querySelector('[data-action="open-deployment"]')).toBeNull(); expect(host.querySelector('[data-deploy-refusal]')).not.toBeNull(); end(); });
+    it('stands in the chat beside the page too, which draws with the way to open a deployment and without it', () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const open = vi.fn(), thread = { agentId: 'agent_a', name: 'atlas', fidelity: 'declared' as const, unread: null, messages: chat(call('c', 'mcp__genie__deploy'), said('c', answer())) };
+        const beside = (over: { onOpenDeployment?: (placeId: string) => void }) => {
+            const host = document.createElement('div'), root = createRoot(host);
+            act(() => root.render(<ChatFlyout thread={thread} onSend={() => undefined} onClose={() => undefined} widthStorage={null} {...over} />));
+            const button = host.querySelector<HTMLElement>('[data-deploy-refusal="first"] [data-action="open-deployment"]'), drawn = host.querySelector('[data-deploy-refusal]') !== null;
+            button?.click(); act(() => root.unmount());
+            return [drawn, button !== null];
+        };
+        expect([beside({ onOpenDeployment: open }), beside({}), open.mock.calls]).toEqual([[true, true], [true, false], [['p-1']]]);
+    });
 });
