@@ -1,6 +1,7 @@
 import { AGENT_NAME, RESERVED_AGENT_NAMES } from './agent-adoption.js';
 import { agentPersonaText } from './agent-config.js';
 import { ACP_PROVIDERS } from './engine.js';
+import { providerLogin } from './provider-login.js';
 
 /**
  * A NEW AGENT, ASKED FOR (the owner, 2026-10-23: "it didn't give me any ux to choose name, purpose or anything that genie
@@ -14,6 +15,22 @@ import { ACP_PROVIDERS } from './engine.js';
 /** The folder a typed name becomes: lower-case, every run of anything else one dash, the ends trimmed (Genie 1's slug). */
 export function agentSlug(name: string): string {
     return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** Whether an agent can start on a provider here; `not-looked`: not measured yet, so nothing is claimed. */
+export type ProviderNow = 'here' | 'missing' | 'signed-out' | 'not-looked';
+
+/** What the New agent window starts on; `note`: why that is not the provider that is set. */
+export interface NewAgentStart { readonly startsOn: string; readonly note?: string }
+
+/** The provider set for new agents (Tynn #1635), when an agent can start on it here; else the first there is, and why. */
+export function newAgentStart(set: unknown, now: (provider: string) => ProviderNow): NewAgentStart {
+    const first = ACP_PROVIDERS[0], wanted = ACP_PROVIDERS.find((p) => p === set) ?? first;
+    if (wanted === first) return { startsOn: first };
+    const is = now(wanted), name = (p: string) => providerLogin(p)?.name ?? p;
+    if (is === 'here') return { startsOn: wanted };
+    const why = is === 'missing' ? 'it is not installed on this machine' : is === 'signed-out' ? 'it is not signed in on this machine' : 'Genie has not finished checking it';
+    return { startsOn: first, note: `${name(wanted)} is set for new agents, but ${why}. This one starts on ${name(first)} unless you choose.` };
 }
 
 export interface NewAgentInput {

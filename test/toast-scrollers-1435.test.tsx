@@ -303,3 +303,14 @@ describe('one place gives the room', () => {
         expect(files('src').filter((f) => readFileSync(f, 'utf8').includes('--toast-clear')).sort()).toEqual(['src/renderer/styles.css', 'src/renderer/toast-scrollers.ts']);
     });
 });
+
+/** Seen in pictures of a plan that waits (Tynn #874): a card as high as the column may be pushed "+3 more waiting for approval" out at its top. */
+describe('a high card leaves room for "+N more" over it', () => {
+    const lines = async (props: object): Promise<string> => { await act(async () => { root.render(<ToastColumn leaveRoom {...props}>card</ToastColumn>); }); return document.querySelector<HTMLElement>('[data-toast-column]')!.style.getPropertyValue('--toast-lines'); };
+    it.each([['no such line', {}, '0px'], ['one', { counted: 1, others: 1 }, '36px'], ['one of approvals and one of notices', { counted: 2, others: 4 }, '72px']] as const)('in a page with room for whole cards: %s', async (_what, props, room) => {
+        expect(await lines(props)).toBe(room);
+    });
+    it('CONTROL: in a small page each other card is a line, and "+N more" is among them', async () => {
+        expect(await lines({ counted: 1, others: 2, room: { tight: true, open: null, onOpen: () => undefined } })).toBe('72px');
+    });
+});

@@ -22,7 +22,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { READ_TITLE_BAR, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -65,8 +65,7 @@ mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true });
 mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
 writeFileSync(join(runtime, 'workspaces.json'), '[]');
 writeFileSync(join(runtime, 'agents.json'), '[]');
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark' });
 
 /**
  * A FAKE HOST: welcomes a PIN hello (as its owner or not, on a link to one workspace or to the whole workstation), answers `host.version` and `host.update`, and refuses every other

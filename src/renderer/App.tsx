@@ -122,6 +122,7 @@ import { GITHUB_ROUTE, type RepoListing } from '../core/github.js';
 import type { TynnLinkApi } from './components/TynnProjectLink.js';
 import { ImportedAgentsModal } from './components/ImportedAgents.js';
 import { NewAgentModal } from './components/NewAgentModal.js';
+import type { NewAgentStart } from '../core/agent-create.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
 import { importedAgentsOffer, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
@@ -1770,6 +1771,15 @@ function DesktopApp({ bridge }: AppProps) {
     const [cameWith, setCameWith] = useState<{ workspaceId: string; agents: readonly ImportedAgent[] } | null>(null);
     /** The workspace whose New agent form is open, or `null`. */
     const [newAgentFor, setNewAgentFor] = useState<string | null>(null);
+    // What it starts on (Tynn #1635): asked of the host when the window opens, so a sign-in since then counts.
+    const [newAgentStart, setNewAgentStart] = useState<NewAgentStart | null>(null);
+    useEffect(() => {
+        setNewAgentStart(null);
+        if (newAgentFor === null || !resolvedBridge) return undefined;
+        let here = true;
+        resolvedBridge.workspaces.settings(newAgentFor).then((r) => { if (here && r.ok) setNewAgentStart(r.newAgent ?? null); }, () => undefined);
+        return () => { here = false; };
+    }, [newAgentFor, resolvedBridge]);
     /** Save to repo (Tynn #756): the workspace whose dialog is open. */
     const [saveFor, setSaveFor] = useState<string | null>(null);
     const loadSavePreview = useCallback(() => (saveFor !== null && resolvedBridge?.workspaces.savePreview ? resolvedBridge.workspaces.savePreview(saveFor) : Promise.resolve({ ok: false as const, reason: 'this host cannot save to the repo' })), [saveFor, resolvedBridge]);
@@ -3183,6 +3193,7 @@ function DesktopApp({ bridge }: AppProps) {
         {newAgentFor !== null && resolvedBridge ? (
             <NewAgentModal
                 workspaceName={workspaceLabel(snapshot.workspaces, newAgentFor)}
+                start={newAgentStart}
                 onCreate={async (input) => {
                     const r = await resolvedBridge.addAgent(newAgentFor, input);
                     if (r.ok) navigate(`genie://agent/${r.id}?tab=settings`);
