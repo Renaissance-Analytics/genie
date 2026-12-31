@@ -446,10 +446,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await Promise.all(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []).map((p) => providerHealth.told(p)))), cliFailures));
     // ONE ROW, whole: its program's answer, an agent CLI's health, and how the list stands that says what is newest.
     const listOf = (tool: string): ListState | null => (tool === 'php' ? (process.platform === 'darwin' ? null : phpFeed.state()) : tool === 'rustc' || tool === 'cargo' ? languageFeed.state('rust') : isFeedLang(tool) ? languageFeed.state(tool) : null);
-    const rowOf = async (name: string, latest: LatestIndex): Promise<ToolStatus> => {
+    const rowOf = async (name: string, latest: LatestIndex, signal?: AbortSignal): Promise<ToolStatus> => {
+        const run: typeof probeRunner = signal === undefined ? probeRunner : (binary, args, options) => probeRunner(binary, args, { ...options, signal });
         for (;;) {
             const before = changesFor(name);
-            const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
+            const status = await onSavedPath(() => probeToolLive(name, latest, run), (found) => found?.installed === null);
+            signal?.throwIfAborted();
             if (status === null) throw new Error('Genie does not manage this tool');
             const row = byItsList((await agentRows([status]))[0]!, listOf(name));
             if (before === changesFor(name)) return row;
@@ -457,8 +459,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     };
     // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
     // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
-    const rowOrWhy = (name: string, latest: LatestIndex): Promise<ToolStatus> => rowOf(name, latest).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) }));
-    const looks = new Soon<ToolStatus>((name) => rowOrWhy(name, newest.soon), (tool) => deps.newestCame?.(tool), LOOK_MS, changesFor);
+    const rowOrWhy = (name: string, latest: LatestIndex, signal: AbortSignal): Promise<ToolStatus> => rowOf(name, latest, signal).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) }));
+    const looks = new Soon<ToolStatus>((name, _installed, signal) => rowOrWhy(name, newest.soon, signal), (tool) => deps.newestCame?.(tool), LOOK_MS, changesFor);
     const toolchain: NonNullable<FeaturePorts['toolchain']> = {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
@@ -470,8 +472,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             // Asked by a person now: what is still open from before counts no more, the health check of an agent CLI in it neither (Tynn #1769).
             checkTool: (name) => {
                 const provider = AGENT_CLI_PROVIDER[name];
-                if (looks.drop(name) && provider !== undefined) providerHealth.outdated(provider);
-                return looks.soon(name, undefined, () => rowOrWhy(name, newest.fully));
+                if (looks.drop(name) && provider !== undefined) providerHealth.askAnew(provider);
+                return looks.soon(name, undefined, (signal) => rowOrWhy(name, newest.fully, signal));
             },
             update: (tool, version, progress, elevate, options) => afterwards(async () => {
                 // Which versions it can go to, before one is chosen (Tynn #984).

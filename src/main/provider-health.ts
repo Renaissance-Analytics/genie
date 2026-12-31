@@ -154,16 +154,16 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
  * check has answered it claims nothing (installed, signed in), as before; a check that throws leaves it not measured, with why.
  */
 export class ProviderHealthBook {
-    readonly #check: (provider: string, own: boolean) => Promise<ProviderHealth>;
+    readonly #check: (provider: string, own: boolean, signal?: AbortSignal) => Promise<ProviderHealth>;
     readonly #latest = new Map<string, ProviderHealth>();
-    readonly #inFlight = new Map<string, { answer: Promise<ProviderHealth | null> }>();
+    readonly #inFlight = new Map<string, { answer: Promise<ProviderHealth | null>; readonly end: AbortController }>();
     /** Why the last check of a provider came to no answer (Tynn #1259). */
     readonly #unchecked = new Map<string, string>();
 
     readonly #log: (line: string) => void;
 
-    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `log`: told why a check came to no answer. */
-    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
+    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `signal`: ends what it runs (`askAnew`). `log`: told why a check came to no answer. */
+    constructor(check: (provider: string, own: boolean, signal?: AbortSignal) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
         this.#check = check;
         this.#log = log;
     }
@@ -207,7 +207,7 @@ export class ProviderHealthBook {
     refresh(provider: string): Promise<ProviderHealth | null> {
         const running = this.#inFlight.get(provider);
         if (running) return running.answer;
-        const mine = { answer: Promise.resolve<ProviderHealth | null>(null) };
+        const mine = { answer: Promise.resolve<ProviderHealth | null>(null), end: new AbortController() };
         /** Its answer counts only while it is the check in flight (`outdated`). */
         const settle = (health: ProviderHealth | null, error?: unknown): ProviderHealth | null => {
             if (this.#inFlight.get(provider) !== mine) return this.latest(provider);
@@ -216,7 +216,7 @@ export class ProviderHealthBook {
             return health;
         };
         this.#inFlight.set(provider, mine);
-        mine.answer = this.#check(provider, false).then((health) => settle(health), (error: unknown) => settle(null, error));
+        mine.answer = this.#check(provider, false, mine.end.signal).then((health) => settle(health), (error: unknown) => settle(null, error));
         return mine.answer;
     }
 
@@ -234,6 +234,13 @@ export class ProviderHealthBook {
      */
     outdated(provider: string): void {
         this.#inFlight.delete(provider);
+    }
+
+    /** The person asks again while a check still runs: that one is ended, so the CLI does not run once for each press (Tynn #1769). */
+    askAnew(provider: string): void {
+        const running = this.#inFlight.get(provider);
+        this.outdated(provider);
+        running?.end.abort();
     }
 
     /** Measure it now, for the update or repair of that CLI: beside a check that waits for the update to end. */
