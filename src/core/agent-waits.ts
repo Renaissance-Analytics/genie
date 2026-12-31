@@ -164,6 +164,8 @@ export interface AgentWaitsPorts {
     readonly changed?: ((id: string) => void) | undefined;
     /** Which rule decides from now on; counts only. */
     readonly log?: ((line: string) => void) | undefined;
+    /** Where one rule gives way to the other (a test: the second one for every case); absent = {@link MOST_STEPS} and {@link FEW_STEPS}. */
+    readonly steps?: { readonly most: number; readonly few: number } | undefined;
 }
 
 /** The parts of a graph in which each reaches each other, those that lead nowhere further first (Tarjan). */
@@ -261,7 +263,7 @@ export class AgentWaits {
 
     /** Which rule decides this look, before anything in it is judged: one for all its answers. */
     #choose(ids: readonly string[], look: Look): void {
-        const most = this.#second ? FEW_STEPS : MOST_STEPS, steps = this.#steps(ids, look, most);
+        const { most: many, few } = this.#ports.steps ?? { most: MOST_STEPS, few: FEW_STEPS }, most = this.#second ? few : many, steps = this.#steps(ids, look, most);
         if (steps > most === this.#second) return;
         this.#second = !this.#second;
         const waits = [...look.waits.values()].reduce((n, w) => n + w.length, 0);
