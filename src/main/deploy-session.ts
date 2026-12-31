@@ -111,7 +111,6 @@ function isIn(answer: string, text: string): boolean {
 /** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
 interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
 
-/** The repository and branch of an approved step that builds the newest commit, at a provider that takes none. */
 /** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
 function signInTexts(kept: string): string[] {
     let all: unknown;
@@ -126,6 +125,7 @@ function signInTexts(kept: string): string[] {
     return [...found];
 }
 
+/** The repository and branch of an approved step that builds the newest commit, at a provider that takes none. */
 function branchOf(step: ProviderStep | null): { readonly url: string; readonly branch: string } | null | 'not-understood' {
     const wanted = step?.with;
     if (wanted === null || typeof wanted !== 'object' || !('repo' in wanted)) return null;
@@ -251,9 +251,15 @@ export class ProviderSessions {
         this.#forgotten.set(accountId, (this.#forgotten.get(accountId) ?? 0) + 1);
     }
 
-    /** Finds the account's own sign-in in a text. It says where, and the sign-in itself stays here. */
-    async ownTexts(account: AccountHandle): Promise<(text: string) => readonly number[]> {
-        const read = await account.kept.read().catch(() => null), kept = read?.ok ? read.kept : null, own = kept === null ? [] : signInTexts(kept);
+    /**
+     * Finds the account's own sign-in in a text. It says where, and the sign-in itself stays here. Null: Genie does not know what to look for, and nobody may take that
+     * for "not there". An account of the provider's own program is another matter: that keeps the sign-in itself and Genie never has it, so only the form of a key is looked for.
+     */
+    async ownTexts(account: AccountHandle): Promise<((text: string) => readonly number[]) | null> {
+        const read = await account.kept.read().catch(() => null);
+        if (!read?.ok) return null;
+        const own = read.kept === null ? [] : signInTexts(read.kept);
+        if (read.kept !== null && own.length === 0) return null;
         return (text) => own.flatMap((secret) => {
             const at: number[] = [];
             for (let i = text.indexOf(secret); i !== -1; i = text.indexOf(secret, i + secret.length)) at.push(i);

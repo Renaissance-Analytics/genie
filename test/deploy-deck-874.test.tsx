@@ -72,6 +72,16 @@ describe('what looks like a key (Tynn #876)', () => {
         const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), { bounded: true })), at = (part: string) => html.indexOf(part);
         expect(at('overflow-y-auto') < at('data-deploy-keys') && at('data-deploy-keys') < at('data-deploy-step') && at('data-deploy-step') < at('data-deploy-answer')).toBe(true);
     });
+    it('all of many are on the card, in a part that scrolls by itself outside a notice too, before the answers', () => {
+        const found = Array.from({ length: 40 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found })));
+        expect(markupText(html)).toContain('40 places look like a key');
+        expect(markupText(html)).toContain('src/f39.ts, line 40: looks like an AWS key');
+        expect(html).toMatch(/data-deploy-key-list=""[^>]*tabindex="0"[^>]*overflow-y-auto|overflow-y-auto[^>]*data-deploy-key-list=""/);
+    });
+    it('what was not looked through is said without a word about keys in use', () => {
+        const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [], unread: [{ file: 'libs/shared', what: 'a submodule', mark: 'm' }] })));
+        expect([markupText(html).includes('Not looked through: libs/shared, a submodule'), html.includes('Approve only if none of these is in use')]).toEqual([true, false]);
+    });
     it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
 });
 

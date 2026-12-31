@@ -4,8 +4,9 @@
  * Only shapes that are a key by themselves: a line like "password = x" stands in every test and example, and a warning that is
  * mostly wrong is one nobody reads. Public ones (Stripe's `pk_`) are none.
  */
-const SHAPES: readonly (readonly [what: string, shape: RegExp])[] = [
-    ['a private key', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g],
+export const KEY_SHAPES: readonly (readonly [what: string, shape: RegExp])[] = [
+    // All of it, for every one of a kind begins with the same line; one without its end is all that follows.
+    ['a private key', /-----BEGIN ((?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----(?:[^]*?-----END \1-----|[^]*)/g],
     ['a DigitalOcean token', /\bdo[opr]_v1_[A-Za-z0-9]{16,}/g],
     ['a Vercel token', /\bvc[pkir]_[A-Za-z0-9]{16,}/g],
     ['a Render key', /\brnd_[A-Za-z0-9]{20,}/g],
@@ -22,19 +23,24 @@ const SHAPES: readonly (readonly [what: string, shape: RegExp])[] = [
 
 export interface KeyInText { readonly what: string; readonly at: number; readonly text: string }
 export function keysInText(text: string): KeyInText[] {
-    return SHAPES.flatMap(([what, shape]) => [...text.matchAll(shape)].map((m) => ({ what, at: m.index, text: m[0] })));
+    return KEY_SHAPES.flatMap(([what, shape]) => [...text.matchAll(shape)].map((m) => ({ what, at: m.index, text: m[0] })));
 }
 
 /** `mark`: a digest of what was found, so that the same one is known again. `own`: it is the sign-in of the account it is deployed with. */
 export interface KeyAt { readonly file: string; readonly line: number; readonly what: string; readonly mark: string; readonly own: boolean }
-/** Part of a plan, when there is something to say: keys were found, or Genie could not look. */
-export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[] } | { readonly looked: false; readonly reason: string };
+/** What the commit names and does not hold: another repository, or a file that is kept elsewhere. `mark`: which one, as it is in this commit. */
+export interface NotRead { readonly file: string; readonly what: 'a submodule' | 'a file in Git LFS'; readonly mark: string }
+/** Part of a plan, when there is something to say: keys were found, not all of it could be looked through, or Genie could not look. */
+export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[]; readonly unread?: readonly NotRead[] } | { readonly looked: false; readonly reason: string };
 
-/** The line stands for all of it: a key pasted into many files is one press to look at, not a wall. */
-export const KEYS_SHOWN = 5;
+/** Every one that a yes lets pass is said. More than this nobody goes through: then Genie says that, and none of them passes for good. */
+export const MOST_KEYS = 500;
 export function keyLines(keys: KeysRead | undefined): string[] {
     if (keys === undefined) return [];
     if (!keys.looked) return [`Genie could not look for keys in this commit: ${keys.reason}`];
-    const found = keys.found.filter((k) => !k.own), rest = found.length - KEYS_SHOWN;
-    return [...found.slice(0, KEYS_SHOWN).map((k) => `${k.file}, line ${k.line}: looks like ${k.what}`), ...(rest > 0 ? [`and ${rest} more`] : [])];
+    const found = keys.found.filter((k) => !k.own);
+    return [
+        ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${k.file}, line ${k.line}: looks like ${k.what}`),
+        ...(keys.unread ?? []).map((n) => `Not looked through: ${n.file}, ${n.what}`),
+    ];
 }
