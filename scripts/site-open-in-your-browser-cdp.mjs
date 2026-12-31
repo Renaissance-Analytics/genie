@@ -143,7 +143,16 @@ const DISPLAY = ':78';
 const xvfb = inSession ? null : spawn('Xvfb', [DISPLAY, '-screen', '0', '1920x1080x24'], { stdio: 'ignore', detached: true });
 xvfb?.unref();
 if (xvfb) await sleep(1000);
-const env = { ...process.env, ...(inSession ? {} : { DISPLAY }), HOME: user, USERPROFILE: user, GENIE_HOME: home, GENIE_PAGE_PROBE: '1' };
+// What this machine's own browser is handed (Tynn #1763), on Linux: an xdg-open of this run's writes the address down.
+const yoursLog = join(user, 'opened-in-your-browser.txt');
+const yoursBin = join(user, 'yours-bin');
+if (!WIN) {
+    mkdirSync(yoursBin, { recursive: true });
+    writeFileSync(join(yoursBin, 'xdg-open'), `#!/bin/sh\necho "$1" >> '${yoursLog}'\n`);
+    chmodSync(join(yoursBin, 'xdg-open'), 0o755);
+}
+const handedOver = () => { try { return readFileSync(yoursLog, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+const env = { ...process.env, ...(WIN ? {} : { PATH: `${yoursBin}:${process.env.PATH ?? ''}` }), ...(inSession ? {} : { DISPLAY }), HOME: user, USERPROFILE: user, GENIE_HOME: home, GENIE_PAGE_PROBE: '1' };
 
 // A REAL FRONT DOOR, when the job gives one (OPEN_YOURS_CADDY: the pinned Caddy, scripts/fetch-caddy.ts): beside this tree's
 // Electron, where an unpackaged app looks (process.resourcesPath/runtime), placed here because the row's own setup fetches
@@ -324,6 +333,38 @@ try {
             check(second.reach === 'browser' && /In your browser/.test(words2), 'trusted + in the hosts file: the row says In your browser', `${second.reach}: ${words2}`);
             await second.cdp.shot('4-hosting-row-in-your-browser-zoom.png', '[data-site]');
             await second.cdp.shot('4-hosting-row-in-your-browser.png');
+
+            // THE PAGE THE PERSON IS ON (Tynn #1763), from the panel and from Genie's browser; the row has none, and opens the site.
+            const AT = [`https://${HOST}/orders/7?tab=paid`, `https://${HOST}/orders/8?tab=open`];
+            const goTo = async (port, what, url) => {
+                const t = await until(what, 30_000, async () => (await targets(port)).find((x) => x.webSocketDebuggerUrl && x.url.startsWith(`https://${HOST}`)) ?? null);
+                if (t === null) return false;
+                const page = await Cdp.connect(t.webSocketDebuggerUrl);
+                await page.send('Page.navigate', { url });
+                const there = await until(`${what} at ${url}`, 15_000, async () => ((await page.evaluate('location.href')) === url ? true : null));
+                page.close();
+                await sleep(1_000);
+                return there === true;
+            };
+            const press = async (page, selector, expected) => {
+                await page.call((sel) => { document.querySelector(sel).click(); return true; }, selector);
+                return await until(`${expected} handed to the person's browser`, 20_000, async () => (handedOver().at(-1) === expected ? true : null)) === true;
+            };
+            check(await press(second.cdp, '[data-site] [data-site-action="open-in-your-browser"]', `https://${HOST}`), 'CONTROL: the row opens the site itself', handedOver().join(' | '));
+            await second.cdp.call((workspace) => { window.location.hash = `#genie://workspace/${workspace}?view=tab:sitetab`; return true; }, WORKSPACE);
+            await until('the panel bar', 30_000, () => second.cdp.evaluate(`!!document.querySelector('[data-site-bar="panel"] [data-site-action="open-in-your-browser"]')`));
+            check(await goTo(PORT, 'the panel’s page', AT[0]), 'the panel shows a page inside the site');
+            check(await press(second.cdp, '[data-site-bar="panel"] [data-site-action="open-in-your-browser"]', AT[0]), 'from the panel, the page the person is on opens in their own browser', handedOver().join(' | '));
+            await second.cdp.call((host) => window.genie.browserWindow.open(host).then(() => true), HOST);
+            const own = await until('the Genie browser chrome', 60_000, async () => (await targets(BROWSER_PORT)).find((t) => t.type === 'page' && t.url.includes('browser.html') && !t.url.includes('single')) ?? null);
+            check(own !== null, 'the Genie browser window came up again');
+            if (own) {
+                const bar2 = await Cdp.connect(own.webSocketDebuggerUrl);
+                await until('the toolbar button', 30_000, () => bar2.evaluate(`!!document.querySelector('[data-browser-nav="open-in-your-browser"]')`));
+                check(await goTo(BROWSER_PORT, 'the browser’s page', AT[1]), 'Genie’s browser shows a page inside the site');
+                check(await press(bar2, '[data-browser-nav="open-in-your-browser"]', AT[1]), 'from Genie’s browser, the page the person is on opens in their own browser', handedOver().join(' | '));
+                bar2.close();
+            }
             second.cdp.close();
         }
         // Left as found for any row after this one: the hosts file's mode, and the certificate out of the system store.

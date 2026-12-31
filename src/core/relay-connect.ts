@@ -79,7 +79,7 @@ export const noAnswer = (o: { readonly reason: string; readonly unanswered?: boo
     o.unanswered === true || o.reason === GRANT_UNANSWERED || o.reason === TYNN_SILENT || o.reason.startsWith('Tynn could not be reached');
 
 /** What ended the connection to `who`, in words; the machine's own reason where there are no better ones. */
-function endedSentence(who: string, reason: string): string {
+export function endedSentence(who: string, reason: string): string {
     if (reason === TYNN_SILENT) return `Tynn did not answer for 2 minutes, so the connection to ${who} ended.`;
     if (reason === GRANT_UNANSWERED) return `Tynn did not say whether you may still use ${who}, so the connection ended.`;
     if (reason === 'grant expired') return `Your access to ${who} ran out before it was renewed, so the connection ended.`;

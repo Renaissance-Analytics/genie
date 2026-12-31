@@ -184,7 +184,7 @@ describe('an image alone answers a question', () => {
         const record = services.attention.asked(one.questionId)!;
         expect(record.images).toEqual([1, 0]);
         expect(JSON.stringify(record).length).toBeLessThan(1_000);
-        const html = renderToStaticMarkup(<>{questionPanel(record.id, { status: 'ready', record }, undefined)}</>);
+        const html = renderToStaticMarkup(<>{questionPanel(record.id, { status: 'ok', record }, undefined)}</>);
         expect(html).toMatch(/data-question-item="0"[\s\S]*Answered with an image[\s\S]*data-question-item="1"/);
         expect(html.match(/Answered with/g)).toHaveLength(1);
     });
