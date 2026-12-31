@@ -67,7 +67,7 @@ $Rows = @(
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -596,6 +596,7 @@ function Row-inbox-narrow { Two-Genies 'inbox-narrow' 'scripts/inbox-narrow-cdp.
 function Row-git-address { Two-Genies 'git-address' 'scripts/git-address-cdp.mjs' }
 function Row-browser-buttons { Two-Genies 'browser-buttons' 'scripts/browser-buttons-cdp.mjs' }
 function Row-files-buttons { Two-Genies 'files-buttons' 'scripts/files-buttons-cdp.mjs' }
+function Row-site-inside { Two-Genies 'site-inside' 'scripts/site-inside-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-agent-keys-again { Two-Genies 'agent-keys-again' 'scripts/agent-keys-again-cdp.mjs' }
 function Row-alerts-awake { Two-Genies 'alerts-awake' 'scripts/alerts-awake-cdp.mjs' }
@@ -955,7 +956,7 @@ function Ceiling([string]$name) {
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
-        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons' } { return 1200 }
+        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }

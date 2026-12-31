@@ -185,8 +185,10 @@ describe('the capability table', () => {
         // 237 with an API key for an account (Tynn #1452): a write, for the host's owner alone.
         expect(capabilityOf('accounts.keepKey')).toBe('write');
         // 239 with what is pinned for the person (Tynn #1611): `pins.list` (a read) and `pins.act` (a write).
-        // 246 with Deployment (Tynn #883): how it is and what it costs are reads, asking a provider and acting are writes.
-        expect(REMOTE_METHODS.length).toBe(246);
+        // 243 with the model servers a person added (Tynn #1610): the list is a read; saving, trying and the presses are writes.
+        for (const [m, is] of [['modelServers.list', 'read'], ['modelServers.save', 'write'], ['modelServers.try', 'write'], ['modelServers.act', 'write']] as const) expect(capabilityOf(m)).toBe(is);
+        // 250 with Deployment (Tynn #883): how it is and what it costs are reads, asking a provider and acting are writes.
+        expect(REMOTE_METHODS.length).toBe(250);
         for (const [m, is, ofWorkspace] of [['deploy.page', 'read', true], ['deploy.place', 'read', true], ['deploy.costs', 'read', false], ['deploy.logs', 'read', false], ['deploy.record', 'read', false], ['deploy.ask', 'write', false], ['deploy.act', 'write', false]] as const) expect([m, capabilityOf(m), WORKSPACE_SCOPED_METHODS.includes(m)]).toEqual([m, is, ofWorkspace]);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);

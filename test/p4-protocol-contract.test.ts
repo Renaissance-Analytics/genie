@@ -92,6 +92,8 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'councils.overview': [], 'councils.proposal': ['ui-kit', 'UI-0001'], 'councils.act': [{ kind: 'check' }],
     // The pins (Tynn #1611), the same.
     'pins.list': [], 'pins.act': [{ kind: 'off', id: 'pin_1' }],
+    // The model servers a person added (Tynn #1610), the same.
+    'modelServers.list': [], 'modelServers.save': [{ name: 'Studio machine', address: 'http://192.168.1.20:11434' }], 'modelServers.try': [{ address: 'http://192.168.1.20:11434' }], 'modelServers.act': [{ kind: 'look', id: 'srv_1' }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
     'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],

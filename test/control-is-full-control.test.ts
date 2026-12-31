@@ -55,11 +55,14 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'logins.design', 'accounts.switch', 'logins.provider', 'crashReport.draft',
         'crashReport.send', 'providers.chooseProgram', 'files.openExternal', 'files.reveal', 'host.mkdir', 'features.act', 'elevation.answer',
         'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act', 'deploy.ask', 'deploy.act',
+        'modelServers.list',
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',
         // It says who pays for the agents here (Tynn #1452).
         'accounts.keepKey',
+        // What agents on such a server read and write goes to its address (Tynn #1610).
+        'modelServers.save', 'modelServers.try', 'modelServers.act',
     ],
     '-----': [
         'features.setBrowserBounds',
