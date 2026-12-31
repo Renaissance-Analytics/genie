@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ACCESS_METHODS, capabilityOf, inMemoryPair, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
 import { navGroupsFor } from '../src/core/settings-nav.js';
-import { dayWords, linkEnds, linkTitle, machineAccessOf, personWords, reachWords, tynnUrlOf, type AccessReading, type LinkWithAccess, type NewLinkAnswer, type PersonWithAccess, type WhoHasAccessApi } from '../src/core/who-has-access.js';
+import { linkEnds, linkTitle, machineAccessOf, personWords, reachWords, tynnUrlOf, type AccessReading, type LinkWithAccess, type NewLinkAnswer, type PersonWithAccess, type WhoHasAccessApi } from '../src/core/who-has-access.js';
 import { accessOwnAnswers, GONE, SIGNED_OUT, whoHasAccess } from '../src/main/who-has-access.js';
 import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { WhoHasAccess } from '../src/renderer/components/WhoHasAccess.js';
@@ -64,11 +64,9 @@ describe('what Tynn says, read', () => {
     });
     it('the line under a person says only what Tynn knows', () => {
         const [mara, ines] = machineAccessOf(own())!.people as [PersonWithAccess, PersonWithAccess];
-        expect(personWords(mara, NOW)).toBe('mara@example.com, since 12 Sep');
-        expect(personWords(ines, NOW)).toBe('invited by email, since 3 Oct');
-        expect(personWords({ ...mara, since: null }, NOW)).toBe('mara@example.com');
-        expect(dayWords(new Date(2025, 0, 2, 12).toISOString(), NOW)).toBe('2 Jan 2025');
-        expect(dayWords('soon', NOW)).toBeNull();
+        expect(personWords(mara, 'Sep 12')).toBe('mara@example.com, since Sep 12');
+        expect(personWords(ines, 'Oct 3')).toBe('invited by email, since Oct 3');
+        expect(personWords(mara, '')).toBe('mara@example.com');
     });
     it.each([
         ['an older Tynn, not opened', {}, 'Not opened yet'],
@@ -81,8 +79,8 @@ describe('what Tynn says, read', () => {
         ['in use, by whom is not said', { state: 'connected', claimed_by: null }, 'In use'],
     ])('a link: %s', (_name, over, words) => {
         const l = machineAccessOf(own({ links: [link(over)] }))!.links[0]!;
-        expect([linkTitle(l), linkEnds(l, NOW)]).toEqual([words, 'ends 31 Dec']);
-        expect(linkEnds({ ...l, endsAt: null }, NOW)).toBe('until you end it');
+        expect([linkTitle(l), linkEnds('Dec 31')]).toEqual([words, 'ends Dec 31']);
+        expect(linkEnds('')).toBe('until you end it');
     });
     it.each(['ended', 'expired', 'cancelled'])('a link that is %s is nobody\'s access', (state) => { expect(machineAccessOf(own({ links: [link({ state })] }))!.links).toEqual([]); });
     it('what is reached, by the names here', () => {
@@ -241,9 +239,9 @@ describe('the page', () => {
     it('people and links together, with one line about the other machines', async () => {
         await page(reading());
         expect([...document.querySelectorAll('[data-access-row]')].map((r) => (r.textContent ?? ''))).toEqual([
-            expect.stringMatching(/Mara Lindqvist.*mara@example\.com, since 12 Sep.*Whole machine.*Full control.*Take away/),
-            expect.stringMatching(/ines@example\.com.*invited by email, since 3 Oct.*Shop front.*Only looks.*Take away/),
-            expect.stringMatching(/Not opened yet.*ends 31 Dec.*Booking desk.*Only looks.*End link/),
+            expect.stringMatching(/Mara Lindqvist.*mara@example\.com, since Sep 12.*Whole machine.*Full control.*Take away/),
+            expect.stringMatching(/ines@example\.com.*invited by email, since Oct 3.*Shop front.*Only looks.*Take away/),
+            expect.stringMatching(/Not opened yet.*ends Dec 31.*Booking desk.*Only looks.*End link/),
         ]);
         expect(words()).toMatch(/To Studio PC, the machine this Genie runs on/);
         expect(q<HTMLAnchorElement>('[data-access-others] a')?.href).toBe(`${HOST}/workstations`);
@@ -280,7 +278,7 @@ describe('the page', () => {
         // The first workspace, never the whole machine unless it is chosen.
         expect(api.newLink.mock.calls).toEqual([[{ workspaceId: 'shop', capability: 'control', expiresInDays: 7 }]]);
         expect(words()).toMatch(/Your share link/);
-        expect(q('[data-share-minted]')?.textContent).toMatch(/invites\/accept\/tok.*Opens Booking desk on Studio PC, only to look\. It ends on 31 Dec\..*Copy it now: it is shown this once\./);
+        expect(q('[data-share-minted]')?.textContent).toMatch(/invites\/accept\/tok.*Opens Booking desk on Studio PC, only to look\. It ends on Dec 31\..*Copy it now: it is shown this once\./);
         expect(api.read).toHaveBeenCalledTimes(2);
         await press('[data-action="share-link-done"]');
         expect(words()).not.toContain('invites/accept/tok');

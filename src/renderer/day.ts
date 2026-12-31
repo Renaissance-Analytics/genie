@@ -26,6 +26,11 @@ export function plainDay(value: string | null | undefined, options: DayWords = {
     return at.getMonth() === month && at.getDate() === day ? words(at, options) : '';
 }
 
+/** The end of a picked day ("2026-12-20", what a date field gives), as a full time: what Tynn is sent. */
+export function endOfDay(day: string): string {
+    return day;
+}
+
 export function momentDay(value: string | number | null | undefined, options: DayWords = {}): string {
     return value === null || value === undefined || value === '' ? '' : words(new Date(value), options);
 }
