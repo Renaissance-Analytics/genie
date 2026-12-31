@@ -12,7 +12,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** Runs `body` in a program whose loop is watched, and answers what stands in its log. */
-function held(body: string, { options = '', end = 'clearInterval(beats); watch.stop();', says = /^$/, ended }: { options?: string; end?: string; says?: RegExp; ended?: (ms: number) => void } = {}): string[] {
+function held(body: string, { options = '', end = 'clearInterval(beats); watch.stop();', says = /^$/, ended }: { options?: string; end?: string; says?: RegExp; ended?: (ms: number, stderr: string) => void } = {}): string[] {
     const dir = mkdtempSync(join(tmpdir(), 'hold-stack-')); dirs.push(dir);
     const watcher = join(dir, 'hold-stack.mjs'), log = join(dir, 'lifecycle.log'), program = join(dir, 'program.mjs');
     writeFileSync(watcher, transformSync(readFileSync(resolve('src/main/hold-stack.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code);
@@ -35,7 +35,7 @@ function held(body: string, { options = '', end = 'clearInterval(beats); watch.s
     const over = Date.now();
     expect(run.status, run.stderr).toBe(0);
     expect(run.stderr).toMatch(says);
-    ended?.(over - Number(run.stdout));
+    ended?.(over - Number(run.stdout), run.stderr);
     return readFileSync(log, 'utf8').split('\n').filter(Boolean);
 }
 
@@ -77,7 +77,7 @@ describe('what it may cost', () => {
     it('writes so many lines an hour and no more, and says in the next how many it did not read', { timeout: 60_000 }, () => {
         const lines = held('for (let i = 0; i < 4; i += 1) { theLook(1_300); await rest(300); } await rest(5_000); theLook(1_300);', { options: 'most: 2, hourMs: 9_000' });
         expect(lines.filter((l) => l.includes(' top='))).toHaveLength(3);
-        expect(lines[2]).toMatch(/ host stall main stack: 2 more in the hour before were not read, 2 an hour are$/);
+        expect(lines[2]).toMatch(/ host stall main stack: 2 more questions in the hour before were not asked, 2 an hour are$/);
         expect(lines[3]).toContain('theLook');
     });
     it('a value in the name of a function is not written as it stands', { timeout: 60_000 }, () => {
@@ -92,7 +92,8 @@ describe('it never keeps the program', () => {
     const says = /^(?:Waiting for the debugger to disconnect\.\.\.\r?\n)?$/;
     const left = (end: string, body = ''): number => { const at = performance.now(); held(body, { end, says }); return performance.now() - at; };
     /** How long it is from the moment a program says it ends until it is gone. */
-    const gone = (body: string): number => { let took = -1; held(`${body} process.stdout.write(String(Date.now())); process.exit(0);`, { says, ended: (n) => { took = n; } }); return took; };
+    let asked = 0;
+    const gone = (body: string): number => { let took = -1; held(`${body} process.stdout.write(String(Date.now())); process.exit(0);`, { says, ended: (n, stderr) => { took = n; if (stderr !== '') asked += 1; } }); return took; };
     it('one that has nothing left to do ends, though nobody stopped the thread', { timeout: 60_000 }, () => { expect(left('clearInterval(beats);')).toBeLessThan(15_000); });
     it('one that says it ends is gone, though nobody stopped the thread', { timeout: 60_000 }, () => { expect(left('process.exit(0);')).toBeLessThan(15_000); });
     it('one that ends straight out of a hold is gone: while it is asked, and after', { timeout: 60_000 }, () => {
@@ -100,11 +101,14 @@ describe('it never keeps the program', () => {
         expect(left('', "execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 2500)']); process.exit(0);")).toBeLessThan(15_000);
     });
     it('one that ends just as it is asked, whenever that is, is gone at once', { timeout: 120_000 }, () => {
-        for (const ms of [950, 980, 1_000, 1_020, 1_050, 1_100, 1_500]) {
+        const moments = [950, 980, 1_000, 1_020, 1_050, 1_100, 1_500];
+        asked = 0;
+        for (const ms of moments) {
             const took = gone(`theLook(${ms});`);
             expect(took, String(ms)).toBeGreaterThanOrEqual(0);
             expect(took, String(ms)).toBeLessThan(2_000);
         }
+        console.log(`ENDED WHILE ASKED: ${asked} of ${moments.length} moments met Node's line about the debugger`);
     });
     it('CONTROL: one that something keeps at its end is seen to stay', { timeout: 60_000 }, () => {
         expect(gone("process.once('exit', () => { theLook(2_500); });")).toBeGreaterThanOrEqual(2_400);
