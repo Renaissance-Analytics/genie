@@ -129,7 +129,7 @@ describe('in a notice, whose height is set', () => {
 
     it('what only the person can do first stands beside the answers, for Approve does nothing before it', () => {
         const { scrolls, stays } = parts(deck(TWO, { first: [{ what: 'Add a payment method', pageUrl: 'https://cloud.example/pay' }] }).item());
-        expect([markupText(stays).includes('First: Add a payment method'), stays.includes('https://cloud.example/pay'), scrolls.includes('data-deploy-first')]).toEqual([true, true, false]);
+        expect([markupText(stays).includes('First: Add a payment method'), [...stays.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), scrolls.includes('data-deploy-first')]).toEqual([true, ['https://cloud.example/pay'], false]);
     });
 
     it('why Approve is off is said only while a name is missing', () => {
