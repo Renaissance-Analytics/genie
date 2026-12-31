@@ -6,11 +6,13 @@ import { agentRecord, mintAgentId, type AgentPermissions, type AgentRecord } fro
 import type { AccountRecord } from '../src/core/accounts.js';
 import type { ProcessInfo } from '../src/core/process-tree.js';
 import { startsLater } from '../src/core/plugin-words.js';
-import { ANSWER_NOW, SYNCED_CUT, TOOL_MAY_HAVE_RUN, type PluginOptions } from '../src/core/plugin-guard.js';
+import { ANSWER_NOW, NO_TOOL_RAN, SYNCED_CUT, TOOL_MAY_HAVE_RUN, type PluginOptions } from '../src/core/plugin-guard.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
+import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
 import { ComesBack } from '../src/main/comes-back.js';
 import { Store } from '../src/main/store.js';
+import { chatThreadFrom } from '../src/core/chat-view.js';
 import { startFixOf, startUnexplained } from '../src/core/claude-start-failure.js';
 
 /**
@@ -305,6 +307,66 @@ describe('an agent on such an account', () => {
         await vi.waitFor(() => { expect(got(4, 'third')).toBe(1); }, slow);
         expect(runs[4]!.plugins).toMatchObject({ disabled: [] });
     }, 60_000);
+
+    /** Ended over a plugin that the person decides about: the message it was given, and each button that is there (Tynn #1541). */
+    describe('the message it was given when it was ended for good', () => {
+        const restart = () => restartAgent({ registry: { find: () => record, clearThread: async () => true }, host, startRefusal: () => null, cwdFor: () => ws } as unknown as AgentRestartPorts, record.id, 'graceful', 'restart');
+        const mine = () => chatThreadFrom({ agent: { id: record.id, name: record.name, provider: 'claude', fidelity: 'declared', cwd: ws }, session: host.probe(record.id), rows: host.rowsFor(record.id), turns: 1, cost: null, refusal: null } as never, record.id, [], Date.now).messages.filter((m) => m.who === 'you' && m.text === 'first');
+        let id = '';
+        const over = async () => {
+            await begin('ask'); await give(0, 'first');
+            ended(0, join(root, 'plugins', 'kit'), 'kit@hub');
+            await vi.waitFor(() => { expect(card()?.start).toBeTruthy(); }, slow);
+            await host.settled();
+            await vi.waitFor(() => { expect(mine()[0]?.promptId).toBeTruthy(); }, slow);
+            id = mine()[0]!.promptId!;
+        };
+        /** How often it reached Claude Code after that, once nothing is under way any more. */
+        const arrived = async () => { await tick(400); await host.settled(); return runs.slice(1).map((_r, i) => got(i + 1, 'first')).reduce((a, b) => a + b, 0); };
+        const send = () => host.resolvePrompt(record.id, id, 'send');
+
+        it.each<[string, () => Promise<unknown>]>([
+            ['a start', async () => restart()],
+            ['a start, then Send', async () => { await restart(); await send(); }],
+            ['a start and, before it is up, Send', async () => { const up = restart(); await send(); await up; }],
+            ['Send, then a start', async () => { await send(); await restart(); }],
+            ['a start, and a second Send after the first', async () => { await restart(); await Promise.all([send(), send()]); }],
+        ])('it goes by itself with the next start, once: %s', async (_which, press) => {
+            await over();
+            await press();
+            await vi.waitFor(() => { expect(got(runs.length - 1, 'first')).toBe(1); }, slow);
+            expect([await arrived(), mine().length, mine()[0]?.delivered]).toEqual([1, 1, true]);
+        }, 30_000);
+        it('two starts at once, from two buttons: once, and Claude Code had not written it down when the first was ended', async () => {
+            await over();
+            const both = await Promise.all([restart(), restart()]);
+            expect(both.some((r) => r.ok)).toBe(true);
+            await vi.waitFor(() => { expect(got(runs.length - 1, 'first')).toBe(1); }, slow);
+            await tick(400);
+            expect([got(runs.length - 1, 'first'), mine().length]).toEqual([1, 1]);
+        }, 30_000);
+        it('a second start while the first works on it: it is in the conversation, and is not given again', async () => {
+            await over();
+            await restart();
+            await vi.waitFor(() => { expect(got(1, 'first')).toBe(1); }, slow);
+            written('first');
+            await restart();
+            await vi.waitFor(() => { expect(runs).toHaveLength(3); }, slow);
+            expect([await arrived(), mine().length]).toEqual([1, 1]);
+        }, 30_000);
+        it('taken back, it never goes', async () => {
+            await over();
+            expect(await host.resolvePrompt(record.id, id, 'discard')).toEqual({ ok: true });
+            await restart();
+            await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+            expect([await arrived(), mine()]).toEqual([0, []]);
+        }, 30_000);
+        it('until then the chat says what is true: it waits for the start, and is not the person’s to send', async () => {
+            await over();
+            expect(mine()).toMatchObject([{ queued: true, keptForStart: true }]);
+            expect(told.filter((w) => w === NO_TOOL_RAN)).toHaveLength(1);
+        }, 30_000);
+    });
 
     /** `slow`: its old process takes until `letItEnd`. */
     const updating = (slow = false, more: Partial<ConstructorParameters<typeof SessionHost>[0]> = {}) => {

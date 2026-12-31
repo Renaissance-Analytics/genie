@@ -649,11 +649,11 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(300);
                 expect([runs.length, host.probe(record.id)?.running, host.probe(record.id)?.turnState]).toEqual([2, false, 'failed']);
                 expect([notices().filter((n) => /started this agent again/.test(n)), inChat(STARTING_AGAIN)]).toEqual([[], 1]);
-                // The message is in the chat once, as not delivered: not a second time beside the one that was handed over.
+                // The message is in the chat once, as kept for the next start: not a second time beside the one that was handed over.
                 // It was written while the run before it was up, so it is read from the whole chat (`ledgerFor`), once what that run wrote is in it.
                 const seconds = () => { const rows = host.ledgerFor(record.id), became = promptDeliveries(rows); return rows.flatMap(({ event: e }) => (e.kind === 'message' && e.text === 'second' ? [e.pending ? became.get(e.pending.id) : 'no pending'] : [])); };
                 await vi.waitFor(() => { expect(host.ledgerFor(record.id).filter(({ event: e }) => e.kind === 'message' && e.text === 'first')).toHaveLength(1); }, slow);
-                expect(seconds()).toEqual(['undelivered']);
+                expect(seconds()).toEqual(['carried']);
                 // Updated since: what the card's button and Restart do (`restartAgent`).
                 host.stop(record.id); await host.ended(record.id);
                 expect(host.start(record, ws)).toEqual({ ok: true });
@@ -983,12 +983,12 @@ describe('a Claude agent in a project that brings a plugin', () => {
             runs[0]!.events.onTurnEnd!({ stopReason: null, isError: true, raw: null, pluginGuard: { ...pluginGuard, noToolRan: true } });
             runs[0]!.events.onExit!(1, null);
         };
-        const drafts = () => [...promptDeliveries(host.ledgerFor(record.id))].filter(([, status]) => status === 'undelivered').map(([id]) => id);
+        const keptOnes = () => [...promptDeliveries(host.ledgerFor(record.id))].filter(([, status]) => status === 'carried' || status === 'undelivered').map(([id]) => id);
 
         it.each(['the restart first', 'Send first'])('a kept message reaches the agent once, also when the person presses Send on it while the restart delivers it (%s)', async (which) => {
             await gave(); endedUnused();
-            await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
-            const id = drafts()[0]!;
+            await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
+            const id = keptOnes()[0]!;
             // While the agent does not run, Send gives it to nobody.
             expect(await host.resolvePrompt(record.id, id, 'send')).toMatchObject({ ok: false });
             await restarted();
@@ -1006,7 +1006,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             await vi.waitFor(() => { expect(got(0)).toContain('you have mail'); });
             endedUnused();
             await tick(100);
-            expect([said(KEPT), said(UNSURE), drafts()]).toEqual([0, 0, []]);
+            expect([said(KEPT), said(UNSURE), keptOnes()]).toEqual([0, 0, []]);
             expect(failure()).toContain('did not take the limits');
         });
 
@@ -1045,7 +1045,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), permissions: 'ask', threadId: THREAD };
             expect(host.start(record, ws)).toEqual({ ok: true });
             host.prompt(record.id, 'first', 'you');
-            await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+            await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
             expect([got(0), said(KEPT), said(UNSURE)]).toEqual(['[]', 0, 0]);
             refuse = null;
             expect(await byThePerson()).toBe(1);
@@ -1096,7 +1096,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(300);
                 expect([runs.length, got(0).includes('second'), said(UNSURE), said(KEPT)]).toEqual([1, false, 1, 0]);
                 // The chat says so at once, not only when the next run reads what is owed.
-                expect(drafts()).toHaveLength(1);
+                expect(keptOnes()).toHaveLength(1);
                 // Once it is gone, a restart gives the agent what was kept, and not what it had.
                 shell = null; dying = () => {};
                 await restarted();
@@ -1177,7 +1177,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 await tick(50);
                 for (const say of TOLD[how]!) say(of('initialize_timeout'));
                 runs[0]!.events.onExit!(1, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(2); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(2); });
                 await tick(200);
                 expect(failure()).toContain(SLOW);
                 expect(JSON.stringify([failure(), host.ledgerFor(record.id)])).not.toContain('raw words');
@@ -1201,7 +1201,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 runs[0]!.events.onProtocolError!('failed to spawn: spawn EACCES', { recoverable: false, startFailure: never });
                 runs[0]!.events.onTurnEnd!({ stopReason: null, isError: true, raw: 'Claude exited before prompt completion', startFailure: never });
                 runs[0]!.events.onExit!(null, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
                 expect(failure()).toBe('failed to spawn: spawn EACCES');
                 vi.unstubAllEnvs();
                 expect([said(KEPT), said(UNSURE), runs.length]).toEqual([1, 0, 1]);
@@ -1215,7 +1215,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 runs[0]!.events.onProtocolError!(QUIT, { recoverable: false, startFailure: of('initialize_failed') });
                 runs[0]!.events.onTurnEnd!({ stopReason: 'refusal', isError: true, raw: QUIT, startFailure: of('initialize_failed') });
                 runs[0]!.events.onExit!(1, null);
-                await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
+                await vi.waitFor(() => { expect(keptOnes()).toHaveLength(1); });
                 expect(card()).toMatchObject({ cause: 'unknown', said: ['Error: Invalid MCP configuration:'], ended: 'exit code 1' });
                 expect(said(KEPT)).toBe(1);
             });
