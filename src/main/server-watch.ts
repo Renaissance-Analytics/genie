@@ -16,6 +16,8 @@ export interface WatchPorts {
     readonly door: () => Promise<Look['door']>;
     /** Of who listens at this port of this computer. */
     readonly work: (port: number) => Promise<Look['work']>;
+    /** Whether its loaded models run on the processor alone. */
+    readonly processorOnly: () => Promise<boolean>;
     readonly later: (fn: () => void, ms: number) => () => void;
 }
 const EVERY_MS = 5_000, DOOR_MS = 5_000;
@@ -29,16 +31,25 @@ export interface Watched {
     readonly counted: () => Counted | null;
     /** Each time it is another state. `gone` and `hanging` are the last ones. */
     readonly seen: (state: ServerState) => void;
+    readonly log?: (line: string) => void;
+}
+
+/** Ollama's list says how much of each model lies on a graphics card. LM Studio says nothing of it, so there it is not known. */
+export function allOnProcessor(list: unknown): boolean {
+    const models = (list as { readonly models?: unknown } | null)?.models;
+    return Array.isArray(models) && models.length > 0 && (models as readonly ({ readonly size?: unknown; readonly size_vram?: unknown } | null)[]).every((m) => typeof m?.size === 'number' && m.size > 0 && m.size_vram === 0);
 }
 
 function realPorts({ address, key, roots, counted }: Watched): WatchPorts {
+    const how = { timeoutMs: DOOR_MS, headers: key === undefined ? {} : { authorization: `Bearer ${key}` }, ...(roots === undefined ? {} : { roots }) };
     return {
         now: Date.now,
         door: async () => {
-            const said = await askLocal(`${address}/v1/models`, { timeoutMs: DOOR_MS, headers: key === undefined ? {} : { authorization: `Bearer ${key}` }, ...(roots === undefined ? {} : { roots }) });
+            const said = await askLocal(`${address}/v1/models`, how);
             // Any answer is one. No way to that computer for a moment is not "nobody listens there".
             return said.kind === 'answer' ? 'answers' : said.kind === 'absent' && said.how === 'refused' ? 'refused' : 'silent';
         },
+        processorOnly: async () => { const said = await askLocal(`${address}/api/ps`, how); return said.kind === 'answer' && said.status === 200 && allOnProcessor(JSON.parse(said.body.toString('utf8'))); },
         work: (port) => workBehind(port, counted()),
         later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => { clearTimeout(t); }; },
     };
@@ -47,14 +58,22 @@ function realPorts({ address, key, roots, counted }: Watched): WatchPorts {
 /** Returns: stop it. */
 export function watchServer(watched: Watched, ports: WatchPorts = realPorts(watched)): () => void {
     const at = new URL(watched.address), port = Number(at.port || (at.protocol === 'https:' ? 443 : 80)), here = isThisComputer(watched.address);
-    let seen = NOTHING_SEEN, said = '', over = false, off = (): void => { /* nothing waits yet */ };
+    let seen = NOTHING_SEEN, said = '', over = false, failed = false, off = (): void => { /* nothing waits yet */ };
+    const or = async <T>(ask: () => Promise<T>, otherwise: T): Promise<T> => {
+        try { return await ask(); } catch { if (!failed) { failed = true; watched.log?.('The watch on a model server failed for a moment. It goes on.'); } return otherwise; }
+    };
     const look = async (): Promise<void> => {
-        const door = await ports.door(), work = door === 'silent' && here && !over ? await ports.work(port) : null;
+        const door = await or(() => ports.door(), null), work = door === 'silent' && here && !over ? await or(() => ports.work(port), null) : null;
+        const processorOnly = door === 'answers' && here && !over ? await or(() => ports.processorOnly(), false) : false;
         if (over) return;
-        seen = judge(seen, { at: ports.now(), door, work });
-        const { state } = seen, now = JSON.stringify(state);
-        over = state.kind === 'gone' || state.kind === 'hanging';
-        if (now !== said) { said = now; watched.seen(state); }
+        // A look that failed is none: what was known stays.
+        if (door !== null) {
+            seen = judge(seen, { at: ports.now(), door, work, processorOnly });
+            const { state } = seen, now = JSON.stringify(state);
+            // Not heard: told again at the next look, for the turn would wait without an end.
+            const heard = now === said || await or(() => { watched.seen(state); return Promise.resolve(true); }, false);
+            if (heard) { said = now; over ||= state.kind === 'gone' || state.kind === 'hanging'; }
+        }
         if (!over) off = ports.later(() => void look(), EVERY_MS);
     };
     void look();
