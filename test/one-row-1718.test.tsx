@@ -144,6 +144,24 @@ describe('the list begins after the message', () => {
         expect(mine()).toHaveLength(1);
         expect(mine()[0]!.hasAttribute('data-chat-held'), 'the host’s own row').toBe(false);
     });
+    it('fifty messages later its row is further back than the chat reads: the copy goes, and says nothing of it any more', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        messages = Array.from({ length: 50 }, (_, i) => agentRow(5 + i));
+        desktop.show();
+        expect(mine()).toHaveLength(0);
+    });
+    it('sent where its chat was not on the screen: it is at the end of a long chat too, not gone', async () => {
+        const sends = new SendGrace(() => {});
+        messages = Array.from({ length: 60 }, (_, i) => agentRow(5 + i));
+        over = { sends, thread: { agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true, earlier: true } };
+        await act(async () => { sends.send('agent_a', TEXT, { deliver: async () => ({ kind: 'sent' }) }); await new Promise((r) => setTimeout(r, 5)); });
+        desktop.show();
+        await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+        expect(mine()).toHaveLength(1);
+        expect(order().at(-1)).toContain(TEXT);
+    });
     it('a chat that was empty before it: the same', async () => {
         messages = [];
         desktop.show();
