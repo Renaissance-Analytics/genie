@@ -1704,7 +1704,7 @@ async function boot(): Promise<void> {
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
     // WHAT IS TYPED IN A FILE AND NOT SAVED, on this device (Tynn #1360), by the machine and workspace it is on. A panel is known by its
     // window too: one that is gone without a word holds nothing any more.
-    const unsavedFiles = openUnsavedFiles(app.getPath('userData'), { changed: () => { unsavedCount?.changed(); }, due: (paths) => { mainErrors.editsLeftOver(paths); } });
+    const unsavedFiles = openUnsavedFiles(app.getPath('userData'), { changed: () => { unsavedCount?.changed(); }, due: (paths) => { mainErrors.editsLeftOver(paths); for (const w of windowsWithFiles()) w.send('genie:unsaved-files-left-over'); } });
     unsavedShelf = unsavedFiles;
     process.on('exit', () => unsavedFiles.flush());
     app.on('will-quit', () => unsavedFiles.flush());
@@ -2060,7 +2060,7 @@ async function boot(): Promise<void> {
         },
         mainErrors: {
             deckItems: () => mainErrors.deckItems(),
-            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at), () => { lostEdits?.dismiss(); }, () => { unsavedShelf?.removeDue(); }),
+            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at), () => { lostEdits?.dismiss(); }, () => { unsavedShelf?.leftOverTold(); }),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
             openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {

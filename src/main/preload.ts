@@ -1,5 +1,5 @@
 import type { AskedOfWindow, FilesWaiting } from '../core/unsaved-files.js';
-import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
+import type { LeftOver, ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import { WORKBOOK_PORT, type WorkbookReadEnd } from '../core/workbook-read.js';
@@ -97,6 +97,13 @@ const bridge: PreloadBridge = {
         unsaved: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-list', machine, workspaceId) as Promise<readonly string[]>,
         letGo: (machine, workspaceId) => ipcRenderer.invoke('genie:unsaved-files-let-go', machine, workspaceId) as Promise<void>,
         workspaces: (machine, there) => { ipcRenderer.send('genie:unsaved-files-workspaces', machine, there); },
+        leftOver: () => ipcRenderer.invoke('genie:unsaved-files-left-over-list') as Promise<readonly LeftOver[]>,
+        onLeftOver: (listener) => {
+            const handler = () => listener();
+            ipcRenderer.on('genie:unsaved-files-left-over', handler);
+            return () => { ipcRenderer.removeListener('genie:unsaved-files-left-over', handler); };
+        },
+        removeLeftOver: (ids) => ipcRenderer.invoke('genie:unsaved-files-left-over-remove', ids) as Promise<number>,
         onFree: (listener) => {
             const handler = (_e: unknown, at: UnsavedPlace) => listener(at);
             ipcRenderer.on('genie:unsaved-files-free', handler);

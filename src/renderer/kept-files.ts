@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { NotHanded, ShelfAnswer, ShelfTaken, TakeWhich, UnsavedPlace } from '../core/unsaved-shelf.js';
+import type { LeftOver, NotHanded, ShelfAnswer, ShelfTaken, TakeWhich, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { AskedOfWindow, SavedInWindow, UnsavedFile } from '../core/unsaved-files.js';
 import type { GenieBridge, GenieSnapshot } from './bridge.js';
 
@@ -18,6 +18,11 @@ export interface UnsavedFilesPort {
     letGo(machine: string, workspaceId?: string): Promise<void>;
     /** All the workspaces of a machine (core/unsaved-shelf.ts `workspaces`). */
     workspaces?(machine: string, there: readonly string[]): void;
+    /** The edits of workspaces that have been gone too long, on every machine (core/unsaved-shelf.ts `leftOver`); told each time they are others. */
+    leftOver?(): Promise<readonly LeftOver[]>;
+    onLeftOver?(listener: () => void): () => void;
+    /** Removes these for good, by id, but none whose workspace is there again. How many went. */
+    removeLeftOver?(ids: readonly string[]): Promise<number>;
     /** A panel elsewhere let go of something the panel in this window is to show. */
     onFree(listener: (at: UnsavedPlace) => void): () => void;
     /** What a panel has that it has not handed over, each time that changes. These three are Genie's own windows': a browser has nobody to ask before it closes. */

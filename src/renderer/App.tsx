@@ -142,6 +142,7 @@ import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import type { UpdateAnswer } from './components/UnsavedThere.js';
 import { openedHere } from './opened-here.js';
 import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
+import { SHOW_LEFT_OVER_OPTION } from '../core/main-errors.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -2926,6 +2927,7 @@ function DesktopApp({ bridge }: AppProps) {
             onAnswerDeckItem={(item, optionId, note): void | Promise<void> => {
                 // Its page opens in this window; the answer puts the notice away (Tynn #1526).
                 if (item.id === KEPT_DISK_DECK_ID && optionId === KEPT_DISK_OPEN_OPTION) navigate(STORAGE_ROUTE);
+                if (optionId === SHOW_LEFT_OVER_OPTION) navigate(STORAGE_ROUTE);
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
                 // item rather than from the URL — and the item's id says which channel it takes.

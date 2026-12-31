@@ -80,5 +80,7 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         if (!isText(machine) || named !== workspaceId || named === '') throw new Error('that is no workspace and no machine');
         shelf.letGo(machine, named);
     });
+    ipcMain.handle('genie:unsaved-files-left-over-list', () => shelf.leftOver());
+    ipcMain.handle('genie:unsaved-files-left-over-remove', (_event, ids) => shelf.removeLeftOver(texts(ids)));
     return () => [...live.values()];
 }

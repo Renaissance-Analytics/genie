@@ -11,6 +11,7 @@ import { HeldLine, HeldUp, HostButton, useAtWork, useCarried, useHeldUp, type Ho
 import { HostChoice, isNo, SAID } from './HostChoice.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import { KeptFilesPage } from './KeptFilesPage.js';
+import { LeftOverEdits } from './LeftOverEdits.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
 import { NoToolScan, useToolScan, type ToolScan } from './ToolScan.js';
 import { deviceExpiryText, isExpiringSoon } from '../../core/device-expiry.js';
@@ -2651,7 +2652,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'remote' ? <RemoteAccess remote={data.remote} workspaces={workspaces} onAction={onAction} onNavigate={onNavigate} connect={remoteConnect} /> : null}
                             {active === 'access' && access ? <WhoHasAccess api={access} workspaces={workspaces.map((w) => ({ id: w.id, name: workspaceLabel(workspaces, w.id) }))} signedInAs={data.integrations?.tynn.user?.email ?? null} onSignIn={() => onNavigate('genie://settings/tynn')} pairedDevices={(data.remote?.devices.length ?? 0) > 0 ? () => onNavigate('genie://settings/remote') : undefined} /> : null}
                             {active === 'terminals' ? <SetSection title="Terminals" desc="Shells and builds in your workspaces.">{rows('terminals')}</SetSection> : null}
-                            {active === 'storage' ? <KeptFilesPage view={data.kept ?? null} machine={data.remote?.host ?? null} onAction={onAction} /> : null}
+                            {active === 'storage' ? <><LeftOverEdits /><KeptFilesPage view={data.kept ?? null} machine={data.remote?.host ?? null} onAction={onAction} /></> : null}
                             {/* TOOLCHAIN LIVES HERE (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"): the whole of it, in this section. */}
                             {active === 'toolchain' ? <div data-settings-toolchain="" className="flex min-h-0 flex-1 flex-col"><ToolchainSurface data={data} onAction={onAction} onNavigate={onNavigate} /></div> : null}
                         </div>

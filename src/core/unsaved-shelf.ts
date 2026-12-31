@@ -22,8 +22,11 @@ export type NotHanded = 'late' | 'document';
 /** The machine by its address ('' = this one), and the workspace on it. */
 export interface UnsavedPlace { readonly machine: string; readonly workspaceId: string }
 
-/** `goneSince`: its workspace was not in the machine's list then, nor since. */
-export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number; readonly goneSince?: number }
+/** `goneSince`: its workspace was not in the machine's list then, nor since. `told`: the person has closed the notice that named it. */
+export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number; readonly goneSince?: number; readonly told?: true }
+
+/** One edit of a workspace that has been gone for LEFT_OVER_MS, without its text. */
+export interface LeftOver extends UnsavedPlace { readonly id: string; readonly path: string; readonly at: number }
 
 /** How it stands with a panel's files: which are not on disk and why, and which have another unsaved version waiting. */
 export interface ShelfAnswer {
@@ -91,7 +94,7 @@ export interface ShelfOptions {
     readonly shared?: boolean;
     /** What is held, or not handed over, may be another now. */
     readonly changed?: () => void;
-    /** The files with edits whose workspace has been gone for LEFT_OVER_MS, each time that is another list. */
+    /** What is left over is another list now (`leftOver`). `paths`: the files of it the person has not been told of yet. */
     readonly due?: (paths: readonly string[]) => void;
 }
 
@@ -105,7 +108,9 @@ export class UnsavedShelf {
     readonly #notHanded = new Map<string, readonly LostEdit[]>();
     /** Of a workspace that has been gone too long: said to the person, and removed by them only. */
     readonly #due = new Set<Held>();
-    #dueSaid = '[]';
+    /** Those the person was told of, also where the disk refused to note it. */
+    readonly #told = new Set<Held>();
+    #dueSaid = '[[],[]]';
     readonly #disk: UnsavedDisk;
     readonly #options: ShelfOptions;
 
@@ -132,10 +137,12 @@ export class UnsavedShelf {
         }
         for (const held of newest.values()) {
             held.panel = panel;
+            this.#due.delete(held);
             // The same words twice are one edit.
             for (const twin of this.#in(at)) if (twin !== held && twin.panel === null && twin.edit.path === held.edit.path && twin.edit.text === held.edit.text) this.#remove(twin);
             if (this.#options.shared) this.#rename(held);
         }
+        this.#sayDue();
         const files = [...newest.values()].map(({ edit: { path, text, read, editor } }) => ({ path, text, read, ...(editor === undefined ? {} : { editor }) }));
         return { files, ...this.#answer(at, panel) };
     }
@@ -219,27 +226,41 @@ export class UnsavedShelf {
 
     /**
      * All the workspaces a machine has, from a list that was read whole. Once one is not among them for LEFT_OVER_MS, its edits are named to
-     * the person (`due`), and stay until `removeDue`; those of one that is there have no limit.
+     * the person (`due`), and stay until `removeLeftOver`; those of one that is there have no limit.
      */
     workspaces(machine: string, there: readonly string[]): void {
         const now = this.#now();
         for (const held of this.#of(machine)) {
             this.#due.delete(held);
-            const { goneSince, ...edit } = held.edit;
-            if (there.includes(edit.workspaceId)) { if (goneSince !== undefined) this.#dated(held, edit); continue; }
+            const { goneSince, told, ...edit } = held.edit;
+            if (there.includes(edit.workspaceId)) { this.#told.delete(held); if (goneSince !== undefined) this.#dated(held, edit); continue; }
             // A page shows it, or it is on its way to the disk.
             if (held.panel !== null || held.writing !== null) continue;
-            if (goneSince === undefined || goneSince > now) this.#dated(held, { ...edit, goneSince: now });
+            if (goneSince === undefined || goneSince > now) { this.#told.delete(held); this.#dated(held, { ...edit, goneSince: now }); }
             else if (now - goneSince >= LEFT_OVER_MS) this.#due.add(held);
         }
         this.#sayDue();
     }
 
-    /** The person gives up the edits that were named to them. */
-    removeDue(): void {
-        for (const held of [...this.#due]) if (held.panel === null) this.#remove(held);
+    /** The edits of workspaces that have been gone for LEFT_OVER_MS, on every machine. */
+    leftOver(): LeftOver[] {
+        return [...this.#due].map(({ edit: { id, machine, workspaceId, path, at } }) => ({ id, machine, workspaceId, path, at }))
+            .sort((a, b) => a.workspaceId.localeCompare(b.workspaceId) || a.path.localeCompare(b.path));
+    }
+
+    /** The person has read which they are: they are not named again, and stay. */
+    leftOverTold(): void {
+        for (const held of this.#due) { this.#told.add(held); if (held.edit.told !== true) this.#dated(held, { ...held.edit, told: true }); }
         this.#sayDue();
-        this.#options.changed?.();
+    }
+
+    /** The person gives up these, by the ids of `leftOver`. One whose workspace is there again by now, or that a panel shows, stays. How many went. */
+    removeLeftOver(ids: readonly string[]): number {
+        const going = [...this.#due].filter((h) => ids.includes(h.edit.id));
+        for (const held of going) this.#remove(held);
+        this.#sayDue();
+        if (going.length > 0) this.#options.changed?.();
+        return going.length;
     }
 
     /** Genie goes: what is still on its way, or was refused, is written now. */
@@ -321,7 +342,8 @@ export class UnsavedShelf {
     }
 
     #sayDue(): void {
-        const paths = [...new Set([...this.#due].map((h) => h.edit.path))].sort(), said = JSON.stringify(paths);
+        const news = [...this.#due].filter((h) => h.edit.told !== true && !this.#told.has(h));
+        const paths = [...new Set(news.map((h) => h.edit.path))].sort(), said = JSON.stringify([paths, [...this.#due].map((h) => h.edit.id).sort()]);
         if (said === this.#dueSaid) return;
         this.#dueSaid = said;
         this.#options.due?.(paths);
@@ -329,6 +351,7 @@ export class UnsavedShelf {
 
     #remove(held: Held): void {
         this.#due.delete(held);
+        this.#told.delete(held);
         this.#held.delete(held.edit.id);
         if (held.written !== null || held.writing !== null) this.#disk.remove(held.edit.id);
     }
@@ -367,8 +390,8 @@ export function readUnsavedFile(raw: unknown): UnsavedFile | null {
 /** One edit as it was written down. */
 export function readUnsavedEdit(id: string, raw: unknown): UnsavedEdit | null {
     const file = readUnsavedFile(raw);
-    const { machine, workspaceId, at, goneSince } = (file === null ? {} : raw) as { machine?: unknown; workspaceId?: unknown; at?: unknown; goneSince?: unknown };
-    return file === null || !isText(machine) || !isText(workspaceId) || typeof at !== 'number' ? null : { ...file, id, machine, workspaceId, at, ...(typeof goneSince === 'number' ? { goneSince } : {}) };
+    const { machine, workspaceId, at, goneSince, told } = (file === null ? {} : raw) as { machine?: unknown; workspaceId?: unknown; at?: unknown; goneSince?: unknown; told?: unknown };
+    return file === null || !isText(machine) || !isText(workspaceId) || typeof at !== 'number' ? null : { ...file, id, machine, workspaceId, at, ...(typeof goneSince === 'number' ? { goneSince, ...(told === true ? { told } : {}) } : {}) };
 }
 
 /** Why an edit is not on disk: one short line in the file's tab. */
@@ -384,6 +407,15 @@ export function notKeptWords(why: NotKept): string {
 }
 
 const NAMED = 8;
+/** The same where the number says more than the first few names. */
+export const filesWords = (paths: readonly string[]): string => (paths.length > NAMED ? `${paths.length.toLocaleString('en-US')} files` : paths.join(', '));
+/** As many whole names as go to the notice in one piece (main/protocol-tunnels.ts), a line each; the rest is counted. */
+const LISTED_CHARS = 3_900;
+export function listOf(paths: readonly string[]): string {
+    let shown = 0;
+    for (let chars = 0; shown < paths.length; shown += 1) { chars += paths[shown]!.length + 1; if (chars > LISTED_CHARS) break; }
+    return [...paths.slice(0, shown), ...(shown < paths.length ? [`and ${(paths.length - shown).toLocaleString('en-US')} more`] : [])].join('\n');
+}
 /** The files a question is about, by name; more than a few are counted. */
 export function namesOf(paths: readonly string[]): string {
     const shown = paths.slice(0, NAMED).join(', ');
