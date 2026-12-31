@@ -141,7 +141,7 @@ export function questionBridge(preload: QuestionPreload, connect: () => Question
         ...(preload.done ? { done: (id: string, says?: boolean) => preload.done!(id, says) } : {}),
         // Another machine's agent is started in the window connected to it.
         start: (agentId, questionId) => (isRemoteQuestionId(questionId) ? null : async () => {
-            const done = await withProtocol((bridge) => (bridge.agents ? bridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false as const, reason: 'this Genie cannot start it' })));
+            const done = await withProtocol(async (bridge) => (bridge.agents ? bridge.agents.restart(agentId, 'graceful') : { ok: false as const, reason: 'this Genie cannot start it' }));
             if (!done.ok) return done;
             // One that waits for its program starts by itself: nothing is left for the person to do.
             return done.value.ok || ('held' in done.value && done.value.held === true) ? { ok: true } : { ok: false, reason: done.value.reason };

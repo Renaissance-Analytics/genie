@@ -373,6 +373,8 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
     const atWork = useAtWork(), whyNot = useWhyNot(), ending = { action: 'agent.stop', of: row.id, during: row.runSince } as const;
     const notStopped = run ? whyNot(ending) : null;
     const status = run && atWork(ending) ? STOPPING : notStopped !== null ? { word: 'Did not stop', detail: notStopped, tone: 'bad' as const } : statusOf(row);
+    // Said when it is pointed at (Tynn #1771): the row is short, and Start stands at its end.
+    const quiet = row.state === 'stopped' && !row.coming && (row.stoppedByYou === true || row.ending !== undefined) && row.ending?.left === undefined;
     const target = targetOf(row);
     const comms = commsOf(row);
     const context = contextOf(row);
@@ -426,10 +428,10 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
                     : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
-                <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
+                <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`} {...(quiet && status.detail ? { title: status.detail } : {})}>{status.word}</span>
                 {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} short={waiting.short} onToggle={waiting.onToggle} /> : null}
                 {/* It takes what is left and asks for none: the column is as wide as the word and the badges (Tynn #1337). */}
-                {status.detail ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
+                {status.detail && !quiet ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
             {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
@@ -1078,7 +1080,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'stop'
-                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="-ml-2 flex items-center justify-end"><Icon name="square" size="xs" /></div>
+                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="-ml-2 flex items-center justify-end pr-1.5 [&_svg]:size-2.5 [&_svg]:fill-current"><Icon name="square" size="xs" /></div>
                     : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>

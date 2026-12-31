@@ -27,7 +27,8 @@ const stoppedRow = (id: string, over: Partial<AgentRow> = {}): AgentRow => { con
 let root: Root, box: HTMLElement, foot: HTMLElement;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); foot = document.createElement('div'); document.body.append(box, foot); root = createRoot(box); });
 afterEach(async () => { vi.useRealTimers(); await act(async () => { setDashboardFilter('stopped', false); hostSays({ rows: [] }); root.unmount(); }); document.body.innerHTML = ''; });
-const board = (rows: AgentRow[], over: Partial<DashboardProps> = {}) => act(async () => { root.render(<PageFootContext value={foot}><Dashboard rows={rows} workspaces={[{ id: 'atlas', path: '/w/atlas', name: 'atlas' }]} onOpenAgent={() => {}} onAddAgent={() => {}} {...over} /></PageFootContext>); });
+/** Drawn as the window draws it: what the host lists ends a press too. */
+const board = (rows: AgentRow[], over: Partial<DashboardProps> = {}) => act(async () => { hostSays({ rows }); root.render(<PageFootContext value={foot}><Dashboard rows={rows} workspaces={[{ id: 'atlas', path: '/w/atlas', name: 'atlas' }]} onOpenAgent={() => {}} onAddAgent={() => {}} {...over} /></PageFootContext>); });
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const stop = (id: string) => $(`[data-stop-agent="${id}"]`) as HTMLButtonElement | null, start = (id: string) => $(`[data-start-agent="${id}"]`) as HTMLButtonElement | null;
 const status = (id: string) => $(`[data-agent="${id}"] [data-column="status"]`)?.textContent ?? null;

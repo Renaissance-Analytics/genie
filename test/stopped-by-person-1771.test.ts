@@ -164,8 +164,8 @@ describe('nothing but the person starts an agent the person stopped', () => {
         // Genie writes this in the person’s name when a question is put aside: nobody wrote to the agent.
         await g.inbox.send({ from: 'human', to: h.atlas.id, text: 'Which order?: dismissed by the person, without an answer.' }); await settle();
         const services = { inbox: g.inbox, mailRefusal: () => null, resolveAddress: () => ({ kind: 'one', id: h.atlas.id }), personWrites: (id: string) => { g.marks.clear(id); return () => { g.marks.mark(id); }; } };
-        const write = (text: string, attachments: string[] = []) => applyPersonalFeatureAction(services as never, { kind: 'inbox.send', to: h.atlas.id, text, attachments } as never, {} as never, {} as never, {} as never, 'host' as never);
-        await expect(write('see this file', [join(g.dir, 'not-there.txt')])).rejects.toThrow(); await settle();
+        const write = (text: string, inbox: unknown = g.inbox) => applyPersonalFeatureAction({ ...services, inbox } as never, { kind: 'inbox.send', to: h.atlas.id, text } as never, {} as never, {} as never, {} as never, 'host' as never);
+        await expect(write('see this file', { send: () => Promise.reject(new Error('the disk is full')) })).rejects.toThrow('the disk is full'); await g.mail('still red'); await settle();
         expect([g.running(), g.marks.has(h.atlas.id)]).toEqual([false, true]);
         await write('go on, please');
         await expect.poll(() => g.given(), { timeout: 8_000 }).toContain('go on, please');
