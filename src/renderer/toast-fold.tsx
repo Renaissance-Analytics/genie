@@ -5,6 +5,7 @@ import { firstCouncilDeckId as cardOf } from '../core/council-deck.js';
 import { noticeClass, urgency, type DeckItem } from '../core/deck.js';
 import { RestsContext, useComesUp } from './approval-hold.js';
 import { typedInside, typingLost } from './lost-typing.js';
+import { useReadDown } from './read-down.js';
 import { ShownContext, useShown } from './kept-tabs.js';
 
 /**
@@ -15,6 +16,9 @@ import { ShownContext, useShown } from './kept-tabs.js';
  * NOTHING BUT THE PERSON MOVES IT. The first by the column's own order is open until the person opens another; what arrives later never takes
  * its place: what is more urgent is the first of the lines, and the lines come and go above it. When the open one is answered elsewhere the next comes up, and its answers
  * rest first (`useComesUp`); what the person typed in the one that went reaches no other (lost-typing.ts).
+ *
+ * ONE HIGHER THAN ITS ROOM OPENS AT ITS TOP, and is answered once it was read down to its answers (read-down.ts). The line of something more
+ * urgent stays at the top edge of the column however it is scrolled.
  *
  * A FOLDED CARD IS KEPT, ONLY NOT SHOWN: a note begun in it is there when it is opened again. It counts as out of sight
  * (`ShownContext`), so no key answers it.
@@ -91,8 +95,10 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
 export function ToastFold({ id, title, needs = false, children }: { id: string; title: string; needs?: boolean; children: ReactNode }) {
     const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
-    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, rests = useComesUp(shown && !folded);
+    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded);
     const card = useRef<HTMLDivElement | null>(null);
+    // What only tells and does not fold asks for nothing that has to be read first.
+    const unread = useReadDown(card, folds && shown && !folded), rests = comesUp || unread;
     const pressed = useRef(false);
     useEffect(() => {
         if (folded || !asked || asked.current !== cardOf(id)) return;
@@ -113,7 +119,7 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
     }, [folded]);
     return (
         // The open one lies in the corner, what is more urgent right above it, then the other lines. The order is the column's (ToastColumn).
-        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-open': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? '-order-1' : ''}`}>
+        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-open': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? 'sticky top-0 z-10 -order-1' : ''}`}>
             {folded ? (
                 <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={title} onClick={() => { pressed.current = true; onOpen(id); }}
                     className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border px-3 text-left text-[12px] shadow-lg ${urgent ? 'border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] font-semibold' : 'bg-[var(--bg-1)]'} ${urgent ? '' : needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>
@@ -122,7 +128,7 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
                     <Icon name="chevron-up" size="xs" className="shrink-0 text-[var(--fg-3)]" />
                 </Button>
             ) : null}
-            <div ref={card} tabIndex={-1} className={folded ? 'hidden' : 'outline-none'}>
+            <div ref={card} tabIndex={-1} className={folded ? 'hidden' : `outline-none ${(room.urgent?.size ?? 0) > 0 ? 'scroll-mt-7' : ''}`}>
                 <ShownContext.Provider value={shown && !folded}><RestsContext.Provider value={rests}>{children}</RestsContext.Provider></ShownContext.Provider>
             </div>
         </div>

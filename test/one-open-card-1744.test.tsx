@@ -304,7 +304,6 @@ describe('a card that is higher than its room', () => {
     const room = { high: 389, card: 499, line: 0 };
     const column = () => q('[data-toast-column]')!;
     const top = () => Math.round(q('[data-toast-open]')!.getBoundingClientRect().top);
-    const moved = () => act(() => { column().dispatchEvent(new Event('scroll')); });
     const byPerson = (to: number) => act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
@@ -346,6 +345,12 @@ describe('a card that is higher than its room', () => {
         expect(top()).toBe(0);
         byPerson(-50); room.card = 520; drawnAgain();
         expect(column().scrollTop).toBe(-50);
+    });
+    it('moved without a hand on it, as a screen reader does, it stays where it was moved to', () => {
+        show([approval(1)]); later();
+        act(() => { column().scrollTop = -20; column().dispatchEvent(new Event('scroll')); });
+        drawnAgain();
+        expect(column().scrollTop).toBe(-20);
     });
     it('what was jumped over holds the answers until it has been in view', () => {
         room.card = 1000;
