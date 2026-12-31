@@ -1,3 +1,4 @@
+import { turnIsOver } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -6,7 +7,7 @@ import type { TimedEvent } from './stream-view.js';
  * Read from the agent's own ledger, nothing else:
  * - a Bash call with `run_in_background: true` is a command it started in the background;
  * - Claude's background-task notices (`core/background-tasks.ts`) say what is running and how each ended — joined to
- *   the Bash call by its tool-use id. The live set is AUTHORITATIVE: a running task it drops is no longer running;
+ *   the Bash call by its tool-use id. The live set is AUTHORITATIVE for what runs in the background: a task it drops is no longer running;
  * - a `run` row is a new CLI process, which starts from NOTHING running (Claude sends no set at startup): what ran
  *   before is `gone` — Genie can no longer see it, which is not the same claim as "it finished";
  * - a Genie `manageTerminals` create is a terminal it opened (terminals are the workspace's; this is the ledger's
@@ -45,9 +46,15 @@ export interface AgentShells {
     terminals: { key: string; command: string | null; at: number | null }[];
     /** Whether the provider reported background tasks at all in this ledger. */
     reported: boolean;
-    /** The indicator: running and not Claude Code's own. */
+    /** The indicator: what of `running` is {@link inBackground}. */
     count: number;
 }
+
+/**
+ * WHETHER IT RUNS IN THE BACKGROUND (Tynn #1624), for the number an agent's bar, the chat and the Dashboard say, and for what holds a restart:
+ * not Claude Code's own, and not a command somebody waits for, which is a step of whoever waits. A helper that is waited for is at work like any other.
+ */
+export const inBackground = (s: AgentShell): boolean => !s.ambient && (s.foreground !== true || s.kind === 'subagent');
 
 const kindOf = (taskType: string | null): AgentShell['kind'] =>
     taskType === 'local_bash' ? 'shell' : taskType === 'local_agent' ? 'subagent' : taskType === 'remote_agent' ? 'remote' : 'task';
@@ -92,6 +99,14 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
         return shell;
     };
 
+    /**
+     * WHAT SOMEBODY WAITS FOR IS IN NO LIVE SET (Tynn #1542): the set is the background's, and to be missing from it says nothing of a helper or a
+     * command that is waited for. It ends with its own word, or with whoever waits: the agent's turn (`undefined`), or the helper that started it.
+     */
+    const waitedForBy = (owner: string | undefined, at: number | null): void => {
+        for (const s of byKey.values()) if (s.state === 'running' && s.foreground === true && s.owner === owner) { s.state = 'gone'; s.endedAt = at; waitedForBy(s.key, at); }
+    };
+
     for (const { event: e, at } of rows) {
         if (e.kind === 'run') {
             for (const s of byKey.values()) if (s.state === 'running') { s.state = 'gone'; s.endedAt = at; }
@@ -116,6 +131,8 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
             }
             continue;
         }
+
+        if (turnIsOver(e)) { waitedForBy(undefined, at); continue; }
 
         if (e.kind !== 'notice') continue;
 
@@ -145,6 +162,7 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
                 if (ended) {
                     shell.state = ended;
                     shell.endedAt = t.endTime ?? at;
+                    waitedForBy(shell.key, at);
                 }
                 if (t.summary !== null) shell.summary = t.summary;
                 if (t.outputFile !== null) shell.outputFile = t.outputFile;
@@ -155,7 +173,7 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
         if (e.tasks) {
             reported = true;
             const live = new Set(e.tasks.map((t) => t.taskId));
-            for (const s of byKey.values()) if (s.state === 'running' && !live.has(s.key)) { s.state = 'gone'; s.endedAt = at; }
+            for (const s of byKey.values()) if (s.state === 'running' && s.foreground !== true && !live.has(s.key)) { s.state = 'gone'; s.endedAt = at; }
             for (const t of e.tasks) {
                 const shell = taskFor(t.taskId, null, at);
                 shell.kind = kindOf(t.taskType);
@@ -178,6 +196,6 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
         unreported: [...commands.values()],
         terminals,
         reported,
-        count: running.filter((s) => !s.ambient).length,
+        count: running.filter(inBackground).length,
     };
 }

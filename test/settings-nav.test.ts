@@ -29,7 +29,7 @@ describe('every setting has one place, or is deliberately not drawn', () => {
     });
 
     it('not drawn: bookkeeping, one workspace’s own layout, and the remote-access switch (drawn by Remote access itself, Tynn #820)', () => {
-        expect([...NOT_DRAWN].sort()).toEqual(['account_settings_left_seen', 'panel_layout', 'panel_splits', 'remote_access', 'tray_notice_shown', 'whats_new_seen_version', 'workspace_tabs']);
+        expect([...NOT_DRAWN].sort()).toEqual(['account_settings_left_seen', 'approval_gates', 'panel_layout', 'panel_splits', 'remote_access', 'sidebar_width', 'tray_notice_shown', 'whats_new_seen_version', 'workspace_tabs']);
         for (const k of NOT_DRAWN) expect(sectionOf(k), k).toBeNull();
     });
 
@@ -42,8 +42,8 @@ describe('every setting has one place, or is deliberately not drawn', () => {
         const at: Record<string, SectionId> = {
             launch_at_login: 'general', do_not_disturb: 'general', update_channel: 'general', start_minimized: 'general',
             notification_sounds: 'notifications', sound_question: 'notifications',
-            command_window_hotkey: 'keyboard', theme: 'appearance', sidebar_width: 'appearance',
-            default_agent: 'workspace-defaults', approval_gates: 'workspace-defaults', agent_cap: 'workspace-defaults',
+            command_window_hotkey: 'keyboard', theme: 'appearance',
+            default_agent: 'workspace-defaults', agent_cap: 'workspace-defaults',
             saved_prompts: 'prompts', mcp_sync_claude: 'agent-mcp', mcp_sync_hooks: 'agent-mcp', publisher_checks_off: 'plugins',
             track_cwd: 'terminals',
         };

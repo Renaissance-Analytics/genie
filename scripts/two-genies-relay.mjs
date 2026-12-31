@@ -40,7 +40,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { appVersion, closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
@@ -344,8 +344,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project' }, null, 2)}\n`);
         writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(name === 'host' ? [{ id: WORKSPACE, path: workspace }] : []));
         writeFileSync(join(runtime, 'agents.json'), JSON.stringify((given.agents ?? []).map((a) => ({ workspaceId: WORKSPACE, provider: 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none', ...a }))));
-        writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', remote_access: name === 'host' }));
-        seedWhatsNewSeen(genieHome, appVersion(app));
+        seedSettings(genieHome, { theme: 'dark', default_agent: 'codex', remote_access: name === 'host' }, appVersion(app));
         writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: person.id, scopes: SCOPES }), { mode: 0o600 });
         const dirs = { home, genieHome, runtime, temp, workspace };
         given.seed?.(dirs);
