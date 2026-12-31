@@ -105,9 +105,9 @@ try {
     check(words(inOpen) === words([[false, false], [false, false]]), '0c-the-edge-of-the-chat-takes-no-press-of-the-inbox', words(inOpen));
     // Settings stand beside the chat, not over it: the edge is there. A question over the whole window covers it.
     await p.evaluate(() => { window.location.hash = '#genie://settings'; return true; }); await size(SIZES[2]);
-    const beside = await edge();
+    const beside = await edge(); await p.shot(join(OUT, '4-settings-beside-the-chat.png'));
     await go(FAR); await size(SIZES[2]);
-    const asked = await click(p, DELETE) && await has(p, SURE), under = await edge();
+    const asked = await click(p, DELETE) && await has(p, SURE), under = await edge(); await p.shot(join(OUT, '5-a-question-over-the-inbox-and-the-chat.png'));
     check(asked && words([beside, under]) === words([[true, true], [false, false]]) && await click(p, '[data-action="inbox-cancel-delete"]') && await gone(p, SURE), '0d-the-edge-beside-Settings-and-under-a-question', words([asked, beside, under]));
     await go(''); await has(p, row(FAR), 60_000);
 
