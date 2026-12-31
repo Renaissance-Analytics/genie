@@ -56,6 +56,28 @@ describe('what the old process had running', () => {
     it('a helper that is over is known by name when its own command was cut', () => {
         expect(cut.over).toEqual([{ id: OVER, description: 'helper over' }]);
     });
+    describe('a helper that the limit of its account ended (Tynn #1542)', () => {
+        const LIMIT = "Agent terminated early due to an API error: You've hit your 5-hour limit · resets 1:23am (UTC) (error type rate_limit, HTTP 429)";
+        const failed = (summary: string) => over(ONE, { status: 'failed', summary });
+        const ids = (...more: TimedEvent[]) => cutWork([...rows(helper(ONE, 'helper one'), failed(LIMIT)), ...more], 5_000).subagents.map((s) => s.id);
+        const event = (e: TimedEvent['event']): TimedEvent => ({ id: 'later', event: e, at: 2_000 });
+        it('is cut too, and the agent is told not to wait for the reset', () => {
+            const found = cutWork(rows(helper(ONE, 'helper one'), failed(LIMIT)), 5_000);
+            expect(found.subagents).toEqual([{ id: ONE, description: 'helper one', limited: true }]);
+            expect(askWords(found, { why: 'W.' })).toContain(`- ${ONE}: helper one (its account had reached its limit; do not wait for the reset, resume it now)`);
+        });
+        it('is not when the agent had a turn after it that went well: what becomes of it was its choice', () => {
+            expect(ids(event({ kind: 'finished', n: 1 }))).toEqual([]);
+            expect(ids(event({ kind: 'stopped', n: 1, by: 'you' }))).toEqual([ONE]);
+        });
+        it('is not when it failed for another reason, or was done after all', () => {
+            expect(cutWork(rows(helper(ONE, 'helper one'), failed('The tests are red: the limit is 5.')), 5_000).subagents).toEqual([]);
+            expect(ids(...rows(helper(ONE, 'helper one'), over(ONE)))).toEqual([]);
+        });
+        it('is named once, as running, when it runs again', () => {
+            expect(cutWork(rows(helper(ONE, 'helper one'), failed(LIMIT), helper(ONE, 'helper one')), 5_000).subagents).toEqual([{ id: ONE, description: 'helper one' }]);
+        });
+    });
     it('a helper\'s command in the foreground is not listed; one put in the background later is', () => {
         const steps = shell('bfront', 'steps', { isBackgrounded: false });
         expect(cutWork(rows(steps), 5_000).tasks).toEqual([]);
@@ -123,11 +145,11 @@ describe('a very long list', () => {
         expect(words.length).toBeLessThan(2_000);
         expect(words).toContain('[cut]');
     });
-    it('what is kept with the chat is bounded too, and the long one is still known when it runs again', () => {
+    it('what is kept with the chat is bounded too; of the long one only the beginning is known then, which proves nothing (Tynn #1627)', () => {
         const kept = keptCut(forty);
         expect(JSON.stringify(kept).length).toBeLessThan(10_000);
         const again = rows(...ran('n7', 'Bash', { command: heredoc, run_in_background: true, description: 'again' }), shell('n7', 'again'));
-        expect([...backIn(kept, again)]).toEqual(['b7']);
+        expect([...backIn(kept, again)]).toEqual([]);
         expect([...backIn(forty, again)]).toEqual(['b7']);
     });
 });
@@ -196,7 +218,7 @@ describe('what waits for it', () => {
         const bring = new BringBack(cut, 'You were restarted, in a new Claude process.', {
             letGo: () => {},
             ready: () => true, ask: () => undefined, release: (failed) => { released.push(failed); }, releaseIntoTurn: () => undefined,
-            goesOn: () => true, goOn: () => undefined,
+            goesOn: () => 'untold', goOn: () => true,
             say: () => { throw new Error('the disk is full'); }, keep: () => undefined, rows: () => [],
             turnsEnded: () => ended, lastEnd: () => 'stopped', lastBegun: () => true, inTurn: () => false, later: () => () => undefined,
         });

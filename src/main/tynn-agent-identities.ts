@@ -8,7 +8,7 @@ import { isWider, splitShared, type SharedAgentSettings, type WiderSettings } fr
 import { TYNN_HOST } from '../core/tynn.js';
 import { TYNN_AGENT_KEY } from '../core/tynn-agent-key.js';
 import { tynnConflictWords, type TynnConflict, type TynnConflictWhy } from '../core/tynn-conflict.js';
-import { tynnKeyWords, type TynnKeyState } from '../core/tynn-key-state.js';
+import { tynnKeyWords, tynnRefusedWords, type TynnKeyState } from '../core/tynn-key-state.js';
 import { isOnlyMaintainer } from './tynn-shared-settings.js';
 import type { TynnAgentToken, TynnSessionPort } from './tynn-agent-token.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
@@ -280,7 +280,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                 const apart = response.ok ? null : await answeredApart(response);
                 // Nothing was done: a key asked for this way was not made.
                 if (apart) throw new ProvisionFailure(apart, tynnKeyWords(apart), undefined, true);
-                if (!response.ok) throw new ProvisionFailure(response.status >= 500 ? 'offline' : 'refused', `Tynn refused the agent request (${response.status}).`, undefined, response.status >= 400 && response.status < 500 && response.status !== 408, undefined, response.status);
+                if (!response.ok) throw new ProvisionFailure(response.status >= 500 ? 'offline' : 'refused', tynnRefusedWords(response.status), undefined, response.status >= 400 && response.status < 500 && response.status !== 408, undefined, response.status);
                 const value = object(await response.json()); currentAccount();
                 if (!value) throw new ProvisionFailure('refused', 'Tynn returned invalid agent data.');
                 return value;
@@ -380,7 +380,10 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             for (const [i, t] of unused.entries()) await revoke(t, left(unused.length - i));
         } else if (known) {
             const live = remote.tokens.find((t) => t.public_id.toLowerCase() === known.publicId?.toLowerCase());
-            if (live?.active && forAgents(live)) {
+            // THE KEYCHAIN HAS LOST IT (a rebuilt computer) and the person asks for a new one: it is made, and the lost one stays
+            // in Tynn until they revoke it there. One that cannot be read just now is not lost.
+            const lost = renew && known.publicId !== undefined && (await ports.secrets.get(agentEntry(known.publicId))).kind === 'missing';
+            if (live?.active && forAgents(live) && !lost) {
                 const token = await unlock(known);
                 currentAccount();
                 return { status: 'already', mcp: { url: MCP_URL, token }, remoteAgentId: remote.id };
@@ -562,35 +565,12 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             }));
         },
         /**
-         * KEYS THE KEYCHAIN LOST (P7.3: a rebuilt machine has an empty keychain). `ids`: the public ids on record as ready,
-         * for whoever asks the keychain whether each is held. `forget`: THE EXPLICIT RENEWAL the rest of this file asks for:
-         * the person said to make new keys, so each ready record whose key the keychain answers is MISSING (never one it
-         * could not read) is taken off record; that agent's next `ensure` finds its identity in Tynn and mints one key, by
-         * the same path as a first key. The lost key is not revoked here: it stays listed in Tynn until the person does.
+         * THE KEYS ON RECORD HERE (P7.3, Tynn #1616), for one person or, with nobody known, for all: each agent once, with the
+         * public id its key is kept under. Null: it was asked for and no answer came. Reads this file alone.
          */
-        lostKeys: {
-            async ids(): Promise<string[]> {
-                const records = await load();
-                return Object.values(records).filter((r) => object(r) && r.state === 'ready' && typeof r.publicId === 'string').map((r) => r.publicId!);
-            },
-            forget(): Promise<number> {
-                const run = async (): Promise<number> => {
-                    if (!(await ports.secrets.probe()).ok) return 0;
-                    const records = await load();
-                    const kept: Record<string, Stored> = {};
-                    let lost = 0;
-                    for (const [key, record] of Object.entries(records)) {
-                        if (object(record) && record.state === 'ready' && typeof record.publicId === 'string' && (await ports.secrets.get(agentEntry(record.publicId))).kind === 'missing') { lost += 1; continue; }
-                        kept[key] = record;
-                    }
-                    if (lost > 0) {
-                        try { await writePrivateCredential(ports.file, JSON.stringify({ version: 1, records: kept })); }
-                        catch { throw notKept('save'); }
-                    }
-                    return lost;
-                };
-                const work = writes.then(run, run); writes = work.catch(() => {}); return work;
-            },
+        async onRecord(userId: string | null): Promise<{ readonly agentId: string; readonly projectId: string; readonly publicId: string | null }[]> {
+            const mine = Object.values(await load()).filter((r) => object(r) && r.state !== 'owed' && (userId === null || r.userId === userId));
+            return [...new Map(mine.map((r) => [r.genieId, { agentId: r.genieId, projectId: r.projectId, publicId: r.publicId ?? null }])).values()];
         },
         /** The key this agent already has here, with nothing asked of Tynn, or `null`: for one who waited for `ensure` long enough. */
         async held(input: { projectId: string; agent: AgentRecord; tynn: TynnSessionPort | null }): Promise<TynnAgentToken | null> {

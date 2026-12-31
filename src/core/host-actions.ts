@@ -65,6 +65,7 @@ export const HOST_ACTIONS = {
     'access.add-again': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
+    'browser.open': check,
     // Each done already is done, and says so: a sign-in that ended, a name that is set, an account that went (Tynn #1285).
     'accounts.cancel-sign-in': check,
     'accounts.dismiss-left': check,
@@ -99,6 +100,15 @@ export const HOST_ACTIONS = {
     'feature.act': check,
     // ...one that may not run twice: a second install, run or restart is not the first one's answer.
     'feature.once': answer,
+    // Its own window, brought up when it is open already.
+    'files.bring-back': check,
+    'files.window': check,
+    'files.read-git': check,
+    // Put back once, a second one finds nothing to put back, and says so.
+    'files.revert': check,
+    // Written already, the file holds what is asked, and that is as good as saved.
+    'files.save': check,
+    'files.show-diff': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
@@ -116,8 +126,14 @@ export const HOST_ACTIONS = {
     'mail.read-all': check,
     'mail.keep': check,
     'mail.save': check,
+    // The person picks files on the host's disk, and the host is told which.
+    'inbox.attach': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
+    // Asked again it is pinned already, or off already (Tynn #1611).
+    'pin.message': check,
+    'pin.off': check,
+    'pin.back': check,
     'queue.discard': check,
     'queue.send-all': progress,
     'repo.locate': check,
@@ -125,6 +141,12 @@ export const HOST_ACTIONS = {
     'setting.save': check,
     // Asked again with the same folder it is there already: safe.
     'workspace.locate': check,
+    // A shell in the workspace, in a window of its own. One more is only one more.
+    'terminal.open': check,
+    // A site out of its panel, and back: out or back already, it is. In the person's own browser it opens once more.
+    'site.open-yours': check,
+    'site.pop-back': check,
+    'site.pop-out': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,
@@ -132,6 +154,22 @@ export const HOST_ACTIONS = {
     'update.install': progress,
     'update.open-launcher': check,
     'whats-new.open': check,
+    // The host refuses a second one: its folder is there by then, or its name is taken.
+    'workspace.add': check,
+    // Reads the folder, and writes nothing.
+    'workspace.read-source': check,
+    // A second one would ask every agent there for a handoff again.
+    'workspace.hibernate': answer,
+    // The host refuses a second move while one runs, and a second cancel changes nothing.
+    'workspace.move': check,
+    'workspace.move-cancel': check,
+    'workspace.move-check': check,
+    'workspace.remove': answer,
+    'workspace.remove-repo': check,
+    // Set again to the same, it is the same.
+    'workspace.setting': check,
+    'workspace.unlock-repo': check,
+    'workspace.wake': check,
 } as const satisfies Record<string, HostAction>;
 
 export type HostActionName = keyof typeof HOST_ACTIONS;

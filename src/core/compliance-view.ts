@@ -43,6 +43,9 @@ export type ReviewsReply = {
     readonly ok: true;
     /** The agent that does a review a person starts; null when the workspace has none. */
     readonly agent: string | null;
+    /** Said once when it is not the workspace's default agent, and why; `cannot`: why no agent of it can do one on this system (Tynn #1551). An older host says neither. */
+    readonly instead?: string | null;
+    readonly cannot?: string | null;
     readonly reviews: readonly SeenReview[];
     /** The newest first. */
     readonly history: readonly HistoryRow[];
@@ -83,7 +86,7 @@ export interface ComplianceBridge {
 export interface AskedQuestion {
     readonly id: string;
     readonly ask: string;
-    readonly decides: readonly string[];
+    readonly about: readonly Pick<ObligationStanding, 'id' | 'title'>[];
 }
 
 /** Work left out for the same reason. */
@@ -107,11 +110,11 @@ export interface ComplianceView {
 
 export function complianceView(scope: ComplianceScope): ComplianceView {
     const standing = (is: ObligationStanding['standing']) => scope.obligations.filter((o) => o.standing === is);
-    const questions = new Map<string, { id: string; ask: string; decides: string[] }>();
+    const questions = new Map<string, { id: string; ask: string; about: Pick<ObligationStanding, 'id' | 'title'>[] }>();
     for (const o of scope.obligations) {
         for (const q of o.open) {
-            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, decides: [] };
-            asked.decides.push(o.title);
+            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, about: [] };
+            asked.about.push({ id: o.id, title: o.title });
             questions.set(q.question_id, asked);
         }
     }

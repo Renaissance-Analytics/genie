@@ -39,6 +39,7 @@ export const BUILTIN_TOOL_SUMMARIES: Readonly<Record<string, { readonly family: 
     knowledge: { family: 'workspace', summary: 'Read and record notes that outlast a session.' },
     compliance: { family: 'workspace', summary: 'Look up laws, standards and controls, and what reviews of the repo found.' },
     lists: { family: 'workspace', summary: 'Keep lists the person can see and tick off.' },
+    pin: { family: 'attention', summary: 'Pin a text or a to-do for the person on the Dashboard.' },
     checkIssues: { family: 'workspace', summary: 'Check the workspace’s open issues.' },
     manageTerminals: { family: 'workspace', summary: 'Open, read and close terminals.' },
     services: { family: 'workspace', summary: 'Run databases, caches and mail for the workspace.' },

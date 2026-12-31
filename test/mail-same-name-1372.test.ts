@@ -118,13 +118,14 @@ describe('the window says the same address as the host', () => {
         } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
     });
 
-    it('the page of the second one keeps its address, and the first one’s address leads to no page of the second', async () => {
-        const context = (): AddressContext => { const s = registry.snapshot(); return { workstation: 'desk', workspaces: addressed({ workspaces: s.workspaces!, hibernatedWorkspaces: s.hibernatedWorkspaces }), agents: s.agents as never, asleep: new Set((s.hibernatedWorkspaces ?? []).map((w) => w.id)) }; };
+    it('the page of the second one keeps its address, and the first one’s address leads to its own page, never to one of the second', async () => {
+        const context = (): AddressContext => { const s = registry.snapshot(); return { workstation: 'desk', workspaces: addressed({ workspaces: s.workspaces!, hibernatedWorkspaces: s.hibernatedWorkspaces }), agents: s.agents as never }; };
         const page = 'genie://workspace/client?view=settings', before = addressOf(page, context());
         await sleep('web', true);
         expect([before, addressOf(page, context())]).toEqual(['genie://desk/web-2/settings', 'genie://desk/web-2/settings']);
-        expect(addressOf('genie://workspace/web?view=settings', context())).toBe('genie://workspace/web?view=settings');
-        expect(routeOfAddress('genie://desk/web/settings', context())).toBeNull();
-        expect(routeOfAddress('genie://desk/web/kestrel', context())).toBeNull();
+        // A hibernated workspace has a page of its own (Tynn #1285), and its agents are in no list: their address is that page.
+        expect(addressOf('genie://workspace/web?view=settings', context())).toBe('genie://desk/web/settings');
+        expect(routeOfAddress('genie://desk/web/settings', context())).toBe('genie://workspace/web?view=settings');
+        expect(routeOfAddress('genie://desk/web/kestrel', context())).toBe('genie://workspace/web');
     });
 });

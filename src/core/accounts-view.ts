@@ -2,13 +2,14 @@ import type { AccountKeyState } from './account-key.js';
 import { accountPayment } from './account-payment.js';
 import type { AccountMethod } from './accounts.js';
 import type { MoveAfter } from './account-move.js';
+import type { MoveHold } from './move-hold.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
 import { planName } from './plan-name.js';
 import type { SwitchOffer } from './switch-offer.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
 import { cloudWhere, type CloudPlace, type CloudTestState } from './cloud-accounts.js';
-import { homeOtherAccount } from './usage-failure.js';
+import { homeOtherAccount, nobodySignedIn, USAGE_FAILURE } from './usage-failure.js';
 import type { UsageProbeState } from './usage-probe.js';
 
 /**
@@ -64,6 +65,10 @@ export interface StillOnAccount {
     readonly whenQuiet?: true;
     /** They do nothing now and move with their next work (Tynn #1480). */
     readonly withWork?: true;
+    /** What of it holds the move (Tynn #1542); then it is one agent, and this is it. */
+    readonly holds?: MoveHold;
+    readonly agentId?: string;
+    readonly name?: string;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }
@@ -117,11 +122,14 @@ export interface KnownAccountRecord {
 
 /**
  * WHY AN ACCOUNT CANNOT BE READ IS SAID WITH ITS BADGE (Tynn #1579): both come from the one answer that somebody else is signed in where it
- * was, so a card never has the one without the other, whatever its last read said and if it never had one. Being read stays that.
+ * was, so a card never has the one without the other, whatever its last read said and if it never had one. Being read stays that. The same
+ * for one that is signed out and was signed in before (Tynn #1591): when somebody else's sign-in was gone again, nothing said the way back.
  */
-function usageSaid(provider: string, live: ClaudeAccountLive | undefined, last: UsageProbeState | undefined): UsageProbeState | undefined {
-    if (live?.elsewhere !== true || last?.state === 'reading') return last;
-    const { code, detail } = homeOtherAccount(provider);
+function usageSaid(a: KnownAccountRecord, live: ClaudeAccountLive | undefined, last: UsageProbeState | undefined): UsageProbeState | undefined {
+    if (live === undefined || last?.state === 'reading') return last;
+    const nobody = live.signedIn === false && a.identity.email !== null && a.cloud === undefined && (last === undefined || (last.state === 'failed' && last.code === USAGE_FAILURE.homeOtherAccount));
+    if (live.elsewhere !== true && !nobody) return last;
+    const { code, detail } = live.elsewhere === true ? homeOtherAccount(a.provider) : nobodySignedIn(a.provider);
     // When a read said so too: only that is more than a look (signed-in-notice.ts).
     return { state: 'failed', code, reason: detail, ...(last?.state === 'failed' && last.at !== undefined ? { at: last.at } : {}) };
 }
@@ -144,7 +152,7 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
             const pays = accountPayment({ live: live[a.id], plan: a.identity.plan ?? r?.room.plan, method: a.method });
             const nobody = live[a.id] ? live[a.id]!.signedIn === false : !listed(a);
             const perUse = pays === 'perUse' ? { perUse: 'known' as const } : pays === 'unknown' && !nobody ? { perUse: 'unknown' as const } : {};
-            const usage = usageSaid(provider, live[a.id], extras.usage?.[a.id]);
+            const usage = usageSaid(a, live[a.id], extras.usage?.[a.id]);
             return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(a.cloud ? { cloud: cloudWhere(a.cloud) } : {}), ...(extras.tests?.[a.id] ? { test: extras.tests[a.id]! } : {}), ...(a.method === 'key' && extras.keys?.[a.id] ? { key: extras.keys[a.id]! } : {}), ...(live[a.id] ? { live: live[a.id]! } : {}), ...(usage ? { usage } : {}) };
         });
         const stillOn = (extras.stillOn?.[provider] ?? []).filter((s) => s.count > 0 && s.accountId !== active[provider]);

@@ -81,6 +81,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/attention.json', true, 'the questions, lists and handoffs that wait for the person'),
     state('runtime/attention-history.json', true, 'the finished ones'),
     state('runtime/attention-archive.jsonl', true, 'the finished ones, archived'),
+    state('runtime/pins.json', true, 'what is pinned for the person'),
     state('runtime/knowledge.db', true, 'the knowledge store', { atStart: true }),
     state('runtime/settings.json', true, 'the person’s settings'),
     state('runtime/chat-drafts.json', true, 'unsent chat drafts'),
@@ -100,6 +101,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- STATE that is this root's alone: logins, secrets in files, pointers to the keychain, trust ---------------------
     state(DATA_ROOT_FILE, false, 'this manifest', { atStart: true }),
+    state('assigned-workspaces.json', false, 'the workspaces Tynn assigned to this cloud workstation, and where each is (Tynn #1569)'),
     state('workstation.json', false, 'which workstation this is to Tynn; its key is in the keychain'),
     state('contacts.json', false, 'the relationships that were cut here and that Tynn has not heard yet: ids only (Tynn #1555)'),
     state('credentials/', false, 'who is signed in to Tynn; the credential is in the keychain', { names: ['tynn.json'], transient: [TEMPS] }),
@@ -122,6 +124,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
+    state('runtime/local-copies.json', false, 'the names Genie added to the model servers on this machine: only these are ever taken away again'),
+    state('runtime/local-copies-lmstudio.json', false, 'the copies of models Genie loaded in LM Studio on this machine: only these are ever unloaded again'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/plugin-guard.json', false, 'the accounts whose Claude Code follows an administrator’s settings on this machine'),
@@ -176,6 +180,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // --- MACHINE: what is running, and what the last run left ---------------------------------------------------------
     machine('runtime/meter/', 'Windows: the counter’s own copy of the launcher’s program (Tynn #1439)'),
     machine('runtime/children.json', 'the processes this host started'),
+    machine('runtime/workstation-status.json', 'how a cloud workstation is, for the program that keeps it (Tynn #1567)'),
     machine('runtime/ptys.json', 'the terminals this host holds'),
     machine('runtime/safe-mode.json', 'whether the last run ended cleanly', { atStart: true }),
     machine('runtime/alive.json', 'this run’s heartbeat'),

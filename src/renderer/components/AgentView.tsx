@@ -2,7 +2,7 @@ import { HostButton, NO_ANSWER_MS, type HostAsk } from './HostButton.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
-import { accountLine } from '../../core/account-move.js';
+import { accountLine, MOVE_NOW_TITLE } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
 import { outputViewObserver } from '../terminal-output-view.js';
@@ -70,8 +70,9 @@ import { ChipsRow } from './ChipsRow.js';
 import { AgentPulse } from './AgentPulse.js';
 import { activityChips } from '../../core/session-timeline.js';
 import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js';
-import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
-import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
+import { comingBack, findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
+import { toolEditPathIn } from '../../core/revert-edit.js';
+import { revertAt } from '../revert-at.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
@@ -523,16 +524,17 @@ function AgentViewBody({
     // workspace's files change (a commit follows edits); never polled.
     const [commits, setCommits] = useState<readonly RepoCommit[] | null>(initialCommits ?? null);
     const [commitsProblem, setCommitsProblem] = useState<string | null>(null);
-    const [commitsTry, setCommitsTry] = useState(0);
+    const readCommitsAgain = useRef<() => unknown>(() => undefined);
     const windowStart = takeOver?.startedAt ?? null;
     useEffect(() => {
         if (!readCommits || !workspace || windowStart === null) return;
         let live = true;
-        const read = () => { void readCommits(workspace.id, windowStart).then((c) => { if (live) { setCommits(c); setCommitsProblem(null); } }, () => { if (live) setCommitsProblem('Git did not answer in time, so these commits may be out of date.'); }); };
-        read();
-        const off = files?.onChange((id) => { if (id === workspace.id) read(); });
+        const read = () => readCommits(workspace.id, windowStart).then((c) => { if (live) { setCommits(c); setCommitsProblem(null); } }, () => { if (live) setCommitsProblem('Git did not answer in time, so these commits may be out of date.'); });
+        readCommitsAgain.current = read;
+        void read();
+        const off = files?.onChange((id) => { if (id === workspace.id) void read(); });
         return () => { live = false; off?.(); };
-    }, [readCommits, workspace, windowStart, files, commitsTry]);
+    }, [readCommits, workspace, windowStart, files]);
     const [changeOpen, setChangeOpen] = useState<string | null>(null);
     // THE STREAM CURSOR (§4.2 `j`/`k`): a focus, drawn as a ring, that is NOT the Inspector's selection. Enter opens
     // the Inspector on it; a click (a selection) brings the cursor along, so the keys continue from where the reader is.
@@ -638,6 +640,9 @@ function AgentViewBody({
     const prepared = useStreamPrep(rows);
     const calls = useCallsNow(session, agent.fidelity);
     const activity = prepared.rows;
+    // What a message Genie keeps waits for (Tynn #1612); the same object while it says the same.
+    const { switchTo = null, starts = false } = comingBack(session) ?? {};
+    const nextRun = useMemo(() => (switchTo === null && !starts ? undefined : { switchTo, starts }), [switchTo, starts]);
     // THE PROCESS-ENDED BLOCK (the board's error state): only when the session failed; the engine's own words.
     const ended = processEnded(session, activity, log);
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
@@ -645,7 +650,7 @@ function AgentViewBody({
 
     // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
     // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, restarting: session.account.restarting }) : null;
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, holds: session.account.movesTo?.holds, restarting: session.account.restarting }) : null;
     const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
@@ -806,19 +811,14 @@ function AgentViewBody({
     // this view has the file panel's bridge and the edit names a file inside the workspace.
     const [revertOutcome, setRevertOutcome] = useState<string | null>(null);
     useEffect(() => { setRevertOutcome(null); }, [selectedId]);
+    const selectedNow = useRef(selectedId); selectedNow.current = selectedId;
     const revertPath = selectedRow && selectedRow.event.kind === 'tool' && workspace ? toolEditPathIn(selectedRow.event, workspace.path) : null;
     const revertSelected = (inspector?.kind === 'diff' || inspector?.kind === 'unified') && files && workspace && revertPath !== null && selectedRow && selectedRow.event.kind === 'tool'
         ? () => {
               const event = selectedRow.event;
-              if (event.kind !== 'tool') return;
-              void (async () => {
-                  const opened = await files.open(workspace.id, revertPath);
-                  if (!opened.ok) { setRevertOutcome(opened.error); return; }
-                  const reverted = revertToolEdit(opened.text, event);
-                  if (!reverted.ok) { setRevertOutcome(reverted.reason); return; }
-                  const written = await files.write(workspace.id, revertPath, reverted.text, opened.sha);
-                  setRevertOutcome(written.ok ? `reverted ${revertPath}` : written.reason);
-              })();
+              if (event.kind !== 'tool') return undefined;
+              // Said for the edit it was, never under another that is looked at by then.
+              return revertAt(files, workspace.id, revertPath, event).then((r) => { if (r.ok && selectedNow.current === selectedId) setRevertOutcome(`reverted ${revertPath}`); return r; });
           }
         : null;
 
@@ -905,8 +905,8 @@ function AgentViewBody({
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
-                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen.
-                        <span data-account-line="" className="flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen. Drawn, it stands apart from the icons.
+                        <span data-account-line="" className={`flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 ${accountInMenu ? '' : 'px-1.5'}`}>
                         {session?.account ? (
                             // THE ACCOUNT IT IS REALLY ON (Tynn #1084), each step of a move to another (Tynn #1248), or that it STAYS and why.
                             <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-restarting={session.account.restarting ? 'true' : undefined} data-stays={session.account.stays ? 'true' : undefined}
@@ -918,6 +918,9 @@ function AgentViewBody({
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
                                     : accountSaid!.words}
                             </span>
+                        ) : null}
+                        {agent.fidelity === 'declared' && onMoveNow && session?.account?.movesTo?.holds && !session.account.stays ? (
+                            <HostButton action="accounts.move-now" of={agent.id} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={() => onMoveNow(agent.id)}>Move now</HostButton>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
                             // It does not move by itself: Restart starts it FRESH there, asked first (MoveFreshConfirm).
@@ -1167,12 +1170,13 @@ function AgentViewBody({
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} deliveries={prepared.deliveries} coming={nextRun} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
                                     prepared={prepared}
                                     calls={calls}
+                                    coming={nextRun}
                                     range={helped ? null : range}
                                     findQuery={helped ? '' : findQuery}
                                     lanes={helped ? null : lanes}
@@ -1667,7 +1671,7 @@ function AgentViewBody({
                                     );
                                 })() : null}
                                 {/* COMMITS (the board's blind index): git's own account of the workspace's repos since this window opened. */}
-                                {commitsProblem ? <GitReadProblem reason={commitsProblem} onRetry={() => setCommitsTry((n) => n + 1)} /> : null}
+                                {commitsProblem ? <GitReadProblem reason={commitsProblem} of={`commits:${workspace?.id ?? ''}`} onRetry={() => readCommitsAgain.current()} /> : null}
                                 {commits ? (
                                     <section data-observed-commits={agent.id} className="flex flex-col gap-1">
                                         <h3 className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Commits since this window opened</h3>
@@ -1725,7 +1729,7 @@ function AgentViewBody({
                 {railModeNow === 'strip' ? (
                     <Button variant="ghost" size="xs" type="button" data-action="collapse-rail" onClick={() => setRailOpen(false)} className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] px-3 text-[11px] text-[var(--fg-3)] hover:bg-[var(--bg-2)]">Close</Button>
                 ) : null}
-                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(activity, selectedId, calls)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOutcome={revertOutcome} /> : null}
+                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(activity, selectedId, calls)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOf={`${workspace?.id ?? ''}:${selectedId ?? ''}`} revertOutcome={revertOutcome} /> : null}
                 {ended || termBlock ? (
                 <div data-rail-column className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 text-xs">
                     {/* THE PERSONA (the board's empty state): the one thing known before the first turn, so it is on screen. */}

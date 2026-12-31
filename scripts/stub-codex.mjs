@@ -136,6 +136,29 @@ function replyScript() {
     } catch { return null; }
 }
 /**
+ * HANDOFF MODE (scripts/workspace-buttons-cdp.mjs, Tynn #1285): while `<tmpdir>/genie-stub-codex-handoff` holds `{ owner }` with a
+ * live owner pid, every turn hands its work back the way an agent in Genie does (a `tools/call` of Genie's own `imDone` on the
+ * `genie` MCP server this provider was given) and ends; each process has its own thread id. A turn begun in MEASURE MODE goes on
+ * as it is: that agent is busy, and leaves none. What Genie answered goes to `<that file>.result`. Without the file nothing changes.
+ */
+function handsBack() {
+    const marker = join(tmpdir(), 'genie-stub-codex-handoff');
+    if (!existsSync(marker)) return false;
+    try { process.kill(JSON.parse(readFileSync(marker, 'utf8')).owner, 0); return true; } catch { return false; }
+}
+async function handBack() {
+    const say = (line) => { appendFileSync(join(tmpdir(), 'genie-stub-codex-handoff.result'), `${line}\n`); note(line); };
+    if (!genieServer) { say('no genie MCP server was given at thread start'); return; }
+    const call = async (id, method, params) => {
+        const res = await fetch(genieServer.url, { method: 'POST', headers: genieServer.headers, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
+        return `${method} ${res.status} ${(await res.text()).slice(0, 400)}`;
+    };
+    try {
+        say(await call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stub-codex', version: '0.0.0' } }));
+        say(await call(2, 'tools/call', { name: 'imDone', arguments: { handoff: `Turn ${turnsBegun}: the import is written; its test is next.` } }));
+    } catch (error) { say(`imDone call failed: ${String(error)}`); }
+}
+/**
  * COMPACT MODE (scripts/chat-activity-cdp.mjs, Tynn #1549): while `<tmpdir>/genie-stub-codex-compact` holds `{ owner, before, ms,
  * after, text }` with a live owner pid, a turn works for `before` ms, compacts its context for `ms` as Codex says it (a
  * `contextCompaction` item, begun and done), works for `after` ms, answers with `text` and ends. Read at each turn.
@@ -170,6 +193,8 @@ function limitsScript() {
  * it another version. Launched without a profile nothing below changes.
  */
 const REVIEW = process.argv.map((a) => /^default_permissions="(genie-review-.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
+/** What its launch says of the tools, `name=value` as in Codex's settings: it is told back, never made up. */
+const TOOLS = process.argv.map((a) => /^(web_search|features[.][a-z0-9_]+)=(.*)$/.exec(a)).filter(Boolean).map(([, name, value]) => [name, JSON.parse(value)]);
 if (REVIEW !== null && process.argv.includes('--version')) {
     let version = '0.180.0';
     try { const s = JSON.parse(readFileSync(join(tmpdir(), 'genie-stub-codex-review'), 'utf8')); process.kill(s.owner, 0); version = s.version; } catch { /* the usual one */ }
@@ -271,7 +296,7 @@ function recordServers(params, method = 'thread/start') {
     }]));
     appendFileSync(RECORD_SERVERS, `${JSON.stringify({ pid: process.pid, servers, method, threadId: params?.threadId ?? null })}\n`, { mode: 0o600 });
 }
-const THREAD_ID = TICKER ? `stub_thread_${process.pid}` : 'stub_thread_0001';
+const THREAD_ID = TICKER || handsBack() ? `stub_thread_${process.pid}` : 'stub_thread_0001';
 /**
  * The thread this process speaks for: its own, or the one a `thread/resume` asked for. A real Codex resumes the thread it
  * is asked for, and prism-acp refuses a resume that answers another id ("thread/resume did not return the requested Codex
@@ -446,7 +471,12 @@ function handle(frame) {
 
         case 'config/read':
             // This fixture has no inherited MCP servers or shell-policy overrides.
-            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {}, ...(REVIEW === null ? {} : { default_permissions: REVIEW }) } });
+            respond(id, { config: { mcp_servers: {}, shell_environment_policy: {}, ...(REVIEW === null ? {} : { default_permissions: REVIEW, ...Object.fromEntries(TOOLS.filter(([name]) => !name.includes('.'))) }) } });
+            return;
+
+        case 'experimentalFeature/list':
+            if (REVIEW === null) { recordMethod(method, true); note(`unhandled request ${method}`); respond(id, {}); return; }
+            respond(id, { data: TOOLS.filter(([name]) => name.includes('.')).map(([name, enabled]) => ({ name: name.split('.')[1], enabled })), nextCursor: null });
             return;
 
         case 'command/exec':
@@ -550,6 +580,14 @@ function handle(frame) {
                     send({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: TURN_ID, item } });
                     send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
                 }, 50);
+                return;
+            }
+
+            const busy = measureScript();
+            if (handsBack() && !(busy && (busy.rows > 0 || busy.rate > 0))) {
+                void handBack().finally(() => {
+                    send({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: TURN_ID, status: 'completed', items: [], error: null } } });
+                });
                 return;
             }
 

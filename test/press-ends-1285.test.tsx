@@ -5,9 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askedOf } from '../src/core/account-settings.js';
 import { turnNamed } from '../src/core/agent-view.js';
+import { workspacePress } from '../src/core/feature-press.js';
 import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
-import { pressOver, type HostSays } from '../src/core/press-over.js';
-import type { LiveSession } from '../src/core/roster.js';
+import { everyWorkspace, pressOver, type HostSays } from '../src/core/press-over.js';
+import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { agentRowFor, type LiveSession } from '../src/core/roster.js';
 import { HostButton, hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { TurnStop } from '../src/renderer/components/TurnStop.js';
 
@@ -118,6 +120,8 @@ describe('a press the host never answered ends when the host shows its outcome',
         'accounts.keep-key': [{ accounts: [] }, { accounts: [{ id: 'x', label: 'One', active: false }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
+        'workspace.hibernate': [{ workspaces: [{ id: 'a' }] }, { workspaces: [{ id: 'a', asleep: true }] }],
+        'workspace.remove': [{ workspaces: [{ id: 'a' }, { id: 'b' }] }, { workspaces: [{ id: 'b' }] }],
         'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
         'update.download': [{ update: { phase: 'available' } }, { update: { phase: 'downloading' } }],
         'update.install': [{ update: { phase: 'downloaded' } }, { update: { phase: 'installing' } }],
@@ -129,16 +133,48 @@ describe('a press the host never answered ends when the host shows its outcome',
         expect([...Object.keys(ENDS), 'feature.once'].sort()).toEqual((Object.keys(HOST_ACTIONS) as HostActionName[]).filter((a) => !HOST_ACTIONS[a].again).sort());
     });
 
+    it('a workspace that is hibernated is listed apart by the host: hibernating it is over, and it was not removed', () => {
+        const before = { workspaces: everyWorkspace({ workspaces: [{ id: 'a' }, { id: 'b' }] }) }, slept = { workspaces: everyWorkspace({ workspaces: [{ id: 'b' }], hibernatedWorkspaces: [{ id: 'a', asleep: true }] }) };
+        const of = workspacePress('workspace.hibernate', 'a').of;
+        expect([pressOver('workspace.hibernate', of, before, slept), pressOver('workspace.remove', of, before, slept), pressOver('workspace.remove', of, before, { workspaces: everyWorkspace({ workspaces: [{ id: 'b' }], hibernatedWorkspaces: [] }) })]).toEqual([true, false, true]);
+        expect(everyWorkspace({ workspaces: null, hibernatedWorkspaces: [] })).toBeUndefined();
+    });
+
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
         // An agent is mounted by its workspace and name: it has no id before.
         // An account being added goes by a mark of the name it was given: it has no id before either (Tynn #1452).
-        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? askedOf({ kind: 'use-another', method: 'console', label: id === 'a' ? 'One' : 'Other' }) : id);
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? askedOf({ kind: 'use-another', method: 'console', label: id === 'a' ? 'One' : 'Other' }) : action === 'workspace.hibernate' || action === 'workspace.remove' ? workspacePress(action, id).of : id);
         expect(pressOver(action, of('a'), before, now)).toBe(true);
         expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.
         expect(pressOver(action, of('a'), now, now)).toBe(false);
         expect(pressOver(action, of('a'), before, {})).toBe(false);
         if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, of('b'), before, now)).toBe(false);
+    });
+
+    it('"Move now" refused because Genie is about to stop: that goes once it no longer is, and not before (Tynn #1542)', async () => {
+        const waits = (id: string, on: boolean) => ({ id, ...(on ? { waitsForUpdate: true as const } : {}) });
+        await says({ rows: [waits('x', true), waits('y', true)] });
+        await draw(<HostButton action="accounts.move-now" of={`t${n}`} run={() => Promise.resolve({ ok: false, reason: 'Genie is about to stop, so nothing was moved. Try again once it is back.' })}>Move now</HostButton>);
+        await press();
+        expect(refusals()).toHaveLength(1);
+        // One of them is stopped, the other still waits.
+        await says({ rows: [waits('x', false), waits('y', true)] });
+        await says({ accounts: [] });
+        expect(refusals()).toHaveLength(1);
+        await says({ rows: [waits('x', false), waits('y', false)] });
+        expect(refusals()).toHaveLength(0);
+        expect(button().disabled).toBe(false);
+        // Refused for another reason, with no update in sight: it stays until it is read.
+        await press();
+        await says({ rows: [waits('x', false)] });
+        expect(refusals()).toHaveLength(1);
+    });
+
+    it('and the row of each agent says that Genie waits to update', () => {
+        const live = { ...session({}), pendingApproval: null, waitsForUpdate: true } as LiveSession, agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
+        expect(agentRowFor(agent, live, () => 2_000).waitsForUpdate).toBe(true);
+        expect(agentRowFor(agent, { ...live, waitsForUpdate: undefined }, () => 2_000).waitsForUpdate).toBeUndefined();
     });
 
     it('what one part of the window passes on leaves what another said as it was', async () => {

@@ -14,6 +14,8 @@ import type { Finished } from './attention-store.js';
 import { answerDeck, type DeckAnswerPorts } from './deck-answer.js';
 import { workspaceLifecycleApi, workspaceLifecyclePorts, type CloneOfferOps, type WorkspaceLifecycleWiring } from './workspace-lifecycle-api.js';
 import { workspaceSettingsOps } from './workspace-reads-api.js';
+import { workspacesAtWork } from './workspaces-at-work.js';
+import type { During } from './marketplace-at-work.js';
 import { workspaceTynnApi } from './workspace-tynn-api.js';
 import { readTynnBoardChanges } from './tynn-board-client.js';
 import type { BoardScope } from '../core/tynn-board.js';
@@ -160,6 +162,8 @@ export interface HostAlonePorts {
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). */
     readonly startSession?: AgentOpsWiring['startSession'];
+    /** The person's Stop of an agent: it is not on the lists of a restart any more (comes-back.ts). */
+    readonly stopForPerson?: (id: AgentId) => boolean;
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
@@ -213,6 +217,8 @@ export interface HostAlonePorts {
     readonly takeOver: NonNullable<Parameters<typeof agentDetailFor>[0]['takeOver']>;
     /** genie-host's own settings store. */
     readonly settings: (Parameters<typeof workspaceSettingsOps>[0] extends () => infer S ? S : never) & Pick<SettingsStore, 'onChange'>;
+    /** Lists what is done to a workspace for every window (Tynn #1285). Absent: nothing is listed. */
+    readonly workspacesDuring?: During | undefined;
     /** What genie-host holds for a workspace's lifecycle: its supervisor, engines, trust, accounts. */
     readonly workspaceLifecycle: Omit<WorkspaceLifecycleWiring, 'registry' | 'engine' | 'finished'>;
     /** A message's file that is not an image or text, saved into the agent's workspace here (Tynn #829). Absent = refused. */
@@ -383,7 +389,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         }, record),
         host: {
             start: startSession,
-            stop: (id) => engine().stop(id),
+            stop: (id) => ports.stopForPerson?.(id) ?? engine().stop(id),
             cancel: (id, intent) => engine().cancel(id, 'you', intent),
             stopToolCall: (id, toolCallId) => engine().stopToolCall(id, toolCallId, 'you'),
             resumeLimit: (provider, accountId) => engine().resumeLimit(provider, accountId),
@@ -411,7 +417,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         files: ports.files,
         serviceEnvFor: (workspaceId) => ports.serviceEnvFor(workspaceId),
         ...(ports.local ?? {}),
-        workspaceOps: {
+        workspaceOps: workspacesAtWork({
             onSettingsChanged: (listener) => ports.settings.onChange((_key, _value, id) => { if (id) listener(id); }),
             ...workspaceSettingsOps(() => ports.settings),
             ...workspaceLifecycleApi(lifecycle, lifecycleWiring, () => registry.touch(), setColor, ports.workspaceSave ?? WORKSPACE_SAVE_UNAVAILABLE, ports.cloneOffers),
@@ -425,7 +431,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             // The live tab's reads (P4 family 12): what changed since a cursor, from genie-host's Tynn account (step 2d-3a).
             tynnBoardChanges: async (id, scope, cursor, ids) => readTynnBoardChanges(await ports.tynnTab.board(), id, (scope ?? {}) as BoardScope, cursor, ids),
             tynnIssueChanges: async (id, filters, cursor, ids) => readTynnIssueChanges(await ports.tynnTab.board(), id, filters ?? {}, cursor, ids),
-        },
+        }, ports.workspacesDuring ?? ((_work, run) => run())),
         agentOps: agentOpsApi(agentOps, () => registry.touch(), () => ports.engine()),
         features: ports.features ?? {
             // Optional subscription hooks must really be absent, not synthesized as throwing window methods.

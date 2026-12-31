@@ -216,6 +216,8 @@ export interface RemoteSection {
     readonly locked: boolean;
     /** A cloud machine: Genie never locks it, and offers no Lock (Tynn #1323); absent = it can be locked. */
     readonly neverLocks?: boolean | undefined;
+    /** A cloud workstation: remote access is on there and cannot be turned off (Tynn #1567); absent = the switch decides. */
+    readonly alwaysOn?: boolean | undefined;
     /** This machine is locked at Tynn (Tynn #1351): no device can pair or connect; absent = it is not. */
     readonly machineLock?: MachineLockView | undefined;
     /** genie-host can ask Tynn about it at once (Tynn #1355); absent from an older one, which this window then never asks. */
@@ -265,7 +267,9 @@ export interface IntegrationsSection {
     /** This Genie's Tynn account: where, who (null signed out), the sign-in link kept on screen, and Tynn's last word. */
     readonly tynn: { readonly host: string; readonly user: { readonly name: string; readonly email: string } | null; readonly signInUrl: string | null; readonly message: string | null;
         /** Genie too old for Tynn (Tynn #1106): Tynn answered 426. Absent from an older host. */
-        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null };
+        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null;
+        /** Tynn ended this sign-in, nobody signed out (Tynn #1587): which one, so that it is said until it is closed. Absent: it did not. */
+        readonly ended?: string };
     /** GitHub as this Genie's sign-in read it from GitHub (main/github-account.ts): never the token. */
     readonly github: GithubView;
     readonly gated: readonly AnnotatedRow[];

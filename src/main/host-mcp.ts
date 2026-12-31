@@ -68,6 +68,8 @@ export interface HostMcpPorts {
     readonly playwright?: import('./mcp-tools-playwright.js').PlaywrightToolPort;
     /** What an agent may do in this host's councils, for the `council` tool (Tynn #865). Absent = no such tool. */
     readonly councils?: import('./council-desk.js').CouncilsForAgents;
+    /** What agents pin for the person, for the `pin` tool (Tynn #1611). Absent = no such tool. */
+    readonly pins?: import('./mcp-tools-pin.js').PinsForAgents;
     /** This host's compliance answers, for the `compliance` tool (Tynn #512). Absent = no such tool. */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
     /** What uses this computer, for the `computerLoad` tool (Tynn #1439). Absent = no such tool. */
@@ -211,6 +213,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.mail ? { mail: ports.mail } : {}),
             ...(ports.playwright ? { playwright: ports.playwright } : {}),
             ...(ports.councils ? { councils: ports.councils, log: ports.log } : {}),
+            ...(ports.pins ? { pins: ports.pins } : {}),
             ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
             ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),

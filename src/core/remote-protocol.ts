@@ -58,6 +58,9 @@ export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
  * are for the owner's clients and a guest of the whole host; a guest of one workspace is refused all three, since a council
  * holds what agents of other workspaces said. `act` is the owner's alone, and main/council-page.ts checks it again.
  */
+/** What is pinned for the person on this host (Tynn #1611, core/pins.ts): read by whoever may see the host, changed with full control of it. */
+export const PINS_METHODS = ['pins.list', 'pins.act'] as const;
+export type PinsMethod = (typeof PINS_METHODS)[number];
 export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'councils.act'] as const;
 export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 
@@ -295,6 +298,7 @@ export const REMOTE_METHODS = [
     ...ACCOUNTS_METHODS,
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
+    ...PINS_METHODS,
     ...COMPLIANCE_METHODS,
     ...ACCESS_METHODS,
 ] as const;
@@ -358,6 +362,8 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     activityLog: 'local-activity-log',
     // That something of the councils changed (Tynn #867): every window of this machine reads them again.
     councils: 'local-councils',
+    // That something was pinned, changed or taken off (Tynn #1611): every window of this machine reads the pins again.
+    pins: 'local-pins',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
     compliance: 'local-compliance' } as const;
 
@@ -366,6 +372,8 @@ export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
+/** That the pins changed (Tynn #1611), to another machine's window: it reads them again. A signal, no rows. */
+export const PINS_EVENT = 'pins';
 
 /** That the accounts of this host changed (Tynn #1285), to another machine's window that may read them now: it reads them again. A counter, and nothing of any account. */
 export const ACCOUNTS_EVENT = 'accounts';
@@ -599,6 +607,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'councils.overview': 'read',
     'councils.proposal': 'read',
     'councils.act': 'write',
+    'pins.list': 'read',
+    'pins.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
     'activityLog.clear': 'read',
@@ -885,7 +895,7 @@ export interface ServerConnection extends ClientTransport {
     readonly preAuth?: PreAuth;
     /**
      * ASK AGAIN whether what admitted this connection still holds (Tynn #1268): null = it does, else why not, and the
-     * connection has ended. Absent = this transport cannot ask, so what needs it is refused.
+     * connection has ended, or could not be confirmed now and goes on for a moment (Tynn #1587). Absent = this transport cannot ask, so what needs it is refused.
      */
     readonly recheck?: () => Promise<string | null>;
     /** The most one frame's text may be, when this transport takes less than REMOTE_FRAME_MAX_BYTES (the Tynn relay, sealed). */

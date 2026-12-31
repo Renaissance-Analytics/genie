@@ -1,6 +1,7 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { accountLine, type MoveAfter } from '../../core/account-move.js';
+import { accountLine, MOVE_NOW_TITLE, type MoveAfter } from '../../core/account-move.js';
+import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
 import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
@@ -20,6 +21,7 @@ import { useSendKey } from '../send-key-store.js';
 import type { Approval } from '../../core/approval.js';
 import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands.js';
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
+import { PinMessage } from './PinMessage.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { isTypingTarget } from '../../core/keys.js';
@@ -92,7 +94,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
@@ -242,7 +244,7 @@ function ChatWaitingLive(props: Omit<Parameters<typeof ChatWaiting>[0], 'now'>) 
  * message in the AgentInbox; with nowhere to open it (the doctor window), it is plain text, never a dead button.
  * Hook-free, so a test can press it.
  */
-export function ChatMailRow({ m, onOpenMail }: { m: ChatThreadMessage; onOpenMail?: ((messageId: string) => void) | undefined }) {
+export function ChatMailRow({ m, agentId, onOpenMail }: { m: ChatThreadMessage; agentId?: string | undefined; onOpenMail?: ((messageId: string) => void) | undefined }) {
     const head = (
         <>
             <Icon name="mail" size="xs" />
@@ -253,6 +255,7 @@ export function ChatMailRow({ m, onOpenMail }: { m: ChatThreadMessage; onOpenMai
     const mailId = m.mailId ?? m.id;
     return (
         <div data-chat-message={m.id} data-who="mail" className="flex min-w-0 max-w-[94%] flex-col gap-1 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
             {onOpenMail ? (
                 <Button size="xs" type="button" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)} className="flex items-center gap-1.5 self-start font-mono text-[11px] text-[var(--violet-400)]">
                     {head}
@@ -260,6 +263,8 @@ export function ChatMailRow({ m, onOpenMail }: { m: ChatThreadMessage; onOpenMai
             ) : (
                 <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--violet-400)]">{head}</div>
             )}
+            {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
+            </div>
             {/* A SHORT PREVIEW, not the message (the owner, 2026-10-21: "I don't need to see so much content, that is what the
                 link to open it is for"): one plain line of it, at most two lines tall; the head opens it in full. */}
             <p data-mail-preview={m.id} className="line-clamp-2 text-[13px] text-[var(--fg-2)]">{mailSubject(personLine(m.text))}</p>
@@ -884,7 +889,7 @@ function ChatFlyoutBody({
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
                             <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
-                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
+                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account.holds ? { label: thread.account.label } : thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
                         </span>
                     ) : contextWords}
@@ -924,6 +929,13 @@ function ChatFlyoutBody({
                             Resume now
                         </HostButton>
                     ) : null}
+                </div>
+            ) : null}
+            {thread?.account?.holds && !thread.account.stays && !thread.account.restarting ? (
+                // The switch was taken, and what holds it (Tynn #1542): a row of its own, the words whole.
+                <div data-chat-account-holds="" role="status" title={accountLine(thread.account).title} className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-2)] px-4 py-1.5 text-[12px] text-[var(--fg-2)]">
+                    <span className="min-w-0 flex-1">{`${accountLine(thread.account).words}.`}</span>
+                    {onSwitchNow ? <HostButton action="accounts.move-now" of={thread.agentId} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={onSwitchNow}>Move now</HostButton> : null}
                 </div>
             ) : null}
             {thread?.activeOut ? (
@@ -1415,7 +1427,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         </details>
                     );
                 }
-                if (who === 'mail') return <ChatMailRow key={m.id} m={m} onOpenMail={onOpenMail} />;
+                if (who === 'mail') return <ChatMailRow key={m.id} m={m} agentId={thread?.agentId} onOpenMail={onOpenMail} />;
                 if (who === 'delivery') return <ChatDeliveryRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'system' && m.helper !== undefined) return <ChatHelperEnd key={m.id} id={m.id} end={m.helper} stamp={stamp} onOpen={onOpenHelper} />;
                 if (who === 'system' && m.carried !== undefined) return <ChatCarriedRow key={m.id} m={m} />;
@@ -1439,7 +1451,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 }
                 return who === 'you' ? (
                     <div key={m.id} data-chat-message={m.id} data-who="you" className={PERSON_MESSAGE}>
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
+                        <div className="flex max-w-full items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]"><span className="min-w-0">you{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></span>{thread && m.delivered ? <PinMessage id={m.id} agentId={thread.agentId} who="you" at={m.at} text={m.text} /> : null}</div>
                         {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word, URL or token broken ANYWHERE so the bubble
                             stays in its column (Tynn #784, renderer/prose-contain.ts PERSON_TEXT). */}
                         <div data-chat-user-text="" className={`${PERSON_TEXT} rounded-[10px] border px-2.5 py-2 text-[13px] leading-normal ${m.delivered || m.queued ? 'border-[var(--border-1)] bg-[var(--bg-2)]' : m.withdrawn ? 'border-dashed border-[var(--border-2)] bg-[var(--bg-2)] text-[var(--fg-3)]' : 'border-dashed border-[var(--danger)] bg-[var(--bg-2)]'}`}>{m.text}</div>
@@ -1490,7 +1502,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                     </div>
                 ) : (
                     <div key={m.id} data-chat-message={m.id} data-who={who} className="flex min-w-0 max-w-[94%] flex-col gap-1">
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
+                        <div className="flex max-w-full items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]"><span className="min-w-0"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></span>{thread && m.id !== thread.arriving ? <PinMessage id={m.id} agentId={thread.agentId} who={who === 'peer' ? 'peer' : 'agent'} at={m.at} text={m.text} from={m.from} /> : null}</div>
                         {/* An agent's or a peer's reply, RENDERED (the owner): Markdown through Fancy's ContentRenderer, sanitised by default. */}
                         <ChatReply text={m.text} refs={replyRefs} streaming={m.id === thread?.arriving} />
                     </div>

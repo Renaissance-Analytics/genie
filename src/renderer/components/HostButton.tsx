@@ -1,11 +1,14 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
+import { createPortal } from 'react-dom';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { waitsWords, type AtWork } from '../../core/at-work.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { useReadHere, useShownComputer } from '../shown-computer.js';
+import { refusalReason } from '../site-actions.js';
 import { Working, type Theirs } from '../working.js';
+import { PageRefusal, PageRefusals, PanelRefusal } from './PageRefusal.js';
 import { SaidAtButton } from './SaidAt.js';
 
 export { NO_ANSWER_MS } from '../working.js';
@@ -25,6 +28,14 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     underWay?: boolean | undefined;
     /** What it says while it is under way; its own words when absent. */
     busyWords?: string | undefined;
+    /** Why not is said beside what was pressed; at the foot of the page, after this name, only where it would cover something with a meaning of its own or an action on another thing (another agent's row). */
+    refusedAtFoot?: string | undefined;
+    /** Why not is said here, in a box of the panel's own, where a bubble would lie over its other buttons (the file panel). Null: the place is not drawn yet. */
+    refusedIn?: HTMLElement | null | undefined;
+    /** What the host lists it as, where the button keeps a name of its own: of several that ask the same, the one pressed says why not. */
+    listed?: AtWork | undefined;
+    /** Why not is said elsewhere, by whoever draws it: for a window whose page lies over everything it draws there (the Genie browser). */
+    quietly?: true | undefined;
 }
 
 /** Kept by the window, not by the button: a menu closed and opened again still shows what is at work. */
@@ -44,43 +55,47 @@ const heldUp = (at: AtWork | null): AtWork | null => (at !== null && (at.waits !
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
+export function useHostSays({ rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
     const shown = useShownComputer(), at = on ?? shown, here = useReadHere(at);
     useEffect(() => {
-        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update };
+        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update };
         // Right after a switch the window still holds the lists of the computer before: they say nothing of this one.
         hostSays(Object.fromEntries(Object.entries(says).filter(([, said]) => said === null || typeof said !== 'object' || here(said))), at);
-    }, [here, rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update, ...onScreen]);
+    }, [here, rows, workspaces, flows, offers, accounts, atWork, featuresAtWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
 const CLOSED = 'the connection closed';
 export const refusalWords = (reason: string): string => (reason === CLOSED ? 'The connection closed before an answer came. Look at what is shown now before you try again.' : reason);
+/** Why a call failed, for what says it in a form of its own. */
+export const whyNot = (error: unknown): string => refusalWords(refusalReason(error));
+/** The connection went while the answer was waited for. */
+export const lineLost = (error: unknown): boolean => refusalReason(error) === CLOSED;
 
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
 
 /** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
-export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null, refusedOf?: string) {
+export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null, refusedOf?: string, listed: AtWork = { action, of: of ?? '' }) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     // Before it is counted as on screen: that may make it the one that says why.
     useLayoutEffect(() => work.subscribe(draw), []);
     const at = useShownComputer(), key = keyOf(at, { action, of, during }), refusedAs = keyOf(at, { action, of: refusedOf ?? of, during }), me = useId();
-    useLayoutEffect(() => work.draw(key, me, () => heldUp(work.listed(action, of ?? '', at)) !== null), [key, me]);
+    useLayoutEffect(() => work.draw(key, me, () => heldUp(work.listed(listed.action, listed.of, at)) !== null), [key, me, listed.action, listed.of]);
     useLayoutEffect(() => (refusedAs === key ? undefined : work.draw(refusedAs, me)), [refusedAs, key, me]);
     return {
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
-        theirs: work.theirs(action, of ?? '', at),
+        theirs: work.theirs(listed.action, listed.of, at),
         /** Held up, and this is the button that says so: the pressed one, where no line of its row does. Where nobody pressed, nothing may move. */
-        held: work.on(key) && !work.carried(key) && work.speaks(key) === me ? heldUp(work.listed(action, of ?? '', at)) : null,
+        held: work.on(key) && !work.carried(key) && work.speaks(key) === me ? heldUp(work.listed(listed.action, listed.of, at)) : null,
         /** What it waits for, for the button's own title. */
-        waits: work.listed(action, of ?? '', at)?.waits,
+        waits: work.listed(listed.action, listed.of, at)?.waits,
         refused: work.says(refusedAs) === me ? work.failed(refusedAs) : null,
         clear: () => work.clear(refusedAs),
         heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
-        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, refusedAs, at, by: me, work: { action, of: of ?? '' }, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, refusedAs, at, by: me, work: { action: listed.action, of: listed.of }, over: (before, now) => pressOver(action, of ?? '', before, now) }),
     };
 }
 
@@ -180,9 +195,9 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, refusedIn, listed, quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
-    const asked = useHostWork(action, of, during, refusedOf), { me, refused } = asked;
+    const asked = useHostWork(action, of, during, refusedOf, listed), { me, refused } = asked;
     const underWay = said || asked.theirs;
     const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];
@@ -194,14 +209,18 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={refused !== null || (waits && asked.held === null)} onOpenChange={() => {}} placement="bottom">
+        <Popover open={!quietly && ((refused !== null && refusedAtFoot === undefined && refusedIn === undefined) || (waits && asked.held === null))} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
                 <Button {...button} {...(asked.waits !== undefined ? { title: waitsWords(asked.waits) } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
             )}</SaidAtButton>
-            <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
+            {refused !== null && refusedAtFoot !== undefined
+                ? <PageRefusals><div data-action-refused={action} className="max-w-full"><PageRefusal action="refusal-dismiss" onPutAway={asked.clear}><span id={`${me}why`}>{refusedAtFoot}: {refusalWords(refused)}</span></PageRefusal></div></PageRefusals>
+                : refused !== null && refusedIn !== undefined
+                ? refusedIn && createPortal(<PanelRefusal data-action-refused={action} action="refusal-dismiss" onPutAway={(event) => { event.stopPropagation(); asked.clear(); }}><span id={`${me}why`} className="min-w-0 flex-1 [overflow-wrap:anywhere]">{refusalWords(refused)}</span></PanelRefusal>, refusedIn)
+                : <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
         </Popover>
     );
 }

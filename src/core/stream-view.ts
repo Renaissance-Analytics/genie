@@ -5,9 +5,12 @@ import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
 import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
 import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
+import { joinThoughts } from './whole-replies.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
+import type { PromptDelivery } from './prompt-delivery.js';
+import type { LiveSession } from './roster.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -165,6 +168,54 @@ export interface RowContext {
     onPlan?: boolean | undefined;
     /** For a call without an end: where it stands (core/call-state.ts). Absent = as the ledger says, running. */
     open?: OpenCallState | undefined;
+    /** For a message Genie keeps: what it waits for now ({@link waitsFor}), an account it switches to or (`null`) the agent. Absent = nothing is known of it. */
+    waits?: string | null | undefined;
+}
+
+/** What an agent's next run begins with, as far as it is known now (Tynn #1612). Keep it stable: a new one draws the Stream again. */
+export interface ComingBack {
+    /** The account it switches to; `null` = it switches to none. */
+    readonly switchTo: string | null;
+    /** The next run is being started: it is given everything that was left. */
+    readonly starts: boolean;
+}
+
+/** The same rule as the chat's "moving to" (core/chat-view.ts): a move that waits until the agent is quiet holds no message, and one that stays goes nowhere. */
+export function comingBack(session: Pick<Partial<LiveSession>, 'account' | 'starting'> | null | undefined): ComingBack | undefined {
+    const account = session?.account, to = account?.movesTo, restarting = account?.restarting === true;
+    const switchTo = restarting ? to?.label ?? account!.label : to && !to.whenQuiet && account!.stays === undefined ? to.label : null;
+    const starts = restarting || session?.starting === true;
+    return switchTo === null && !starts ? undefined : { switchTo, starts };
+}
+
+/** What the message of this row waits for now; `undefined` = it does not wait, or nothing is known of it. `deliveries`: the row that says how each message
+ * stands now; one kept, sent and kept again has older rows, and what it waited for then is not known any more. */
+export function waitsFor(row: TimedEvent, deliveries: ReadonlyMap<string, string>, coming: ComingBack | undefined): string | null | undefined {
+    const e = row.event;
+    if (coming === undefined || e.kind !== 'prompt_delivery' || deliveries.get(e.id) !== row.id) return undefined;
+    return e.status === 'carried' || (e.status === 'undelivered' && coming.starts) ? coming.switchTo : undefined;
+}
+
+/** What is said of a message that was queued. A draft is one the person has to send; one that waits is sent by itself (Tynn #1612). */
+function deliveryWords(status: Exclude<PromptDelivery, 'queued'>, waits: string | null | undefined): string {
+    switch (status) {
+        case 'sent': return 'sent';
+        case 'discarded': return 'discarded';
+        case 'withdrawn': return 'withdrawn by you';
+        case 'unconfirmed': return 'sent, not confirmed';
+        case 'unsettled': return 'sent, and the run ended';
+        default:
+            if (status === 'undelivered' && waits === undefined) return 'kept as an unsent draft';
+            return typeof waits === 'string' ? `waits for the switch to ${waits} · sent then` : 'waits · sent when the agent can take it';
+    }
+}
+
+/**
+ * WHERE A WORD ON A MESSAGE GOES, by the one before it on the same message (Tynn #1612): a row of its own; `again`, the run that ended and
+ * the one that takes it over both record that it is kept; or `instead` of the draft it was called until the next run took it.
+ */
+export function deliveryStep(before: PromptDelivery | undefined, status: PromptDelivery): 'row' | 'again' | 'instead' {
+    return status !== 'carried' ? 'row' : before === 'carried' ? 'again' : before === 'undelivered' ? 'instead' : 'row';
 }
 
 /**
@@ -513,7 +564,7 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
             return { ...base, icon: 'check', tone: 'muted', kind: 'finished', main: `Turn ${row.event.n} finished`, lane: null };
 
         case 'prompt_delivery':
-            return { ...base, icon: 'message-square', tone: 'muted', main: `Queued input ${row.event.status === 'sent' ? 'sent' : row.event.status === 'discarded' ? 'discarded' : row.event.status === 'withdrawn' ? 'withdrawn by you' : row.event.status === 'unconfirmed' ? 'sent, not confirmed' : row.event.status === 'unsettled' ? 'sent, and the run ended' : row.event.status === 'carried' ? 'kept for the next run' : 'kept as an unsent draft'}`, lane: null };
+            return { ...base, icon: 'message-square', tone: 'muted', main: `Queued input ${deliveryWords(row.event.status, context.waits)}`, lane: null };
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
@@ -618,10 +669,17 @@ export function findRows(rows: readonly TimedEvent[], query: string): readonly T
  */
 export function activityRows(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
-    for (const r of joinCompactions(rows)) {
+    const deliveries = new Map<string, { status: PromptDelivery; at: number }>();
+    for (const r of joinThoughts(joinCompactions(rows))) {
         if (repeatsCompaction(out[out.length - 1]?.event, r.event)) continue;
         const e = r.event;
         if (e.kind === 'message') continue;
+        if (e.kind === 'prompt_delivery') {
+            const before = deliveries.get(e.id), step = deliveryStep(before?.status, e.status);
+            if (step === 'instead') out[before!.at] = { ...out[before!.at]!, event: e };
+            deliveries.set(e.id, { status: e.status, at: step === 'row' ? out.length : before!.at });
+            if (step !== 'row') continue;
+        }
         if (e.kind === 'notice' && e.level === 'debug') {
             if (typeof e.estimate === 'number') {
                 for (let i = out.length - 1; i >= 0; i--) {
@@ -804,19 +862,19 @@ function editCountsOf(rawInput: unknown): ReturnType<typeof editLineCounts> {
  * THE STREAM'S ROWS ACROSS PUSHES (genie#1340): a row the push did not change is the SAME object it was, so a memoised
  * row does not draw again. The host keeps a ledger row's object while it is unchanged and replaces it when it changes
  * (core/agent-push-wire.ts), and StreamPrep keeps its rows the same way; so a row is mapped again only when its object or
- * what its context says (duration, diff, agent name, workspace, summarised turns, whether the account is on a plan, where an open call stands) changed. An edit's diff, when not given, is
+ * what its context says (duration, diff, agent name, workspace, summarised turns, whether the account is on a plan, where an open call stands, what a kept message waits for) changed. An edit's diff, when not given, is
  * counted from its own input once per edit.
  */
 export class LedgerRowCache {
-    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; over: boolean | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; out: LedgerRow }>();
+    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; over: boolean | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; waits: string | null | undefined; out: LedgerRow }>();
 
     row(row: TimedEvent, context: RowContext = {}): LedgerRow {
         const e = row.event;
         const diff = context.diff ?? (e.kind === 'tool' && e.toolKind === 'edit' ? editCountsFor(e) ?? undefined : undefined);
         const kept = this.#kept.get(row);
-        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.over === context.over && kept.onPlan === context.onPlan && kept.open === context.open && sameDiff(kept.diff, diff)) return kept.out;
+        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.over === context.over && kept.onPlan === context.onPlan && kept.open === context.open && kept.waits === context.waits && sameDiff(kept.diff, diff)) return kept.out;
         const out = ledgerRow(row, diff === undefined ? context : { ...context, diff });
-        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, over: context.over, onPlan: context.onPlan, open: context.open, out });
+        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, over: context.over, onPlan: context.onPlan, open: context.open, waits: context.waits, out });
         return out;
     }
 }
