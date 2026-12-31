@@ -75,6 +75,7 @@ export function machineFeatureSnapshot(services: MachineFeatureServices, state: 
             ...(services.remote.asksLock?.() ? { asksLock: true } : {}),
             pin: services.remote.activePin(),
             pinEnded: services.remote.pinEnded?.() ?? null,
+            ...(services.remote.devicesUnread?.() ? { devicesUnread: services.remote.devicesUnread()!.why } : {}),
             devices: services.remote.devices(),
             pairRequests: services.pairing.requests(),
             connections: services.remote.connections(),
@@ -137,6 +138,9 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         case 'remote.revokeDevice':
             if (!(await services.remote.revokeDevice(action.deviceId))) throw new Error(`no device ${action.deviceId}`);
+            break;
+        case 'remote.readDevices':
+            await services.remote.readDevicesAgain?.();
             break;
         case 'remote.lock':
             await services.remote.lock();

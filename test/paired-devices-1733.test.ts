@@ -160,9 +160,9 @@ describe('through the host', () => {
         expect(refused.reason).toMatch(/^workshop cannot read its list of paired devices now/);
         // At "not paired" a device forgets its pairing (core/mobile.ts, device-link-service.ts).
         expect(refused.reason).not.toMatch(/not paired/i);
-        expect(access.status().devicesUnread).toMatch(/^could not be read/);
+        expect(access.status().devicesUnread?.why).toMatch(/^could not be read/);
         await expect(service.call('window', 'issuePin', [])).rejects.toThrow('no device can be paired until then');
-        await expect(service.call('window', 'readDevices', [])).rejects.toThrow('still');
+        await expect(service.call('window', 'readDevices', [])).rejects.toThrow('Genie tried again. The list of devices paired with workshop could not be read');
         await letGo();
         // The device that connects has it read again: nobody has to be at the machine.
         expect(await hello(token)).toMatchObject({ kind: 'welcome', host: 'workshop' });
@@ -174,7 +174,7 @@ describe('through the host', () => {
         await hold();
         const access = await host();
         const said: Array<string | undefined> = [];
-        const service = new RemoteAccessService(access, { switch: {} as never, send: (_owner, event) => { said.push(event.status.devicesUnread); } });
+        const service = new RemoteAccessService(access, { switch: {} as never, send: (_owner, event) => { said.push(event.status.devicesUnread?.why); } });
         await letGo();
         expect(await service.call('window', 'readDevices', [])).toBe(true);
         expect(said.at(-1)).toBeUndefined();
