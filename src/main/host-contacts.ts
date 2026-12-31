@@ -94,8 +94,9 @@ export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstati
 export class HostContacts {
     readonly book: ContactBook;
     readonly channel: WorkstationChannel;
+    /** Calls signed as this workstation, for whatever else the host asks Tynn as itself. */
+    readonly call: WorkstationCall;
     readonly #ports: HostContactsPorts;
-    readonly #call: WorkstationCall;
     #workstation: string | null = null;
     #cancelRecheck: (() => void) | null = null;
     #cancelWakeLook: (() => void) | null = null;
@@ -123,7 +124,7 @@ export class HostContacts {
         this.#ports = ports;
         this.#awakeAt = this.#now();
         const workstation = (): string | null => this.#workstation;
-        const call = this.#call = workstationCalls({ ...ports, workstation });
+        const call = this.call = workstationCalls({ ...ports, workstation });
         this.book = new ContactBook({
             file: join(ports.home, 'contacts.json'),
             host: (method, path, body) => { this.#slept(); return call(method, `/relationships${path}`, body); },
@@ -167,7 +168,7 @@ export class HostContacts {
     }
 
     mailGrant(relationship: string, popJwk: PopJwk): Promise<ContactGrant> {
-        return mintContactGrant(this.#call, relationship, popJwk);
+        return mintContactGrant(this.call, relationship, popJwk);
     }
 
     /** How many connections stand: a host that has one is not idle. */
