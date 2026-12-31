@@ -227,7 +227,6 @@ export class DeployRunner {
     /* ---------- from a want to a plan ---------- */
 
     async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want'>, values: Values): Promise<Reading | No> {
-        await this.#ports.sessions.ready();
         const { sessions, accounts, targets } = this.#ports, target = targets.get(ask.targetId);
         if (!target || target.workspaceId !== ask.workspaceId) return no(targets.problem() ?? 'There is no such place to deploy to in this workspace.');
         const account = accounts.forWorkspace(ask.workspaceId).find((a) => a.id === target.accountId && a.provider === target.provider);
@@ -236,6 +235,7 @@ export class DeployRunner {
         const adapter = this.#ports.adapter(target.provider);
         if (!adapter) return no('Genie does not deploy to this provider.');
 
+        await sessions.ready();
         const want = this.#marked(await this.#atCommit(ask.want), account.id, values), hidden = secretsIn(want, values, HIDE_FROM);
         const handle = handleOf(accounts, account);
         const failed = (reply: { readonly why: string; readonly reason: string }): No => {
