@@ -57,30 +57,31 @@ async function gitInfo(cwd: string): Promise<{ origin: string | null; head: stri
     return { origin, head, unread: setting === null ? {} : { unread: setting } };
 }
 
+/** What `git config --list` said of a `.gitmodules`. */
+export function submodulesIn(listed: string): Array<{ name: string; path: string; url: string }> {
+    const byName = new Map<string, { path?: string; url?: string }>();
+    for (const line of listed.split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq === -1 || !line.startsWith('submodule.')) continue;
+        const key = line.slice('submodule.'.length, eq);
+        const dot = key.lastIndexOf('.');
+        if (dot === -1) continue;
+        const name = key.slice(0, dot);
+        const field = key.slice(dot + 1);
+        const cur = byName.get(name) ?? {};
+        if (field === 'path') cur.path = line.slice(eq + 1).trim();
+        else if (field === 'url') cur.url = line.slice(eq + 1).trim();
+        byName.set(name, cur);
+    }
+    return [...byName].flatMap(([name, v]) => (v.path && v.url ? [{ name, path: v.path, url: v.url }] : [])).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 /** The root repo's `.gitmodules`, as git reads it (`config -f --list`), else Genie 1's tolerant parser. */
-export async function declaredSubmodules(root: string): Promise<Array<{ name: string; path: string; url: string }>> {
+async function declaredSubmodules(root: string): Promise<Array<{ name: string; path: string; url: string }>> {
     const file = join(root, '.gitmodules');
     if (!(await exists(file))) return [];
-    const listed = await gitRead(root, ['config', '-f', '.gitmodules', '--list']);
-    if (listed) {
-        const byName = new Map<string, { path?: string; url?: string }>();
-        for (const line of listed.split('\n')) {
-            const eq = line.indexOf('=');
-            if (eq === -1 || !line.startsWith('submodule.')) continue;
-            const key = line.slice('submodule.'.length, eq);
-            const dot = key.lastIndexOf('.');
-            if (dot === -1) continue;
-            const name = key.slice(0, dot);
-            const field = key.slice(dot + 1);
-            const cur = byName.get(name) ?? {};
-            if (field === 'path') cur.path = line.slice(eq + 1).trim();
-            else if (field === 'url') cur.url = line.slice(eq + 1).trim();
-            byName.set(name, cur);
-        }
-        const out = [...byName].flatMap(([name, v]) => (v.path && v.url ? [{ name, path: v.path, url: v.url }] : []));
-        if (out.length > 0) return out.sort((a, b) => a.path.localeCompare(b.path));
-    }
-    return parseGitModulesText(await readFile(file, 'utf8'));
+    const listed = await gitRead(root, ['config', '-f', '.gitmodules', '--list']), out = listed ? submodulesIn(listed) : [];
+    return out.length > 0 ? out : parseGitModulesText(await readFile(file, 'utf8'));
 }
 
 /** Genie 1's classifyRootEntries: the repo's own git says what is tracked, ignored, or neither. */

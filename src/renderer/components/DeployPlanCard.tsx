@@ -2,6 +2,7 @@ import { Button, Icon, Input, Switch } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
+import { toldParts } from '../../core/deploy-words.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
@@ -32,13 +33,17 @@ const MUTED = 'text-xs text-[var(--fg-3)]';
 /** Large enough for a finger; and no zoom into a field that is typed in. */
 const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:text-[16px]';
 
+/** What somebody else wrote stands apart from Genie's own words: in quotes, and in the letters of code. */
+const Given = ({ children }: { children: string }) => <span data-deploy-given="" className="font-mono text-[0.95em] [overflow-wrap:anywhere]">“{children}”</span>;
+const Told = ({ text }: { text: string }) => <>{toldParts(text).map((part, i) => (part.given ? <Given key={i}>{part.text}</Given> : part.text))}</>;
+
 function Step({ step }: { step: DeployStepView }) {
     return (
         <li data-deploy-step="" data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
-                <span className="font-medium">{step.does} {step.name}</span>
-                {[...(step.detail === null ? [] : [step.detail]), ...step.also].map((line) => <span key={line} className={step.destroys ? '' : 'text-[var(--fg-3)]'}>{line}</span>)}
+                <span className="font-medium">{step.does} <Given>{step.name}</Given></span>
+                {[...(step.detail === null ? [] : [step.detail]), ...step.also].map((line) => <span key={line} className={step.destroys ? '' : 'text-[var(--fg-3)]'}><Told text={line} /></span>)}
             </span>
             <span className="tabular-nums">{step.short === step.price ? step.price : <><span aria-hidden="true">{step.short}</span><span className="sr-only">{step.price}</span></>}</span>
         </li>
@@ -80,17 +85,17 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col">
                 {/* One yes lets all of them pass, so all are here; in a notice the part around them scrolls already. */}
-                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
+                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}><Told text={line} /></span>)}</div>
                 {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
             </div>
         </div>
     ) : null;
     const manages = plan.manage ? (
         <div data-deploy-manage={manage ? 'on' : 'once'} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] px-3 py-2 text-[13px] [overflow-wrap:anywhere]">
-            <span className="flex items-start gap-3"><Icon name="check" size="sm" className="mt-0.5 shrink-0" /><span className="font-medium">{plan.manage.now}</span></span>
+            <span className="flex items-start gap-3"><Icon name="check" size="sm" className="mt-0.5 shrink-0" /><span className="font-medium"><Told text={plan.manage.now} /></span></span>
             <div className="flex items-start gap-3">
                 <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="font-medium">{plan.manage.on}</span>
+                    <span className="font-medium"><Told text={plan.manage.on} /></span>
                     {/* Both stand in one place, so the buttons below stay where they are. */}
                     <span className="grid text-[var(--fg-3)]">{([[true, plan.manage.means], [false, 'Only this one time. The next change asks you again.']] as const).map(([on, text]) => <span key={text} aria-hidden={on === manage ? undefined : true} className={`[grid-area:1/1] ${on === manage ? '' : 'invisible'}`}>{text}</span>)}</span>
                 </div>
@@ -101,7 +106,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
     const said = bounded && plan.manage && manage ? plan.manage.on : '';
     /** Approve does nothing before it is done, so it stands beside the answers. */
     const first = plan.first.map(({ what, pageUrl }) => (
-        <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
+        <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: <Told text={what} /></span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
     ));
     const Part = bounded ? Scrolls : Whole;
     return (
@@ -109,13 +114,13 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Part>
                 <div className="flex items-center gap-3">
                     <CloudMark of={plan.provider} />
-                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p>{plan.from ? <p data-deploy-from="" className={`${MUTED} [overflow-wrap:anywhere]`}>{plan.from}</p> : null}</div>
+                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]"><Told text={personLine(item.title)} /></p><p className={MUTED}>{CLOUD_NAMES[plan.provider]}, {plan.account}{plan.environment === null ? null : <>, <Given>{plan.environment}</Given></>}</p>{plan.from ? <p data-deploy-from="" className={`${MUTED} [overflow-wrap:anywhere]`}><Told text={plan.from} /></p> : null}</div>
                 </div>
-                {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]">{item.why}</p> : null}
+                {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]"><Told text={item.why} /></p> : null}
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
                 {bounded ? keys : null}
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
-                {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
+                {plan.trial ? <blockquote className={`m-0 whitespace-pre-line border-l-2 border-[var(--border-2)] pl-2 [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</blockquote> : null}
                 <p className={MUTED}>{plan.why}</p>
                 {bounded ? <>{doubt ? null : sources}{manages}{names}</> : null}
             </Part>
@@ -125,7 +130,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                     {bounded && !doubt ? null : sources}
                     {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
                 </div>
-                {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
+                {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0">Destroys {destroyed.map((step, i) => <span key={i}>{i > 0 ? ', ' : ''}<Given>{step.name}</Given></span>)}</span></p> : null}
                 {bounded ? null : <>{keys}{manages}{names}</>}
                 {first}
                 {looking ? null : <>
@@ -136,7 +141,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                         {/* In a notice the fields are at the end of what scrolls. */}
                         {waits ? <Button type="button" size={size} icon="pencil" data-action="type-first" disabled={answering !== null} onClick={(e) => toTheName(e.currentTarget, plan.type.find((name) => typed[name]?.trim() !== name))}>Type what is lost first</Button> : null}
                         {/* What Approve does besides, where the switch may be scrolled away. */}
-                        {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}>{said}</span>}
+                        {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}><Told text={said} /></span>}
                     </div>
                 </>}
             </div>

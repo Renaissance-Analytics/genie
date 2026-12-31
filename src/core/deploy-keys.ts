@@ -1,3 +1,5 @@
+import { quote } from './deploy-words.js';
+
 /**
  * KEYS IN WHAT IS ABOUT TO BE DEPLOYED (Tynn #876). Pure. It says where something looks like a key and what kind, never the key.
  *
@@ -43,8 +45,8 @@ export function keyLines(keys: KeysRead | undefined): string[] {
     if (!keys.looked) return [`Genie could not look for keys in this commit: ${keys.reason}`];
     const found = keys.found.filter((k) => !k.own);
     return [
-        ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${k.file}, line ${k.line}: looks like ${k.what}`),
-        ...(keys.unread ?? []).map((n) => `Not looked through: ${n.file}, ${n.what}`),
+        ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${quote(k.file)}, line ${k.line}: looks like ${k.what}`),
+        ...(keys.unread ?? []).map((n) => `Not looked through: ${quote(n.file)}, ${n.what}`),
         ...(keys.unreadMany ? [`Not looked through: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
     ];
 }

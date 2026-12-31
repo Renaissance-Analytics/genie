@@ -178,6 +178,13 @@ export interface ProviderStep extends PlanStep { readonly with: Json; /** The va
 export interface PersonFirst { readonly what: string; readonly pageUrl: string | null }
 export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }
 
+/**
+ * An asker's text in what the person reads (a step's `detail`, `alsoMeans` and `loses`, a `first`, a reason) goes through `quote`
+ * (core/deploy-words.ts), so that it never reads as Genie's own. A name that is taken there is `NAME_TAKEN`: Genie says the same of a name that
+ * another workspace has, and nobody learns from it whose it is.
+ */
+export const NAME_TAKEN = 'This name is taken at this account. Take another one.';
+
 /* ---------- doing it ---------- */
 
 export interface ApplyPorts {

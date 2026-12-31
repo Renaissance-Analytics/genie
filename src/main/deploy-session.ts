@@ -108,7 +108,6 @@ function isIn(answer: string, text: string): boolean {
     try { return has(JSON.parse(answer)); } catch { return false; }
 }
 
-/** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
 /** Every text of a kept sign-in that could turn up in a reason: the whole, and each text in it. */
 function keptTexts(kept: string | null): string[] {
     const found = new Set<string>();
@@ -120,6 +119,7 @@ function keptTexts(kept: string | null): string[] {
     return [...found];
 }
 
+/** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
 function signInTexts(kept: string): string[] {
     let all: unknown;
     try { all = JSON.parse(kept); } catch { all = kept; }

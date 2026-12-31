@@ -1,10 +1,12 @@
 import { keyLines, type KeysRead } from './deploy-keys.js';
 import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
+import { quote, quoted } from './deploy-words.js';
 import { planPriceWords, estimateOf, sourceWords, stepPriceShort, stepPriceWords, type StepPrice } from './deploy-estimate.js';
 
 /**
  * A DEPLOYMENT PLAN AS THE PERSON READS IT (Tynn #874): the same on the Deck, in a notice, on the phone and on the Deployment tab. Pure, and
- * in words, so no window works anything out again. It holds no secret: a plan has none (main/deploy-runner.ts).
+ * in words, so no window works anything out again. It holds no secret: a plan has none (main/deploy-runner.ts). In a sentence, what somebody
+ * else wrote stands in “ ” (deploy-words.ts).
  */
 
 /** Its own prefix on the Deck: the approval queue holds none of these, so nothing that resolves that queue can approve a plan. */
@@ -87,7 +89,7 @@ const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', '
 /** The address as it is read: without how it is reached, and never cut. */
 function fromWords({ url, branch, folder }: NonNullable<DeployPlanRead['target']['repo']>): string {
     const at = url.replace(/^[a-z]+:[/][/]/i, '').replace(/^[^@/]*@/, '').replace(/^([^/:]+):(?![0-9]+[/])/, '$1/').replace(/[.]git$/, '');
-    return `From ${at}, branch ${branch}${folder === null || folder === '' ? '' : `, folder ${folder}`}`;
+    return `From ${quote(at)}, branch ${quote(branch)}${folder === null || folder === '' ? '' : `, folder ${quote(folder)}`}`;
 }
 
 export function deployPlanView({ target, steps, first, trial, why, type, keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
@@ -100,24 +102,24 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys, u
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
         price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines },
-        manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${target.service}`, on: `From now on Genie manages ${target.service}`, means: unmanaged.means },
+        manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${quote(target.service)}`, on: `From now on Genie manages ${quote(target.service)}`, means: unmanaged.means },
     };
 }
 
 /** One line for all of it. `who`: null is the person. `cleansUp`: 'unknown' when nobody knows how that deploy ended. */
 export function deployTitle({ target, steps }: { readonly target: Pick<DeployPlanRead['target'], 'service' | 'environment' | 'deployedBefore'>; readonly steps: DeployPlanRead['steps'] }, who: string | null, cleansUp: boolean | 'unknown'): string {
     const { service, environment, deployedBefore } = target, [only] = steps, one = steps.length === 1 && only ? only.kind : null;
-    if (cleansUp) return `Clean up after the ${cleansUp === 'unknown' ? '' : 'failed '}deploy of ${service}`;
-    const does = steps.every((step) => step.kind === 'destroy') ? `destroy ${steps.map((step) => step.resource.name).join(', ')}`
-        : one === 'deploy' ? `deploy ${service} ${deployedBefore ? 'again' : 'for the first time'}`
-        : one === 'rollback' ? `put an older version of ${service} live`
-        : `change ${service}${environment === null ? '' : `, ${environment}`}`;
+    if (cleansUp) return `Clean up after the ${cleansUp === 'unknown' ? '' : 'failed '}deploy of ${quote(service)}`;
+    const does = steps.every((step) => step.kind === 'destroy') ? `destroy ${quoted(steps.map((step) => step.resource.name))}`
+        : one === 'deploy' ? `deploy ${quote(service)} ${deployedBefore ? 'again' : 'for the first time'}`
+        : one === 'rollback' ? `put an older version of ${quote(service)} live`
+        : `change ${quote(service)}${environment === null ? '' : `, ${quote(environment)}`}`;
     return who === null ? `${does[0]!.toUpperCase()}${does.slice(1)}` : `${who} wants to ${does}`;
 }
 
 /** Each step in one line, for what draws no card of a plan: a window of an older Genie, a notice of the system. */
 export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
-    ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
+    ...view.steps.map((step) => ({ text: [`${step.does} ${quote(step.name)}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
     { text: [view.price, ...view.sources].join('. ') },
     ...(view.from ? [{ text: view.from }] : []),
     ...(view.keys?.lines ?? []).map((text) => ({ text })),

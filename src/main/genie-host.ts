@@ -3334,7 +3334,7 @@ async function main(): Promise<void> {
     const toProviders = proxyMemory.then((memory) => deployFetch({ proxyRoutes: (url) => memory.routesFor(url), log: say }));
     const deployment = deployHost({
         home, keychain, adapters: [], log: say, fetch: async (...all) => (await toProviders)(...all),
-        repos: async (id) => { const at = hostRegistry.workspace(id)?.path; return at === undefined ? [] : workspaceRepos(at); },
+        repos: async (id) => { const at = hostRegistry.workspace(id)?.path; return at === undefined ? { ok: true, repos: [] } : workspaceRepos(at); },
         agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
         tell: async (to, { key, subject, level, text }) => {
             const source = { kind: 'genie', id: 'deployment', name: 'Deployment', workspaceId: hostRegistry.anyAgent(to)?.workspaceId ?? '' } as const;

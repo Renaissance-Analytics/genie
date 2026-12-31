@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { CAPABILITY_WORDS, accountWarnings } from '../core/deploy-account.js';
+import { branchProblem, folderProblem, lineProblem, variableProblem } from '../core/deploy-words.js';
 import type { CloudAccount, CloudAccountBook } from './deploy-accounts.js';
 import type { AuditActor } from './deploy-audit.js';
 import { repositoryAt } from './deploy-branch.js';
 import { handleOf } from './deploy-connect.js';
 import type { CloudProvider, ResourceKind } from './deploy-plan.js';
+import { NAME_TAKEN } from './deploy-provider.js';
 import type { ChoiceQuestion, Choices, CostReading, DeployReading, FieldAsked, HealthReading, LogPage, ProviderAdapter, ProviderRef, ProviderSession, Reply, ServiceReading, TargetSpec, Want } from './deploy-provider.js';
 import type { DeployItem, DeployRunner, Looked, Proposed } from './deploy-runner.js';
 import type { ProviderSessions } from './deploy-session.js';
@@ -38,9 +40,21 @@ interface Reached { readonly ok: true; readonly account: CloudAccount; readonly 
 /** Several who look at the same moment, and a page that looks again, are one reading. */
 const FRESH_MS = 15_000;
 const no = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason });
+/** So long a command or the value of a field may be. */
+const LONG = 500;
 const NO_TARGET = 'There is no such place to deploy to in this workspace.';
 /** The month so far, by the days of the provider's bills. */
 const month = (now: number): { from: string; to: string } => { const to = new Date(now).toISOString().slice(0, 10); return { from: `${to.slice(0, 8)}01`, to }; };
+
+/** Whatever of it can stand on the card. */
+function askedProblem({ build, start, fields, resources, env }: Asked): string | null {
+    const lines: (string | null)[] = [
+        build === null ? null : lineProblem('The build command', build, LONG), start === null ? null : lineProblem('The start command', start, LONG),
+        ...[fields, ...resources.map((r) => r.fields)].flatMap((of) => Object.entries(of)).flatMap(([name, value]) => [lineProblem('The name of a field', name), value === '' ? null : lineProblem('The value of a field', value, LONG)]),
+        ...resources.map((r) => lineProblem('The name of what is made', r.name)), ...env.map((v) => variableProblem(v.name)),
+    ];
+    return lines.find((line) => line !== null) ?? null;
+}
 
 export class DeployDesk {
     readonly #ports: DeskPorts;
@@ -91,8 +105,12 @@ export class DeployDesk {
         const at = this.#reach(workspaceId, given.accountId), url = repositoryAt(given.repo);
         if (!at.ok) return at;
         if (url === null) return no('Genie cannot read this address of the repository. It is https, or git@ with a key.');
-        const same = this.#ports.targets.atAccount(given.accountId).some((t) => t.name === given.name && t.environment === given.environment);
-        if (same) return no('There is a place of this name and environment at this account already.');
+        // These stand in Genie's own sentences where the person approves.
+        const wrong = lineProblem('The name', given.name) ?? lineProblem('The environment', given.environment) ?? branchProblem(given.branch) ?? (given.folder === null ? null : folderProblem(given.folder));
+        if (wrong !== null) return no(wrong);
+        const same = this.#ports.targets.atAccount(given.accountId).find((t) => t.name === given.name && t.environment === given.environment);
+        // Whose it is stays with whom it is.
+        if (same) return no(same.workspaceId === workspaceId ? 'There is a place of this name and environment at this account already.' : NAME_TAKEN);
         return this.#put({ id: randomUUID(), workspaceId, accountId: given.accountId, provider: at.account.provider, name: given.name, environment: given.environment, repo: { url, branch: given.branch, folder: given.folder }, service: null, deployedBefore: false, adopted: false, managed: true });
     }
 
@@ -148,6 +166,8 @@ export class DeployDesk {
         const target = this.target(workspaceId, targetId);
         if (!target) return this.#noTarget();
         if (target.repo === null) return no('Genie does not know the repository of this service.');
+        const wrong = askedProblem(asked);
+        if (wrong !== null) return no(wrong);
         return { ok: true, want: { kind: 'be', spec: { ...asked, name: target.name, environment: target.environment ?? 'production', repo: target.repo } } };
     }
     /** What it is and what is its own at the provider, as the provider names it: an id of anything else is refused, and nobody can give it a harmless name. */

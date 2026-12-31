@@ -10,7 +10,7 @@ import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
 import type { KeptTarget } from './deploy-targets.js';
 import { callerFrom } from './mcp-callers.js';
-import { repoAt, type WorkspaceRepo } from './workspace-repos.js';
+import { repoAt, type ReposRead } from './workspace-repos.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
 
 /**
@@ -30,7 +30,7 @@ export interface DeployForAgents {
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
     /** The workspace's own repositories: an agent brings no other, for Genie reads it with the person's sign-in. */
-    repos(workspaceId: string): Promise<readonly WorkspaceRepo[]>;
+    repos(workspaceId: string): Promise<ReposRead>;
 }
 export interface DeployToolDeps {
     readonly resolveCaller: (terminalId: string) => Caller | null;
@@ -73,6 +73,9 @@ function refusal(action: Action, args: Readonly<Record<string, unknown>>): strin
 /** A name that says it is a secret, or a value that looks like one. */
 const isSecret = (name: string, value: string): boolean => /secret|token|passw|pass$|pwd|credential|_key$|^key$|dsn/i.test(name) || secretIn(`${name}=${value}`) !== null || secretIn(value) !== null || redactSecrets(value, []) !== value;
 
+/** A command names its variables itself: `KEY=value node x`. What only points at one (`$KEY`) is none. */
+const holdsSecret = (name: string, text: string): boolean => isSecret(name, text.replace(/[$](?:[A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/g, 'null')) || [...text.matchAll(/(-{0,2}[A-Za-z_][A-Za-z0-9_-]*)[= ](?=["']?([^\s"'$][^\s"']*))/g)].some(([, key, value]) => /^[A-Z0-9_]+$|^--/.test(key!) && isSecret(key!, value!));
+
 type Wanted = { readonly want: Want; readonly values: Readonly<Record<string, string>> };
 /** `want`: `{destroy: [ids]}`, `{commit}` or what the service is to be. */
 async function wanted(desk: DeployForAgents['desk'], ws: string, target: string, want: Record<string, unknown>): Promise<Said<Wanted>> {
@@ -87,6 +90,9 @@ async function wanted(desk: DeployForAgents['desk'], ws: string, target: string,
     const right = (r: unknown): r is { kind: Parameters<typeof desk.fields>[2]; name: string; fields?: Record<string, string> } => isRecord(r) && (KINDS as readonly unknown[]).includes(r.kind) && typeof r.name === 'string' && r.name !== '' && (r.fields === undefined || isTexts(r.fields));
     if (!Array.isArray(resources) || !resources.every(right)) return no('Each of `want.resources` is {kind, name, fields?}.');
     const secret = Object.entries(variables).filter(([name, value]) => isSecret(name, value)).map(([name]) => name);
+    const inTexts = [['build', build], ['start', start], ...Object.entries(fields).map(([name, v]) => [`fields.${name}`, v]), ...resources.flatMap((r) => Object.entries(r.fields ?? {}).map(([name, v]) => [`${r.name}.${name}`, v]))]
+        .filter((x): x is [string, string] => typeof x[1] === 'string').filter(([name, v]) => holdsSecret(name.slice(name.lastIndexOf('.') + 1), v)).map(([name]) => name);
+    if (inTexts.length > 0) return no(`${inTexts.join(', ')}: this looks like a secret, and one does not go through an agent. Name a variable there; the person types its value on the Deployment tab.`);
     if (secret.length > 0) return no(`${secret.join(', ')}: a secret does not go through an agent. The person types it on the Deployment tab. Leave it out here.`);
     const done = desk.beWant(ws, target, {
         kind, build: build as string | null, start: start as string | null, fields, env: Object.keys(variables).map((name) => ({ name, mark: '', secret: false })),
@@ -139,8 +145,10 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             case 'found': { const read = await desk.found(ws, args.account); return read.ok ? { ok: true, services: read.services.map((s) => ({ service: s.ref.id, kind: s.ref.kind, name: s.ref.name, environment: s.environment, repo: s.repo, url: s.url })) } : read; }
             case 'adopt': { const done = await desk.adopt(ws, args.account, args.service); return done.ok ? { ok: true, target: done.target.id, says: 'It is a place of this workspace now. Nothing was changed there. Each change to it asks the person, until they let Genie manage it.' } : done; }
             case 'add': {
-                const all = await deps.deploy.repos(ws), mine = repoAt(all, args.repo);
-                if (mine === null || mine.url === null) return { ok: false, reason: `An agent deploys only this workspace's own repositories: ${all.filter((r) => r.url !== null).map((r) => r.name).join(', ') || 'none here has a remote'}. The person can add another one on the Deployment tab.` };
+                const read = await deps.deploy.repos(ws);
+                if (!read.ok) return { ok: false, reason: `${read.reason} Nothing was done.` };
+                const mine = repoAt(read.repos, args.repo), named = (known: boolean): string => read.repos.filter((r) => (r.url !== null) === known).map((r) => r.name).join(', '), unread = named(false);
+                if (mine === null || mine.url === null) return { ok: false, reason: `An agent deploys only this workspace's own repositories: ${named(true) || 'none here has a remote'}.${unread === '' ? '' : ` Genie cannot read the address of ${unread}.`} The person can add another one on the Deployment tab.` };
                 const done = desk.add(ws, { accountId: args.account, name: args.name, environment: args.environment, repo: mine.url, branch: args.branch, folder: args.folder ?? null }); return done.ok ? { ok: true, target: done.target.id, says: 'Nothing is made yet: `plan` it.' } : done;
             }
             case 'status': {
