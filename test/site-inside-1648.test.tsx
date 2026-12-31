@@ -118,6 +118,20 @@ describe('a panel says where its box is', () => {
 });
 
 describe('a tab in a narrow window', () => {
+    const NAMES = ['Open in your browser', 'Pop out'];
+    /** The bar on the page, as wide as the test says. */
+    async function bar() {
+        let width = 600, told = () => {};
+        vi.stubGlobal('ResizeObserver', class { constructor(tell: () => void) { told = tell; } observe() {} disconnect() {} });
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 28));
+        await act(async () => { root.render(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} onOpenInYourBrowser={async () => ({ ok: true })} />); });
+        const both = () => ['open-in-your-browser', 'pop'].map((action) => document.querySelector(`[data-site-action="${action}"]`)!);
+        return {
+            wide: (w: number) => { width = w; act(() => { told(); }); },
+            words: () => both().map((b) => b.textContent), named: () => both().map((b) => b.getAttribute('aria-label')), titled: () => both().every((b) => (b.getAttribute('title') ?? '') !== ''),
+        };
+    }
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
     const classes = (html: string, mark: string) => (new RegExp(`<[a-z]+[^>]*${mark}[^>]*>`).exec(html)?.[0].match(/class="([^"]*)"/)?.[1] ?? '').split(' ');
     it('its bar takes another line, so that nothing of it is out at the side', () => {
         const tab = { id: 't', name: 'Storefront', layout: 'single' as const, cells: [null] };
@@ -128,13 +142,15 @@ describe('a tab in a narrow window', () => {
         const bar = classes(renderToStaticMarkup(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} />), 'data-site-bar');
         expect(bar).toContain('flex-wrap'); expect(bar).not.toContain('h-7');
     });
-    it('whose buttons are their icons alone in a narrow panel, with what they do in their titles', () => {
-        const html = renderToStaticMarkup(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} onOpenInYourBrowser={async () => ({ ok: true })} />);
-        expect(classes(html, 'data-site-bar')).toContain('@container/site');
-        const own = new DOMParser().parseFromString(html, 'text/html');
-        for (const [action, words] of [['open-in-your-browser', 'Open in your browser'], ['pop', 'Pop out']] as const) {
-            const button = own.querySelector(`[data-site-action="${action}"]`)!, said = [...button.querySelectorAll('span')].find((s) => s.textContent === words && s.className.includes('hidden'));
-            expect([said?.className, (button.getAttribute('title') ?? '') !== '']).toEqual(['@max-[30rem]/site:hidden', true]);
-        }
+    it('whose buttons are their icons alone in a narrow panel, each with its name and what it does', async () => {
+        const at = await bar();
+        at.wide(400); expect([at.words(), at.named(), at.titled()]).toEqual([['', ''], NAMES, true]);
+        at.wide(600); expect([at.words(), at.named(), at.titled()]).toEqual([NAMES, [null, null], true]);
+    });
+    it('dragged back and forth about that width, they change once each way, not at every pixel', async () => {
+        const at = await bar(), seen = (widths: readonly number[]) => widths.map((w) => { at.wide(w); return at.words()[1] === '' ? 'icons' : 'words'; });
+        expect(seen([600, 480, 471, 469, 471, 480, 489, 469])).toEqual(['words', 'words', 'words', 'icons', 'icons', 'icons', 'icons', 'icons']);
+        expect(seen([491, 489, 471, 480, 491, 469])).toEqual(['words', 'words', 'words', 'words', 'words', 'icons']);
+        expect(seen([0])).toEqual(['icons']);
     });
 });
