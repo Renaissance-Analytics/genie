@@ -91,6 +91,7 @@ import { SAVE_NOTE_SETTING } from '../../core/save-note.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { UNLOCK_WORDS } from '../../core/keyring-unlock.js';
 import type { MachineLockView } from '../../core/machine-lock.js';
+import { momentDay } from '../day.js';
 import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 
 /**
@@ -3570,7 +3571,7 @@ function FirewallRow({ rule, enabled, outcome, onAction, button }: { rule: Firew
 function sinceWords(since: number, now: number = Date.now()): string {
     const at = new Date(since);
     const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    return at.toDateString() === new Date(now).toDateString() ? time : `${momentDay(at.getTime())} ${time}`;
 }
 
 /** Locked at Tynn (Tynn #1351), said where a device would be paired. What undoes it is on Tynn; what this machine needs to hear of it is here. */
