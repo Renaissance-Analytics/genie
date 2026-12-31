@@ -285,7 +285,9 @@ export interface FeaturePorts {
     /** The main process's record of errors it caught and survived (core/main-errors.ts): the Deck's Dismiss on one. */
     readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null>; showKeptMail?(name: string): Promise<string | null> };
     /** What's New for the running version, once (Tynn #762): `null` when seen or there are no notes for it. */
-    readonly whatsNew?: (shown: boolean) => { version: string; notes: string } | null;
+    readonly whatsNew?: (shown: boolean) => import('../core/whats-new.js').WhatsNew | null;
+    /** The person asked for What's New: which builds are installed is looked at again (Tynn #1075). */
+    readonly whatsNewAsked?: () => void;
     /** The running version (Tynn #763: the header shows it). */
     readonly appVersion?: () => string;
 }

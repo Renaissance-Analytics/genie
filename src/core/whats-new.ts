@@ -3,6 +3,7 @@
  * (docs/releases/v<version>.md), its "What's new" section ONLY: the migration and build notes there are for the people
  * shipping it, not the person using it (the owner: no migration or dev notes in the product).
  */
+import { compareTrackBuilds } from './protocol-version.js';
 import { compareGenieVersions } from './update-notes.js';
 
 /** The "## What's new" section of a release's notes, without its heading; `null` when it has none. */
@@ -47,4 +48,47 @@ export function whatsNewFor(
         .map((v) => ({ version: v, notes: whatsNewSection(notes[v]!) }))
         .find((n): n is { version: string; notes: string } => n.notes !== null);
     return latest ?? null;
+}
+
+/** The parts of Genie with notes of their own under the launcher, in the order they are shown (Tynn #1075). */
+export const NOTED_PARTS = ['host', 'client', 'browser'] as const;
+export type NotedPart = (typeof NOTED_PARTS)[number];
+export type PartBuilds = Readonly<Partial<Record<NotedPart, string>>>;
+
+export interface PartNotes {
+    readonly part: NotedPart;
+    readonly build: string;
+    /** `null`: there are none here for this build. */
+    readonly notes: string | null;
+}
+
+export interface WhatsNew {
+    readonly version: string;
+    /** Every part's in one text, for a window that knows no parts. */
+    readonly notes: string;
+    /** Under the launcher: each part installed. Absent = the single app, whose notes are `notes`. */
+    readonly parts?: readonly PartNotes[];
+    /** The person asked for it: shown even where a build has no notes. */
+    readonly asked?: boolean;
+}
+
+/** What a part's heading says, as in the Updates window: "Genie host 2026.12.29-1". */
+export const partTitle = (part: NotedPart, build: string): string => `Genie ${part} ${build}`;
+
+/** That build's own "What's new", by its release's tag (`host-v<build>`); never another build's. */
+export function partNotes(part: NotedPart, build: string, book: Readonly<Record<string, string>>): PartNotes {
+    const raw = book[`${part}-v${build}`];
+    return { part, build, notes: raw === undefined ? null : whatsNewSection(raw) };
+}
+
+/**
+ * WHAT'S NEW UNDER THE LAUNCHER (Tynn #1075): each part installed, with its build and its own notes. Its `version` is the newest build among
+ * them, which is what is recorded as seen: an update of any one part is told once.
+ */
+export function whatsNewOfParts(builds: PartBuilds, seen: string, book: Readonly<Record<string, string>>, shown = false): WhatsNew | null {
+    const parts = NOTED_PARTS.flatMap((part) => { const build = builds[part]; return build === undefined ? [] : [partNotes(part, build, book)]; });
+    const version = parts.map((p) => p.build).sort(compareTrackBuilds).at(-1);
+    if (version === undefined || (seen === version && !shown)) return null;
+    const notes = parts.flatMap((p) => p.notes === null ? [] : [`### ${partTitle(p.part, p.build)}\n\n${p.notes}`]).join('\n\n');
+    return { version, notes, parts, ...(shown ? { asked: true } : {}) };
 }

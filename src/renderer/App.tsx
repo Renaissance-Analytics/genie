@@ -3104,6 +3104,7 @@ function DesktopApp({ bridge }: AppProps) {
         {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
+                clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
                 onClose={() => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
             />
         ) : null}

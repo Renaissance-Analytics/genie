@@ -18,7 +18,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
     | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'kept' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
-    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
+    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'whatsNewAsked' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
 function tynnAccountOf(ports: MachineFeaturePorts): TynnAccountPort {
@@ -252,6 +252,7 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         // WHAT'S NEW (Tynn #762): asked for again from Help; closing records the version as seen.
         case 'whatsNew.show':
+            ports.whatsNewAsked?.();
             next.whatsNewShown = true;
             break;
         case 'whatsNew.close':
