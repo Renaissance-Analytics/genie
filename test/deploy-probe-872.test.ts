@@ -385,7 +385,7 @@ describe('a sign-in that renews itself', () => {
 
 /** What the reviewer found at cbfc1852, each in a test of its own. */
 const plain: ProviderStep = { kind: 'update', resource: { kind: 'app', name: 'web', providerId: 'web' }, with: {}, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } };
-const noValues: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map() };
+const noValues: ApplyPorts = { secret: async () => '', newestCommit: async () => ({ ok: true, commit: 'c-1' }), operationKey: 'k', made: new Map() };
 const changing = (w: ReturnType<typeof world>, handle: Parameters<ProviderSessions['apply']>[1], apply: ProviderAdapter['apply'], ports: ApplyPorts = noValues) => w.sessions.apply({ ...w.adapter, apply }, handle, plain, ports, new AbortController().signal);
 const keyed = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
 const begun: Applied = { ok: true, state: 'begun', made: null, requestId: null };
