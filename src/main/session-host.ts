@@ -4066,8 +4066,11 @@ export class SessionHost {
                 }
             }
             // A run that ended by itself still has its rows in the chat, so it is said there too, not in the record alone (Tynn #1541).
-            if (session) session.discardPrompt(id);
-            else {
+            if (session) {
+                session.discardPrompt(id);
+                // Written before the next start reads what it is owed.
+                if (!session.running) await session.settled();
+            } else {
                 await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id, status: 'discarded', [RUN_FIELD]: randomUUID() }]);
                 this.#histories.delete(agentId);
             }
