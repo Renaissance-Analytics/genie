@@ -46,9 +46,15 @@ export interface AgentShells {
     terminals: { key: string; command: string | null; at: number | null }[];
     /** Whether the provider reported background tasks at all in this ledger. */
     reported: boolean;
-    /** The indicator: running and not Claude Code's own. */
+    /** The indicator: what of `running` is {@link inBackground}. */
     count: number;
 }
+
+/**
+ * WHETHER IT RUNS IN THE BACKGROUND (Tynn #1624), for the number an agent's bar, the chat and the Dashboard say, and for what holds a restart:
+ * not Claude Code's own, and not a command somebody waits for, which is a step of whoever waits. A helper that is waited for is at work like any other.
+ */
+export const inBackground = (s: AgentShell): boolean => !s.ambient && (s.foreground !== true || s.kind === 'subagent');
 
 const kindOf = (taskType: string | null): AgentShell['kind'] =>
     taskType === 'local_bash' ? 'shell' : taskType === 'local_agent' ? 'subagent' : taskType === 'remote_agent' ? 'remote' : 'task';
@@ -190,6 +196,6 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
         unreported: [...commands.values()],
         terminals,
         reported,
-        count: running.filter((s) => !s.ambient).length,
+        count: running.filter(inBackground).length,
     };
 }

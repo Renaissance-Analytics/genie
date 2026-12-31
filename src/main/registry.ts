@@ -796,10 +796,11 @@ export class Registry {
         return written ? { ok: true, record: written } : { ok: false, reason: `No agent ${agentId}.` };
     }
 
-    /** The carry-over went with a prompt (Tynn story #380): it is not carried again. */
-    async clearCarryOver(agentId: AgentId): Promise<AgentRecord | null> {
+    /** The carry-over went with a prompt (Tynn story #380): it is not carried again. `sent` = which one; one a later switch put there stays. */
+    async clearCarryOver(agentId: AgentId, sent?: CarryOver): Promise<AgentRecord | null> {
         const existing = this.#agents.find((a) => a.id === agentId);
         if (!existing || existing.carryOver === undefined) return existing ?? null;
+        if (sent !== undefined && (existing.carryOver.from !== sent.from || existing.carryOver.text !== sent.text)) return existing;
         return this.#update(agentId, ({ carryOver: _sent, ...rest }) => rest, ['carryOver']);
     }
 
