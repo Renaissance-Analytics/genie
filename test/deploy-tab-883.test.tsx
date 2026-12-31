@@ -93,6 +93,20 @@ describe('the list', () => {
         expect(run.mock.calls[0]![0]).toContain('it cannot start');
     });
 
+    it.each([['failed', 'bad0000'], ['building', 'bad0000'], ['replaced', '4f2a91c']] as const)('the newest one, %s: the last deploy is %s, whatever is live', async (state, commit) => {
+        await open({ now: now({ deploys: [{ id: 'd-3', commit: 'bad00000', state, at: NOW, why: null, goBack: false }, ...now().deploys!] }) });
+        expect(q('[data-deploy-last]')!.textContent).toContain(commit);
+    });
+
+    it('the rules have one heading for the page, one of their own, and one way out', async () => {
+        await open();
+        await click(button('Rules'));
+        expect([...host.querySelectorAll('h1, h2')].map((h) => h.textContent)).toEqual(['Deployment', 'What may be done without you']);
+        expect(host.querySelectorAll('[aria-label="Close"]').length).toBe(1);
+        await click(q('[aria-label="Close"]'));
+        expect(q('[data-deploy-places]')).not.toBeNull();
+    });
+
     it('going back is asked for once, however often it is pressed, and what the host says no to is said', async () => {
         const w = await open({ answers: () => ({ ok: false, reason: 'It is not there any more.' }) });
         await click(q('[data-action="open-place"]'));
@@ -175,6 +189,14 @@ describe('deploying a repository', () => {
         await click(seePlan());
         expect(w.acts).toEqual([{ do: 'add', place: { accountId: 'a-1', repo: ENGINES, branch: 'trunk', folder: null, serviceId: null, name: 'engines', environment: 'production', kind: 'web', fields: { region: 'fra' }, build: null, start: null, beside: [], variables: { TOKEN: 'v-1' } } }]);
         expect(q('[data-deploy-add]')).toBeNull();
+    });
+
+    it('the lines for its settings say what they are for, and are not there before one is asked for', async () => {
+        await open();
+        await click(button('Deploy'));
+        expect(q('[data-deploy-settings]')!.textContent).not.toContain('Settings and passwords');
+        await click(button('Add a setting'));
+        expect(q('[data-deploy-settings]')!.textContent).toContain('Settings and passwords');
     });
 
     it('one that runs this folder now is offered as that, and is only deployed', async () => {
