@@ -57,6 +57,7 @@ import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, pl
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
+import { stopAndSee } from '../stop-agent.js';
 import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
 import type { LiveSession } from '../../core/roster.js';
@@ -573,7 +574,7 @@ function AgentViewBody({
     /** Its answer goes back to what was pressed, which shows it. */
     const act = (id: string): unknown => {
         if (!ops) return undefined;
-        if (id === 'stop-agent') return onStop?.(agent.id);
+        if (id === 'stop-agent') return onStop ? stopAndSee(() => onStop(agent.id)) : undefined;
         if (id === 'restart-fresh') return ops.onRestart('fresh');
         if (id.startsWith('switch:')) return ops.onSwitchDriver(id.slice('switch:'.length));
         if (id === 'diagnose') return ops.onDiagnose();

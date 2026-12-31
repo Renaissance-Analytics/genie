@@ -54,8 +54,8 @@ export type Fidelity =
 export type AgentState = 'waiting' | 'broken' | 'working' | 'cooling' | 'starting' | 'idle' | 'sleeping' | 'stopped' | 'remote';
 
 /** The Dashboard is one alphabetical list. Sleeping and Stopped are independent display filters. */
-export function dashboardRows(rows: readonly AgentRow[], show: { sleeping: boolean; stopped: boolean }): readonly AgentRow[] {
-    return rows.filter((row) => (shownState(row) !== 'sleeping' || show.sleeping) && (shownState(row) !== 'stopped' || show.stopped))
+export function dashboardRows(rows: readonly AgentRow[], show: { sleeping: boolean; stopped: boolean; /** Stopped here, on this board: they stay where they are (Tynn #1771). */ stay?: ReadonlySet<string> }): readonly AgentRow[] {
+    return rows.filter((row) => (shownState(row) !== 'sleeping' || show.sleeping) && (shownState(row) !== 'stopped' || show.stopped || show.stay?.has(row.id) === true))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id));
 }
 
@@ -77,6 +77,8 @@ export interface AgentRow {
     coming?: ComingAgent | null | undefined;
     /** The person stopped it (Tynn #1771): only the person starts it again. Absent = not so, or an older Genie does not say it. */
     stoppedByYou?: true | undefined;
+    /** Its last run is not over yet, or left programs running, which `left` names (Tynn #1771). Absent = it is over, or an older Genie does not say it. */
+    ending?: { readonly left?: string } | undefined;
     /** When the run it has now began (Tynn #1771): it runs, and can be stopped. Absent = no run, or an older Genie does not say it. */
     runSince?: number | undefined;
     /** What it waits for, in words, while its turn is over (Tynn #1377): `Waiting for crank`. Absent = nothing. */
@@ -183,6 +185,8 @@ export function rankOf(row: Pick<AgentRow, 'state' | 'fidelity' | 'background' |
 /** AN AGENT ABOUT TO START, OR THAT COULD NOT (Tynn #1164): one state and one word, for its row and for its own page's header. */
 export function comingStatus(coming: ComingAgent): { readonly state: 'starting' | 'broken' | 'stopped'; readonly cell: { readonly word: string; readonly detail: string; readonly tone: 'muted' | 'bad' } } {
     if (coming.phase === 'stopped-by-you') return { state: 'stopped', cell: { word: 'Stopped by you', detail: coming.words, tone: 'muted' } };
+    if (coming.phase === 'ending') return { state: 'stopped', cell: { word: 'Stopping', detail: coming.words, tone: 'muted' } };
+    if (coming.phase === 'not-ended') return { state: 'broken', cell: { word: 'Did not stop', detail: coming.words, tone: 'bad' } };
     return coming.phase === 'starting'
         ? { state: 'starting', cell: { word: 'Starting', detail: coming.words, tone: 'muted' } }
         : { state: 'broken', cell: { word: 'Could not start', detail: coming.words, tone: 'bad' } };
@@ -190,13 +194,25 @@ export function comingStatus(coming: ComingAgent): { readonly state: 'starting' 
 
 /** The person stopped it (Tynn #1771): why nothing happens there, and what changes that. */
 const STOPPED_BY_YOU: ComingAgent = { phase: 'stopped-by-you', words: 'Its mail and flows wait until you start it or write to it.' };
-/** What is said of a stopped agent: that it starts, or could not, comes before who stopped it. */
-const standing = (row: Pick<AgentRow, 'state' | 'coming' | 'stoppedByYou'>): ComingAgent | null => (row.state !== 'stopped' ? null : row.coming ?? (row.stoppedByYou === true ? STOPPED_BY_YOU : null));
+const ENDING: ComingAgent = { phase: 'ending', words: 'Genie ends its programs.' };
+/** What is said of a stopped agent: that it starts, or could not, comes first; then that it is not over yet, and at last who stopped it. */
+function standing(row: Pick<AgentRow, 'state' | 'coming' | 'stoppedByYou' | 'ending'>): ComingAgent | null {
+    if (row.state !== 'stopped') return null;
+    if (row.coming) return row.coming;
+    if (row.ending) return row.ending.left === undefined ? ENDING : { phase: 'not-ended', words: `Still running: ${row.ending.left}. Press Stop to try again.` };
+    return row.stoppedByYou === true ? STOPPED_BY_YOU : null;
+}
 
 /** What the snapshot says of one agent that does not run, Genie's own included; `null` = nothing. */
 export function comingOf(snapshot: { readonly agents: readonly AgentRow[]; readonly osAgent?: AgentRow | null | undefined }, id: string): ComingAgent | null {
     const row = snapshot.agents.find((a) => a.id === id) ?? (snapshot.osAgent?.id === id ? snapshot.osAgent : null);
     return row ? standing(row) : null;
+}
+
+/** Whether the person stopped it, and nothing but the person starts it (Tynn #1771). */
+export function stoppedByYouIn(snapshot: { readonly agents: readonly AgentRow[]; readonly osAgent?: AgentRow | null | undefined }, id: string): boolean {
+    const row = snapshot.agents.find((a) => a.id === id) ?? (snapshot.osAgent?.id === id ? snapshot.osAgent : null);
+    return row?.state === 'stopped' && row.stoppedByYou === true && !row.coming;
 }
 
 /** What the background rule reads. The state is a string for the tab strip's roster, and a row with no fidelity is not declared. */
@@ -205,6 +221,7 @@ interface BackgroundFacts<S extends string = string> {
     readonly fidelity?: Fidelity | undefined;
     readonly background?: number | null | undefined;
     readonly coming?: ComingAgent | null | undefined;
+    readonly ending?: { readonly left?: string } | undefined;
 }
 
 /**
@@ -223,8 +240,10 @@ function workingInBackground(row: BackgroundFacts): boolean {
  * start (Starting) or could not start (Broken: it needs the person; Tynn #1164). Unlike `rankOf`, Cooling keeps its own
  * colour. Display only: anything deciding behaviour reads the session, and `row.state` is unchanged.
  */
-export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'working' | 'starting' | 'broken' {
+export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'working' | 'starting' | 'broken' | 'stopped' {
     if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).state;
+    // Programs of it still run (Tynn #1771): that needs the person, and no filter hides it.
+    if (row.state === 'stopped' && row.ending?.left !== undefined) return 'broken';
     return workingInBackground(row) ? 'working' : row.state;
 }
 

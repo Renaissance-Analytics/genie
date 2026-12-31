@@ -2,6 +2,7 @@ import { updateAction } from '../../core/host-actions.js';
 import { editFrom } from '../../core/files-panel.js';
 import { pressOfFeature, workspacePress } from '../../core/feature-press.js';
 import { HostButton, useAtWork, useWhyNot } from './HostButton.js';
+import { stopAndSee } from '../stop-agent.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
@@ -10,7 +11,7 @@ import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/f
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
-import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedSaid, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
@@ -294,6 +295,41 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
 }
 
 /** From the press on, whatever it does meanwhile. */
+/** How long after Start appears a click there still belongs to the Stop that was in its place. */
+const NEW_START_MS = 500;
+/** A small button of the board: its square is filled, so it is no checkbox, and red only under the pointer or the keyboard. */
+const STOP_LOOK = 'size-6 shrink-0 p-0 [&_svg]:size-2.5 [&_svg]:fill-current [&_svg]:text-[var(--fg-1)]! hover:[&_svg]:text-[var(--danger)]! focus-visible:[&_svg]:text-[var(--danger)]!';
+
+/**
+ * STOP, AND START IN ITS PLACE (Tynn #1771). One element on every row, with a button or room for it, so nothing moves when one comes or
+ * goes. A second click meant for Stop does not start the agent again: Start takes none until the pointer has left, or for half a second.
+ * The keyboard's press counts at once, but not a key still held down; and where the keyboard was on Stop, it is on Start.
+ */
+function StopCell({ row, running, onStop, onStart }: { row: AgentRow; running: boolean; onStop?: ((id: string) => unknown) | undefined; onStart?: ((id: string) => unknown) | undefined }) {
+    const cell = useRef<HTMLDivElement>(null), here = useRef(false), since = useRef<number | null>(null);
+    const stops = onStop !== undefined && (running || (row.state === 'stopped' && !row.coming && row.ending?.left !== undefined));
+    const starts = !stops && onStart !== undefined && row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && !row.ending;
+    useLayoutEffect(() => {
+        since.current = starts ? performance.now() : null;
+        if (starts && here.current && (document.activeElement === document.body || document.activeElement === null)) cell.current?.querySelector('button')?.focus();
+    }, [starts]);
+    return (
+        <div ref={cell} data-column="stop" className="-ml-2 flex items-center justify-end" onFocus={() => { here.current = true; }} onBlur={(e) => { if (e.relatedTarget !== null) here.current = false; }}
+            // A press here never opens the agent's page, in the moment between the two buttons either.
+            onClick={(e) => { e.stopPropagation(); }} onPointerLeave={() => { since.current = null; }} onKeyDownCapture={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}
+            onClickCapture={(e) => { if (starts && e.detail > 0 && since.current !== null && performance.now() - since.current < NEW_START_MS) { e.preventDefault(); e.stopPropagation(); } }}>
+            {stops ? (
+                <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" size="xs" icon="square" data-stop-agent={row.id}
+                    aria-label={`Stop ${row.name}`} title={`Stop ${row.name}. It stays stopped until you start it or write to it.`} className={STOP_LOOK} run={() => (running ? stopAndSee(() => onStop(row.id)) : onStop(row.id))} />
+            ) : starts ? (
+                <HostButton action="agent.start" of={row.id} refusedAtFoot={row.name} type="button" size="xs" icon="play" data-start-agent={row.id}
+                    aria-label={`Start ${row.name}`} title={`Start ${row.name}. It gets what waited for it.`} className="size-6 shrink-0 p-0 [&_svg]:text-[var(--success)]!" run={() => onStart(row.id)} />
+            ) : <span data-stop-slot="" aria-hidden="true" className="size-6 shrink-0" />}
+        </div>
+    );
+}
+
+const NONE_STAY: ReadonlySet<string> = new Set();
 const STOPPING: StatusCell = { word: 'Stopping', detail: null, tone: 'muted' };
 
 function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
@@ -511,15 +547,7 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
             </div> : null}
 
             {/* Stop (Tynn #1771): it ends the agent. One the person stopped has its Start here. The place is there on every row, so nothing moves. */}
-            {has('stop') ? <div data-column="stop" className="-ml-2 flex items-center justify-end">
-                {run && onStop ? (
-                    <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="square" data-stop-agent={row.id}
-                        aria-label={`Stop ${row.name}`} title="Stop this agent. It stays stopped until you start it or write to it." className="size-6 shrink-0 p-0 text-[var(--danger)]" run={() => onStop(row.id)} />
-                ) : row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && onStart ? (
-                    <HostButton action="agent.start" of={row.id} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="play" data-start-agent={row.id}
-                        aria-label={`Start ${row.name}`} title="Start this agent. It gets what waited for it." className="size-6 shrink-0 p-0 text-[var(--success)]" run={() => onStart(row.id)} />
-                ) : <span data-stop-slot="" aria-hidden="true" className="size-6 shrink-0" />}
-            </div> : null}
+            {has('stop') ? <StopCell row={row} running={run} onStop={onStop} onStart={onStart} /> : null}
         </div>
     );
 }
@@ -794,7 +822,11 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
-    const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
+    // STOPPED HERE (Tynn #1771): such a row stays where it was, Start in Stop's place, until the person leaves the board or presses "Stopped". Gone
+    // at once, it took its Start along, and the next agent's Stop came under the pointer.
+    const [stay, setStay] = useState<ReadonlySet<string>>(NONE_STAY);
+    const stopHere = onStopAgent && ((id: string): unknown => { setStay((was) => new Set(was).add(id)); return onStopAgent(id); });
+    const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, { ...filter, stay });
     // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
     // must act on is never behind a filter (Tynn #1490); with an agent on the board, that row says it.
     const lines = (workspaces ?? []).map((workspace) => ({ workspace, empty: !rows.some((row) => row.workspaceId === workspace.id), missing: faults?.[workspace.id]?.kind === 'folder' }))
@@ -975,7 +1007,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
                 ) : null}
                 {(['sleeping', 'stopped'] as const).map((kind) => {
                     const active = kind === 'sleeping' ? showSleeping : showStopped;
-                    return <Button key={kind} type="button" size="xs" data-dashboard-filter={kind} data-chip={active && all.some((row) => shownState(row) === kind) ? kind : undefined} style={stateStyle(kind)} className={active ? 'ring-1 ring-[var(--agent-status)]' : ''} aria-pressed={active} onClick={() => toggle(kind)}>
+                    return <Button key={kind} type="button" size="xs" data-dashboard-filter={kind} data-chip={active && all.some((row) => shownState(row) === kind) ? kind : undefined} style={stateStyle(kind)} className={active ? 'ring-1 ring-[var(--agent-status)]' : ''} aria-pressed={active} onClick={() => { if (kind === 'stopped') setStay(NONE_STAY); toggle(kind); }}>
                         {kind === 'sleeping' ? 'Sleeping' : 'Stopped'} {all.filter((row) => shownState(row) === kind).length}
                     </Button>;
                 })}
@@ -1054,7 +1086,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} onStop={onStopAgent} onStart={onStartAgent} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} onStop={stopHere} onStart={onStartAgent} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}

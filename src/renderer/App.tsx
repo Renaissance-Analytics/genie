@@ -171,7 +171,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, stoppedByYouIn, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useDockNotices } from './dock-notice.js';
 import { useFilesWaiting } from './use-files-waiting.js';
@@ -858,6 +858,9 @@ interface RemoteHostUpdate {
     readonly dismiss: () => void;
 }
 
+/** Every agent's row, Genie's own too: its Stop is over by its row, as the others' are (Tynn #1771). */
+function useRosterRows({ agents, osAgent }: Pick<GenieSnapshot, 'agents' | 'osAgent'>) { return useMemo(() => (osAgent ? [...agents, osAgent] : agents), [agents, osAgent]); }
+
 /** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
 
@@ -1066,7 +1069,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const [note, setNote] = useState<string | null>(null);
     // An answer to an agent the person stopped is kept (Tynn #1771): said here until it is put away, or the agent runs.
     const [answerKept, setAnswerKept] = useState<{ agentId: string; name: string | null } | null>(null);
-    const stoppedByYou = (id: string): boolean => comingOf(snapshot, id)?.phase === 'stopped-by-you';
+    const stoppedByYou = (id: string): boolean => stoppedByYouIn(snapshot, id);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
     useEffect(() => {
         const onHash = () => setHash(window.location.hash);
@@ -1079,7 +1082,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
     const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
-    useHostSays({ rows: snapshot.agents }, [detail]);
+    useHostSays({ rows: useRosterRows(snapshot) }, [detail]);
     // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
     const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
@@ -1723,7 +1726,7 @@ function DesktopApp({ bridge }: AppProps) {
     // An older host lists none: an empty list for each answer of its own, never one for all, which would stay the first computer's.
     const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
     const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
-    useHostSays({ rows: snapshot.agents, workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+    useHostSays({ rows: useRosterRows(snapshot), workspaces: allWorkspaces, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
 
     useLetGo((kind, { action, of }) => shownHost.act({ kind, action, of }).then(() => {}));
 
@@ -2917,7 +2920,7 @@ function DesktopApp({ bridge }: AppProps) {
                 return answerDeckForm(shownHost, item, selections, notes, images).then(() => {
                     went(true);
                     // One the person stopped does not start for it (Tynn #1771): said, with Start beside it.
-                    if (item.agentId !== null && comingOf(snapshot, item.agentId)?.phase === 'stopped-by-you') sayOnDock({ kind: 'kept', name: item.agentName, agentId: item.agentId });
+                    if (item.agentId !== null && stoppedByYouIn(snapshot, item.agentId)) sayOnDock({ kind: 'kept', name: item.agentName, agentId: item.agentId });
                 }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".

@@ -8,8 +8,8 @@ export type RestoreState = 'back' | 'starting' | 'not-started';
  * WHAT THE HOST WILL DO WITH AN AGENT THAT DOES NOT RUN YET (Tynn #1164, issue #850), beside its row: it starts by itself, and
  * what it waits for; or it was to come back and could not, and why. Absent = neither: a stopped agent is stopped.
  */
-/** `stopped-by-you`: only the person starts it (Tynn #1771). Made of its row by `comingOf`, never sent: an older window would call it a start that failed. */
-export interface ComingAgent { readonly phase: 'starting' | 'not-started' | 'stopped-by-you'; readonly words: string; /** Its start is under way (Tynn #1277): there is nothing to press. */ readonly now?: true }
+/** `stopped-by-you`: only the person starts it (Tynn #1771); `ending`: its last run is not over yet; `not-ended`: it left programs running. Made of its row by `comingOf`, never sent: an older window would call it a start that failed. */
+export interface ComingAgent { readonly phase: 'starting' | 'not-started' | 'stopped-by-you' | 'ending' | 'not-ended'; readonly words: string; /** Its start is under way (Tynn #1277): there is nothing to press. */ readonly now?: true }
 /** Its turn is next: the starts are spaced. */
 export const STARTS_SOON = 'Genie starts this agent by itself in a moment.';
 

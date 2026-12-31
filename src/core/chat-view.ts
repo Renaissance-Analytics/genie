@@ -666,7 +666,7 @@ const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat =
  */
 function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
     const s = detail.session;
-    if (detail.agent.fidelity !== 'declared' || (coming && coming.phase !== 'stopped-by-you' && s?.running !== true)) return null;
+    if (detail.agent.fidelity !== 'declared' || (coming && (coming.phase === 'starting' || coming.phase === 'not-started') && s?.running !== true)) return null;
     const owed = unanswered(rows, messages, s), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
     if (!s) return owed ? still : null;
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
