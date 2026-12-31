@@ -84,8 +84,8 @@ const DOCKER_READING = 'Docker has started. Genie is reading this service’s st
 const STATE_READING = 'Genie is reading this service’s state.';
 
 /**
- * WHAT THE ROWS SAY NOW (Tynn #1629): the registry's own engines, each with what Docker said last of it. An engine that Genie has
- * changed since that look began, or that is new since, is being read; one that was removed has no row, whatever the look says.
+ * WHAT THE ROWS SAY NOW (Tynn #1629): the registry's own engines, each with what Docker said last of it. An engine that Genie is
+ * changing, or has changed since that look began, or that is new since, is being read; one that was removed has no row, whatever the look says.
  */
 function engineRows(services: HostingFeatureServices, last: EngineRead): EngineStatusView[] {
     const started = last.down && services.dockerView() === null;
@@ -93,7 +93,8 @@ function engineRows(services: HostingFeatureServices, last: EngineRead): EngineS
         const said = last.views.get(instance.id);
         if (said === undefined) return { instance, status: 'reading', note: STATE_READING };
         if (said.status === 'docker-not-running') return started ? { instance, status: 'reading', note: DOCKER_READING } : { ...said, instance };
-        if (services.engines.changeMark(instance.id) !== last.marks.get(instance.id)) return { instance, status: 'reading', note: STATE_READING, before: said.status };
+        const mark = services.engines.changeMark(instance.id);
+        if (mark === null || mark !== last.marks.get(instance.id)) return { instance, status: 'reading', note: STATE_READING, before: said.status };
         return { ...said, instance };
     });
 }
@@ -116,7 +117,8 @@ async function engineStatusesWithin(services: HostingFeatureServices, ports: Hos
         e.nth += 1;
         const marks = new Map(services.engines.list().map((i) => [i.id, services.engines.changeMark(i.id)] as const)), down = services.dockerView() !== null;
         const read: EngineRead = { nth: e.nth, marks, down, views: new Map(), landed: services.engineStatuses().then((views) => {
-            read.views = new Map(views.map((v) => [v.instance.id, v]));
+            // Of one that was being changed when the look began it says something halfway: what it was before stands.
+            read.views = new Map(views.map((v) => [v.instance.id, (marks.get(v.instance.id) === null ? e.last?.views.get(v.instance.id) : undefined) ?? v]));
             read.down = down || services.dockerView() !== null;
             if (e.last === undefined || e.last.nth < read.nth) e.last = read;
         }).finally(() => { if (e.newest === read) delete e.newest; }) };

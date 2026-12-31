@@ -244,8 +244,8 @@ export class HostFeatures {
         const changed = () => this.#changed();
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
         this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed), ports.inbox.onOpen?.(changed) ?? (() => undefined)];
-        if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.engines.onChanging(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
-            h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
+        if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
+            h.api.engines.onChanging(changed), h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));
     }
 
