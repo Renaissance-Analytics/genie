@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { click, drawn, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { systemMouse } from './system-mouse.mjs';
 import { twoGenies, until, WORKSPACE } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/site-inside');
@@ -172,28 +173,27 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
-    // THE CHAT'S EDGE beside a site (Tynn #1698): dragged over it, let go there, and then the mouse goes back without a button.
-    await p.size(...SIZES[3]); await sleep(500); await settled(2);
-    const mouse = (type, x, y, held) => p.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !held ? 'none' : 'left', buttons: held ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
-    /** Where the edge is, and what lies under a place. */
-    const at = (handle) => p.evaluate((h) => { const b = document.querySelector(h).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height * 0.6 }; }, handle);
-    const under = (x, y) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, y]);
-    const pull = async (handle, by) => {
-        const from = await at(handle), over = await under(from.x + by, from.y);
-        await mouse('mouseMoved', from.x, from.y, false); await mouse('mousePressed', from.x, from.y, true);
-        for (let n = 1; n <= 8; n += 1) { await mouse('mouseMoved', from.x + (by * n) / 8, from.y, true); await sleep(30); }
-        await sleep(200);
-        const went = await at(handle);
-        await mouse('mouseReleased', from.x + by, from.y, false); await sleep(100);
-        for (let n = 1; n <= 4; n += 1) { await mouse('mouseMoved', from.x + by - (by * n) / 4, from.y, false); await sleep(30); }
-        await sleep(200);
-        const stays = await at(handle), did = { from: Math.round(from.x), by, over, went: Math.round(went.x), stays: Math.round(stays.x) };
-        return { ...did, ok: over === 'WEBVIEW' && Math.abs(went.x - from.x - by) <= 4 && Math.abs(stays.x - went.x) <= 1 };
+    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size: first over the chat, so that there is room
+    // to go back; then over the site, let go there, and the mouse moves on without a button.
+    await p.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_500); await settled(2);
+    const mouse = await systemMouse(p), Y = 420;
+    const edgeAt = () => p.evaluate(() => { const b = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return Math.round(b.left + b.width / 2); });
+    /** What lies there: a site, or Genie. */
+    const under = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, Y]);
+    const drag = async (by) => {
+        const from = await edgeAt();
+        mouse.move(from, Y); mouse.down(); await sleep(200);
+        mouse.move(from + by, Y); await sleep(500);
+        const went = await edgeAt(); mouse.up(); await sleep(300);
+        return { from, by, went };
     };
-    const there = await pull('[data-chat-resize]', -80), back = await pull('[data-chat-resize]', 80);
-    check(there.ok && Math.abs(back.went - there.from) <= 4 && back.stays === back.went, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, back }));
+    const room = await drag(120), over = await under(room.went - 70), there = await drag(-70);
+    mouse.move(there.went + 40, Y); await sleep(500);
+    const stays = await edgeAt();
+    check(Math.abs(room.went - room.from - 120) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ room, over }));
+    check(Math.abs(there.went - there.from + 70) <= 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
     const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
-    await mouse('mousePressed', link.x, link.y, true); await mouse('mouseReleased', link.x, link.y, false);
+    mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
     check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
 
     // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
