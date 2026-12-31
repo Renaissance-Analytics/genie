@@ -66,7 +66,7 @@ describe('an owner says that one is gone, and by then it is', () => {
     const at = 1_760_000_000_000;
     const php = (): PhpPatchNotices => {
         const book = new PhpPatchNotices(() => at);
-        book.put({ version: '8.4.9', line: '8.4', replaced: '8.4.8', why: 'a security release', failed: 'no answer' });
+        book.put({ version: '8.4.9', line: '8.4', replaced: '8.4.8', why: 'a security release', failed: 'no answer', sitesOnLine: [] });
         return book;
     };
     const OWNERS: Readonly<Record<string, () => Owner | Promise<Owner>>> = {
