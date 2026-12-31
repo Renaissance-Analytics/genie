@@ -211,7 +211,7 @@ export interface HostApiDeps {
         write(id: string, data: string): boolean;
         resize(id: string, cols: number, rows: number): boolean;
         close(id: string): boolean;
-        list(): readonly { id: string; pid: number; shell: string; workspaceId: string; cwd?: string }[];
+        list(): readonly { id: string; pid: number; shell: string; workspaceId: string; cwd?: string; number?: number }[];
         attach(id: string): { id: string; pid: number; shell: string; workspaceId: string; scrollback: string } | null;
         onData(listener: (id: string, data: string) => void): () => void;
         onExit(listener: (id: string, exitCode: number) => void): () => void;
@@ -986,7 +986,7 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             }
             case 'terminals.list': {
                 const workspaceId = str(args[0]);
-                return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd }) => ({ id, pid, shell, ...(cwd === undefined ? {} : { cwd }) }));
+                return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd }) => ({ id, pid, shell, ...(cwd === undefined ? {} : { folder: cwd }) }));
             }
             case 'features.snapshot':
                 if (!context.connectionId) throw new Error('features.snapshot needs an admitted caller before reading its state');

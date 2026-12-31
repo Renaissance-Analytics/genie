@@ -470,7 +470,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
     // The head of a terminal in a tab of one's own says its folder (Tynn #1723).
     const inTab = onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
     const folders = useTerminalFolders(terminals, workspace.id, inTab.length > 0, inTab.reduce((n, id) => n + terminalOutput(state, id).end, 0));
-    const inTabNames = terminalNames([...state.terminals, ...(state.hidden ?? [])].filter((t) => inTab.includes(t.id)).map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, cwd: folders[t.id] })), workspace.path);
+    const inTabNames = terminalNames([...state.terminals, ...(state.hidden ?? [])].filter((t) => inTab.includes(t.id)).map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, ...folders[t.id] })), workspace.path);
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);

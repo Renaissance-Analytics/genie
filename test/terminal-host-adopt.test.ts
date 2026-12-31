@@ -55,3 +55,25 @@ describe('adopting open terminals after a window restart', () => {
         expect(host.finished('term_b')).toEqual({ workspaceId: 'ws', exitCode: 0 });
     });
 });
+
+describe('a terminal’s number in its workspace (Tynn #1723)', () => {
+    const numbers = (host: TerminalHost) => Object.fromEntries(host.list().map((t) => [t.id, t.number ?? 1]));
+
+    it('is the smallest that is free, its own while it lives, and each workspace counts for itself', () => {
+        const host = new TerminalHost(fakePty().port), open = (workspaceId = 'ws') => host.open({ workspaceId, cwd: '/w' }).id;
+        const [a, b, c, other] = [open(), open(), open(), open('two')];
+        expect(numbers(host)).toEqual({ [a]: 1, [b]: 2, [c]: 3, [other]: 1 });
+        host.close(a); expect(numbers(host)).toEqual({ [b]: 2, [c]: 3, [other]: 1 });
+        const d = open(); expect(numbers(host)).toEqual({ [b]: 2, [c]: 3, [other]: 1, [d]: 1 });
+    });
+
+    it('is the same after genie-host has started again; one opened before there were numbers gets a free one', () => {
+        const before = fakePty(), first = new TerminalHost(before.port);
+        const ids = [0, 1, 2].map(() => first.open({ workspaceId: 'ws', cwd: '/w' }).id);
+        const listed = ids.map((id, i) => terminal(id, { tag: before.opened[i]!.tag! }));
+        const again = new TerminalHost(fakePty().port);
+        // Its first has ended meanwhile, and two of an older Genie are found with them.
+        for (const pty of [listed[1]!, listed[2]!, terminal('old_1'), terminal('old_2')]) again.adopt(pty);
+        expect(numbers(again)).toEqual({ [ids[1]!]: 2, [ids[2]!]: 3, old_1: 1, old_2: 4 });
+    });
+});

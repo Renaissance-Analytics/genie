@@ -170,6 +170,8 @@ export interface Terminal {
     cwd?: string;
     /** When the cwd was last reported — the newest wins for `lastCwd`. */
     cwdAt?: number;
+    /** Its number in the workspace, its own while it lives: the smallest no other had when it was opened (Tynn #1723). Absent = 1. */
+    number?: number;
     /** Not counted against the workspace's limit (`TerminalOptions.limited: false`). */
     unlimited?: true;
     /**

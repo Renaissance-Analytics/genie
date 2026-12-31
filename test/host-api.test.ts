@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import type { AgentRecord } from '../src/core/identity.js';
 import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
@@ -277,10 +278,26 @@ describe('invoke', () => {
         expect(f.calls).toEqual(['ws-default:tynn:a1', 'ws-default:tynn:null']);
     });
 
-    it('the list of terminals says the folder a shell reported, and nothing where it reported none (Tynn #1723)', async () => {
-        const f = fakes(), all = [{ id: 'a', workspaceId: 'tynn', pid: 1, shell: 'sh', cwd: '/w/tynn/api', cwdAt: 3 }, { id: 'b', workspaceId: 'tynn', pid: 2, shell: 'sh' }, { id: 'c', workspaceId: 'fancy', pid: 3, shell: 'sh', cwd: '/w/fancy' }];
-        const api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } });
-        expect(await api.invoke('terminals.list', ['tynn'])).toStrictEqual([{ id: 'a', pid: 1, shell: 'sh', cwd: '/w/tynn/api' }, { id: 'b', pid: 2, shell: 'sh' }]);
+    describe('the list of terminals (Tynn #1723)', () => {
+        const at = (id: string, cwd?: string, more = {}) => ({ id, workspaceId: 'tynn', pid: 1, shell: 'sh', ...(cwd === undefined ? {} : { cwd, cwdAt: 3 }), ...more });
+        const all = [at('in', '/w/tynn/api', { number: 2 }), at('out', '/private/letters'), at('home', homedir()), at('none'), { ...at('other', '/w/fancy'), workspaceId: 'fancy' }];
+        const ask = async (isOwner: boolean, more: Partial<CallContext> = {}) => {
+            const f = fakes(), api = buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } });
+            return api.invoke('terminals.list', ['tynn'], { connectionId: 'c', origin: 'relay', profile: 'desktop', isOwner, workspaceId: null, readonly: false, label: 'a window', ...more });
+        };
+        const said = (id: string, folder?: string, number = 1) => ({ id, pid: 1, shell: 'sh', number, ...(folder === undefined ? {} : { folder }) });
+
+        it('says the person whose Genie it is the whole folder and the number, wherever they are', async () => {
+            const whole = [said('in', '/w/tynn/api', 2), said('out', '/private/letters'), said('home', homedir()), said('none')];
+            expect(await ask(true, { origin: 'local-window' })).toStrictEqual(whole); expect(await ask(true)).toStrictEqual(whole);
+        });
+
+        it('says anybody else the folder from the workspace on, and only the name of one outside it', async () => {
+            const short = [said('in', 'tynn/api', 2), said('out', 'letters'), said('home', '~'), said('none')];
+            expect(await ask(false, { workspaceId: 'tynn' })).toStrictEqual(short);
+            const f = fakes(); // A call nobody vouched for is anybody else's.
+            expect(await buildHostApi({ ...f.deps, terminals: { ...f.deps.terminals, list: () => all } }).invoke('terminals.list', ['tynn'])).toStrictEqual(short);
+        });
     });
 
     it('From Tynn’s confirm carries the CHOSEN project with the parent folder', async () => {
@@ -298,7 +315,7 @@ describe('invoke', () => {
         expect(await api.invoke('terminals.write', ['term_1', 'ls\n'])).toBe(true);
         expect(await api.invoke('terminals.resize', ['term_1', 100, 30])).toBe(true);
         expect(await api.invoke('terminals.close', ['term_1'])).toBe(true);
-        expect(await api.invoke('terminals.list', ['tynn'])).toEqual([{ id: 'term_1', pid: 7, shell: 'sh' }]);
+        expect(await api.invoke('terminals.list', ['tynn'])).toEqual([{ id: 'term_1', pid: 7, shell: 'sh', number: 1 }]);
         // JOIN (§6.5): the scrollback so far; another workspace's id, or an unknown one, is null — never another terminal.
         expect(await api.invoke('terminals.attach', ['tynn', 'term_1'])).toEqual({ id: 'term_1', pid: 7, shell: 'sh', scrollback: 'replay' });
         expect(await api.invoke('terminals.attach', ['fancy', 'term_1'])).toBeNull();

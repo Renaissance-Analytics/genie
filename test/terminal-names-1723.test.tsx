@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { terminalNames } from '../src/core/terminal-names.js';
+import { folderForOthers, terminalNames } from '../src/core/terminal-names.js';
 import { emptyWorkspace, terminalOpened } from '../src/core/workspace-view.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
@@ -10,7 +10,7 @@ import { FOLDERS_AFTER_MS, useTerminalFolders } from '../src/renderer/terminal-f
 
 /** THE HEAD OF A TERMINAL IN A TAB (Tynn #1723) says which folder it is in, never the id Genie keeps it under. */
 const ID = 'term_9e1d5d03-7c1f-4b52-9a51-0d6c1f0a2b33';
-const t = (id: string, cwd?: string, shell = '/bin/bash', pid = 7) => ({ id, shell, pid, ...(cwd === undefined ? {} : { cwd }) });
+const t = (id: string, folder?: string, shell = '/bin/bash', number = 1) => ({ id, shell, pid: 7, number, ...(folder === undefined ? {} : { folder }) });
 const names = (list: ReturnType<typeof t>[], root = '/work/shop') => list.map((x) => terminalNames(list, root).get(x.id)?.name);
 
 describe('what a terminal is called', () => {
@@ -22,14 +22,43 @@ describe('what a terminal is called', () => {
 
     it('is the folder of the workspace, where it was started, when its shell reports none', () => expect(names([t('a')])).toEqual(['shop']));
 
-    it('has the program too where two are in folders of the same name, and only there', () => {
-        expect(names([t('a', '/work/shop/api'), t('b', '/work/old/api', '/usr/bin/zsh'), t('c', '/work/shop/web')])).toEqual(['api · bash', 'api · zsh', 'web']);
+    it('has as much of the path as tells it from another folder of the same name, and no more', () => {
+        expect(names([t('a', '/work/shop/api'), t('b', '/work/blog/api', '/usr/bin/zsh'), t('c', '/work/shop/web')])).toEqual(['shop/api', 'blog/api', 'web']);
+        expect(names([t('a', '/one/shop/api'), t('b', '/two/shop/api'), t('c', '/api')])).toEqual(['one/shop/api', 'two/shop/api', 'api']);
+    });
+
+    it('has the program where two are in one folder, and its number where the program is the same too', () => {
+        expect(names([t('a', '/work/shop/api'), t('b', '/work/shop/api', '/usr/bin/zsh', 2)])).toEqual(['api · bash', 'api · zsh']);
+        expect(names([t('a', '/work/shop/api'), t('b', '/work/shop/api', '/bin/bash', 2), t('c', '/work/shop/api', '/usr/bin/zsh', 3)])).toEqual(['api · bash', 'api · bash 2', 'api · zsh']);
+        // One that is gone gives its number to nobody who lives.
+        expect(names([t('b', '/work/shop/api', '/bin/bash', 2), t('d', '/work/shop/api', '/bin/bash', 4)])).toEqual(['api · bash 2', 'api · bash 4']);
+        // Both at once: another folder of that name, and two in one of them.
+        expect(names([t('a', '/work/shop/api'), t('b', '/work/shop/api', '/bin/bash', 2), t('c', '/work/blog/api', '/bin/bash', 3)])).toEqual(['shop/api · bash', 'shop/api · bash 2', 'blog/api']);
     });
 
     it('says the whole path, the program and the id on hover, and only where it was started when no folder was reported', () => {
         const title = (x: ReturnType<typeof t>) => terminalNames([x], '/work/shop').get(x.id)?.title;
         expect(title(t(ID, '/work/shop/api'))).toBe(`/work/shop/api · bash (pid 7) · ${ID}`);
-        expect(title(t(ID))).toBe(`Started in /work/shop · bash (pid 7) · ${ID}`);
+        expect(title(t(ID))).toBe(`Started in the workspace’s folder · bash (pid 7) · ${ID}`);
+    });
+});
+
+describe('the folder as anybody else is told it', () => {
+    const others = (folder: string, root = '/home/robin/work/shop', home = '/home/robin') => folderForOthers(folder, root, home);
+
+    it('in the workspace: from the workspace’s own folder on', () => {
+        expect(others('/home/robin/work/shop')).toBe('shop'); expect(others('/home/robin/work/shop/api/src')).toBe('shop/api/src');
+        expect(others('c:\\Users\\Robin\\Work\\shop\\api', 'C:\\Users\\robin\\work\\shop', 'C:\\Users\\robin')).toBe('shop/api');
+    });
+
+    it('outside it: its name alone, also beside it, above it and by a way back out of it', () => {
+        expect(others('/home/robin/private/letters')).toBe('letters'); expect(others('/home/robin/work/shop-old')).toBe('shop-old');
+        expect(others('/home/robin/work')).toBe('work'); expect(others('/home/robin/work/shop/../letters')).toBe('letters'); expect(others('/')).toBe('/');
+    });
+
+    it('never the person’s own folder by its name, which is their user name', () => {
+        expect(others('/home/robin')).toBe('~'); expect(others('/c/Users/Robin', 'C:\\work\\shop', 'C:\\Users\\robin')).toBe('~');
+        expect(others('/home/robin/api', '/home/robin')).toBe('~/api');
     });
 });
 
@@ -40,7 +69,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe('the folders', () => {
-    const rig = (answers: Array<() => Promise<readonly { id: string; pid: number; shell: string; cwd?: string }[]>>) => {
+    const rig = (answers: Array<() => Promise<readonly { id: string; pid: number; shell: string; folder?: string; number?: number }[]>>) => {
         const list = vi.fn(() => (answers.shift() ?? (() => Promise.resolve([])))());
         const terminals = { list };
         const Probe = ({ shown, printed }: { shown: boolean; printed: number }) => <p>{JSON.stringify(useTerminalFolders(terminals, 'shop', shown, printed))}</p>;
@@ -50,36 +79,36 @@ describe('the folders', () => {
     it('are asked for once they are on screen, and again when the terminals have printed and are quiet', async () => {
         const r = rig([() => Promise.resolve([t('a', '/work/shop')]), () => Promise.resolve([t('a', '/work/shop/api')])]);
         r.draw(false, 0); await pass(FOLDERS_AFTER_MS); expect(r.list).not.toHaveBeenCalled();
-        r.draw(true, 0); await pass(0); expect(host.textContent).toBe('{"a":"/work/shop"}');
+        r.draw(true, 0); await pass(0); expect(host.textContent).toBe('{"a":{"folder":"/work/shop","number":1}}');
         // While it prints nobody is asked; once it is quiet, one time.
         for (let n = 1; n <= 5; n += 1) { r.draw(true, n); await pass(FOLDERS_AFTER_MS / 2); }
         expect(r.list).toHaveBeenCalledTimes(1);
         await pass(FOLDERS_AFTER_MS); expect(r.list).toHaveBeenCalledTimes(2);
-        expect(host.textContent).toBe('{"a":"/work/shop/api"}');
+        expect(host.textContent).toBe('{"a":{"folder":"/work/shop/api","number":1}}');
         await pass(FOLDERS_AFTER_MS * 10); expect(r.list).toHaveBeenCalledTimes(2);
     });
 
     it('are known though more is printed before the answer is there', async () => {
-        let answer = (_: readonly { id: string; pid: number; shell: string; cwd?: string }[]) => {};
+        let answer = (_: readonly { id: string; pid: number; shell: string; folder?: string; number?: number }[]) => {};
         const r = rig([() => new Promise((done) => { answer = done; })]);
         r.draw(true, 0); await pass(0); r.draw(true, 1);
         await act(async () => answer([t('a', '/work/shop/api')]));
-        expect(host.textContent).toBe('{"a":"/work/shop/api"}');
+        expect(host.textContent).toBe('{"a":{"folder":"/work/shop/api","number":1}}');
     });
 
-    it('stay as they were when the host does not answer, and are none from a host that does not tell them', async () => {
+    it('stay as they were when the host does not answer, and are none where no shell reports one', async () => {
         const r = rig([() => Promise.resolve([t('a', '/work/shop/api')]), () => Promise.reject(new Error('gone')), () => Promise.resolve([t('a')])]);
         r.draw(true, 0); await pass(0);
-        r.draw(true, 1); await pass(FOLDERS_AFTER_MS); expect(r.list).toHaveBeenCalledTimes(2); expect(host.textContent).toBe('{"a":"/work/shop/api"}');
-        r.draw(true, 2); await pass(FOLDERS_AFTER_MS); expect(host.textContent).toBe('{}');
+        r.draw(true, 1); await pass(FOLDERS_AFTER_MS); expect(r.list).toHaveBeenCalledTimes(2); expect(host.textContent).toBe('{"a":{"folder":"/work/shop/api","number":1}}');
+        r.draw(true, 2); await pass(FOLDERS_AFTER_MS); expect(host.textContent).toBe('{"a":{"number":1}}');
     });
 });
 
 describe('the head of a terminal in a tab', () => {
     const tabs = (ref: string) => JSON.stringify({ tabs: [{ id: 'tab-1', name: 'Ops', layout: 'single', cells: [{ kind: 'terminal', ref }] }] });
     const state = terminalOpened(emptyWorkspace(), { id: ID, workspaceId: 'shop', shell: '/bin/bash', pid: 7, exited: null }, '');
-    const head = async (ref: string, cwd?: string) => {
-        const terminals = { ...NO_TERMINALS, list: () => Promise.resolve([t(ID, cwd)]) };
+    const head = async (ref: string, listed: { id: string; pid: number; shell: string; folder?: string; number?: number } = t(ID)) => {
+        const terminals = { ...NO_TERMINALS, list: () => Promise.resolve([listed]) };
         const ops = { asleep: false, agentCount: 0, settings: { values: { workspace_tabs: tabs(ref) }, onSet: () => {} } } as never;
         act(() => root.render(<Workspace view={'tab:tab-1' as never} workspace={{ id: 'shop', path: '/work/shop' }} terminals={terminals} ops={ops} initialState={state} rows={[]} />)); await pass(0);
         const el = host.querySelector('[data-cell="0"] [data-panel-name]');
@@ -87,8 +116,13 @@ describe('the head of a terminal in a tab', () => {
     };
 
     it('is its folder, and the id is on hover', async () => {
-        const h = await head(ID, '/work/shop/api');
+        const h = await head(ID, t(ID, '/work/shop/api'));
         expect(h.words).toBe('api'); expect(h.title).toContain('/work/shop/api'); expect(h.title).toContain(ID);
+    });
+
+    it('is as it was with a Genie that does not tell the numbers yet', async () => {
+        const h = await head(ID, { id: ID, pid: 7, shell: '/bin/bash' });
+        expect(h.words).toBe(`Terminals · ${ID}`); expect(h.title).toBe(`Terminals · ${ID}`);
     });
 
     it('of a terminal that is gone is the plain word, with no id in it', async () => expect((await head('term_gone')).words).toBe('Terminal'));
