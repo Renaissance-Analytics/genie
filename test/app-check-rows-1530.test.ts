@@ -31,19 +31,20 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
 };
 
 const KEYCHAIN = 'it signs in with a keychain made for the run, which only Linux has';
+const OWN_CA = 'its stand-in server has a certificate made for the run; on Windows the host trusts only the certificates of the machine, and a test user cannot add one';
 const DOCKER = 'it stops and starts Docker as a service of Linux';
 const NEVER_TRIED = 'it was a Linux row before #1530; it was not tried on Windows';
 
 /** A row of one system only. */
 const ONE_SYSTEM: Readonly<Record<string, readonly ['linux' | 'windows', string]>> = {
     'agent-key-renew-cdp': ['linux', KEYCHAIN], 'tynn-tab-cdp': ['linux', KEYCHAIN], 'tynn-approvals-cdp': ['linux', KEYCHAIN], 'council-notices-cdp': ['linux', KEYCHAIN],
-    'councils-page-cdp': ['linux', KEYCHAIN], 'compliance-write-cdp': ['linux', KEYCHAIN],
+    'councils-page-cdp': ['linux', `${OWN_CA}; and it gives the test account a password`], 'compliance-write-cdp': ['linux', OWN_CA],
     'helpers-cdp': ['linux', 'it ends what it started, and reads what runs, with the programs of Linux'],
     'genie-mail-cdp': ['linux', DOCKER], 'mail-html-cdp': ['linux', 'on Windows it downloads Mailpit\'s own build: asked for by name there'],
     'browser-process-cdp': ['linux', 'it reads the processes of Linux'],
     'toolchain-real-cdp': ['linux', 'it installs with the package manager of Omarchy'],
     'launcher-setup-cdp': ['windows', 'the window of the launcher that it drives is WebView2'],
-    'compliance-page-cdp': ['linux', NEVER_TRIED], 'connect-roles-cdp': ['linux', NEVER_TRIED], 'host-update-offer-cdp': ['linux', NEVER_TRIED],
+    'connect-roles-cdp': ['linux', NEVER_TRIED], 'host-update-offer-cdp': ['linux', NEVER_TRIED],
     'question-visuals-cdp': ['linux', NEVER_TRIED], 'site-panel-cdp': ['linux', NEVER_TRIED],
 };
 
