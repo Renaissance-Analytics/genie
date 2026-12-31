@@ -14,7 +14,7 @@ import { ApprovalToastStack } from '../src/renderer/components/ApprovalToasts.js
  */
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 const step = (name: string) => ({ icon: 'plus', does: 'Make database', name, detail: 'PostgreSQL 18', price: 'No cost', short: 'No cost', destroys: false, also: [] });
-const plan: DeployPlanView = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [step('orders'), step('users')], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: [] };
+const plan: DeployPlanView = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [step('orders'), step('users')], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', keys: null, type: [] };
 const item = { id: 'deploy_i-1', source: 'agent-question', agentId: null, agentName: 'atlas', workspaceId: 'ws-1', title: 'atlas wants to change web', blocking: false, priority: 'high', at: 0, forwardedFrom: null, noNote: true, answer: { kind: 'inline', options: [] }, lines: [], deploy: plan } as unknown as DeckItem;
 
 let mount: HTMLDivElement, root: Root, foot: number, resized: (() => void)[];
