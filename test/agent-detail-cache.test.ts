@@ -50,7 +50,9 @@ describe('the detail an agent switch shows first', () => {
         cache.remember('agent_3', detail('agent_3'));
         cache.show('agent_1'); // agent_1 is now the most recently shown; agent_2 is the least
         cache.remember('agent_4', detail('agent_4'));
-        expect(cache.show('agent_2').detail).toBeNull();
+        // No longer among those kept whole: its newest rows are what is left, here all of them (Tynn #1748).
+        expect(cache.size()).toBe(3);
+        expect(cache.show('agent_2').detail).toEqual({ agent: { id: 'agent_2' }, rows: [] });
         expect(cache.show('agent_1').detail).toBe(newer);
     });
 });

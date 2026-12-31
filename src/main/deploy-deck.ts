@@ -31,7 +31,7 @@ export function planRead(item: DeployItem, { accounts, targets }: Pick<DeployDec
     const target = targets.get(item.targetId), { provider, accountId, deployedBefore } = item.plan.target;
     return {
         target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, deployedBefore },
-        steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, type: typedNamesNeeded(item.plan),
+        steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan),
     };
 }
 
