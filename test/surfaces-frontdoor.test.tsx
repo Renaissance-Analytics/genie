@@ -69,7 +69,7 @@ describe('the front door lines', () => {
     it('a part of Genie is missing: the sentence stands alone, and where it looked is in closed details (Tynn #1648)', () => {
         const html = render({ running: false, reason: 'A part is missing.', detail: 'There is no Caddy at /opt/caddy' });
         expect(lines(html)).toEqual(['data-frontdoor-line="off"']);
-        expect(html).toMatch(/A part is missing[.]<[^]*<details(?![^>]* open)[^>]*><summary[^>]*>Details<[^]*There is no Caddy at [/]opt[/]caddy<[^]*<[/]details>/);
+        expect(html).toMatch(/A part is missing[.]<details(?![^>]* open)[^>]*><summary[^>]*>Details<[^]*There is no Caddy at [/]opt[/]caddy<[^]*<[/]details>/);
     });
 
     it('no bundled Caddy: the reason, and nothing to click', () => {

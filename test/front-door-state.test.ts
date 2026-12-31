@@ -210,7 +210,7 @@ describe('the hosts file', () => {
         await settle();
         expect(hosts.content()).toBe('127.0.0.1 localhost\n');
         expect(services.externalFrontDoor).toEqual({ running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' });
-        await expect(services.syncHosts()).rejects.toThrow(/no bundled Caddy/);
+        await expect(services.syncHosts()).rejects.toThrow(/^A part of Genie is missing on this machine/);
     });
 });
 
