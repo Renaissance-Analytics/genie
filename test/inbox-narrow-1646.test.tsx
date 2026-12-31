@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -73,6 +74,8 @@ describe('the AgentInbox in a narrow window', () => {
         const chat = layer(find('[data-chat="pinned"]')!), edge = layer(find('[data-chat-resize]')!);
         // Without a layer of the chat's own, its edge is measured against the inbox itself.
         expect([inboxLayer, edge]).toEqual([20, 30]); expect(chat ?? edge).toBeLessThan(inboxLayer!);
+        // And over a hosted site, which would take half of the edge itself.
+        expect(readFileSync('src/renderer/site-webview-layer.ts', 'utf8')).toContain("zIndex: '10'"); expect(chat).toBeGreaterThan(10);
     });
     it('keeps the two ways to write to the agents of a thread together, after the words that say it is only read', async () => {
         await open(pairKey('agent_atlas', 'agent_wren'));

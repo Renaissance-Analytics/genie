@@ -817,9 +817,9 @@ function ChatFlyoutBody({
             // is left alone, and Esc keeps its meaning (the Agent view's blur / Inspector / Dashboard).
             onKeyDown={(e) => { unsendOnEscape(e, grace, activeChat, (h) => putBack(h, true)); }}
             style={{ width }}
-            // A layer of its own, over the page and under the open inbox: its edge to drag lay over the inbox and took presses there (Tynn #1646).
+            // A layer of its own, over the page and a hosted site (10) and under the open inbox (20): its edge to drag lay over the inbox and took presses there (Tynn #1646).
             // Folded it is not seen but keeps its size, so nothing in it is laid out or scrolled anew when it opens.
-            className={`${place === 'docked' ? 'relative z-10' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
+            className={`${place === 'docked' ? 'relative z-15' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
         >
             {/* The left edge (Tynn #798): drag it, or arrow it, to size the dock — remembered. */}
             <div

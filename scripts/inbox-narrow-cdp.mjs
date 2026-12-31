@@ -103,6 +103,12 @@ try {
     for (const s of SIZES.slice(2)) { await size(s); inClosed.push(await edge()); }
     check(shut && words(inClosed) === words([[true, true], [true, true]]), '0b-CONTROL-the-edge-of-the-chat-can-be-dragged-with-the-inbox-closed', words(inClosed));
     check(words(inOpen) === words([[false, false], [false, false]]), '0c-the-edge-of-the-chat-takes-no-press-of-the-inbox', words(inOpen));
+    // Settings stand beside the chat, not over it: the edge is there. A question over the whole window covers it.
+    await p.evaluate(() => { window.location.hash = '#genie://settings'; return true; }); await size(SIZES[2]);
+    const beside = await edge();
+    await go(FAR); await size(SIZES[2]);
+    const asked = await click(p, DELETE) && await has(p, SURE), under = await edge();
+    check(asked && words([beside, under]) === words([[true, true], [false, false]]) && await click(p, '[data-action="inbox-cancel-delete"]') && await gone(p, SURE), '0d-the-edge-beside-Settings-and-under-a-question', words([asked, beside, under]));
     await go(''); await has(p, row(FAR), 60_000);
 
     // THE LIST, at every width.
