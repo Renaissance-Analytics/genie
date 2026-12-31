@@ -118,7 +118,7 @@ describe('main.ts', () => {
         const src = main();
         const now = block(src, 'function onTheClockNow(', '\n}\n');
         expect(now).toMatch(/armedFlows: hostSummaryNow\.armedFlows\.length, scheduledTasks: hostSummaryNow\.scheduledTasks\.length/);
-        expect(block(src, "app.on('before-quit'")).toMatch(/\{ keptProcesses: hostSummaryNow\.processes\.length, \.\.\.onTheClockNow\(\) \}/);
+        expect(block(src, "app.on('before-quit'")).toMatch(/\{ keptProcesses: hostSummaryNow\.processes\.length, \.\.\.onTheClockNow\(\), moves: hostSummaryNow\.moves \}/);
     });
 
     it('no tray of the client’s own, no tray-only watch, no left-running mark, no login item: all the launcher’s', () => {

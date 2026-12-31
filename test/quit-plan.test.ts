@@ -44,6 +44,19 @@ describe('quitPlan with genie-host', () => {
         });
     });
 
+    it('a workspace on its way to another folder asks by itself, and says that it is cut off and taken up again (Tynn #1778)', () => {
+        const quiet = { runningAgents: [], liveTerminals: 0 }, none = { keptProcesses: 0, armedFlows: 0, scheduledTasks: 0 };
+        expect(quitPlan({ ...quiet, host: { ...none, moves: ['orbit'] } })).toMatchObject({
+            confirm: true,
+            message: 'orbit is being moved to another folder. Just close the UI and it keeps running, and Genie stays in the tray. Shut down everything cuts the move off, and Genie takes it up again when it starts.',
+            buttons: three,
+        });
+        expect(quitPlan({ ...quiet, host: { ...none, moves: ['orbit', 'harbor'] } })).toMatchObject({
+            message: 'orbit and harbor are being moved to another folder. Just close the UI and they keep running, and Genie stays in the tray. Shut down everything cuts the moves off, and Genie takes them up again when it starts.',
+        });
+        expect(quitPlan({ ...quiet, host: { ...none, moves: [] } })).toEqual({ confirm: false });
+    });
+
     it('nothing for the host to keep → no question', () => {
         expect(quitPlan({ runningAgents: [], liveTerminals: 0, host: { keptProcesses: 0, armedFlows: 0, scheduledTasks: 0 } })).toEqual({ confirm: false });
     });

@@ -38,6 +38,19 @@ describe('the window during a host update', () => {
         expect(p.ready()).toBe('1 agent is ready.');
     });
 
+    it('a workspace on its way to another folder is named, with no limit in time said (Tynn #1778), and only while the host waits', () => {
+        const p = load(), lead = 'Genie waits until orbit is in its new folder. A big workspace can take a while. You can cancel the move in Genie, in the workspace’s settings.';
+        p.draw('draining', { ...all, waiting: [], ready: 0, moving: ['orbit'] });
+        expect([p.lead(), p.rows(), p.ready()]).toEqual([lead, [], null]);
+        // With no agent running at all it is said too.
+        p.draw('draining', { count: 0, names: [], waiting: [], ready: 0, moving: ['orbit'] });
+        expect(p.lead()).toBe(lead);
+        p.draw('draining', { ...all, waiting: ['bolt'], ready: 3, moving: null });
+        expect(p.lead()).toBe('Genie waits until this agent is at a safe point, two minutes at most.');
+        p.draw('stopping', { ...all, waiting: [], ready: 4, moving: ['orbit'] });
+        expect(p.lead()).toBe('Your agents pick up right where they left off.');
+    });
+
     it('before the host has begun to wait it names nobody', () => {
         const p = load();
         p.draw('draining', { ...all, waiting: [], ready: null });
@@ -76,6 +89,7 @@ describe('what the host says', () => {
     it('whom the update waits for and how many are ready; null while none waits, so that the launcher knows it is asked', () => {
         expect(hostActivityOf({ ...base, waitingFor: { waiting: [{ name: 'bolt' }], ready: 3 } }).waitingFor).toEqual({ names: ['bolt'], ready: 3 });
         expect(hostActivityOf({ ...base, waitingFor: { waiting: [], ready: 2, stopped: ['cedar'] } }).waitingFor, 'who was stopped already runs no more, and comes back').toEqual({ names: [], ready: 2, stopped: ['cedar'] });
+        expect(hostActivityOf({ ...base, waitingFor: { waiting: [], ready: 0, moving: ['orbit'] } }).waitingFor).toEqual({ names: [], ready: 0, moving: ['orbit'] });
         expect(hostActivityOf({ ...base, waitingFor: null })).toHaveProperty('waitingFor', null);
         expect(hostActivityOf(base)).not.toHaveProperty('waitingFor');
     });

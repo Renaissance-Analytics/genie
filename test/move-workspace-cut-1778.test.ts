@@ -147,6 +147,16 @@ describe('they are not: it runs where it was, and what is left is told', () => {
         expect(w.events[0]).toBe(`fix ${NEW} -> ${OLD}`);
     });
 
+    it('the person has pointed the workspace at some other folder since: that is their word, and nothing is touched', async () => {
+        const { w, host } = world(true);
+        w.records.set('orbit', { workspaceId: 'orbit', source: OLD, target: NEW, destination: '/srv/other', method: 'rename', step: 'fixing', agents: [], held: { processes: [] }, startedAt: 1, total: null });
+        w.disk = new Map([[NEW, 3]]);
+        w.path = '/srv/by-hand/orbit';
+        const next = host();
+        await next.moves.takeUp();
+        expect([w.path, w.records.size, w.events, next.moves.status('orbit')]).toEqual(['/srv/by-hand/orbit', 0, [], null]);
+    });
+
     it('neither folder is there (its disk is not plugged in): it says so, touches nothing, and looks again at the next start', async () => {
         const { w, host } = world(true);
         w.records.set('orbit', { workspaceId: 'orbit', source: OLD, target: NEW, destination: '/srv/other', method: 'rename', step: 'fixing', agents: [], held: { processes: [] }, startedAt: 1, total: null });
@@ -163,11 +173,11 @@ describe('what the person can say to a half copy', () => {
         const { moves } = await cutAt('copy', false);
         const item = cutMoveItem(moves.cut()[0]!, 'orbit');
         expect(item).toMatchObject({ id: 'genie:workspace-move:orbit', source: 'genie', notice: 'action', workspaceId: 'orbit', title: 'Moving orbit to another folder was cut off' });
-        expect(item.detail).toBe(`Genie stopped before every file was copied. orbit is whole and runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B.`);
+        expect(item.detail).toBe(`Genie stopped before every file was copied. orbit is whole and runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B. Move again removes it and starts from the beginning.`);
         expect(item.answer).toEqual({ kind: 'inline', options: [
-            { id: 'again', label: 'Move again', tone: 'neutral', effect: 'Removes the unfinished copy and moves the workspace from the start.' },
-            { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral', effect: `Deletes ${NEW}. The workspace stays at ${OLD}.` },
-            { id: 'leave', label: 'Leave it there', tone: 'neutral', effect: 'Nothing is deleted. Genie does not ask again.' },
+            { id: 'again', label: 'Move again', tone: 'neutral' },
+            { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' },
+            { id: 'leave', label: 'Leave it there', tone: 'neutral' },
         ] });
     });
 
@@ -194,11 +204,19 @@ describe('what the person can say to a half copy', () => {
         expect([w.path, [...w.disk]]).toEqual([NEW, [[NEW, 3]]]);
     });
 
+    it('until then no other move of it begins, and the dialog says why', async () => {
+        const { moves } = await cutAt('copy', false);
+        const why = `An earlier move of this workspace was cut off and left an unfinished copy at ${NEW}. Its notice asks what to do with it; answer that first.`;
+        expect(await moves.start('orbit', '/srv/other')).toEqual({ ok: false, reason: why });
+        await moves.answerCut('orbit', 'remove');
+        expect(await moves.preview('orbit', '/srv/other')).toMatchObject({ ok: true, problem: null });
+    });
+
     it('the workspace runs from that folder by now (located there by hand): it is not removed, and it says why', async () => {
         const { w, moves } = await cutAt('copy', false);
         w.path = NEW;
         w.events.length = 0;
-        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: false, reason: `orbit runs from ${NEW} now, so it was not removed.` });
+        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: false, reason: `A workspace runs from ${NEW} now, so it was not removed.` });
         expect([w.events, w.disk.get(NEW)]).toEqual([[], 1]);
     });
 });

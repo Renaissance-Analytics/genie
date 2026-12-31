@@ -57,7 +57,7 @@ describe('the host summary: what genie-host runs, as the tray and the quit read 
     });
 
     it('read from the wire: a malformed summary is the empty one, never a throw', () => {
-        expect(readHostSummary({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'] })).toEqual({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'], workstationRole: 'drone', tynnAccountKey: null, keychainReady: false, githubBlocked: false });
+        expect(readHostSummary({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'] })).toEqual({ terminals: [{ workspaceId: 'ws_a', pid: 1 }], armedFlows: ['x'], scheduledTasks: [], processes: ['vite'], services: [], sites: ['shop.gen'], moves: [], workstationRole: 'drone', tynnAccountKey: null, keychainReady: false, githubBlocked: false });
         expect(readHostSummary(null)).toEqual(EMPTY_HOST_SUMMARY);
         expect(readHostSummary({ terminals: 'no', armedFlows: [1], scheduledTasks: null })).toEqual(EMPTY_HOST_SUMMARY);
     });
