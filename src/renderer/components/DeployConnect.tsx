@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ACCESS_WORDS, CAPABILITY_WORDS, type Capability, type ConnectHow } from '../../core/deploy-account.js';
 import type { DeployPage, PageAccount, PageWay } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, type CloudName } from '../../core/deploy-view.js';
-import { givenDay } from '../day.js';
+import { endOfDay, givenDay } from '../day.js';
 import { usePressing, type Deployment } from '../use-deployment.js';
 import { CloudMark } from './CloudMark.js';
 import { ProviderPicks } from './deploy-parts.js';
@@ -71,7 +71,7 @@ export function DeployConnect({ page, here, workspaceId, act, start, how: first,
 
 function WithKey({ way, at, touch, busy, onSend }: { way: Extract<PageWay, { how: 'key' }>; at: string; touch: boolean; busy: boolean; onSend: (key: string, expiresAt: string) => Promise<void> }) {
     const [key, setKey] = useState(''), [ends, setEnds] = useState(''), size = touch ? 'md' : 'sm';
-    const send = (): void => { if (busy || key.trim() === '') return; const once = key; setKey(''); void onSend(once, ends); };
+    const send = (): void => { if (busy || key.trim() === '') return; const once = key; setKey(''); void onSend(once, ends === '' ? '' : endOfDay(ends)); };
     return (
         <form className="flex flex-col gap-4" autoComplete="off" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <Fact icon="shield-check">{way.allows}</Fact>
