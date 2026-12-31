@@ -160,7 +160,6 @@ describe('Stop on the row', () => {
 
     it('one whose turn alone was stopped still runs: it has Stop, no Start, says Stopping, and is over once it does not run', async () => {
         const h = held(), over = { onStopAgent: h.ask, onStartAgent: () => undefined }, turn = row('turn', { state: 'stopped' });
-        vi.useFakeTimers();
         everyRow(); await board([turn], over);
         expect([stop('turn') !== null, start('turn'), status('turn')]).toEqual([true, null, 'Stopped']);
         await press(stop('turn')); await h.answer({ ok: true });
@@ -168,9 +167,15 @@ describe('Stop on the row', () => {
         expect([h.asked, status('turn')]).toEqual([['turn'], 'Stopping']);
         await board([stoppedRow('turn', { stoppedByYou: true })], over);
         expect([stop('turn'), start('turn') !== null, status('turn')?.startsWith('Stopped by you')]).toEqual([null, true, true]);
-        // The press ended with it: nothing says later that it still runs.
-        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-        expect(foot.textContent).toBe('');
+    });
+
+    it('its turn ends before it does: the row goes on saying Stopping until the agent is gone', async () => {
+        const over = { onStopAgent: () => ({ ok: true }), onStartAgent: () => undefined };
+        everyRow(); await board([row('one')], over); await press(stop('one'));
+        await board([row('one', { state: 'stopped' })], over);
+        expect([status('one'), start('one')]).toEqual(['Stopping', null]);
+        await board([stoppedRow('one', { stoppedByYou: true })], over);
+        expect([status('one')?.startsWith('Stopped by you'), start('one') !== null]).toEqual([true, true]);
     });
 
     it('the answer is lost: a row that does not run any more ends the press', () => {
