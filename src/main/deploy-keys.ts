@@ -171,7 +171,8 @@ export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.Proce
             // The account's own sign-in in there comes before all else: nothing lets it pass.
             if (read.tooMany) { const mine = read.found.filter((k) => k.own); return mine.length > 0 ? { looked: true, found: mine.slice(0, MOST_KEYS) } : no(`more than ${MOST_KEYS} places look like a key, too many to show.`); }
             const kept = passed()?.[workspaceId], pass = new Set(Array.isArray(kept) ? kept : []), left = read.found.filter((k) => k.own || !pass.has(k.mark)), unread = read.unread.filter((n) => !pass.has(n.mark));
-            if (unread.length > MOST_KEYS && !left.some((k) => k.own)) return no(`more than ${MOST_KEYS} files of it are in Git LFS or in submodules.`);
+            // What was found is said, however much could not be looked through.
+            if (unread.length > MOST_KEYS) return { looked: true, found: left, unreadMany: { count: unread.length, mark: digest(unread.map((n) => n.mark).sort().join(' ')) } };
             return left.length + unread.length === 0 ? undefined : { looked: true, found: left, ...(unread.length === 0 ? {} : { unread }) };
         },
         letPass: (workspaceId, keys) => {

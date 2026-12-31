@@ -81,6 +81,9 @@ describe('what looks like a key (Tynn #876)', () => {
     it('what was not looked through is said without a word about keys in use', () => {
         const html = renderToStaticMarkup(view(withKeys({ looked: true, found: [], unread: [{ file: 'libs/shared', what: 'a submodule', mark: 'm' }] })));
         expect([markupText(html).includes('Not looked through: libs/shared, a submodule'), html.includes('Approve only if none of these is in use')]).toEqual([true, false]);
+        // It is no danger that was found: it has the colour of what Genie could not do.
+        const at = html.indexOf('data-deploy-keys='), box = html.slice(at, html.indexOf('>', at));
+        expect([box.includes('data-deploy-keys="not-all"'), box.includes('--warning'), box.includes('--danger')]).toEqual([true, true, false]);
     });
     it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
 });
