@@ -102,6 +102,8 @@ import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
 import { StalledTurnBook } from '../core/hung-call.js';
 import { mailClosedDeckItem } from '../core/mail-closed.js';
+import { mailLostDeckItem } from '../core/mail-lost.js';
+import { MAIL_COPY_SYSTEM_STOP } from './mail-copy.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
@@ -2394,6 +2396,12 @@ async function main(): Promise<void> {
                 // The row says what is wrong; the button says that nothing changed.
                 if ((await accountKeys.state(account)).state === 'locked') return { ok: false, reason: 'The keychain still does not answer.' };
             }
+            else if (action.kind === 'resume-limit') {
+                const account = accounts.get(action.id);
+                if (!account) return { ok: false, reason: 'Genie does not know that account.' };
+                host.resumeLimit(account.provider, account.id);
+                accountsChangedNow?.();
+            }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
                 // Answered at once: "Reading usage…" and then the result reach the windows as the accounts change.
@@ -2441,7 +2449,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])), refused: { now: Date.now(), windows: Object.fromEntries(accounts.list().map((a) => [a.id, activeOutHost?.refusedWindow(a.provider, a.id) ?? null])), checkedAt: Object.fromEntries(accounts.list().map((a) => [a.id, usageProbes.readAt(a.id)])) } }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -3315,6 +3323,8 @@ async function main(): Promise<void> {
     });
     // The agents' mail, while it cannot be opened (Tynn #1257).
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
+    // That it was damaged, until the person closes it (Tynn #1684).
+    const mailLost = () => { const lost = own.inbox.lost(); return lost ? [mailLostDeckItem(lost)] : []; };
     // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
     const waitsSeen = Date.now();
     const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
@@ -3325,7 +3335,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3338,6 +3348,7 @@ async function main(): Promise<void> {
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     notStarted.onChange(() => phoneRegistry.touch());
+    own.inbox.onLost(() => phoneRegistry.touch());
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3635,7 +3646,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), deployment.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), own.inbox.onLost(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), deployment.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, atWorkChanged: (list) => { browserService.opening(openedYours(hostingStack?.sites.list() ?? [], list)); }, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -3681,6 +3692,7 @@ async function main(): Promise<void> {
             hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             deferDiskNotice: () => kept.notNow(),
+            mailLost: { kept: () => own.inbox.lost()?.kept ?? null, dismiss: () => own.inbox.dismissLost() },
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
@@ -4679,8 +4691,8 @@ async function main(): Promise<void> {
             if (outcome === 'held') restoreStates.nothingStarts();
             // What came due over the update starts once its agents are back (Tynn #1535); one that waits long holds nobody up for ever.
             await Promise.race([Promise.all(comingBack), sleepFor(MAKE_UP_WAIT_MS)]);
-        }).finally(() => { if (!shuttingDown) updateHold.back(); });
-    } else { restoreStates.nothingStarts(); updateHold.back(); }
+        }).finally(() => { if (!shuttingDown) { updateHold.back(); own.inbox.startIsOver(); } });
+    } else { restoreStates.nothingStarts(); updateHold.back(); own.inbox.startIsOver(); }
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
@@ -4754,7 +4766,8 @@ async function main(): Promise<void> {
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
             // A step of its own: on a slow disk its copy takes a while, and the launcher ends a host that stands still in one (Tynn #1577).
             stopping.step('mail');
-            await own.inbox.close();
+            // It says that it goes on while it waits (Tynn #1684). One the system asks for waits no longer than before, counted from the stop.
+            await own.inbox.close(undefined, undefined, { waiting: (left, words) => stopping.step('mail', left, words), ...(why === 'SIGTERM' || why === 'SIGINT' ? MAIL_COPY_SYSTEM_STOP : {}) });
             // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
             stopping.step('saves');
             const unsaved = await savesSettled(SAVES_ON_STOP_MS);
