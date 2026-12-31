@@ -573,7 +573,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                 <div data-inbox-readonly="" className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
                                     <span className="flex items-center gap-2"><Icon name="lock" size="xs" /><span>Agent-to-agent thread · read-only. You are observing.</span></span>
                                     <span className="flex flex-wrap items-center gap-2">{[a, b].map((id) => (
-                                        <Button key={id} type="button" size="xs" variant="ghost" data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
+                                        <Button key={id} type="button" size="xs" variant="ghost" className="border border-[var(--border-2)]" data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
                                     ))}</span>
                                 </div>
                             )}
