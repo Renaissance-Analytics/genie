@@ -7,6 +7,7 @@ import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
+import { AskWhy } from './ComplianceHelp.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 import type { WaitingAnswered } from '../deck-answer.js';
 import { useOnPage } from '../on-page.js';
@@ -119,7 +120,8 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
     const given = new Map<string, AnsweredQuestion>(profile?.answers.map((a) => [a.question_id, a] as const) ?? []);
     const offer: Offer | null = readOnly === null ? { saving: host.saving, give: host.answer, touch, you: host.reading.state === 'ready' ? host.reading.you : undefined } : null;
     const next = offer ? nextQuestion(view.questions, skipped) : null;
-    const standing = (list: readonly ObligationStanding[]) => list.map((o) => <OneObligation key={o.id} standing={o} given={given} offer={offer} record={host.record} />);
+    const decides = new Map(view.questions.map((q) => [q.id, q.about] as const));
+    const standing = (list: readonly ObligationStanding[]) => list.map((o) => <OneObligation key={o.id} standing={o} given={given} offer={offer} decides={decides} record={host.record} touch={touch} />);
     return (
         <>
             {readOnly !== null ? (
@@ -128,7 +130,7 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
                 </p>
             ) : null}
             {offer && next ? (
-                <Next question={next} offer={offer} answered={view.answered} left={view.questions.length}
+                <Next question={next} offer={offer} record={host.record} answered={view.answered} left={view.questions.length}
                     onSkip={view.questions.length > 1 ? () => setSkipped((now) => (view.questions.some((q) => q.id !== next.id && !now.has(q.id)) ? new Set([...now, next.id]) : new Set([next.id]))) : undefined} />
             ) : null}
             <Group id="applies" icon="circle-dot" name="Applies" count={view.applies.length} starts="open">{standing(view.applies)}</Group>
@@ -150,7 +152,7 @@ function Scoped({ host, scope, readOnly, touch }: { host: Compliance; scope: Ext
 }
 
 /** The one question to answer now. */
-function Next({ question, offer, answered, left, onSkip }: { question: AskedQuestion; offer: Offer; answered: number; left: number; onSkip?: (() => void) | undefined }) {
+function Next({ question, offer, record, answered, left, onSkip }: { question: AskedQuestion; offer: Offer; record: Compliance['record']; answered: number; left: number; onSkip?: (() => void) | undefined }) {
     const saving = offer.saving !== null;
     return (
         <Card data-compliance-next={question.id} aria-busy={saving}>
@@ -158,10 +160,12 @@ function Next({ question, offer, answered, left, onSkip }: { question: AskedQues
                 <p className={MUTED}>{answered === 0 ? 'Answer what you know. Genie shows what concerns this workspace.' : `${answered} answered, ${left} open`}</p>
                 <div aria-live="polite" className="flex flex-col gap-1">
                     <h2 className="text-[15px] font-medium leading-snug">{question.ask}</h2>
-                    <p className={MUTED}>{`Decides ${question.decides.join(', ')}`}</p>
+                    <p className={MUTED}>{`Decides ${question.about.map((o) => o.title).join(', ')}`}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <YesOrNo question={question} offer={offer} large />
+                    {/* In the row of Yes and No: what it opens stands above or below that row, never over it. Another question is another ?. */}
+                    <AskWhy key={question.id} id={question.id} ask={question.ask} about={question.about} record={record} touch={offer.touch} />
                     {onSkip ? <Button size={offer.touch ? 'md' : 'sm'} variant="ghost" type="button" data-action="skip-question" disabled={saving} onClick={onSkip} className={thumb(offer.touch)}>Skip</Button> : null}
                 </div>
             </div>
@@ -211,23 +215,34 @@ function Group({ id, icon, name, count, starts, children }: { id: string; icon: 
     );
 }
 
-function OneObligation({ standing: o, given, offer, record }: { standing: ObligationStanding; given: ReadonlyMap<string, AnsweredQuestion>; offer: Offer | null; record: Compliance['record'] }) {
+function OneObligation({ standing: o, given, offer, decides, record, touch }: { standing: ObligationStanding; decides: ReadonlyMap<string, AskedQuestion['about']>; given: ReadonlyMap<string, AnsweredQuestion>; offer: Offer | null; record: Compliance['record']; touch: boolean }) {
     const [open, setOpen] = useState(false);
+    const about = [{ id: o.id, title: o.title }];
+    const answered = o.standing !== 'unresolved';
+    const stale = o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</span> : null;
     return (
         <Card data-obligation={o.id} data-standing={o.standing} padding="sm">
             <div className="flex flex-col gap-2">
-                <Button size="sm" variant="ghost" labelClassName="contents" type="button" data-action="toggle-obligation" aria-expanded={open} onClick={() => setOpen(!open)} className={ROW}>
-                    <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0 text-[var(--fg-3)]" />
-                    <span className="min-w-0 text-sm font-medium">{o.title}</span>
-                    <Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge>
-                    {o.may_be_out_of_date ? <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</span> : null}
-                </Button>
+                <div className="flex items-center gap-2">
+                    <Button size="sm" variant="ghost" labelClassName="contents" type="button" data-action="toggle-obligation" aria-expanded={open} onClick={() => setOpen(!open)} className={`${ROW} ${answered ? 'w-auto min-w-0' : ''}`}>
+                        <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0 text-[var(--fg-3)]" />
+                        <span className="min-w-0 text-sm font-medium">{o.title}</span>
+                        <span data-nature={o.nature} className="shrink-0 whitespace-nowrap"><Badge size="sm" variant="outline" color="zinc">{NATURE[o.nature]}</Badge></span>
+                        {!answered ? stale : null}
+                    </Button>
+                    {/* An open one has its ? beside its question. */}
+                    {answered ? <AskWhy id={o.id} about={about} record={record} touch={touch} /> : null}
+                    {answered ? stale : null}
+                </div>
                 {/* Opened, each answer is below with its buttons. */}
                 {o.because.length > 0 ? <Because because={o.because} offer={open ? null : offer} /> : null}
                 {o.open.map((q) => (
                     <div key={q.question_id} data-open-question={q.question_id} className="flex flex-wrap items-center gap-2 pl-6">
                         <p className="min-w-60 flex-1 text-[13px] text-[var(--fg-2)]">{q.ask}</p>
-                        {offer ? <span className="flex gap-2"><YesOrNo question={{ id: q.question_id, ask: q.ask }} offer={offer} /></span> : null}
+                        <span className="flex items-center gap-2">
+                            {offer ? <YesOrNo question={{ id: q.question_id, ask: q.ask }} offer={offer} /> : null}
+                            <AskWhy id={q.question_id} ask={q.ask} about={decides.get(q.question_id) ?? about} record={record} touch={touch} />
+                        </span>
                     </div>
                 ))}
                 {open ? <Details id={o.id} given={given} offer={offer} record={record} /> : null}

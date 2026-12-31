@@ -20,6 +20,7 @@ const valid = (): ComplianceContent => ({
             recheck_by: '2027-01-31',
             summary: 'Asks a service to report incidents.',
             applies_to: 'Services sold in Exampleland.',
+            plain: { what: 'A law about incidents.', kind: 'A law.', why: 'You have to tell the authority about an incident.', leave: 'You sell nothing in Exampleland.', source_ids: ['SRC-EXAMPLE-ACT'] },
             questions: [{ id: 'Q-EXAMPLELAND', ask: 'Do you have an office in Exampleland, or sell there?', no_means: 'Nothing is sold in Exampleland.' }],
             deadlines: [{ who: 'The service', trigger: 'It becomes aware of an incident', notify: 'The example authority', within: '72 hours', source_ids: ['SRC-EXAMPLE-ACT'] }],
             source_ids: ['SRC-EXAMPLE-ACT'],
@@ -107,6 +108,21 @@ describe('an empty set is a problem', () => {
         expect(validateCompliance(some, ['sources'])).toEqual([]);
         expect(validateCompliance(some, ['obligations', 'sources']).map((p) => p.path)).toEqual(['obligations']);
         expect(validateCompliance(some, []).map((p) => p.code)).toEqual(['empty']);
+    });
+});
+
+describe('the plain words of an obligation (Tynn #1658)', () => {
+    it.each(['what', 'kind', 'why', 'leave'])('it says %s: without it, or with nothing in it, it does not ship', (field) => {
+        expect(broken((c) => { delete c.obligations[0].plain[field]; })).toEqual([`missing OBL-EXAMPLE plain.${field}`]);
+        expect(broken((c) => { c.obligations[0].plain[field] = ' '; })).toEqual([`blank OBL-EXAMPLE plain.${field}`]);
+        expect(broken((c) => { c.obligations[0].plain[field] = 'With it you are compliant.'; })).toEqual([`claim OBL-EXAMPLE plain.${field}`]);
+    });
+
+    it('are there, and rest on a published source there is', () => {
+        expect(broken((c) => { delete c.obligations[0].plain; }).filter((p) => p.startsWith('missing OBL-EXAMPLE plain')).length).toBeGreaterThan(0);
+        expect(broken((c) => { c.obligations[0].plain.source_ids = []; })).toEqual(['source OBL-EXAMPLE plain.source_ids']);
+        expect(broken((c) => { c.obligations[0].plain.source_ids = ['SRC-GENIE']; })).toEqual(['source OBL-EXAMPLE plain.source_ids']);
+        expect(broken((c) => { c.obligations[0].plain.source_ids = ['SRC-GONE']; })).toEqual(['link OBL-EXAMPLE plain.source_ids[0]']);
     });
 });
 

@@ -152,11 +152,11 @@ describe('the key it started on is refused later', () => {
         const live = { inTurn: false }, heard: Array<(id: AgentRecord['id']) => void> = [];
         const begin = async () => { const { tools, note } = await g.start(atlas); runs.push({ tools, note }); };
         const recovery = hostTynnRecovery({
-            names: (asked) => g.keys.recovery(asked), waiting: () => g.keys.waiting(), recheck: async () => {}, schedule: () => () => {},
+            names: (asked) => g.keys.recovery(asked), waiting: () => g.keys.waiting(), account: () => 'user-7', recheck: async () => {}, schedule: () => () => {},
             host: {
                 probe: () => ({ running: true, inTurn: live.inTurn }), subscribe: (listener) => { heard.push(listener); return () => {}; }, notice: () => true,
                 stop: () => { said.push('stopped'); return true; }, ended: async () => ({ verified: true, ended: 1 }) as never,
-                start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0,
+                start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0, againTry: () => () => undefined,
             },
             record: () => ({ ...atlas, threadId: 'thread-1' }), cwdFor: () => workspace,
         });

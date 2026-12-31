@@ -38,7 +38,7 @@ const ID_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?:OBL|REQ|CTRL|GUIDE|FORM|SRC)-$
 const EVERY = ['title', 'not_claims?[].sentence', 'not_claims?[].because'];
 const ANSWERS = ['answers?[].ask', 'answers?[].answer', 'answers?[].also_with?[]', 'answers?[].see?[]'];
 const REQUIRED: Readonly<Record<ComplianceKind, readonly string[]>> = {
-    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'also_called?[]', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
+    obligations: [...EVERY, ...ANSWERS, 'nature', 'summary', 'applies_to', 'plain.what', 'plain.kind', 'plain.why', 'plain.leave', 'plain.source_ids[]', 'also_called?[]', 'questions[].id', 'questions[].ask', 'questions[].no_means', 'deadlines[].who', 'deadlines[].trigger', 'deadlines[].notify', 'deadlines[].within'],
     requirements: [...EVERY, ...ANSWERS, 'locator', 'summary'],
     controls: [...EVERY, ...ANSWERS, 'implementation', 'evidence', 'cadence', 'repo_signals[]', 'not_in_a_repo[]', 'requirement_ids[]', 'verification.method', 'verification.synthetic_target', 'verification.positive_control'],
     guides: [...EVERY, ...ANSWERS, 'when', 'steps[].title', 'steps[].text', 'steps[].refs[]', 'steps[].fills?[].form_id', 'steps[].fills?[].keys[]'],
@@ -150,6 +150,7 @@ export function validateCompliance(content: ComplianceContent, expects: readonly
                 record.answers?.forEach((a, i) => checkSources(id, `answers[${i}].source_ids`, a.source_ids, false));
             }
             if ('questions' in record) {
+                checkSources(id, 'plain.source_ids', record.plain.source_ids, true);
                 some('questions', record.questions);
                 const here = new Set<string>();
                 record.questions.forEach((q, i) => {
