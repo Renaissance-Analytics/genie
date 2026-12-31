@@ -27,7 +27,7 @@ import type { SiteManager } from './site-manager.js';
 /** The site manager as a window uses it. */
 export type SitesApi = Pick<SiteManager, 'list' | 'get' | 'spec' | 'phpCgiFor' | 'restart' | 'movePhp' | 'serviceEnvChanged' | 'onChange'>;
 /** The engine registry as a window uses it. */
-export type EnginesApi = Pick<ServiceRegistry, 'list' | 'envFor' | 'choices' | 'add' | 'setActive' | 'use' | 'detach' | 'releaseSlice' | 'createDatabaseRefusal' | 'createDatabase' | 'logs' | 'onChange' | 'onStarted'>;
+export type EnginesApi = Pick<ServiceRegistry, 'list' | 'envFor' | 'choices' | 'add' | 'setActive' | 'use' | 'detach' | 'releaseSlice' | 'createDatabaseRefusal' | 'createDatabase' | 'logs' | 'onChange' | 'onStarted' | 'changeMark' | 'onChanging'>;
 /** The workspaces' declared sites as a window uses them. */
 export type EnvelopeSitesApi = Pick<EnvelopeSites, 'create' | 'update' | 'remove' | 'start' | 'stop' | 'restart' | 'workspaceName' | 'workspacePath' | 'declaredIn'>;
 

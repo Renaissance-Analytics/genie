@@ -1086,13 +1086,15 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 <Empty>No service engines yet.<Acts> Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Acts></Empty>
             ) : (
                 <ul className="divide-y divide-[var(--border-1)]">
-                    {services.instances.map(({ instance: i, status, note }) => {
+                    {services.instances.map(({ instance: i, status, note, before }) => {
                         const activeSibling = services.instances.find((o) => o.instance.engine === i.engine && o.instance.active && sameScope(o.instance, i))?.instance;
                         const warning = !i.active && activeSibling ? activeWarning(i, activeSibling) : null;
                         const scope = i.scope;
                         const inbox = inboxUrlOf(i);
                         const myLog = logs?.serviceId === i.id ? logs : null;
-                        const acts = serviceActions(i, status, { warning: warning !== null, logsOpen: myLog !== null });
+                        const reading = status === 'reading';
+                        // Its button stays the one it was, working, until Docker has said what it is now (Tynn #1629).
+                        const acts = serviceActions(i, reading ? before ?? status : status, { warning: warning !== null, logsOpen: myLog !== null });
                         // Navigate first (Open inbox shows Genie's browser), then send; "delete data" opens ITS OWN confirmation on the row.
                         const run = (a: RowAction) => {
                             if (a.confirm === 'inline') { setConfirming(confirming === i.id ? null : i.id); return undefined; }
@@ -1104,18 +1106,19 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                 <div className="flex items-center gap-3">
                                     <span className="text-sm font-medium">{engineName(i)}</span>
                                     <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
-                                    <Badge variant="soft" size="sm">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>
+                                    <Badge variant="soft" size="sm">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : reading ? 'reading state' : status}</Badge>
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
                                     <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
-                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
+                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} loading={reading && (a.id === 'start' || a.id === 'stop')} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
                                         <RowMenu items={acts.menu} onRun={run} />
                                     </span></Acts>
                                 </div>
                                 {warning ? <p className="text-xs text-[var(--warning)]">{warning}</p> : null}
                                 {((status === 'docker-not-running' && !dockerLine) || status === 'unknown') && note ? <p className="text-xs text-[var(--warning)]">{note}</p> : null}
+                                {reading && note ? <p data-service-reading="" className="text-xs text-[var(--fg-3)]">{note}</p> : null}
                                 {confirming === i.id ? <Acts><DeleteDataConfirm instance={i} workspaces={workspaces} onAction={onAction} onCancel={() => setConfirming(null)} /></Acts> : null}
                                 {services.updating?.serviceId === i.id ? (
                                     <div data-service-update-confirm={i.id} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] p-3 text-sm">
