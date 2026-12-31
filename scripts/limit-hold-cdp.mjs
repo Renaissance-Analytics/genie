@@ -337,13 +337,15 @@ try {
         if (!node) return { words: at.textContent, whole: false };
         const range = document.createRange(); range.selectNodeContents(node);
         let box = node.parentElement; const cut = [];
-        while (box && box !== document.body) { const c = getComputedStyle(box); if (c.overflowX !== 'visible' && box.scrollWidth > box.clientWidth + 1) cut.push(box.className); box = box.parentElement; }
+        while (box && box !== document.body) { const c = getComputedStyle(box); if (c.overflowX !== 'visible' && box.scrollWidth > box.clientWidth + 1 || c.overflowY === 'hidden' && at.contains(box) && box.scrollHeight > box.clientHeight + 1) cut.push(box.className); box = box.parentElement; }
         const last = [...range.getClientRects()].pop();
         const seen = last ? document.elementFromPoint(last.right - 3, last.top + last.height / 2) : null;
         return { words: node.data, whole: cut.length === 0 && last.right <= innerWidth && Boolean(seen && (at.contains(seen) || seen.contains(at))), cut, right: Math.round(last?.right ?? -1), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
     }, LONG);
     for (const width of [1440, 480]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        // In a narrow window the chat stands over the page: closed, as a person closes it to read the stream.
+        if (width === 480 && await call(() => Boolean(document.querySelector('[data-chat="pinned"] [aria-label="Close chat"]')))) { await press('[data-chat="pinned"] [aria-label="Close chat"]'); await sleep(600); }
         const line = await maybe('the limit line', limitLine, 20_000); await sleep(400); const now = await limitLine();
         check(`L6-${width}`, line && /resets \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M$/.test(now?.words ?? '') && now.whole, 'the stream says the day the week resets, and the line is whole', now);
         for (const look of ['light', 'dark']) { await looks(look); await limitLine(); await sleep(300); await shot(`11-limit-line-${width}-${look}`); }
