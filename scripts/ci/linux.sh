@@ -51,7 +51,7 @@ ROWS=(
     installer-over-faults
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
-    actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons inbox-narrow browser-buttons files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned
+    actions-show actions-everywhere feature-actions long-install machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons files-buttons agent-key-renew-guest agent-keys-again alerts-awake mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned
     toolchain
     client-only-update
     host-update
@@ -813,6 +813,7 @@ row_workspace-buttons() { two_genies 1020 workspace-buttons scripts/workspace-bu
 row_add-workspace() { two_genies 1140 add-workspace scripts/add-workspace-cdp.mjs; }
 row_inbox-buttons() { two_genies 960 inbox-buttons scripts/inbox-buttons-cdp.mjs; }
 row_inbox-narrow() { two_genies 960 inbox-narrow scripts/inbox-narrow-cdp.mjs; }
+row_git-address() { two_genies 960 git-address scripts/git-address-cdp.mjs; }
 row_browser-buttons() { two_genies 1140 browser-buttons scripts/browser-buttons-cdp.mjs; }
 row_files-buttons() { two_genies 960 files-buttons scripts/files-buttons-cdp.mjs; }
 row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent-key-renew-guest-cdp.mjs; }
@@ -1103,7 +1104,7 @@ ceiling() {
         link-end-date|title-bar-menus|agent-key-renew-guest) echo 720 ;;
         shared-listed|actions-show|agent-keys-again) echo 840 ;;
         who-has-access|browser-workstation|browser-windows|mail-closed|feature-actions|machine-pages|dashboard-buttons|alerts-awake) echo 960 ;;
-        remote-long-chat|inbox-answers|actions-everywhere|inbox-buttons|inbox-narrow|files-buttons) echo 1020 ;;
+        remote-long-chat|inbox-answers|actions-everywhere|inbox-buttons|git-address|inbox-narrow|files-buttons) echo 1020 ;;
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key|workspace-buttons) echo 1080 ;;
         full-control|only-look|long-install|add-workspace|browser-buttons) echo 1200 ;;
         machine-lock) echo 1320 ;;
@@ -1304,7 +1305,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons inbox-narrow browser-buttons lived-in-pages files-buttons " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons lived-in-pages files-buttons " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
