@@ -524,3 +524,86 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         await long;
     });
 });
+
+/** The update waits already, the person presses Stop, and only then has the old process ended: the start under way is that Stop's too. */
+describe.each(Object.entries(WAYS))('a Stop while an update waits, before the old run has ended: %s', { timeout: 60_000 }, (_name, way) => {
+    const stopped = async (): Promise<Genie> => {
+        const g = genie({ slow: true });
+        g.begins();
+        void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(true);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        return g;
+    };
+    const over = async (g: Genie, how: 'goes on' | 'is called off') => {
+        await g.host.ended(atlas.id);
+        await wait(700);
+        if (how === 'goes on') await g.ends(); else { g.drain.release(); await wait(700); }
+    };
+
+    it.each(['goes on', 'is called off'] as const)('the update %s: it stays stopped', async (how) => {
+        const g = await stopped();
+        g.letItEnd();
+        await over(g, how);
+        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual([1, []]);
+    });
+
+    it.each((['before', 'after'] as const).flatMap((when) => (['goes on', 'is called off'] as const).map((how) => [when, how] as const)))('Start pressed again %s the old run has ended, and the update %s: it comes back, once', async (when, how) => {
+        const g = await stopped();
+        if (when === 'after') { g.letItEnd(); await g.host.ended(atlas.id); await wait(300); }
+        expect(g.host.start(g.find(atlas.id)!, dir, { why: 'start' })).toEqual({ ok: true });
+        g.letItEnd();
+        await over(g, how);
+        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual(how === 'goes on' ? [1, [atlas.id]] : [2, []]);
+    });
+});
+
+/** A way that is added later and does not ask `wanted`: its start names why it came, and a Stop since then refuses it. */
+describe('a restart that does not ask whether it is still wanted', { timeout: 60_000 }, () => {
+    const careless = async (g: Genie, why: 'keepalive' | 'mcp-recovery') => {
+        g.host.stop(atlas.id, { again: true });
+        const again = g.host.againTry(atlas.id);
+        await g.host.ended(atlas.id);
+        const answer = g.host.start(g.find(atlas.id)!, dir, { why });
+        again.over();
+        return answer;
+    };
+
+    it.each(['no update', 'an update that goes on', 'an update that is called off'] as const)('%s: the Stop holds', async (update) => {
+        const g = genie({ slow: true });
+        g.begins();
+        const answer = careless(g, 'keepalive');
+        if (update !== 'no update') void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        g.letItEnd();
+        expect(await answer).toEqual({ ok: false, reason: 'atlas was stopped before it started.' });
+        if (update === 'an update that goes on') await g.ends(); else if (update === 'an update that is called off') g.drain.release();
+        await wait(300);
+        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual([1, []]);
+    });
+
+    it('CONTROL: without a Stop it starts', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        const answer = careless(g, 'mcp-recovery');
+        g.letItEnd();
+        expect(await answer).toEqual({ ok: true });
+        expect(g.of(atlas.id)).toHaveLength(2);
+    });
+
+    it('Start pressed after the Stop, the update called off at once, the old run still ending: it comes back, once', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        void careless(g, 'keepalive');
+        void g.drain.begin('upgrade', () => undefined);
+        g.host.stop(atlas.id);
+        expect(g.host.start(g.find(atlas.id)!, dir, { why: 'start' })).toEqual({ ok: true });
+        g.drain.release();
+        g.letItEnd();
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        await wait(500);
+        expect(g.of(atlas.id)).toHaveLength(2);
+    });
+});
