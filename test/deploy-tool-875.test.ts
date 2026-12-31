@@ -19,15 +19,17 @@ import type { Caller } from '../src/main/mcp-tools.js';
 /** THE AGENTS' `deploy` TOOL (Tynn #875). The provider is a stand-in that counts what is changed at it; nothing is sent anywhere. */
 const CANARY = 'canary-7f3a90-of-the-account', SHAPED = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join('');
 const COMMIT = '4f2a91c0'.repeat(5), NOW = Date.UTC(2026, 11, 30, 12);
+/** Put together here, so that no scanner takes this file for one that has keys. */
+const KINDS_OF_KEY: [string, string][] = ([['a GitHub token', 'gh', 'p_'], ['a GitLab token', 'gl', 'pat-'], ['a Slack token', 'xo', 'xb-'], ['a Stripe key', 'sk', '_live_'], ['a Google API key', 'AI', 'za'], ['an npm token', 'np', 'm_'], ['an AI provider\'s key', 'sk', '-ant-'], ['a Render key', 'rn', 'd_']] as const).map(([what, a, b]) => [what, `${a}${b}${'a1B2c3D4e5'.repeat(4)}`]);
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 type Answer = Record<string, any>;
 
-function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string } = {}) {
+function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string | string[]; onLogs?: (is: { locked: boolean }) => void; shared?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-tool-')); dirs.push(dir);
-    const clock = { now: NOW }, is = { signedOut: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
+    const clock = { now: NOW }, is = { signedOut: false, locked: false, gone: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
-        get: async (n: SecretName) => (held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
+        get: async (n: SecretName) => (is.locked ? { kind: 'unavailable', reason: 'It is locked.' } as const : is.gone ? { kind: 'missing' } as const : held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
     });
     const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'its price list', asOf: '2026-12-30' } as const;
     const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
@@ -38,8 +40,8 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         provider: 'laravel-cloud', hosts: [], reads: [], ways: [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept: string | null) => ({ ok: true, kept, until: null, sign: async () => ({}) }) }],
         can: { goBack: 'own', costs: true, trialRun: false, buildLogs: true, runLogs: true }, costsEvery: { ms: 3_600_000, price: null },
         services: read('services', { services: [shop, other] }), live: async () => ({ ok: true, live: { service: null, state: clock.now === NOW ? 'a' : 'b' } }),
-        deploys: read('deploys', { deploys: [{ id: 'd-1', commit: COMMIT, branch: 'main', state: 'live', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: true } }] }), health: read('health', { health: { state: 'green', why: 'It answers.', at: NOW } }),
-        logs: async (_s, _ref, of) => { did.read.push(`logs ${JSON.stringify(of)}`); return { ok: true, page: { lines: [{ at: NOW, text: setup.log ?? 'up' }], next: null } }; },
+        deploys: read('deploys', { deploys: ['d-1', 'd-0'].map((id) => ({ id, commit: COMMIT, branch: 'main', state: 'live' as const, startedAt: NOW, endedAt: NOW, why: null, goBack: { can: true as const } })) }), health: read('health', { health: { state: 'green', why: 'It answers.', at: NOW } }),
+        logs: async (_s, _ref, of) => { did.read.push(`logs ${JSON.stringify(of)}`); setup.onLogs?.(is); return { ok: true, page: { lines: [setup.log ?? 'up'].flat().map((text) => ({ at: NOW, text })), next: null } }; },
         costs: async () => (is.signedOut ? { ok: false, why: 'sign-in-again', reason: 'The key was refused.' } : read('costs', { costs: { from: '2026-12-01', to: '2026-12-30', lines: [{ ref: shop.ref, day: null, cost: { amount: '1.50', currency: 'USD' } }, { ref: other.ref, day: null, cost: { amount: '2.25', currency: 'USD' } }], asOf: null, kind: 'billed' } } as const)()),
         fields: read('fields', { fields: [{ field: 'size', label: 'Size', kind: 'choice', needed: true }] }), choices: read('choices', { choices: { listed: true, choices: [{ value: 's-1', label: 'Small', price: { amount: '5', currency: 'USD' }, priceUnit: 'a month' }, { value: 's-2', label: 'Odd', price: null, priceUnit: null }], source: 'the provider', readAt: NOW } }),
         plan: async (_s, want) => { did.wants.push(want); return { ok: true, plan: { trial: null, first: [], steps: setup.steps?.(want) ?? (want.kind === 'destroy' ? want.refs.map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : [step(want.kind === 'go-back' ? 'rollback' : 'deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })]) } }; },
@@ -52,9 +54,9 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter: adapterOf, newestCommit, now: () => clock.now });
     const callers: Record<string, Caller> = { atlas: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir }, birch: { agentId: 'a-2' as AgentId, agentName: 'birch', workspaceId: 'ws-2', workspacePath: dir }, app: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir, kind: 'app' } };
     let auditBroken = false;
-    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
+    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, repos: async (id) => (id === 'ws-1' ? [{ name: 'docs', url: 'https://git.example/team/docs.git', branch: 'main' }, { name: 'no-remote', url: null, branch: null }] : []), audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
     const start = async (): Promise<void> => {
-        await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, CANARY);
+        await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: setup.shared ? ['ws-1', 'ws-2'] : ['ws-1'], expiresAt: null }, CANARY);
         targets.put({ id: 'tgt-1', workspaceId: 'ws-1', accountId: 'acc-1', provider: 'laravel-cloud', name: 'shop', environment: 'Production', repo: { url: 'https://git.example/team/shop.git', branch: 'main', folder: null }, service: shop.ref, deployedBefore: true, adopted: false, managed: true, ...setup.target });
     };
     // The runner asks who the account is only for a provider's own program, so `identity` is not needed here.
@@ -118,7 +120,7 @@ describe('what an agent asks for', () => {
         const w = world({ steps: () => making(w)() }); await w.start();
         const { plan } = (await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web' } })).answer;
         w.clock.now += 1_000;
-        expect((await w.ask({ action: 'apply', plan })).answer).toMatchObject({ state: 'refused', says: expect.stringContaining('Plan it again') as string });
+        expect(await w.ask({ action: 'apply', plan })).toMatchObject({ isError: true, answer: { ok: false, error: expect.stringContaining('Plan it again') as string } });
         expect(w.runner.items()).toEqual([]);
     });
 
@@ -126,7 +128,7 @@ describe('what an agent asks for', () => {
         const w = world({ rules: { deeds: { destroy: 'never' } } }); await w.start();
         const plan = (await w.ask({ action: 'plan', target: 'tgt-1', want: { destroy: ['db-1'] } })).answer;
         expect(plan).toMatchObject({ decides: 'nobody: refused to agents', why: expect.stringContaining('do not let an agent') as string });
-        expect((await w.ask({ action: 'apply', plan: plan.plan })).answer).toMatchObject({ state: 'refused' });
+        expect(await w.ask({ action: 'apply', plan: plan.plan })).toMatchObject({ isError: true, answer: { ok: false, error: expect.stringContaining('do not let an agent') as string } });
         expect([w.runner.items(), w.did.applied]).toEqual([[], []]);
     });
 
@@ -141,6 +143,13 @@ describe('what an agent asks for', () => {
         expect((await w.ask({ action: 'go_back', target: 'tgt-1', deploy: 'd-0' })).answer).toMatchObject({ state: 'running' });
         await w.runner.quiet('tgt-1');
         expect(w.did.wants[0]).toEqual({ kind: 'go-back', deployId: 'd-0' });
+    });
+
+    it('a deploy that is none of this service is not gone back to, and its log is not read', async () => {
+        const w = world(); await w.start();
+        for (const args of [{ action: 'go_back', target: 'tgt-1', deploy: 'd-of-billing' }, { action: 'logs', target: 'tgt-1', deploy: 'd-of-billing' }]) expect(await w.ask(args), args.action).toMatchObject({ isError: true, answer: { error: expect.stringContaining('no such deploy') as string } });
+        expect([w.did.wants, w.did.read.filter((r) => r.startsWith('logs')), w.runner.items()]).toEqual([[], [], []]);
+        expect((await w.ask({ action: 'logs', target: 'tgt-1', deploy: 'd-1' })).answer.ok).toBe(true);
     });
 });
 
@@ -190,7 +199,67 @@ describe('whose it is', () => {
     });
 });
 
+describe('an account that two workspaces have', () => {
+    it('what is a place of the one is not offered to an agent of the other, and not taken in', async () => {
+        const w = world({ shared: true }); await w.start();
+        expect((await w.ask({ action: 'found', account: 'acc-1' }, 'birch')).answer.services.map((s: Answer) => s.service)).toEqual(['app-9']);
+        expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-1' }, 'birch')).isError).toBe(true);
+        expect(w.targets.forWorkspace('ws-2')).toEqual([]);
+    });
+
+    it('nor is a new one of the same name and environment written down there', async () => {
+        const w = world({ shared: true, target: { repo: { url: 'https://git.example/team/docs.git', branch: 'main', folder: null }, workspaceId: 'ws-2' } }); await w.start();
+        expect((await w.ask({ action: 'add', account: 'acc-1', name: 'shop', environment: 'Production', repo: 'https://git.example/team/docs.git', branch: 'main' })).isError).toBe(true);
+        expect(w.targets.forWorkspace('ws-1')).toEqual([]);
+    });
+
+    it('CONTROL: what is a place of nobody is taken in by the one that asks', async () => {
+        const w = world({ shared: true }); await w.start();
+        expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-9' }, 'birch')).answer.ok).toBe(true);
+        expect((await w.ask({ action: 'found', account: 'acc-1' })).answer.services).toEqual([]);
+    });
+});
+
 describe('what comes out', () => {
+    it('the sign-in cannot be read: no answer, for nobody could take it out of one, and nothing is done', async () => {
+        const w = world({ log: `starting with ${CANARY}` }); await w.start();
+        w.is.locked = true;
+        for (const args of [{ action: 'logs', target: 'tgt-1' }, { action: 'targets' }, { action: 'adopt', account: 'acc-1', service: 'app-9' }, { action: 'deploy', target: 'tgt-1' }]) {
+            const { isError, answer } = await w.ask(args);
+            expect([isError, answer.error], args.action).toEqual([true, expect.stringMatching(/could not read the sign-in of Main team.*Nothing was done/)]);
+        }
+        expect([w.did.read, w.did.applied, w.runner.items(), w.targets.forWorkspace('ws-1').length]).toEqual([[], [], [], 1]);
+    });
+
+    it('it cannot be read any more once the provider has answered: the answer stays here, and is not said to be nothing', async () => {
+        const w = world({ log: `starting with ${CANARY}`, onLogs: (is) => { is.locked = true; } }); await w.start();
+        const { isError, answer } = await w.ask({ action: 'logs', target: 'tgt-1' });
+        expect([isError, answer.error]).toEqual([true, expect.stringMatching(/could not read the sign-in of Main team.*look at/)]);
+        expect(w.said.join('')).not.toContain('canary');
+    });
+
+    it('CONTROL: an account that has no sign-in any more holds up nothing: there is none to hide', async () => {
+        const w = world(); await w.start(); w.is.gone = true;
+        expect((await w.ask({ action: 'targets' })).answer).toMatchObject({ ok: true, targets: [{ id: 'tgt-1' }] });
+    });
+
+    it.each(KINDS_OF_KEY)('%s in a log does not reach the agent', async (_what, key) => {
+        const w = world({ log: `it says ${key} and goes on` }); await w.start();
+        const { answer } = await w.ask({ action: 'logs', target: 'tgt-1' });
+        expect(answer.lines[0]).toContain('it says [redacted]');
+        expect(JSON.stringify(answer)).not.toContain(key.slice(-12));
+    });
+
+    it('nor does a private key that a log has over many lines, or that began on the page before', async () => {
+        const body = Array.from({ length: 6 }, (_, i) => `MII${String(i).repeat(61)}`), ends = '-----END PRIVATE KEY-----';
+        for (const log of [['before', '-----BEGIN PRIVATE KEY-----', ...body, 'dGhlLWVuZA==', ends, 'after'], [...body, 'dGhlLWVuZA==', ends, 'after'], [...body]]) {
+            const w = world({ log }); await w.start();
+            const { answer } = await w.ask({ action: 'logs', target: 'tgt-1' }), text = answer.lines.join(' ') as string;
+            expect(text).not.toMatch(/MII|dGhl/);
+            if (log.includes('after')) expect(text).toContain('after');
+            if (log.includes('before')) expect(text).toContain('before');
+        }
+    });
     it('no answer and no line of the record has the sign-in or what is shaped like one, though the provider says it', async () => {
         const w = world({ log: `starting with ${CANARY} and ${SHAPED}, password: ` }); await w.start();
         for (const args of [{ action: 'accounts' }, { action: 'targets' }, { action: 'found', account: 'acc-1' }, { action: 'adopt', account: 'acc-1', service: 'app-9' }, { action: 'targets' }, { action: 'status', target: 'tgt-1' }, { action: 'logs', target: 'tgt-1' }, { action: 'costs', account: 'acc-1' }, { action: 'plan', target: 'tgt-1', want: { kind: 'web' } }, { action: 'deploy', target: 'tgt-1' }]) expect((await w.ask(args)).isError, args.action).toBe(false);
@@ -241,6 +310,7 @@ describe('a place of the workspace', () => {
     it('a new one is only written down; the same twice is refused', async () => {
         const w = world(); await w.start();
         const add = { action: 'add', account: 'acc-1', name: 'docs', environment: 'Production', repo: 'git@git.example:team/docs.git', branch: 'main' };
+        expect((await w.ask({ ...add, repo: 'https://git.example/else/private.git' })).answer.error).toContain('only this workspace\'s own repositories: docs');
         const { target } = (await w.ask(add)).answer;
         expect(w.targets.get(target)).toMatchObject({ service: null, adopted: false, managed: true, deployedBefore: false });
         expect([(await w.ask(add)).isError, (await w.ask({ ...add, name: 'x', repo: 'ext::sh -c x' })).isError, w.did.applied]).toEqual([true, true, []]);

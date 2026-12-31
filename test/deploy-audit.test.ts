@@ -42,7 +42,8 @@ describe('redaction', () => {
 
     it('removes known key formats: DigitalOcean, Vercel, AWS access keys', () => {
         const aws = 'AKIAABCDEFGHIJKLMNOP';
-        const vercel = `vcp_${'Z9'.repeat(12)}`;
+        const vercel = `vcp_${'Z9'.repeat(12)}`, more = [['gh', 'p_'], ['np', 'm_'], ['xo', 'xb-'], ['AI', 'za']].map(([a, b]) => `${a}${b}${'a1B2c3D4e5'.repeat(4)}`);
+        for (const key of more) expect(JSON.stringify(redactSecrets({ note: `it said ${key} twice` }, [])), key.slice(0, 3)).not.toContain(key);
         const out = JSON.stringify(redactSecrets({ a: CANARY, b: `key ${aws} here`, c: vercel }, []));
         for (const s of [CANARY, aws, vercel]) expect(out).not.toContain(s);
     });
