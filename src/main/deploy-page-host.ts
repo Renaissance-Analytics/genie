@@ -99,7 +99,7 @@ export class DeployPageHost {
                 repos,
                 plans: items.filter((i) => i.state === 'waiting').map((item): PagePlan => {
                     const read = planRead(item, { accounts, targets, rulesFor: (t) => rules.rulesFor(t) });
-                    return { id: item.id, placeId: item.targetId, at: item.at, title: deployTitle(read, item.by.kind === 'person' ? null : whoWords(item.by), item.cleans !== null), said: item.said, mine: item.by.kind === 'person', view: deployPlanView(read, now) };
+                    return { id: item.id, placeId: item.targetId, at: item.at, title: deployTitle(read, item.by.kind === 'person' ? null : whoWords(item.by), item.cleans !== null), said: item.said, mine: item.by.kind === 'person', agent: item.by.kind === 'agent' && item.by.workspace === workspaceId ? item.by.name : null, view: deployPlanView(read, now) };
                 }),
                 ended,
                 providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })), variables: a.variables ?? null })),

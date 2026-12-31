@@ -1,7 +1,7 @@
 import type { AccountWarning, CapabilityReading, CloudName, ConnectHow } from './deploy-account.js';
 import { moneyWords, sumMoney, type Money } from './deploy-estimate.js';
 import type { OwnRules } from './deploy-rules.js';
-import type { DeployPlanView } from './deploy-view.js';
+import { deployLines, type DeployPlanView } from './deploy-view.js';
 
 /**
  * THE DEPLOYMENT TAB, AS ITS HOST TELLS IT (Tynn #883). `page` is what the host has by itself and answers at once; what a provider has to be
@@ -48,7 +48,7 @@ export interface PagePlace {
     readonly kind: ServiceKind | null;
 }
 /** A plan that waits for the person. */
-export interface PagePlan { readonly id: string; readonly placeId: string; readonly at: number; readonly title: string; readonly said: string | null; readonly mine: boolean; readonly view: DeployPlanView }
+export interface PagePlan { readonly id: string; readonly placeId: string; readonly at: number; readonly title: string; readonly said: string | null; readonly mine: boolean; /** The agent of this workspace that asked for it, by name. */ readonly agent: string | null; readonly view: DeployPlanView }
 /** How the last plan of a place ended, while it did not end well. */
 export interface PageEnded { readonly placeId: string; readonly at: number; readonly state: 'failed' | 'unknown'; readonly said: string }
 
@@ -243,6 +243,11 @@ const idWords = (of: AskedFor): string[] => [
 export const askForBeside = (kind: BesideKind, of: AskedFor, set: readonly (readonly [string, string])[] = []): string => [
     `Prepare ${BESIDE_NEW[kind]} for ${ofWords(of)}.`, ...idWords(of), ...(set.length === 0 ? [] : [`Picked so far: ${set.map(([k, v]) => `${k} ${v}`).join(', ')}.`]),
     kind === 'domain' ? 'Ask me for the domain.' : 'Show me what there is to pick, with its price, and ask me.', 'Then make one plan with the `deploy` tool. I approve it. Passwords I type myself on the Deployment tab.',
+].join('\n');
+/** A question on a plan that waits; the person writes theirs under it. An agent cannot read a waiting plan, so its steps are here, as the card says them: no value of a setting is among them. */
+export const askAboutPlan = (plan: PagePlan): string => [
+    `About this plan, which waits for me: ${plan.title}.`, ...deployLines(plan.view).map((line) => `- ${line.text}`), `Its target is ${plan.placeId}.`,
+    'Change nothing yet. Answer what I ask here, or make another plan with the `deploy` tool.', '',
 ].join('\n');
 export const askForVersion = (of: AskedFor): string => [`Deploy another version of ${ofWords(of)}.`, ...idWords(of), 'Show me the last commits of that branch and ask me which. Then deploy it with the `deploy` tool.'].join('\n');
 

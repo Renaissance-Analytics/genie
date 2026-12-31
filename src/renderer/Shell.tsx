@@ -957,10 +957,11 @@ function ShellBody({
     };
     /** One workspace's Deployment tab (Tynn #883). */
     const deploymentOf = (workspaceId: string) => {
-        const agent = agentToAsk(workspaceId);
+        const agent = agentToAsk(workspaceId), one = (a: { readonly id: string; readonly name: string }) => ({ name: a.name, run: (text: string, label: string) => askAgent(a.id, text, label) });
+        const to = (name: string) => { const a = snapshot.agents.find((x) => x.workspaceId === workspaceId && x.name === name); return a && one(a); };
         return (
             <ErrorBoundary surface="Deployment" resetKeys={[workspaceId]}>
-                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { name: agent.name, run: (text, label) => askAgent(agent.id, text, label) } : undefined}
+                <DeployTab bridge={deployment} workspaceId={workspaceId} open={deployAt?.workspaceId === workspaceId ? deployAt : undefined} ask={agent && !readOnly ? { ...one(agent), to } : undefined}
                     onSave={(name, text) => saveBytes(name, [new TextEncoder().encode(text)])} />
             </ErrorBoundary>
         );

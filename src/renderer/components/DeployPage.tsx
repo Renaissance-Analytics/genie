@@ -2,7 +2,7 @@ import { Button, Callout, Card, Chart, Dropdown, Icon } from '@particle-academy/
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CAPABILITY_WORDS, endedWords, type ConnectHow } from '../../core/deploy-account.js';
-import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, lastDeploy, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
+import { aboutWords, agoWords, allCostsWords, askAboutPlan, askForVersion, backTo, COSTS_OLD_MS, inOrder, lastDeploy, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, type CloudName } from '../../core/deploy-view.js';
 import { givenDay } from '../day.js';
 import { useOnlyLook } from '../only-look.js';
@@ -25,6 +25,7 @@ import { HostItem, HostMenu } from './HostMenu.js';
  * NOTHING HERE CHANGES A PROVIDER BY ONE PRESS. Every press that would makes a plan, which the person reads with its prices before they say yes.
  * What nobody knows is said so: a grey light, "Not known", never green and never 0.
  */
+interface AskOne { readonly name: string; /** `label`: what the words are for, in a word or two. */ run(text: string, label: string): void }
 export interface DeployTabProps {
     readonly bridge: DeployBridge | undefined;
     readonly workspaceId: string;
@@ -32,7 +33,7 @@ export interface DeployTabProps {
     /** Opened for one place, from elsewhere. `seq`: another opening of the same is one more. */
     readonly open?: { readonly placeId: string; readonly seq: number } | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
-    readonly ask?: { readonly name: string; /** `label`: what the words are for, in a word or two. */ run(text: string, label: string): void } | undefined;
+    readonly ask?: (AskOne & { /** Another agent of this workspace, by its name, while it is here. */ to?(name: string): AskOne | undefined }) | undefined;
     /** Saves a table for the person. Absent: this window cannot. */
     readonly onSave?: ((name: string, text: string) => void) | undefined;
 }
@@ -113,7 +114,7 @@ function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch,
             {ended.map((a) => <NeedsYou key={a.id} account={a} touch={touch} onAgain={may ? () => go({ at: 'connect', provider: a.provider, how: a.how, back: 'list' }) : null} />)}
             {press.refused && !press.refused.key.includes(':') ? <Callout color="red" role="alert" icon={<Icon name="circle-alert" size="sm" />}><p className="text-[13px]">{press.refused.reason}</p></Callout> : null}
             {press.says ? <Callout color="blue" role="status" icon={<Icon name="info" size="sm" />}><div className="flex flex-wrap items-center gap-3 text-[13px]"><p className="min-w-52 flex-1">{press.says.text}</p>{press.says.pageUrl === null ? null : <Button type="button" size="sm" href={press.says.pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open it</Button>}<Button type="button" size="xs" variant="ghost" icon="x" aria-label="Close" onClick={press.putAway} /></div></Callout> : null}
-            {page.plans.map((plan) => <Waiting key={plan.id} plan={plan} workspaceId={workspaceId} press={press} touch={touch} />)}
+            {page.plans.map((plan) => <Waiting key={plan.id} plan={plan} workspaceId={workspaceId} press={press} touch={touch} ask={ask} />)}
             <div data-deploy-places="" className={`rounded-lg border ${LINE}`}>
                 <div className={`${COLS} border-b py-2 text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)] ${NARROW_OFF} ${LINE}`}><span>Service</span><span>Health</span><span>Last deploy</span><span className="text-right">{guest ? '' : 'This month'}</span><span /></div>
                 <ul className="divide-y divide-[var(--border-1)]">
@@ -161,14 +162,14 @@ function NeedsYou({ account, touch, onAgain }: { account: PageAccount; touch: bo
 }
 
 /** A plan that waits, drawn as on the Deck. */
-function Waiting({ plan, workspaceId, press, touch }: { plan: PagePlan; workspaceId: string; press: Pressing; touch: boolean }) {
+function Waiting({ plan, workspaceId, press, touch, ask }: { ask: DeployTabProps['ask']; plan: PagePlan; workspaceId: string; press: Pressing; touch: boolean }) {
     // It stands here, so it is no card over this page as well.
     const item = useMemo((): DeckItem => ({ id: `${DEPLOY_DECK_PREFIX}${plan.id}`, source: 'agent-question', agentId: null, agentName: null, workspaceId, title: plan.title, blocking: false, priority: 'high', at: plan.at, forwardedFrom: null, answer: { kind: 'inline', options: [] }, deploy: plan.view, ...(plan.said === null ? {} : { why: plan.said }) }), [plan, workspaceId]);
     useOnPage([item]);
-    const key = `plan:${plan.id}`, [answer, setAnswer] = useState<string | null>(null);
+    const whom = (plan.agent === null ? undefined : ask?.to?.(plan.agent)) ?? ask, key = `plan:${plan.id}`, [answer, setAnswer] = useState<string | null>(null);
     return (
         <Card data-deploy-waiting={plan.id} className="max-w-3xl border-[var(--warning)]">
-            <DeployPlanCard item={item} plan={plan.view} touch={touch} refusal={press.refused?.key === key ? press.refused.reason : null} answering={press.busy === key ? answer : null}
+            <DeployPlanCard item={item} plan={plan.view} touch={touch} ask={whom ? { name: whom.name, run: () => whom.run(askAboutPlan(plan), 'About this plan') } : undefined} refusal={press.refused?.key === key ? press.refused.reason : null} answering={press.busy === key ? answer : null}
                 onAnswer={(answered, option) => { setAnswer(option); void press.press(key, option === DEPLOY_REJECT ? { do: 'reject', planId: plan.id } : { do: 'approve', planId: plan.id, typed: answered.typed ?? [], manage: option === DEPLOY_APPROVE_MANAGE }); }} />
         </Card>
     );

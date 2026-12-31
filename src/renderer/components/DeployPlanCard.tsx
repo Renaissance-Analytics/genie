@@ -21,6 +21,8 @@ export interface DeployPlanCardProps {
     /** The item goes back with what was typed. */
     onAnswer: (item: DeckItem, optionId: string) => void;
     refusal?: string | null | undefined;
+    /** An agent to ask about it. A notice has the way to its agent above it. */
+    ask?: { readonly name: string; run(): void } | undefined;
     /** The answer that is on its way, where the card stays until it has ended. On the Deck it leaves when it is pressed. */
     answering?: string | null | undefined;
     /** In a card of a set height: all of the plan scrolls as one; the sum, what is lost and the answers stay. */
@@ -60,7 +62,7 @@ export function DeployPlanCard(props: DeployPlanCardProps) {
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
+export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE, doubt = plan.pricesUrls.length > 0;
     const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
     const names = looking ? null : plan.type.map((name) => (
@@ -119,6 +121,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                     <div className="flex flex-wrap items-center gap-2">
                         <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
                         <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                        {ask ? <Button type="button" size={size} variant="ghost" icon="message-square" data-action="ask-about-plan" onClick={ask.run}>Ask {ask.name}</Button> : null}
                         {/* What Approve does besides, where the switch may be scrolled away. */}
                         {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}>{said}</span>}
                     </div>
