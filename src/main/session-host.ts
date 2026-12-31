@@ -219,7 +219,8 @@ import { coverKey, keyRefusedWords } from '../core/account-key.js';
 import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
 import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
-import type { StartWhy } from '../core/start-why.js';
+import { askedFor, type StartWhy } from '../core/start-why.js';
+import { stoppedFirst } from './agent-start.js';
 
 /**
  * THE RUNNING AGENTS — one place that owns sessions, and counts them.
@@ -1815,6 +1816,8 @@ export class SessionHost {
         const stopped = this.#shutdownPending ? this.#stoppedInWait.get(agentId) : undefined;
         if (!stopped) return false;
         this.#stoppedInWait.delete(agentId);
+        // The update brings it back from here on, not the try that the Stop was for.
+        this.#stoppedTries.delete(agentId);
         this.#endedReady.set(agentId, { accepts: stopped.accepts, writing: 0 });
         // Read when its turn comes: the Stop may still be putting them down.
         void this.#keptBecomes(agentId, 'carried', stopped.kept).catch(() => undefined);
@@ -1842,6 +1845,8 @@ export class SessionHost {
         // This start is the newest word on the agent: one a sign-in refused earlier no longer waits to be started.
         this.#blockedStarts.delete(record.id);
         if (existing) return { ok: true };
+        // The person's Stop came after this restart of Genie's had begun: also for one that does not ask (`AgainTry.wanted`).
+        if (!askedFor(how.why) && (this.#stoppedTries.has(record.id) || (this.#shutdownPending && this.#stoppedInWait.has(record.id)))) return { ok: false, reason: stoppedFirst(record.name) };
         // Stopped for an update: not before that is over, and its old process has ended. What is sent meanwhile is kept.
         if (this.#endedReady.has(record.id) ? this.#shutdownPending || this.#ending.has(record.id) : this.#backInWait(record.id)) return { ok: true };
         // A setting/crash replacement of an existing identity must still get its session in the

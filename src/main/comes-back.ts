@@ -1,7 +1,7 @@
 import type { AgentShutdownDrain, EndedAgent } from '../core/agent-shutdown-drain.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { StartRefused } from '../core/start-refused.js';
-import type { StartWhy } from '../core/start-why.js';
+import { askedFor, type StartWhy } from '../core/start-why.js';
 import type { SessionHost } from './session-host.js';
 import type { Store } from './store.js';
 
@@ -24,9 +24,6 @@ export interface ComesBackPorts {
 }
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/** A start, a Restart, or a message that starts it. */
-const BY_HAND: ReadonlySet<StartWhy> = new Set<StartWhy>(['start', 'restart', 'fresh', 'new-driver']);
 
 export class ComesBack {
     readonly #ports: ComesBackPorts;
@@ -61,7 +58,7 @@ export class ComesBack {
     startedHere<T extends { readonly ok: boolean }>(id: AgentId, why: StartWhy | undefined, start: () => T): T {
         const { host, lists } = this.#ports, ran = host.startedIds().includes(id), answer = start();
         // Answered well and not running: it waits for an update, and comes back with the others.
-        if (!ran && answer.ok && BY_HAND.has(why ?? 'start') && host.startedIds().includes(id)) this.#write(() => lists.startedByHand(id));
+        if (!ran && answer.ok && askedFor(why) && host.startedIds().includes(id)) this.#write(() => lists.startedByHand(id));
         return answer;
     }
 
