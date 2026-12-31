@@ -3353,6 +3353,10 @@ async function main(): Promise<void> {
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     notStarted.onChange(() => phoneRegistry.touch());
     own.inbox.onLost(() => phoneRegistry.touch());
+    // The same for the notices about the list of paired devices, and only when one of them changed (Tynn #1733).
+    const devicesNow = () => pairedDevices().map((item) => `${item.id} ${item.why}`).join(' ');
+    let devicesSaid = devicesNow();
+    remoteAccessHost.remote.onChange(() => { const now = devicesNow(); if (now !== devicesSaid) { devicesSaid = now; phoneRegistry.touch(); } });
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
