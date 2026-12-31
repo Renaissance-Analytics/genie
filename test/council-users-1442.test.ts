@@ -326,7 +326,7 @@ describe('AN OLDER GENIE over a council of now', () => {
             expect(rules(record)).toEqual(rules(second));
         }
         expect(kept(r.home, 'SELECT record FROM workflows').map((w) => JSON.parse(w.record!).schema)).toEqual(set.map(() => 'council/workflow.v1'));
-        for (const n of ['button', 'dialog', 'shop']) await r.vote(n, ref);
+        for (const n of ['button', 'dialog', 'shop'] as const) await r.vote(n, ref);
         await r.notices.tick();
         const { ruling, fault } = (await r.store.ruling(r.council.id, ref))!;
         expect([fault, ruling.workflow.digest, ruling.workflow.second]).toEqual([null, recordDigest(set[0].record), recordDigest(set[0].second)]);
