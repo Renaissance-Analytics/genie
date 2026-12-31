@@ -144,7 +144,7 @@ describe('the list', () => {
     it.each([['approve', 'reject'], ['reject', 'approve']])('a plan that waits: %s shows that it works until the host has answered', async (pressed, other) => {
         let answer: (done: Acted) => void = () => undefined;
         const view: DeployPlanView = { provider: 'render', account: 'Main team', service: 'shop', environment: 'Production', steps: [], price: 'No cost', sources: [], pricesUrls: [], first: [], trial: null, why: 'Your rules ask.', keys: null, manage: null, type: [] };
-        await open({ page: pageOf({ plans: [{ id: 'pl-1', placeId: 'p-1', at: NOW, title: 'Deploy shop', said: null, mine: true, view }] }), answers: () => new Promise<Acted>((done) => { answer = done; }) });
+        await open({ page: pageOf({ plans: [{ id: 'pl-1', placeId: 'p-1', at: NOW, title: 'Deploy shop', said: null, mine: true, agent: null, view }] }), answers: () => new Promise<Acted>((done) => { answer = done; }) });
         const at = (id: string) => { const b = q(`[data-deploy-waiting="pl-1"] [data-approval-option="${id}"]`) as HTMLButtonElement; return [b.querySelector('.animate-spin') !== null, b.disabled]; };
         expect([at(pressed), at(other)]).toEqual([[false, false], [false, false]]);
         await click(q(`[data-approval-option="${pressed}"]`));
@@ -152,6 +152,30 @@ describe('the list', () => {
         await act(async () => { answer({ ok: false, reason: 'It cannot be reached.' }); await flush(); });
         expect([at(pressed), at(other)]).toEqual([[false, false], [false, false]]);
         expect(q('[data-approval-refusal]')!.textContent).toBe('It cannot be reached.');
+    });
+
+    it('beside Reject stands the agent that asked for the plan; what the person planned is asked of the agent of this workspace', async () => {
+        const step = { icon: 'plus', does: 'Make database', name: 'orders', detail: 'PostgreSQL 18', price: '$15.00 more a month', short: '+ $15.00', destroys: false, also: [] };
+        const view: DeployPlanView = { provider: 'render', account: 'Main team', service: 'shop', environment: 'Production', steps: [step], price: '$15.00 more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'Your rules ask.', keys: null, manage: null, type: [] };
+        const plan = (id: string, agent: string | null) => ({ id, placeId: 'p-1', at: NOW, title: `Change shop ${id}`, said: null, mine: agent === null, agent, view }), asked: string[][] = [];
+        const run = (name: string) => (text: string, label: string) => { asked.push([name, text, label]); };
+        const w = await open({ page: pageOf({ plans: [plan('one', 'atlas'), plan('two', null), plan('three', 'gone')] }), props: { ask: { name: 'Mira', run: run('Mira'), to: (name) => (name === 'atlas' ? { name, run: run(name) } : undefined) } } });
+        const ask = (id: string) => q(`[data-deploy-waiting="${id}"] [data-action="ask-about-plan"]`);
+        // One that is not here any more: the workspace's.
+        expect(['one', 'two', 'three'].map((id) => ask(id)?.textContent?.trim())).toEqual(['Ask atlas', 'Ask Mira', 'Ask Mira']);
+        expect(q('[data-deploy-waiting="one"] [data-approval-option="reject"]')!.nextElementSibling).toBe(ask('one'));
+        await click(ask('one'));
+        for (const text of ['Change shop one', 'Make database orders. PostgreSQL 18. $15.00 more a month', 'Its target is p-1.']) expect(asked[0]![1]).toContain(text);
+        expect([asked.map(([name, , label]) => [name, label]), w.acts]).toEqual([[['atlas', 'About this plan']], []]);
+    });
+
+    it('where no agent can be asked, or one may only look, there is no such button', async () => {
+        const view: DeployPlanView = { provider: 'render', account: 'Main team', service: 'shop', environment: null, steps: [], price: 'No cost', sources: [], pricesUrls: [], first: [], trial: null, why: 'Your rules ask.', keys: null, manage: null, type: [] };
+        const page = pageOf({ plans: [{ id: 'pl-1', placeId: 'p-1', at: NOW, title: 'Change shop', said: null, mine: true, agent: null, view }] });
+        await open({ page });
+        expect([q('[data-approval-option="reject"]') !== null, q('[data-action="ask-about-plan"]')]).toEqual([true, null]);
+        await open({ page, looking: 'This window only looks.', props: { ask: { name: 'Mira', run: () => undefined } } });
+        expect([q('[data-deploy-waiting="pl-1"]') !== null, q('[data-action="ask-about-plan"]')]).toEqual([true, null]);
     });
 
     it('the record is asked for once, shows that it works, and is handed over; what the host says no to is said', async () => {

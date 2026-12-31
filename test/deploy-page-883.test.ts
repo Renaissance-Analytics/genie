@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agoWords, allCostsWords, backTo, folderWords, inOrder, monthEnd, placeState, runsHere, settingLines, type AccountCosts, type FoundService, type Light, type PlaceNow, type SeenDeploy } from '../src/core/deploy-page.js';
 import { DEPLOY_METHODS, type CallContext } from '../src/core/remote-protocol.js';
 import { answerDeploy, readAct } from '../src/main/deploy-protocol.js';
@@ -114,6 +114,14 @@ describe('the host', () => {
         const accountId = await w.connect();
         expect(await w.act({ do: 'add', place: { ...w.place, accountId } })).toMatchObject({ ok: false, reason: expect.stringContaining('Genie could not read') as string });
         expect(readFileSync(file, 'utf8')).toBe('half');
+    });
+
+    it('a plan says which agent of this workspace asked for it; one from elsewhere, and the person, is none', async () => {
+        const w = pageWorld(), accountId = await w.connect();
+        await w.act({ do: 'add', place: { ...w.place, accountId } });
+        const item = w.deployment.runner.items('ws-1')[0]!, items = vi.spyOn(w.deployment.runner, 'items');
+        const by = async (who: typeof item.by) => { items.mockReturnValue([{ ...item, by: who }]); return (await w.page()).plans.map((p) => p.agent); };
+        expect([await by(item.by), await by({ kind: 'agent', name: 'atlas', workspace: 'ws-1' }), await by({ kind: 'agent', name: 'atlas', workspace: 'ws-2' }), await by({ kind: 'genie' })]).toEqual([[null], ['atlas'], [null], [null]]);
     });
 
     it('a no to a new place leaves nothing in the list', async () => {
