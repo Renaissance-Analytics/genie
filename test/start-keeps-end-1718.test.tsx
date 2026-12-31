@@ -85,16 +85,52 @@ it('a person who scrolls up a part of the way stays there too, in a long chat an
         expect(el.scrollTop, `${n} messages`).toBe(to);
     }
 });
-it('mail comes in above the message just sent, and an old mail goes: as many messages, the same one last, and the chat stays at its end', () => {
-    const mail = (n: number) => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: 'a mail', delivered: true, at: 1_000 * n, mailId: `m${n}` }), own = { id: 'own', who: 'you', from: 'you', text: 'my message', delivered: false, at: 99_000 };
-    show([...rows(1, 10), mail(11), mail(12), mail(13), own]);
+/** A chat before and after one new picture: so many mails come in above the message just sent, with `under` rows between them. */
+const mail = (n: number) => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: 'a mail', delivered: true, at: 1_000 * n, mailId: `m${n}` });
+const own = { id: 'own', who: 'you', from: 'you', text: 'my message', delivered: false, at: 999_000 };
+const mailComes = (n: number, under: number, full: boolean) => {
+    const said = rows(1, 10), old = Array.from({ length: 45 }, (_, i) => mail(100 + i)), come = Array.from({ length: n }, (_, i) => mail(200 + i)), last = rows(300, under);
+    return { before: [...said, ...old, ...last, own], after: [...said, ...(full ? old.slice(n) : old), ...come, ...last, own] };
+};
+for (const full of [true, false]) for (const under of [0, 15]) for (const n of [1, 9, 40]) {
+    const what = `${n} mails in one picture, ${under} rows between them and the message just sent, ${full ? 'as many old ones go' : 'none goes'}`;
+    it(`${what}: a chat at its end stays there`, () => {
+        const { before, after } = mailComes(n, under, full);
+        show(before);
+        const el = scroller();
+        el.scrollTop = el.scrollHeight; moved(el);
+        const end = el.scrollTop;
+        expect(end, 'CONTROL').toBe(before.length * HIGH - VIEW);
+        // What the browser does as rows above go: it holds what is in view in place.
+        el.scrollTop = end - n * HIGH;
+        show(after);
+        moved(el);
+        expect(el.scrollTop).toBe(after.length * HIGH - VIEW);
+        show([...after, ...rows(900, 1)]);
+        expect(el.scrollTop, 'and goes on to follow').toBe((after.length + 1) * HIGH - VIEW);
+    });
+    it(`${what}: CONTROL, a person who scrolled up stays where they are`, () => {
+        const { before, after } = mailComes(n, under, full);
+        show(before);
+        const el = scroller();
+        el.scrollTop = el.scrollHeight; moved(el);
+        el.scrollTop = 700; moved(el);
+        show(after);
+        moved(el);
+        expect(el.scrollTop).toBe(700);
+    });
+}
+it('the last message grows, or the one above it, and their number stays: a chat at its end stays there', () => {
+    let said = [...rows(1, 10), own];
+    show(said);
     const el = scroller();
     el.scrollTop = el.scrollHeight; moved(el);
-    expect(el.scrollTop, 'CONTROL').toBe(1_000);
-    // What the browser does as a row above goes: it holds what is in view in place.
-    el.scrollTop = 900;
-    show([...rows(1, 10), mail(12), mail(13), mail(14), own]);
-    expect(el.scrollTop).toBe(1_000);
+    for (const at of [9, 10]) {
+        more += 60;
+        said = said.map((m, i) => (i === at ? { ...m, text: `${m.text} and more` } : m));
+        show(said);
+        expect(el.scrollTop).toBe(700 + more);
+    }
 });
 it('older messages asked for in a short chat: what is below then has the way down to it', () => {
     show(rows(21, 1));
