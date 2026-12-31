@@ -26,6 +26,8 @@
  * WHOM THE UPDATE WAITS FOR (Tynn #1535), with idle and working agents together: only those are named, the others are a count, in the
  * wait and after it.
  *
+ * WHAT THE HOST IS AT WHILE IT STOPS (Tynn #1684): a sentence of its own, there only while it stops, with everything still in the window.
+ *
  * Out: <out>/<name>.png and measure.json. Exit 0 every check passed, 1 one failed, 2 cannot run.
  */
 import { spawnSync } from 'node:child_process';
@@ -86,6 +88,8 @@ const pageOf = (view) => ui('updates.html')
     .replace('/*GENIE_UPDATES*/null', JSON.stringify(view).replace(/</g, '\\u003c'))
     // The launcher's webview has window.ipc (wry); this window is told what the page says instead.
     .replace('<script>\n(function', '<script>window.ipc={postMessage:function(m){(window.__said=window.__said||[]).push(JSON.parse(m))}};</script>\n<script>\n(function');
+const SAVING = 'Saving a copy of the agents’ mail. On a busy disk this can take a minute.';
+const saying = (n, waiting = 0) => { const v = waitView('stopping', n, waiting); return { ...v, hostUpdate: { ...v.hostUpdate, said: SAVING } }; };
 const work = mkdtempSync(join(tmpdir(), 'updates-fixture-'));
 
 const SHOTS = [
@@ -104,6 +108,9 @@ const SHOTS = [
     { name: 'host-waits-for-1-of-14', width: 520, height: 640, open: false, waits: { rows: ['builder-2'], ready: '13 other agents are ready.' }, view: waitView('draining', 14, 1) },
     { name: 'host-waits-for-3-of-30-short', width: 520, height: 569, open: false, waits: { rows: ['builder-2', 'reviewer-3', 'writer-4'], ready: '27 other agents are ready.' }, view: waitView('draining', 30, 3) },
     { name: 'host-waits-for-nobody', width: 520, height: 640, open: false, waits: { rows: [], ready: '14 agents are ready.' }, view: waitView('draining', 14, 0) },
+    { name: 'host-stopping-14', width: 520, height: 640, open: false, waits: { rows: [], ready: 'All 14 agents are stopped at a safe point.', said: null }, view: waitView('stopping', 14, 0) },
+    { name: 'host-stopping-says-14', width: 520, height: 640, open: false, waits: { rows: [], ready: 'All 14 agents are stopped at a safe point.', said: SAVING }, view: saying(14) },
+    { name: 'host-stopping-says-30-short', width: 520, height: 569, open: false, waits: { rows: ['builder-2', 'reviewer-3', 'writer-4'], ready: 'All 27 agents are stopped at a safe point.', said: SAVING }, view: saying(30, 3) },
     { name: 'host-swapping-14', width: 520, height: 640, open: false, waits: { rows: [], ready: 'All 14 agents are stopped at a safe point.' }, view: waitView('swapping', 14, 0) },
     { name: 'host-starting-14', width: 520, height: 640, open: false, waits: { rows: [], ready: '14 agents are coming back.' }, view: waitView('starting', 14, 0) },
     ...[14, 15, 30].flatMap((n) => [640, 569].flatMap((height) => [
@@ -168,7 +175,7 @@ app.whenReady().then(async () => {
             const host = document.querySelector('#ulist [data-track="host"]'), earlier = host && host.querySelector('.earlier');
             const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
             const pill = document.getElementById('ready-pill');
-            const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, foot: box(document.querySelector('#s-host .foot')) };
+            const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, said: (() => { const e = document.getElementById('host-said'); return e?.textContent || null; })(), bar: box(document.getElementById('host-bar')), foot: box(document.querySelector('#s-host .foot')) };
             return { waited, tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button') && host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
                 vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
@@ -209,6 +216,7 @@ for (const m of measured) {
     check(m.docHeight <= m.vh, `${m.name}: the page is no taller than its window (${m.vh})`, { docHeight: m.docHeight });
     if (m.waits) {
         check(m.screen.join() === 's-host' && JSON.stringify(m.waited.rows) === JSON.stringify(m.waits.rows) && m.waited.ready === m.waits.ready, `${m.name}: names only whom the update waits for, and counts the others`, m.waited);
+        check(m.waited.said === (m.waits.said ?? null), `${m.name}: says what the host is at only while it stops`, m.waited.said);
         check(m.waited.foot.bottom <= m.vh, `${m.name}: the foot is in the window`, m.waited.foot);
         continue;
     }
@@ -234,5 +242,7 @@ for (const m of measured) {
     if (!m.open) check(!NAMES.some((n) => (m.phpText ?? '').includes(n)) && /Used by 38 processes/.test(m.phpText ?? ''), `${m.name}: the row says how many, naming none`, (m.phpText ?? '').slice(0, 160));
     else check(m.clicked && m.names?.count === 38 && m.names.scroll > m.names.client, `${m.name}: Show all lists all 38 in a list that scrolls`, m.names);
 }
+const bars = ['host-stopping-14', 'host-stopping-says-14', 'host-swapping-14'].map((name) => measured.find((m) => m.name === name)?.waited.bar?.top);
+check(bars.every((top) => top > 0 && top === bars[0]), 'the progress bar stays where it is when the host says what it is at', bars);
 console.log(failed === 0 ? '\nUPDATES FIXTURE OK' : `\nUPDATES FIXTURE: ${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);
