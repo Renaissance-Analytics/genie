@@ -137,6 +137,7 @@ import type { RemoteHost } from './remote-host.js';
 import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
+import { comeBackAfterSuddenEnd } from './sudden-end.js';
 import { SafeMode } from './safe-mode-host.js';
 import { SessionRecord } from './session-record.js';
 import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
@@ -239,7 +240,7 @@ import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
 import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
-import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART, RESUME_AFTER_SUDDEN_END } from '../core/upgrade-drain.js';
 import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
@@ -371,7 +372,7 @@ import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { startMachineStatus } from './managed-status.js';
-import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
+import { MACHINE_ENV, MachineReport, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
 import { APPROVAL_SWEEP_MS, ApprovalQueue, SWITCH_ANSWERS } from './approval-queue.js';
@@ -594,7 +595,7 @@ async function main(): Promise<void> {
     // Its beat written off this host's thread (Tynn #538): a synchronous one held it 233 ms under a build's disk load.
     // The clean end of the run before stays until this host SERVES (Tynn #1153): a launcher that ends it before that starts the
     // build before it, and that one is not after a crash. An exit of its own before then is one, and takes the marker along.
-    const safeMode = SafeMode.open(runtime, { asyncBeat: true, untilServed: build, machineBootedAt: () => Date.now() - uptime() * 1000, log: (line) => { say(line); lifecycleLog(line); }, cause: () => previousRunCause(join(runtime, 'crash'), parseHostRecord(readOrNull(recordFile))?.startedAt ?? null) });
+    const safeMode = SafeMode.open(runtime, { asyncBeat: true, unattended: managed !== null, untilServed: build, machineBootedAt: () => Date.now() - uptime() * 1000, log: (line) => { say(line); lifecycleLog(line); }, cause: () => previousRunCause(join(runtime, 'crash'), parseHostRecord(readOrNull(recordFile))?.startedAt ?? null) });
     process.once('exit', () => safeMode.endedBeforeServing());
     const safeNow = () => safeMode.active();
     // THE CRASH STATE (Tynn #386): the previous run's newest record (its host.json is still the old one here) and, after a
@@ -1764,6 +1765,12 @@ async function main(): Promise<void> {
         workstationId: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
         on: () => remoteOn(), say: (workstationId, on) => tynnCallsOf(workstationId).remoteAccess(on), schedule: inMs,
     });
+    // Its owner is told that it was cut off, and whether its agents wait, with no window open to it (Tynn #1650).
+    if (managed) {
+        const endsReport = new MachineReport({ workstationId: () => managed.workstationId, what: () => safeMode.suddenEnds()!, say: (workstationId, ends) => tynnCallsOf(workstationId).suddenEnds(ends, () => { safeMode.told(ends.order); }), schedule: inMs });
+        safeMode.onChange(() => { endsReport.check(); });
+        endsReport.check();
+    }
     // NOBODY SITS HERE (Tynn #1567): this machine signs in to Tynn by itself, and again whenever that sign-in ends.
     let machineSignIn: MachineSignIn | null = null;
     if (managed) void tynnOpening.then((account) => { machineSignIn = new MachineSignIn({ account, ask: () => tynnCallsOf(managed.workstationId).signIn(), schedule: inMs, log: (line) => { say(line); lifecycleLog(line); } }); machineSignIn.start(); }, () => {});
@@ -4565,7 +4572,7 @@ async function main(): Promise<void> {
     host.subscribe(() => { lastBusy = Date.now(); });
     // THE HOST'S SIGN OF LIFE (safe mode): when, and which agents have a session — what the next start reads if this run
     // dies. Small and atomic; unref'd, so it never holds a host that is otherwise done.
-    startBeat({ started: () => host.startedIds(), onChange: (l) => host.subscribe(() => l()), beat: (ids) => { safeMode.beat(ids); } });
+    startBeat({ started: () => host.startedIds(), ...(managed ? { midTurn: () => host.startedIds().filter((id) => host.inTurn(id)) } : {}), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } });
     /*
      * EVERY PROCESS THE WINDOW STARTS, STARTED HERE (the host split, P2.1; plan §11a): #1405's spawn host as THIS
      * process's children — `processes` (exec, streams, supervised ptys) and `terminals` (interactive shells) — so a site,
@@ -4624,6 +4631,8 @@ async function main(): Promise<void> {
     bootStep('spawn hosts', stepAt);
     // A host started late on purpose, for the real-window test only (host-wait-window.ts testReadyDelayMs).
     await sleepFor(testReadyDelayMs(process.env));
+    // A cloud workstation that ended suddenly had no time to write down who ran (Tynn #1618): its last sign of life says it.
+    await comeBackAfterSuddenEnd(registryStore, safeMode.comingBack()).catch((error: unknown) => { const line = `the agents to start again after the sudden end could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
     // Read before anything can start one: who the last host's end recorded.
     restoreStates.expect(await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]).then((lists) => lists.flat().filter((id) => hostRegistry.find(id) !== null), () => []));
     // From here on this host is a run of its own (Tynn #1153): its end without a clean one is a crash.
@@ -4672,15 +4681,16 @@ async function main(): Promise<void> {
                 await toolServerWaits.hold(record.name);
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
+                const goOn = safeMode.comingBack()?.midTurn.includes(record.id) === true ? RESUME_AFTER_SUDDEN_END : RESUME_AFTER_RESTART;
                 const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
                 if (!started.ok) {
                     restoreStates.failed(record.id, started.reason);
                     phoneRegistryNow?.touch();
-                    if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
+                    if (resume) await host.recordOwed(record.id, goOn, 'genie');
                     throw new Error(started.reason);
                 }
                 // What was held over the restart goes first, then the word to go on (Tynn #1535).
-                await host.deliverKept(record.id, resume ? { text: RESUME_AFTER_RESTART, by: 'genie' } : undefined);
+                await host.deliverKept(record.id, resume ? { text: goOn, by: 'genie' } : undefined);
             },
             log: (line) => { say(line); lifecycleLog(line); },
         }).then(async (outcome) => {

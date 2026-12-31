@@ -61,28 +61,80 @@ async function openProcessLog(state: FeatureState, ports: HostingFeaturePorts): 
  * when Genie has just started a dozen sites and every supervisor transition asked for another snapshot. Now: one read at
  * a time (a snapshot asked for while one is in flight joins it), and a snapshot waits at most this long for it before it
  * goes out with the LAST read Docker gave; when the read lands, `onEngineStatusesLate` asks for a fresh push.
+ *
+ * A quarter of a second (Tynn #1629). It was one and a half, and on a machine whose Docker takes one to two seconds for each answer nearly
+ * every picture waited that long: of 5,238 that took over a second in two days, 4,815 took between 1 and 2 s.
  */
-export const ENGINE_STATUS_WAIT_MS = 1_500;
-const engineReads = new WeakMap<object, { last?: EngineStatusView[]; inFlight?: Promise<EngineStatusView[]> }>();
+export const ENGINE_STATUS_WAIT_MS = 250;
+
+/** One look at Docker, and what Genie knew when it began. */
+interface EngineRead {
+    readonly nth: number;
+    /** Each engine's change mark then (service-registry.ts `changeMark`): what is said of it counts while the mark is the same. */
+    readonly marks: ReadonlyMap<string, number | null>;
+    /** Docker was down then, or still when it landed: that it does not run says nothing any more once it has started. */
+    down: boolean;
+    views: ReadonlyMap<string, EngineStatusView>;
+    /** It is through, and `views` are what it said. */
+    readonly landed: Promise<void>;
+}
+const engineReads = new WeakMap<object, { nth: number; newest?: EngineRead; last?: EngineRead }>();
+
+const DOCKER_READING = 'Docker has started. Genie is reading this service’s state.';
+const STATE_READING = 'Genie is reading this service’s state.';
+
+/**
+ * WHAT THE ROWS SAY NOW (Tynn #1629): the registry's own engines, each with what Docker said last of it. An engine that Genie is
+ * changing, or has changed since that look began, or that is new since, is being read; one that was removed has no row, whatever the look says.
+ */
+function engineRows(services: HostingFeatureServices, last: EngineRead): EngineStatusView[] {
+    const started = last.down && services.dockerView() === null;
+    return services.engines.list().map((instance): EngineStatusView => {
+        const said = last.views.get(instance.id);
+        if (said === undefined) return { instance, status: 'reading', note: STATE_READING };
+        if (said.status === 'docker-not-running') return started ? { instance, status: 'reading', note: DOCKER_READING } : { ...said, instance };
+        const mark = services.engines.changeMark(instance.id);
+        if (mark === null || mark !== last.marks.get(instance.id)) return { instance, status: 'reading', note: STATE_READING, before: said.status };
+        return { ...said, instance };
+    });
+}
+
+/** Whether a picture may wait for this look: nothing it was asked about has changed, or come, since it began. */
+function stillCounts(services: HostingFeatureServices, read: EngineRead): boolean {
+    if (read.down && services.dockerView() === null) return false;
+    return services.engines.list().every((i) => {
+        const mark = services.engines.changeMark(i.id);
+        // Being changed at this moment: no look says how that ends. The change's end asks for one (`onChanging`).
+        return mark === null ? read.marks.has(i.id) : read.marks.get(i.id) === mark;
+    });
+}
 
 async function engineStatusesWithin(services: HostingFeatureServices, ports: HostingFeaturePorts): Promise<EngineStatusView[]> {
     let entry = engineReads.get(services);
-    if (!entry) { entry = {}; engineReads.set(services, entry); }
+    if (!entry) { entry = { nth: 0 }; engineReads.set(services, entry); }
     const e = entry;
-    const read = e.inFlight ?? (e.inFlight = services.engineStatuses().then(
-        (views) => { e.last = views; return views; },
-    ).finally(() => { delete e.inFlight; }));
-    const prior = e.last;
-    if (prior === undefined) return read;
+    const look = (): EngineRead => {
+        e.nth += 1;
+        const marks = new Map(services.engines.list().map((i) => [i.id, services.engines.changeMark(i.id)] as const)), down = services.dockerView() !== null;
+        const read: EngineRead = { nth: e.nth, marks, down, views: new Map(), landed: services.engineStatuses().then((views) => {
+            // Of one that was being changed when the look began it says something halfway: what it was before stands.
+            read.views = new Map(views.map((v) => [v.instance.id, (marks.get(v.instance.id) === null ? e.last?.views.get(v.instance.id) : undefined) ?? v]));
+            read.down = down || services.dockerView() !== null;
+            if (e.last === undefined || e.last.nth < read.nth) e.last = read;
+        }).finally(() => { if (e.newest === read) delete e.newest; }) };
+        return read;
+    };
+    const read = e.newest && stillCounts(services, e.newest) ? e.newest : (e.newest = look());
+    if (e.last === undefined) { await read.landed; return engineRows(services, e.last ?? read); }
     const late = Symbol('late');
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const first = await Promise.race([read.catch(() => late), new Promise<typeof late>((r) => { timer = setTimeout(() => r(late), ports.engineStatusWaitMs ?? ENGINE_STATUS_WAIT_MS); })]);
+    const first = await Promise.race([read.landed.catch(() => late), new Promise<typeof late>((r) => { timer = setTimeout(() => r(late), ports.engineStatusWaitMs ?? ENGINE_STATUS_WAIT_MS); })]);
     clearTimeout(timer);
-    if (first !== late) return first as EngineStatusView[];
+    const shown = engineRows(services, e.last);
     // Only when Docker's answer CHANGES what was shown: a push builds a snapshot, which reads Docker again, so a Docker
     // that is merely slow would otherwise push forever.
-    read.then((views) => { if (JSON.stringify(views) !== JSON.stringify(prior)) ports.onEngineStatusesLate?.(); }, () => {});
-    return prior;
+    if (first === late) read.landed.then(() => { if (JSON.stringify(engineRows(services, e.last!)) !== JSON.stringify(shown)) ports.onEngineStatusesLate?.(); }, () => {});
+    return shown;
 }
 
 /** Every site's PHP pin — what the PHP versions list shows as "used by" and a removal is refused against. */
