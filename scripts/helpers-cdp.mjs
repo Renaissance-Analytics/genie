@@ -284,8 +284,12 @@ try {
     check('5b. one more is counted, and it stays folded', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null), await textOf('[data-helpers-count]'));
     await goTo('genie://dashboard');
     await there('[data-surface="dashboard"]');
+    // The chat stays open beside every page: only another agent's takes its place, and then the fold is read again.
+    await goTo(`genie://agent/${AGENTS.planner}?tab=changes`);
+    await there(`[data-chat-subject="${AGENTS.planner}"]`);
     await goTo(`genie://agent/${AGENTS.builder}?tab=changes`);
-    check('5c. and after another page', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null));
+    await there(`[data-chat-subject="${AGENTS.builder}"]`);
+    check('5c. and after another page and another agent', await says('[data-helpers-count]', '6 helpers') && await ev(() => document.querySelector('[data-helpers-list]') === null));
 
     say('6. twelve');
     write('planner', words('Each part of the pages has a helper.'));

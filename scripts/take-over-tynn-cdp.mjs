@@ -46,7 +46,7 @@ if (!WIN && !process.env.XDG_RUNTIME_DIR) { console.error('cannot run: no XDG_RU
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'take-over-tynn'));
-const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9521);
+const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9593);
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'VM Person', email: 'vm@example.invalid' };
 const PROJECT = 'vm-project-1';
