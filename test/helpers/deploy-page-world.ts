@@ -19,7 +19,7 @@ export interface Setup { readonly services?: readonly ServiceReading[]; readonly
 export function pageWorld(setup: Setup = {}) {
     const home = mkdtempSync(join(tmpdir(), 'deploy-page-')); dirs.push(home);
     const held = new Map<string, string>(), did = { applied: [] as string[], wants: [] as Want[] }, clock = { now: NOW };
-    const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'its price list', asOf: '2026-12-30' } as const;
+    const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'its price list', asOf: '2026-12-30' } as const;
     const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource']): ProviderStep => ({ kind, resource, with: {}, price: free });
     const shop: ServiceReading = { ref: { id: 'app-1', kind: 'app', name: 'shop' }, environment: 'Production', production: true, repo: { url: 'git@git.example:team/shop.git', branch: 'main', folder: null }, url: 'https://shop.example', pageUrl: 'https://cloud.example/app-1', region: null, resources: [{ id: 'db-1', kind: 'database', name: 'orders' }], lastDeploy: { id: 'd-2', commit: COMMIT, branch: 'main', state: 'live', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: false, why: 'live' } } as unknown as ServiceReading['lastDeploy'] };
     const adapterOf = (provider: CloudProvider, who: string): ProviderAdapter => ({
