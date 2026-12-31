@@ -85,6 +85,17 @@ it('a person who scrolls up a part of the way stays there too, in a long chat an
         expect(el.scrollTop, `${n} messages`).toBe(to);
     }
 });
+it('mail comes in above the message just sent, and an old mail goes: as many messages, the same one last, and the chat stays at its end', () => {
+    const mail = (n: number) => ({ id: `m${n}`, who: 'mail', from: 'wren → atlas', text: 'a mail', delivered: true, at: 1_000 * n, mailId: `m${n}` }), own = { id: 'own', who: 'you', from: 'you', text: 'my message', delivered: false, at: 99_000 };
+    show([...rows(1, 10), mail(11), mail(12), mail(13), own]);
+    const el = scroller();
+    el.scrollTop = el.scrollHeight; moved(el);
+    expect(el.scrollTop, 'CONTROL').toBe(1_000);
+    // What the browser does as a row above goes: it holds what is in view in place.
+    el.scrollTop = 900;
+    show([...rows(1, 10), mail(12), mail(13), mail(14), own]);
+    expect(el.scrollTop).toBe(1_000);
+});
 it('older messages asked for in a short chat: what is below then has the way down to it', () => {
     show(rows(21, 1));
     const el = scroller();
