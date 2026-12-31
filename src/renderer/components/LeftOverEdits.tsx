@@ -73,7 +73,7 @@ export function LeftOverEdits({ nameOf }: { nameOf: (at: string) => string | nul
     return (
         <section data-left-over="" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4">
             <div className="flex flex-wrap items-start gap-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-56 flex-1">
                     <h2 className="text-sm font-semibold">Unsaved edits that are left over</h2>
                     {here.length > 0 ? <p className="text-xs text-[var(--fg-3)]">In {count(here)} of workspaces that have not been in Genie for 30 days. To use them, add the workspace again. Genie removes nothing by itself.</p> : null}
                 </div>
@@ -84,7 +84,7 @@ export function LeftOverEdits({ nameOf }: { nameOf: (at: string) => string | nul
             {unknown.map(({ at, edits }) => (
                 <div key={at} data-left-over-unknown={at} className="flex flex-col gap-2 pt-1">
                     <div className="flex flex-wrap items-start gap-3">
-                        <p className="min-w-0 flex-1 text-xs text-[var(--fg-3)]">{unknownWords(edits, at, at === machine, calledBy(nameOf, at))}</p>
+                        <p className="min-w-56 flex-1 text-xs text-[var(--fg-3)]">{unknownWords(edits, at, at === machine, calledBy(nameOf, at))}</p>
                         <Button size="sm" type="button" variant="ghost" className="border border-[var(--border-2)]" data-action="left-over-remove-unchecked" onClick={() => ask(edits, at, false)}>Remove without checking</Button>
                     </div>
                     <Edits edits={edits} />

@@ -139,5 +139,9 @@ it('one that was edited and not saved opens with that again, read beside the win
     await o.ready();
     expect([beside, (at.shown as WorkbookData).sheets[0]?.cells.B1?.value, o.dirty]).toEqual([1, 'note', []]);
     expect(await o.saves()).toBe(true);
-    expect(o.written.map((w) => [bytesToBase64(w.bytes) === now.base64, w.expected])).toEqual([[true, 'sha:first']]);
+    // Written anew on Save, so the file is compared by what is in it, cell by cell, not by its bytes.
+    const cellsOf = (bytes: Uint8Array) => workbookFromBytes('berths.xlsx', bytes).workbook.sheets.map((s) => [s.name, s.cells]);
+    expect(o.written.map((w) => w.expected)).toEqual(['sha:first']);
+    expect(cellsOf(o.written[0]!.bytes)).toEqual(cellsOf(base64ToBytes(now.base64)));
+    expect(workbookFromBytes('berths.xlsx', o.written[0]!.bytes).workbook.sheets[0]?.cells).toMatchObject({ A1: { value: 'North' }, B1: { value: 'note' } });
 });

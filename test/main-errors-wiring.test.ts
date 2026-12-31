@@ -50,7 +50,7 @@ describe('main.ts wires the error policy', () => {
         expect(src).toContain('featureEffectNow = ownFeatureUi;');
         // Tynn #693: the Deck's actions on a recorded error, each reaching the book: Dismiss, the host copy made now, the log.
         expect(ports).toMatch(/^\s*mainErrors: \{$/m);
-        expect(ports).toMatch(/^\s*dismiss: \(id\) => dismissMainError\(mainErrors, id, \(update\) => clearFailedUpdate\(update\.at\), \(\) => \{ lostEdits\?\.dismiss\(\); \}\),$/m);
+        expect(ports).toMatch(/^\s*dismiss: \(id\) => dismissMainError\(mainErrors, id, \(update\) => clearFailedUpdate\(update\.at\), \(\) => \{ lostEdits\?\.dismiss\(\); \}, \(\) => \{ unsavedShelf\?\.leftOverTold\(\); \}\),$/m);
         expect(ports).toMatch(/^\s*retryHostCopy: \(id\) => retryHostCopy\(mainErrors, id, \(\) => remakeHostCopy\(\)\),$/m);
     });
 });

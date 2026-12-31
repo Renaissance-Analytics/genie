@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPEARS_MS, CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_PERSON_CLOSES, type ClosePorts } from '../src/core/close-question.js';
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
-import { dismissedByTime } from '../src/core/genie-notices.js';
+import { EMPTY_NOTICES, noticeReducer, noticeView } from '../src/core/genie-notices.js';
 import { MainErrorBook, SHOW_LEFT_OVER_OPTION, dismissMainError } from '../src/core/main-errors.js';
 import { UnsavedShelf, type LostEdit, type UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { LostEdits } from '../src/main/lost-edits.js';
@@ -161,7 +161,9 @@ describe('a workspace that is gone', () => {
         const [item, ...more] = book.deckItems();
         expect(more).toEqual([]);
         expect(item).toMatchObject({ notice: 'action', title: 'Unsaved edits in a.txt, b.docx are still kept. Their workspace has not been in Genie for 30 days.\nGenie removes nothing by itself. To use them, add the workspace again. They are in Settings, under Storage.', answer: { options: [{ id: SHOW_LEFT_OVER_OPTION, label: 'Show these edits' }, { id: 'dismiss', label: 'Dismiss' }] } });
-        expect(dismissedByTime(item!)).toBe(false);
+        // It stays until the person answers it: the window gives it no time.
+        const stack = noticeView(noticeReducer(EMPTY_NOTICES, { kind: 'items', items: [item!], onBoard: new Set(), dnd: false }), [item!], new Set());
+        expect([stack.shown, stack.timed]).toEqual([[item], []]);
         const other = book.record('agent-host', new Error('lost')).error.id;
         await dismissMainError(book, other, async () => {}, () => {}, told);
         expect(told).not.toHaveBeenCalled();
