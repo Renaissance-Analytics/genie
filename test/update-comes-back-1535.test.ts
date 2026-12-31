@@ -232,6 +232,8 @@ describe('a Stop during the wait', () => {
         await g.host.ended(atlas.id);
         await new Promise((r) => { setTimeout(r, 100); });
         expect(g.of(atlas.id)).toHaveLength(1);
+        // The list is written one change after the other; a slow disk takes longer than the moment above.
+        await g.back.written();
         expect(await g.store.readRunningAtQuit()).toEqual([]);
         expect(g.said).toEqual([]);
         // And it can be started: nothing holds it any more.
