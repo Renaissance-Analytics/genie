@@ -152,6 +152,8 @@ describe('flows during an update', () => {
         await expect.poll(() => old.store.get(flow.id)!.inFlight?.notBegun).toEqual(['b']);
         expect(commands).toEqual(['first']);
         old.scheduler.stop();
+        // The new host reads what is on the disk, and the old one ends once its saves are there (genie-host, `savesSettled`).
+        expect(await savesSettled(30_000)).toBe(0);
 
         const h2 = hold(), next = await engine(h2);
         await next.scheduler.resumeInterrupted();
