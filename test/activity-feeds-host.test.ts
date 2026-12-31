@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActivityFeed } from '../src/core/activity-feed.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -131,8 +131,8 @@ describe('the feed is PUSHED when the session changes', () => {
         const { feeds, pushed } = feedsOf();
         feeds.feedFor(a.id);
         // The history is read from disk once and ANNOUNCED when it lands; the feed follows it.
-        await new Promise((r) => setTimeout(r, 50));
-        flush();
+        // Waited for, not timed: a busy machine takes longer than any fixed pause.
+        await vi.waitFor(() => { flush(); expect(pushed.some((x) => x.agentId === a.id && x.items.length > 0)).toBe(true); }, { timeout: 10_000, interval: 20 });
         const f = pushed.filter((x) => x.agentId === a.id).at(-1) ?? feeds.feedFor(a.id);
         expect(f.running).toBe(false);
         expect(f.items.map((i) => i.kind)).toEqual(['finished', 'reply', 'prompt']);

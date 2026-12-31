@@ -477,12 +477,12 @@ export class TynnAccount implements TynnAccountPort {
      * 401/419 (Tynn never sends them; an explicit auth refusal if anything ever does) still forget at once: the account
      * stays signed out until it is paired again, which is what a revocation means.
      */
-    /** `true`: the first no since Tynn last said yes. */
+    /** `true`: the first no since Tynn last said yes, and a second look is set. */
     #unconfirmed(credential: Credential): boolean {
         const held = this.#no?.credential === credential ? this.#no : null;
         this.#answered();
         this.#set(null, this.host(), held?.due ? endedId(credential) : this.#ended, this.#lost === 'unreachable' ? null : this.#lost);
-        if (held || !this.#ports.schedule) return held === null;
+        if (held || !this.#ports.schedule) return false;
         this.#settled();
         const no = { credential, due: false, cancel: () => {} };
         this.#no = no;
