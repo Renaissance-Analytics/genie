@@ -245,6 +245,22 @@ describe('the window', () => {
         expect(document.body.textContent).toContain('no browser could be opened');
     });
 
+    it('once the sign-in is started, Tynn’s settings and the bar say so in the same words, and both open the page again (Tynn #1654)', () => {
+        const WAITING = 'Waiting for you to sign in in the browser';
+        const there = { route: 'genie://settings/tynn', servable: ['settings'] };
+        const started = features('one'), page = (): HTMLElement => host.querySelector<HTMLElement>('[data-tynn-sign-in]')!;
+        const words = (): unknown[] => [bar()?.textContent?.includes(WAITING), page().querySelector('[role="status"]')?.textContent ?? null, bar()?.querySelector('[data-action="tynn-ended-sign-in"]')?.textContent, page().querySelector('[data-action="tynn-sign-in"]')?.textContent];
+        show(started, there);
+        expect(words()).toEqual([false, null, 'Sign in', 'Open Tynn in your browser']);
+        const tynn = { ...started.integrations!.tynn, signInUrl: 'https://tynn.example/genie/connect' };
+        show({ ...started, integrations: { ...started.integrations!, tynn } }, there);
+        expect(words()).toEqual([true, WAITING, 'Open Tynn again', 'Open Tynn again']);
+        // One thing at a time: that it ended was said before the press.
+        expect(bar()!.textContent).not.toContain(TYNN_ENDED);
+        show(features(null, true), there);
+        expect([bar(), host.textContent?.includes(WAITING)]).toEqual([null, false]);
+    });
+
     it('closed, it stays closed after a restart of the window; the next one that ends is said', () => {
         show(features('one'));
         press('tynn-ended-close');

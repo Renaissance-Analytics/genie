@@ -3,6 +3,9 @@ import { ActForm } from './ActForm.js';
 import type { AskFeature } from './ActButton.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 
+/** A sign-in that was started, until it is done: in every place that shows one (Tynn #1654). */
+export const WAITS_FOR_BROWSER = 'Waiting for you to sign in in the browser';
+
 /** THE SIGN-IN WHERE NO BROWSER OPENS OR COMES BACK: its link to copy, and the code to paste. */
 export function TynnSignInByHand({ url, onAction }: { readonly url: string | null; readonly onAction: AskFeature }) {
     // Copied through main's clipboard, and it says whether it landed (CopyText).
