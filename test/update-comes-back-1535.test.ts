@@ -153,7 +153,8 @@ describe('a message kept over the update is the person\'s to take back', () => {
         await old.ends();
         const all = await given(await next());
         expect([times('rename the folder', all), times('keep the old name', all), times('the build is red', all)]).toEqual([0, 1, 1]);
-    });
+    // The first of this file: on a slow Windows machine its start alone takes seconds.
+    }, 20_000);
 
     it('also in the new Genie, as long as the agent was not given it; after that it is too late, and says so', async () => {
         const old = genie();
