@@ -4,6 +4,7 @@ import './close-inherited-fds.js';
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
+import { awakeProjects } from './awake-projects.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort, settingsMailKeep } from './feature-mail.js';
@@ -1251,6 +1252,17 @@ async function main(): Promise<void> {
     const securityAlerts = new SecurityAlertsHost({
         book: securityNotices,
         read: async (path) => (await githubOpening).securityAlert(path),
+        awake: awakeProjects({ workspaces: () => hostRegistry.listWorkspaces(), manifest: (path) => readFileSync(join(path, 'project.json'), 'utf8') }),
+    });
+    // A workspace fell asleep, woke, came or went: its alerts go or come back with it (Tynn #1662). The registry is written for much more.
+    const awakeIds = (): string => JSON.stringify(hostRegistry.listWorkspaces().map((w) => w.id).sort());
+    let alertsFor = awakeIds();
+    stores.onEvent((event) => {
+        if (event.store !== 'registry') return;
+        const now = awakeIds();
+        if (now === alertsFor) return;
+        alertsFor = now;
+        securityAlerts.look();
     });
     const issueWatch = new IssueWatchService({
         onBack: () => { void agentSettingsNow?.look('back'); },

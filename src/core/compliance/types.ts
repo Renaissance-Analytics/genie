@@ -91,6 +91,19 @@ export interface Deadline {
 
 export type ObligationNature = 'law' | 'contract' | 'attestation' | 'certification' | 'voluntary';
 
+/**
+ * What an obligation is for, said to somebody who has never heard of it (Tynn #1658): behind the ? of the page. Everyday words, facts
+ * only from what it cites, and never whether the reader needs it: that is for the questions, and for them.
+ */
+export interface PlainWords {
+    readonly what: string;
+    /** What kind of thing it is: a law, a report, advice. */
+    readonly kind: string;
+    readonly why: string;
+    readonly leave: string;
+    readonly source_ids: readonly SourceId[];
+}
+
 /** One framework, law or scheme. */
 export type Obligation = Sourced & {
     readonly id: ObligationId;
@@ -99,6 +112,7 @@ export type Obligation = Sourced & {
     readonly also_called?: readonly string[];
     readonly summary: string;
     readonly applies_to: string;
+    readonly plain: PlainWords;
     readonly questions: readonly DecidingQuestion[];
     readonly deadlines: readonly Deadline[];
 };
