@@ -83,13 +83,13 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
     const identities = credentials ? tynnAgentIdentities(credentials) : null;
     return {
         legacyKeys: async (cipher: { decrypt(bytes: Buffer): string }) => identities?.legacyKeys(cipher) ?? [],
-        /** The keys the keychain lost (tynn-agent-identities.ts `lostKeys`). */
         /** The Tynn agents this agent is bound to here, one for each person (Tynn #1005). */
         bindings: async (agentId: string) => identities?.bindings(agentId) ?? [],
         /** Which Tynn agent it is, and who else here is that one (Tynn #1275). */
         places: async (agentId: string) => identities?.places(agentId) ?? [],
         whoIs: async (projectId: string, remoteId: string) => identities?.whoIs(projectId, remoteId) ?? [],
-        lostKeys: { ids: async (): Promise<string[]> => identities?.lostKeys.ids() ?? [], forget: async (): Promise<number> => identities?.lostKeys.forget() ?? 0 },
+        /** The keys on record here (tynn-agent-identities.ts `onRecord`). */
+        onRecord: async (userId: string | null): Promise<readonly { readonly agentId: string; readonly projectId: string; readonly publicId: string | null }[]> => identities?.onRecord(userId) ?? [],
         /** Taken off this computer, and what is then owed to Tynn (tynn-agent-identities.ts, Tynn #1016). */
         release: async (agentIds: readonly string[]): Promise<void> => { await identities?.release(agentIds); },
         settleOwed: async (tynn: TynnSessionPort | null): Promise<boolean> => identities?.settleOwed(tynn) ?? false,

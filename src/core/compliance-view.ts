@@ -86,7 +86,7 @@ export interface ComplianceBridge {
 export interface AskedQuestion {
     readonly id: string;
     readonly ask: string;
-    readonly decides: readonly string[];
+    readonly about: readonly Pick<ObligationStanding, 'id' | 'title'>[];
 }
 
 /** Work left out for the same reason. */
@@ -110,11 +110,11 @@ export interface ComplianceView {
 
 export function complianceView(scope: ComplianceScope): ComplianceView {
     const standing = (is: ObligationStanding['standing']) => scope.obligations.filter((o) => o.standing === is);
-    const questions = new Map<string, { id: string; ask: string; decides: string[] }>();
+    const questions = new Map<string, { id: string; ask: string; about: Pick<ObligationStanding, 'id' | 'title'>[] }>();
     for (const o of scope.obligations) {
         for (const q of o.open) {
-            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, decides: [] };
-            asked.decides.push(o.title);
+            const asked = questions.get(q.question_id) ?? { id: q.question_id, ask: q.ask, about: [] };
+            asked.about.push({ id: o.id, title: o.title });
             questions.set(q.question_id, asked);
         }
     }

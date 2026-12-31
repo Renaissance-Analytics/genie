@@ -103,6 +103,12 @@ export const HOST_ACTIONS = {
     // Its own window, brought up when it is open already.
     'files.bring-back': check,
     'files.window': check,
+    'files.read-git': check,
+    // Put back once, a second one finds nothing to put back, and says so.
+    'files.revert': check,
+    // Written already, the file holds what is asked, and that is as good as saved.
+    'files.save': check,
+    'files.show-diff': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
@@ -120,6 +126,8 @@ export const HOST_ACTIONS = {
     'mail.read-all': check,
     'mail.keep': check,
     'mail.save': check,
+    // The person picks files on the host's disk, and the host is told which.
+    'inbox.attach': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     // Asked again it is pinned already, or off already (Tynn #1611).
@@ -135,6 +143,10 @@ export const HOST_ACTIONS = {
     'workspace.locate': check,
     // A shell in the workspace, in a window of its own. One more is only one more.
     'terminal.open': check,
+    // A site out of its panel, and back: out or back already, it is. In the person's own browser it opens once more.
+    'site.open-yours': check,
+    'site.pop-back': check,
+    'site.pop-out': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

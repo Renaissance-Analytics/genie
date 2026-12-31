@@ -4,6 +4,7 @@ import './close-inherited-fds.js';
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
+import { awakeProjects } from './awake-projects.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort, settingsMailKeep } from './feature-mail.js';
@@ -111,6 +112,7 @@ import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { WorkBook } from '../core/at-work.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
+import { openedYours, openYours, pressOfFeature } from '../core/feature-press.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
 import { paysThrough, withoutSignIn } from '../core/accounts.js';
 import { AccountKeys } from './account-keys.js';
@@ -245,6 +247,7 @@ import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { HostContacts } from './host-contacts.js';
+import { startAssignedWorkspaces } from './assigned-workspaces-host.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -252,6 +255,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
+import { recordBeforeStop, recordShutdown } from './shutdown-record.js';
 import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
@@ -364,7 +368,6 @@ import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { startMachineStatus } from './managed-status.js';
-import { recordShutdown } from './shutdown-record.js';
 import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
@@ -1248,6 +1251,17 @@ async function main(): Promise<void> {
     const securityAlerts = new SecurityAlertsHost({
         book: securityNotices,
         read: async (path) => (await githubOpening).securityAlert(path),
+        awake: awakeProjects({ workspaces: () => hostRegistry.listWorkspaces(), manifest: (path) => readFileSync(join(path, 'project.json'), 'utf8') }),
+    });
+    // A workspace fell asleep, woke, came or went: its alerts go or come back with it (Tynn #1662). The registry is written for much more.
+    const awakeIds = (): string => JSON.stringify(hostRegistry.listWorkspaces().map((w) => w.id).sort());
+    let alertsFor = awakeIds();
+    stores.onEvent((event) => {
+        if (event.store !== 'registry') return;
+        const now = awakeIds();
+        if (now === alertsFor) return;
+        alertsFor = now;
+        securityAlerts.look();
     });
     const issueWatch = new IssueWatchService({
         onBack: () => { void agentSettingsNow?.look('back'); },
@@ -1318,7 +1332,8 @@ async function main(): Promise<void> {
         onPrepared: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         onTakeOverAsked: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
         // Its page, and its row in the workspace's list of agents.
-        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
+        // ...and the one line that counts all of them (Tynn #1616).
+        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); void attachHost.refresh(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
         whereabouts: (agent) => hostRegistry.whereabouts(agent),
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
@@ -1338,6 +1353,13 @@ async function main(): Promise<void> {
             lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
+    /** The person's press for one agent's new key: on its page, or on the one line for all of them (Tynn #1289, #1616). */
+    const renewKey = async (agent: AgentRecord, revokeUnused: boolean) => {
+        const answer = await agentKeys.renew(agent, revokeUnused);
+        lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+        if (answer.ok) void tynnRecovery?.recover();
+        return answer;
+    };
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
     let tynnRecovery: ReturnType<typeof hostTynnRecovery> | null = null;
     let windowsLinked = 0;
@@ -1367,7 +1389,11 @@ async function main(): Promise<void> {
         log: (line) => { lifecycleLog(line); },
     });
     // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
-    const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
+    const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => {
+        const ready = () => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host);
+        // The site's row and its panel show it too (Tynn #1285).
+        return hostFeatures ? hostFeatures.during(pressOfFeature(openYours(hostingStack.sites.list(), host)), ready) : ready();
+    } } : {};
     const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
@@ -1436,17 +1462,9 @@ async function main(): Promise<void> {
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
     const updatesFromLauncher = launcherLink(process.env) !== null;
     const launcherForUpdates = launcherWire(runtime, 'host', build);
-    /** Who comes back after this host's end: what is asked, and where it is kept (shutdown-record.ts). */
-    const atQuit = {
-        agents: () => hostRegistry.listAgents(),
-        probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-        pending: async () => {
-            const [running, interrupted] = await Promise.all([registryStore.readRunningAtQuit(), registryStore.readInterruptedAtQuit()]);
-            return { running, interrupted };
-        },
-        markRunningAtQuit: (ids: readonly AgentId[]) => registryStore.writeRunningAtQuit(ids),
-        markInterruptedAtQuit: (ids: readonly AgentId[]) => registryStore.writeInterruptedAtQuit(ids),
-    };
+    const probeAtStop = orAboutToStart((id) => host.probe(id), aboutToStart);
+    /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
+    const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
     const updatesService = new UpdatesService({
         // A cloud workstation's image is what is updated, and that is started on tynn.ai (Tynn #1567).
         ...(managed ? { unavailable: UPDATED_ON_TYNN } : capabilities.window ? {} : { unavailable: NO_UPDATES_HERE }),
@@ -1473,8 +1491,8 @@ async function main(): Promise<void> {
             },
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
-                agents: atQuit.agents,
-                probe: atQuit.probe,
+                agents: () => hostRegistry.listAgents(),
+                probe: probeAtStop,
                 waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
                     await comesBack.written();
                     if (outcome.interrupted.length) {
@@ -1485,9 +1503,7 @@ async function main(): Promise<void> {
                 }); },
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
-                readPending: atQuit.pending,
-                writeRunningAtQuit: atQuit.markRunningAtQuit,
-                writeInterruptedAtQuit: atQuit.markInterruptedAtQuit,
+                record: () => recordAtStop(),
                 // The upgrade stops every agent (Tynn #1085): said once, so the exits that follow are not read as restarts.
                 stopAll: async (onLeft) => { lifecycleLog(`agents stop why=upgrade count=${host.count}`); await host.stopAll(onLeft); await host.drained(2_000).catch(() => undefined); },
                 onRecordError: (error) => { const line = `update: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); },
@@ -1778,7 +1794,7 @@ async function main(): Promise<void> {
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
-    void HostContacts.open({
+    const contactsOpening = HostContacts.open({
         home,
         tynnHost: TYNN_HOST,
         identity: () => workstationService.standing(TYNN_HOST),
@@ -1794,7 +1810,7 @@ async function main(): Promise<void> {
         onChange: () => { featureChanged(); contactMailNow?.changed(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
-    }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
+    }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -3029,7 +3045,7 @@ async function main(): Promise<void> {
     const settingsMoves = new AgentSettingsMoves({ log: say });
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
-        start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
+        start: (record, cwd, how) => comesBack.startedHere(record.id, how?.why, () => host.start(record, cwd, how)), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
             const record = hostRegistry.find(id);
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
@@ -3573,7 +3589,7 @@ async function main(): Promise<void> {
         kept,
         tynnAccount: {
             status: () => featureTynn.dump().status, host: () => featureTynn.dump().host,
-            unreachableThrough: () => featureTynn.dump().unreachableThrough, onChange: listener => featureTynn.onEvent(listener),
+            unreachableThrough: () => featureTynn.dump().unreachableThrough, ended: () => featureTynn.dump().ended, onChange: listener => featureTynn.onEvent(listener),
             startSignIn: async () => (await tynnOpening).startSignIn(),
             signIn: async code => (await tynnOpening).signIn(code), signOut: async () => (await tynnOpening).signOut(),
         },
@@ -3607,7 +3623,7 @@ async function main(): Promise<void> {
             own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
-    hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
+    hostFeatures = new HostFeatures({ lifecycleLog, atWorkChanged: (list) => { browserService.opening(openedYours(hostingStack?.sites.list() ?? [], list)); }, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
         roster: () => hostRegistry.listAgents(), workspaceSlugs: () => hostRegistry.workspaceSlugs(), resolveAddress: address => resolveOnRoster(address, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
         mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
@@ -3654,7 +3670,7 @@ async function main(): Promise<void> {
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
-                if (action === 'stop') await host.stop(agentId as AgentId);
+                if (action === 'stop') comesBack.stopForPerson(agentId as AgentId);
                 if (action === 'restart') {
                     if (!phoneApi) throw new Error('Genie’s agents are still starting; try again in a moment');
                     const restarted = await phoneApi.invoke('agents.restart', [agentId, 'graceful']) as { ok: boolean; reason?: string } | null;
@@ -3840,12 +3856,7 @@ async function main(): Promise<void> {
         lifecycleLog,
         // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
         tynnKeyState: (id) => agentKeys.keyState(id),
-        renewTynnKey: async (agent, revokeUnused) => {
-            const answer = await agentKeys.renew(agent, revokeUnused);
-            lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
-            if (answer.ok) void tynnRecovery?.recover();
-            return answer;
-        },
+        renewTynnKey: renewKey,
         // MOUNTED AND UNMOUNTED (Tynn #1016): one click gets the agent's key, one takes back exactly that key.
         inTynn: {
             mount: async (agent) => {
@@ -3860,6 +3871,7 @@ async function main(): Promise<void> {
         archive,
         // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
         startSession: startAgent,
+        stopForPerson: (id) => comesBack.stopForPerson(id),
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, decide: settingsQueue.decide, startAnew: settingsQueue.startAnew, serve: (put) => { putOnAgent = put; } },
         withConfig,
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
@@ -4060,7 +4072,11 @@ async function main(): Promise<void> {
         managed: managed !== null,
         tynn: () => (tynnAccountNow ? { onRecord: tynnAccountNow.savedUserId() !== null || tynnAccountNow.status().signedIn, signedIn: tynnAccountNow.status().signedIn } : null),
         githubLogin: () => githubAccountNow?.view().user?.login ?? null,
-        agentKeyIds: () => agentKeys.lostKeys.ids(),
+        // The agents of this computer's open workspaces: one that sleeps is looked at when it wakes.
+        agentKeys: async () => (await agentKeys.onRecord()).flatMap(({ agentId, publicId }) => {
+            const agent = hostRegistry.find(agentId as AgentId);
+            return agent ? [{ agentId, publicId, name: agent.name, state: agentKeys.keyState(agentId) }] : [];
+        }),
         workstation: async () => ({ id: await workstationService.recorded(TYNN_HOST), secret: `workstation/${TYNN_HOST}` as const }),
         deviceUrls: () => deviceTokenStore(join(runtime, 'device-hosts.json'), keychain).hosts(),
         sites: () => hostingStack?.sites.list().length ?? 0,
@@ -4069,14 +4085,28 @@ async function main(): Promise<void> {
         act: {
             tynnSignIn: async () => { await (await tynnOpening).startSignIn(); },
             githubSignIn: async () => { await (await githubOpening).startSignIn(); },
-            agentKeys: async () => { const made = await agentKeys.lostKeys.forget(); void tynnRecovery?.recover(); tynnRecovery?.kick(); return { ok: true, made }; },
+            agentKey: async (id) => {
+                const agent = hostRegistry.find(id as AgentId);
+                return agent ? renewKey(agent, false) : { ok: false, reason: 'This agent is no longer on this computer.' };
+            },
             workstationRegister: () => workstationService.registerAgain(TYNN_HOST),
         },
+    });
+    // An agent came or went or has another name, or a workspace fell asleep or woke: the agents' keys are counted again (Tynn #1616),
+    // and what woke is looked at. The registry is written for much more than that.
+    const awake = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const));
+    stores.onEvent((event) => {
+        if (event.store !== 'registry') return;
+        const now = new Map(hostRegistry.listAgents().map((a) => [a.id, a.name] as const)), woke = [...now.keys()].some((id) => !awake.has(id));
+        if (!woke && now.size === awake.size && [...now].every(([id, name]) => awake.get(id) === name)) return;
+        awake.clear(); for (const [id, name] of now) awake.set(id, name);
+        void attachHost.refresh();
+        if (woke) void agentKeys.look();
     });
     void githubOpening.then((account) => { account.onChange(() => { void attachHost.refresh(); }); void attachHost.refresh(); }, () => {});
     void keychainOpening.then((opened) => { opened.keychain.onAnswerChange(() => { void attachHost.refresh(); }); }, () => {});
     void tynnOpening.then((account) => {
-        account.onChange(() => { void tynnRecovery?.recover(); });
+        account.onChange(() => { void tynnRecovery?.recover().then(() => tynnRecovery?.kick()); });
         // A sign-in landed, or a sign-out: what is missing is looked at again (P7.3).
         account.onChange(() => { void attachHost.refresh(); });
         void attachHost.refresh();
@@ -4318,6 +4348,15 @@ async function main(): Promise<void> {
             .then((report) => lifecycleLog(`clone ${workspace.id} restored: ${report.order.join(' > ')}${report.skipped.length > 0 ? `; skipped ${report.skipped.map((s) => `${s.step} (${s.reason})`).join(', ')}` : ''}${(report.flows?.waiting.length ?? 0) + (report.processes?.waiting.length ?? 0) > 0 ? '; waiting for the workspace to be trusted' : ''}`))
             .catch((error: unknown) => say(`clone ${workspace.id} could not be restored: ${error instanceof Error ? error.message : String(error)}`));
     };
+    /*
+     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569). It opens once the contacts have, so after
+     * the watch below: what a clone brings (its flows, processes and tabs) is restored as for any other.
+     */
+    const assignedNow = managed ? startAssignedWorkspaces({
+        home, tynnHost: TYNN_HOST, contacts: contactsOpening, registry: phoneRegistry,
+        defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
+        menu: () => phoneApi, schedule: tynnTimer, log: (line) => { say(line); lifecycleLog(line); },
+    }) : null;
     watchNewWorkspaces({ workspaceStates: () => hostRegistry.workspaceStates(), subscribe: (listener) => phoneRegistry.subscribe(() => listener()) }, restoreWorkspaceClone);
     // The person's yes (Tynn #756, PR9b): what waited for it is restored now, by the same restore (it leaves what is already here alone).
     hostingStack?.trust.onTrusted?.((id) => restoreWorkspaceClone(id));
@@ -4641,9 +4680,9 @@ async function main(): Promise<void> {
             holdWaiting();
             say(`shutting down: ${why}`);
             stopMachineStatus();
-            // Nobody asks a cloud workstation to update or quit first: its container is stopped. Who ran, and who was mid-turn, is
-            // recorded here, before the first is stopped, and the next host starts them (Tynn #1567).
-            if (managed) await recordShutdown(atQuit).catch((error: unknown) => { const line = `shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
+            // Who comes back, before anything here can end a session or a turn (Tynn #1602): on a cloud workstation too, whose container is
+            // stopped without an update or a Quit before it (Tynn #1567).
+            await recordBeforeStop(recordAtStop, (error) => { const line = `host shutdown: the agents to start again could not be recorded: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
             mcpRecovery.dispose();
             toolServerWaits.close();
             // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when
@@ -4679,6 +4718,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            assignedNow?.stop();
             contactMail.stop();
             hostContactsNow?.stop();
             await mcp?.stop();

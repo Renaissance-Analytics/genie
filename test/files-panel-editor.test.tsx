@@ -62,10 +62,7 @@ describe('saving', () => {
         expect(render({})).not.toContain('data-dirty-dot');
     });
 
-    it('a save that failed without a conflict says why', () => {
-        const html = render({ edit: { ...base.edit!, dirty: true, saveError: 'EACCES: permission denied' } });
-        expect(html).toMatch(/data-save-error[^>]*>[^<]*EACCES: permission denied/);
-    });
+    // Why one failed without a conflict is said at its button, which has to be pressed first: files-buttons-1285.test.tsx.
 });
 
 describe('the stylesheet', () => {
