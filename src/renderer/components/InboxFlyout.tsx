@@ -454,7 +454,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                         <Input data-inbox-search="" value={p.query} placeholder="Search names and messages…" onValueChange={p.onQuery} aria-label="Search the AgentInbox" />
                         <div className="flex flex-wrap gap-1">
                             {THREAD_FILTERS.map((f) => (
-                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)}>
+                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)} className={EDGE}>
                                     {`${FILTER_LABEL[f]} ${counts[f]}`}
                                 </Button>
                             ))}
