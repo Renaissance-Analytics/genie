@@ -166,7 +166,7 @@ describe('what is never an agent\'s', () => {
         expect(actions).toEqual(['accounts', 'targets', 'found', 'adopt', 'add', 'status', 'logs', 'costs', 'fields', 'choices', 'plan', 'apply', 'deploy', 'go_back']);
     });
 
-    it.each([{ API_TOKEN: 'x' }, { DB_PASSWORD: 'x' }, { SITE: SHAPED }, { DATABASE_URL: 'postgres://app:hunter2x@db:5432/app' }])('a secret variable does not go through it: %j', async (variables) => {
+    it.each([{ API_TOKEN: 'x' }, { DB_PASSWORD: 'x' }, { SITE: SHAPED }, { SHOPAPIKEY: 'a1b2c3d4e5f6g7' }, { DATABASE_URL: 'postgres://app:hunter2x@db:5432/app' }])('a secret variable does not go through it: %j', async (variables) => {
         const w = world(); await w.start();
         const { isError, answer } = await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', variables } });
         expect([isError, answer.error, w.did.wants]).toEqual([true, expect.stringContaining('The person types it'), []]);
@@ -194,7 +194,8 @@ describe('whose it is', () => {
         const w = world(); await w.start();
         const { plan } = (await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web' } })).answer;
         expect((await w.ask({ action: 'targets', workspace: 'ws-1' })).isError).toBe(true);
-        expect((await w.ask({ action: 'apply', plan }, 'birch')).isError).toBe(true);
+        // It is not even known there: the answer is not one about its place.
+        expect((await w.ask({ action: 'apply', plan }, 'birch')).answer).toMatchObject({ ok: false, error: expect.stringContaining('Genie does not have this plan any more') as string });
         expect((await w.ask({ action: 'targets' }, 'app')).isError).toBe(true);
     });
 });
@@ -205,6 +206,14 @@ describe('an account that two workspaces have', () => {
         expect((await w.ask({ action: 'found', account: 'acc-1' }, 'birch')).answer.services.map((s: Answer) => s.service)).toEqual(['app-9']);
         expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-1' }, 'birch')).isError).toBe(true);
         expect(w.targets.forWorkspace('ws-2')).toEqual([]);
+    });
+
+    it('a place of the one is none of the other, by its id too, though both may use the account', async () => {
+        const w = world({ shared: true }); await w.start();
+        for (const args of [{ action: 'status', target: 'tgt-1' }, { action: 'logs', target: 'tgt-1' }, { action: 'deploy', target: 'tgt-1' }, { action: 'go_back', target: 'tgt-1', deploy: 'd-1' }, { action: 'plan', target: 'tgt-1', want: { kind: 'web' } }, { action: 'plan', target: 'tgt-1', want: { destroy: ['db-1'] } }]) expect((await w.ask(args, 'birch')).isError, args.action).toBe(true);
+        expect([w.did, w.runner.items()]).toEqual([{ applied: [], read: [], wants: [] }, []]);
+        // CONTROL: the one it belongs to reads it.
+        expect((await w.ask({ action: 'status', target: 'tgt-1' })).answer.ok).toBe(true);
     });
 
     it('nor is anything offered while the list of places cannot be read: whose they are is not known then', async () => {
@@ -321,5 +330,7 @@ describe('a place of the workspace', () => {
         const { target } = (await w.ask(add)).answer;
         expect(w.targets.get(target)).toMatchObject({ service: null, adopted: false, managed: true, deployedBefore: false });
         expect([(await w.ask(add)).isError, (await w.ask({ ...add, name: 'x', repo: 'ext::sh -c x' })).isError, w.did.applied]).toEqual([true, true, []]);
+        // The person's page adds a place too, and any address may be typed there.
+        expect(w.desk.add('ws-1', { accountId: 'acc-1', name: 'x', environment: 'Production', repo: 'ext::sh -c x', branch: 'main', folder: null })).toMatchObject({ ok: false, reason: expect.stringContaining('cannot read this address') as string });
     });
 });
