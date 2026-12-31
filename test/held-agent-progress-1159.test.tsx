@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
-import { composerAck, deliverChat } from '../src/core/chat-send.js';
+import { deliverChat } from '../src/core/chat-send.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { memoryPair } from '../src/core/line-transport.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -239,11 +239,10 @@ describe('the phone', () => {
 });
 
 describe('a message sent to a held agent', () => {
-    it('stays in the composer, marked as held on its way there', async () => {
+    it('is marked as held on its way to the chat, where it stays with the reason', async () => {
         const send = (answer: { ok: boolean; reason?: string; held?: true }) => deliverChat({ kind: 'prompt' }, 'hello', [], { prompt: async () => answer, mail: async () => {}, keepUndelivered: () => {} });
         const held = await send({ ok: false, reason: HELD, held: true });
         expect(held).toEqual({ kind: 'failed', reason: HELD, held: true });
-        expect(composerAck(held)).toEqual({ ok: false, error: HELD });
         expect(await send({ ok: false, reason: HELD })).toEqual({ kind: 'failed', reason: HELD });
     });
 
