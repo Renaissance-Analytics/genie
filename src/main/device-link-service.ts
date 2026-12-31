@@ -70,7 +70,7 @@ export interface RelayMemberPorts {
 /** What a window is told when its relay connection could not open: where, and Tynn's own refusal for it to word. */
 export type RelayOpened =
     | { readonly ok: true; readonly channel: string }
-    | { readonly ok: false; readonly reason: string; readonly stage?: 'relay' }
+    | { readonly ok: false; readonly reason: string; readonly stage?: 'relay'; /** The Genie on this computer has to sign in to Tynn. */ readonly signIn?: true }
     | { readonly ok: false; readonly stage: 'tynn'; readonly refusal: Extract<ConnectGrant, { ok: false }> };
 
 export type DeviceLinkOpened = { readonly ok: true; readonly channel: string } | { readonly ok: false; readonly reason: string };
@@ -211,7 +211,7 @@ export class DeviceLinkService {
         const relay = this.#options.relay;
         if (!relay) return { ok: false, reason: 'this Genie connects to no Tynn workstations' };
         if (typeof workstationId !== 'string' || workstationId.length === 0 || relayWorkstationOf(`relay:${workstationId}`) === null) return { ok: false, reason: 'not a Tynn workstation' };
-        if (!relay.signedIn()) return { ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation' };
+        if (!relay.signedIn()) return { ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true };
         const pop = relay.keypair();
         // Each step is said where it fails (core/relay-connect.ts): Tynn's way in, then the relay to the machine.
         const naming = relay.name ? relay.name(workstationId).catch(() => null) : Promise.resolve(null);

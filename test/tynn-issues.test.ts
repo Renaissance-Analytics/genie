@@ -166,8 +166,8 @@ describe('each action, where the contract says', () => {
 
     it('opens a Spike group with only the fields it was given, each optional', () => {
         expect(triageBody('issue.spike', {})).toEqual({ action: 'spike' });
-        expect(triageBody('issue.spike', { question: ' Can we? ', success_boundary: '', baseline: 'b', timebox_ends_at: '2026-12-20', release_id: 'r1', verdict: 'x' }))
-            .toEqual({ action: 'spike', question: 'Can we?', baseline: 'b', timebox_ends_at: '2026-12-20', release_id: 'r1' });
+        expect(triageBody('issue.spike', { question: ' Can we? ', success_boundary: '', baseline: 'b', timebox_ends_at: '2026-12-21T04:59:00.000Z', release_id: 'r1', verdict: 'x' }))
+            .toEqual({ action: 'spike', question: 'Can we?', baseline: 'b', timebox_ends_at: '2026-12-21T04:59:00.000Z', release_id: 'r1' });
         // The form offers every Spike field but those it names as left out, with the reason.
         const declared = Object.keys(ISSUES_BODIES['issue.spike']!).filter((k) => k !== 'action');
         expect([...ISSUES_SPIKE_FORM, ...Object.keys(ISSUES_SPIKE_LEFT_OUT)].sort()).toEqual([...declared].sort());

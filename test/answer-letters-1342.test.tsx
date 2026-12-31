@@ -59,6 +59,23 @@ describe('two agents wait, and one has the notice', () => {
         expect(drawn()).toContain('approval:a2');
         expect([offered(), behind()]).toEqual([true, null]);
     });
+    // Seen in a picture (Tynn #874): high cards, and the one that was asked for came up over the top of the column, out of sight.
+    it('and it is brought in view, once; the whole list opened by hand moves nothing', () => {
+        const seen: (string | null)[] = [], real = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+        Element.prototype.scrollIntoView = function (this: Element) { const card = this.closest('[data-toast-id]'); if (card) seen.push(card.getAttribute('data-toast-id')); };
+        try {
+            chatOn(SECOND);
+            act(() => { host.querySelector<HTMLElement>('[data-toast-more]')!.click(); });
+            expect(seen).toEqual([]);
+            act(() => { host.querySelector<HTMLElement>('[data-toast-fewer]')!.click(); });
+            act(() => { behind()!.click(); });
+            expect(seen).toEqual(['approval:a2']);
+            act(() => { host.querySelector<HTMLElement>('[data-toast-fewer]')!.click(); });
+            act(() => { host.querySelector<HTMLElement>('[data-toast-more]')!.click(); });
+            chatOn(SECOND);
+            expect(seen).toEqual(['approval:a2']);
+        } finally { if (real) Object.defineProperty(Element.prototype, 'scrollIntoView', real); else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; }
+    });
     it('and folded away again, they are not offered any more', () => {
         chatOn(SECOND);
         act(() => { behind()!.click(); });
