@@ -4,9 +4,11 @@
 #   panel                 a click on Genie's icon in the tray, which opens the panel
 #   entry -Name <words>   a click on the panel's entry whose words begin so, once nothing else lies over it (-Quick: at once, as a person in a
 #                         hurry). It says what lay under the pointer, and is ok when the panel went away over the click
+#   rest                  the pointer put on the icon, and left there
+#   tip -For <ms>         whether the icon's tip was seen in that time: its words and its place
 #   click -Name <title>   a click on the title bar of the window with that title
 # One line of JSON: { ok, front, said }.
-param([Parameter(Mandatory = $true)][string]$Do, [int]$Of = 0, [string]$Name = '', [string]$Keys = '', [switch]$Quick)
+param([Parameter(Mandatory = $true)][string]$Do, [int]$Of = 0, [string]$Name = '', [string]$Keys = '', [switch]$Quick, [int]$For = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type -TypeDefinition @'
@@ -80,6 +82,30 @@ function Window([string]$class, [string]$title) {
   [System.Windows.Automation.AutomationElement]::FromHandle($h)
 }
 function PanelUp { $h = [TrayHand]::FindWindow([NullString]::Value, 'Genie tray'); $h -ne [IntPtr]::Zero -and [TrayHand]::IsWindowVisible($h) }
+# The tips of Genie's icon that can be seen, with their place.
+function Tips {
+  foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    try {
+      if ($w.Current.Name -ne 'PopupHost' -and $w.Current.ClassName -notlike '*tooltip*') { continue }
+      $e = Named $w 'Genie'; if ($null -eq $e -and $w.Current.Name.StartsWith('Genie')) { $e = $w }
+      if ($e) { $r = $w.Current.BoundingRectangle; "$($e.Current.Name) at $([int]$r.X),$([int]$r.Y) $([int]$r.Width)x$([int]$r.Height)" }
+    } catch { }
+  }
+}
+# Genie's icon, on the taskbar or behind its arrow, where Windows keeps a new one.
+function FindIcon {
+  $bar = Window 'Shell_TrayWnd' ''; $icon = Named $bar 'Genie' 'ControlType.Button'
+  if ($icon) { return @{ icon = $icon; said = '' } }
+  $arrow = $null
+  foreach ($words in 'Show Hidden Icons', 'Show hidden icons', 'Notification Chevron') { $arrow = Named $bar $words; if ($arrow) { break } }
+  if ($null -eq $arrow) { return @{ icon = $null; said = "no icon of Genie's and no arrow in the taskbar: $(TaskbarNames $bar)" } }
+  $said = "the arrow at $(ClickOn $arrow), "
+  foreach ($i in 1..20) {
+    Start-Sleep -Milliseconds 250
+    foreach ($class in 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') { $icon = Named (Window $class '') 'Genie'; if ($icon) { return @{ icon = $icon; said = $said } } }
+  }
+  @{ icon = $null; said = "no icon of Genie's behind the arrow" }
+}
 # Its names in the taskbar, for a row that finds no icon.
 function TaskbarNames($root) {
   if ($null -eq $root) { return 'no taskbar' }
@@ -103,24 +129,23 @@ switch ($Do) {
     Done ([TrayHand]::GetForegroundWindow() -eq $h) "clicked $Name"
   }
   'panel' {
-    $said = @(); $bar = Window 'Shell_TrayWnd' ''
-    $icon = Named $bar 'Genie' 'ControlType.Button'
-    if ($null -eq $icon) {
-      # Windows keeps a new icon behind the arrow.
-      $arrow = $null
-      foreach ($words in 'Show Hidden Icons', 'Show hidden icons', 'Notification Chevron') { $arrow = Named $bar $words; if ($arrow) { break } }
-      if ($null -eq $arrow) { Done $false "no icon of Genie's and no arrow in the taskbar: $(TaskbarNames $bar)" }
-      $said += "the arrow at $(ClickOn $arrow)"
-      foreach ($i in 1..20) {
-        Start-Sleep -Milliseconds 250
-        foreach ($class in 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') { $icon = Named (Window $class '') 'Genie'; if ($icon) { break } }
-        if ($icon) { break }
-      }
-      if ($null -eq $icon) { Done $false "no icon of Genie's behind the arrow" }
-    }
-    $said += "the icon at $(ClickOn $icon)"
+    $at = FindIcon
+    if ($null -eq $at.icon) { Done $false $at.said }
+    $said = "$($at.said)the icon at $(ClickOn $at.icon)"
     foreach ($i in 1..40) { if (PanelUp) { break }; Start-Sleep -Milliseconds 250 }
-    Done (PanelUp) ($said -join ', ')
+    Done (PanelUp) $said
+  }
+  'rest' {
+    $at = FindIcon
+    if ($null -eq $at.icon) { Done $false $at.said }
+    $r = $at.icon.Current.BoundingRectangle
+    foreach ($i in 0..5) { [void][TrayHand]::SetCursorPos([int]($r.X + $r.Width / 2 - 5 + $i), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 40 }
+    Done $true "$($at.said)on the icon at $([int]$r.X),$([int]$r.Y)"
+  }
+  'tip' {
+    $seen = @(); $end = (Get-Date).AddMilliseconds($For)
+    do { foreach ($t in @(Tips)) { if ($t -and $seen -notcontains $t) { $seen += $t } }; Start-Sleep -Milliseconds 150 } while ((Get-Date) -lt $end)
+    Done ($seen.Count -gt 0) ($seen -join ' | ')
   }
   'entry' {
     $e = $null
