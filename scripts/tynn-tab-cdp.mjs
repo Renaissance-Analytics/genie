@@ -1101,6 +1101,53 @@ try {
     })())`) ?? '{}');
     check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
+    // A button that can be pressed and one that cannot are told apart at a glance, in both looks (Tynn #1720): the confirm is
+    // pale until its form is filled, and stands beside a Save that cannot be pressed because the title is empty.
+    const typeInto = (sel, text) => ev((q, t) => {
+        const field = document.querySelector(q);
+        if (!field) return null;
+        const was = field.value;
+        const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, t);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return was;
+    }, sel, text);
+    const buttonLooks = () => ev(() => {
+        // As it is once every fade is through.
+        for (const fade of document.getAnimations()) { try { fade.finish(); } catch { /* one without an end */ } }
+        const look = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); const word = el.querySelector('span') ?? el;
+            return { off: el.disabled === true, opacity: cs.opacity, bg: cs.backgroundColor, color: getComputedStyle(word).color, size: `${Math.round(r.width)}x${Math.round(r.height)}` };
+        };
+        return { confirm: look('[data-issue-confirm-triage]'), save: look('[data-issue-action="save"]'), plus: look('[data-issues-new]'), chatSend: look('[data-react-fancy-prompt-input-send]') };
+    });
+    const themeIs = async (to) => { await ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to); await sleep(500); };
+    const themeWas = await ev(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
+    await ev(() => { document.querySelector('[data-issue-action="discard"]')?.click(); return true; });
+    await waitFor('the Discard form', [() => Boolean(document.querySelector('[data-issue-triage-form="issue.discard"] textarea'))], 15_000);
+    const titleField = '[data-issue-form="i1"] input[aria-label="Title"]';
+    const solid = (b, like) => b !== null && like !== null && !b.off && b.opacity === '1' && b.bg === like.bg && b.color === like.color;
+    const pale = (b) => b !== null && b.off && Number(b.opacity) <= 0.5;
+    for (const to of ['light', 'dark']) {
+        await themeIs(to);
+        const empty = await buttonLooks();
+        await typeInto('[data-issue-triage-form="issue.discard"] textarea', 'Another issue asks for the same');
+        const titleWas = await typeInto(titleField, '');
+        await sleep(400);
+        const filled = await buttonLooks();
+        await ev(() => { document.querySelector('[data-issue-confirm-triage]')?.scrollIntoView({ block: 'center' }); return true; });
+        await shot(`4-1720-confirm-can-be-pressed-save-cannot-${to}`);
+        await typeInto(titleField, titleWas);
+        await typeInto('[data-issue-triage-form="issue.discard"] textarea', '');
+        await sleep(300);
+        await shot(`4-1720-save-can-be-pressed-confirm-cannot-${to}`);
+        check(solid(filled.confirm, filled.chatSend) && solid(empty.save, empty.chatSend) && solid(empty.plus, empty.chatSend), `A10d-a-button-that-can-be-pressed-is-painted-like-the-chat-send-${to}`, JSON.stringify({ confirm: filled.confirm, save: empty.save, plus: empty.plus, chatSend: empty.chatSend }));
+        check(pale(empty.confirm) && pale(filled.save), `A10e-a-button-that-cannot-be-pressed-is-pale-${to}`, JSON.stringify({ confirm: empty.confirm, save: filled.save }));
+    }
+    await themeIs(themeWas);
+    await ev(() => { document.querySelector('[data-issue-cancel-triage]')?.click(); return true; });
     // The day picked for a Spike's time-box is sent as the end of that day where the person is, and stays in the form after a no (Tynn #1640).
     await ev(`(() => { document.querySelector('[data-issue-action="spike"]')?.click(); return true; })()`);
     await waitFor('the Spike form', `Boolean(document.querySelector('[aria-label="Time-box ends"]'))`, 15_000);
