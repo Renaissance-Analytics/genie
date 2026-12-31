@@ -12,10 +12,10 @@ import { EMPTY_FEATURES } from '../src/renderer/features.js';
  * computer, its Genie is updated on Tynn, and it signs in to Tynn by itself.
  */
 const user = { name: 'Ada', email: 'ada@example.com' };
-const page = (section: SectionId, o: { cloud?: boolean; signedIn?: boolean; query?: string; message?: string } = {}) => renderToStaticMarkup(
+const page = (section: SectionId, o: { cloud?: boolean; signedIn?: boolean; query?: string; message?: string; older?: boolean } = {}) => renderToStaticMarkup(
     <SettingsSurface onAction={() => {}} onNavigate={() => {}} section={section} workspaces={[]} {...(o.query === undefined ? {} : { query: o.query })}
         data={{ ...EMPTY_FEATURES, settings: { values: {} }, remote: (o.cloud === false ? { alwaysOn: undefined, devices: [] } : { alwaysOn: true, devices: [] }) as never,
-            integrations: { tynn: { host: 'tynn.ai', user: o.signedIn === false ? null : user, message: o.message ?? null, signInUrl: null }, gated: [], github: { status: 'signed-out', user: null, capabilities: [] } } as never }} />);
+            integrations: { tynn: { host: 'tynn.ai', user: o.signedIn === false ? null : user, message: o.message ?? null, signInUrl: null }, gated: o.older ? [{ id: 'tynn-sync', label: 'Sync work items with Tynn', enabled: true, note: null }] : [], github: { status: 'signed-out', user: null, capabilities: [] } } as never }} />);
 const HIDDEN = ['update_channel', 'start_minimized', 'launch_at_login'];
 
 describe('a setting with no effect there', () => {
@@ -66,6 +66,22 @@ describe('its Tynn page', () => {
         for (const s of ['data-action="tynn-sign-in"', 'data-form="tynn-code"']) { expect(html).not.toContain(s); expect(page('tynn', { signedIn: false, cloud: false })).toContain(s); }
         expect(html).toContain('Tynn did not answer.');
         expect(html).toContain(SIGNS_IN_BY_ITSELF);
+    });
+    it('its first line speaks of that workstation, not of a person who may sign in or not', () => {
+        for (const signedIn of [true, false]) {
+            expect(page('tynn', { signedIn })).not.toMatch(/Optional|signed out/);
+            expect(page('tynn', { signedIn })).toContain('The Tynn account this workstation works for, with its projects and IssueWatch.');
+        }
+        expect(page('tynn', { cloud: false })).toContain('Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.');
+    });
+    it('no line without a switch, a state or an effect, on any computer; one that an older host still sends is not drawn', () => {
+        for (const cloud of [true, false]) for (const signedIn of [true, false]) expect(page('tynn', { cloud, signedIn, older: true }), String([cloud, signedIn])).not.toMatch(/Sync work items|data-gated/);
+        expect(readFileSync('src/main/feature-machine.ts', 'utf8')).not.toContain('Sync work items');
+    });
+    it('signed out on a person’s own computer: what signing in gives, and nothing of rows that are gone', () => {
+        const html = page('tynn', { cloud: false, signedIn: false });
+        expect(html).toContain('Sign in to see your Tynn projects and issues here, and to reach your other computers.');
+        expect(html).not.toMatch(/annotated|listed below|work-item sync/);
     });
     it('the machine answers the same words to an older window', () => {
         expect(readFileSync('src/main/tynn-account.ts', 'utf8')).toMatch(/reason: SIGNS_IN_BY_ITSELF/);
