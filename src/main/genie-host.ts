@@ -4,6 +4,7 @@ import './close-inherited-fds.js';
 import { BUILT_IN_MCP_SERVERS } from '../core/agent-mcp.js';
 import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
+import { awakeProjects } from './awake-projects.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort, settingsMailKeep } from './feature-mail.js';
@@ -105,7 +106,7 @@ import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
-import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -246,6 +247,7 @@ import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { HostContacts } from './host-contacts.js';
+import { startAssignedWorkspaces } from './assigned-workspaces-host.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -1249,6 +1251,17 @@ async function main(): Promise<void> {
     const securityAlerts = new SecurityAlertsHost({
         book: securityNotices,
         read: async (path) => (await githubOpening).securityAlert(path),
+        awake: awakeProjects({ workspaces: () => hostRegistry.listWorkspaces(), manifest: (path) => readFileSync(join(path, 'project.json'), 'utf8') }),
+    });
+    // A workspace fell asleep, woke, came or went: its alerts go or come back with it (Tynn #1662). The registry is written for much more.
+    const awakeIds = (): string => JSON.stringify(hostRegistry.listWorkspaces().map((w) => w.id).sort());
+    let alertsFor = awakeIds();
+    stores.onEvent((event) => {
+        if (event.store !== 'registry') return;
+        const now = awakeIds();
+        if (now === alertsFor) return;
+        alertsFor = now;
+        securityAlerts.look();
     });
     const issueWatch = new IssueWatchService({
         onBack: () => { void agentSettingsNow?.look('back'); },
@@ -1781,7 +1794,7 @@ async function main(): Promise<void> {
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
-    void HostContacts.open({
+    const contactsOpening = HostContacts.open({
         home,
         tynnHost: TYNN_HOST,
         identity: () => workstationService.standing(TYNN_HOST),
@@ -1797,7 +1810,7 @@ async function main(): Promise<void> {
         onChange: () => { featureChanged(); contactMailNow?.changed(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
-    }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
+    }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -2425,7 +2438,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2776,7 +2789,9 @@ async function main(): Promise<void> {
         },
         tell: (provider, out) => {
             const view = out === null ? null : activeOutView(out, provider);
-            if (view === null) activeOutViews.delete(provider); else activeOutViews.set(provider, view);
+            // That it switched is news for a while (`switched`), after what there is to say of the way back.
+            if (view === null || out?.kind === 'switch') activeOutViews.delete(provider); else activeOutViews.set(provider, view);
+            if (out?.kind === 'switch') setTimeout(() => accountsChangedNow?.(), SWITCHED_SAID_MS + 1_000).unref();
             activeOutHost?.setActiveOut(provider, view);
             // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
             if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
@@ -4335,6 +4350,15 @@ async function main(): Promise<void> {
             .then((report) => lifecycleLog(`clone ${workspace.id} restored: ${report.order.join(' > ')}${report.skipped.length > 0 ? `; skipped ${report.skipped.map((s) => `${s.step} (${s.reason})`).join(', ')}` : ''}${(report.flows?.waiting.length ?? 0) + (report.processes?.waiting.length ?? 0) > 0 ? '; waiting for the workspace to be trusted' : ''}`))
             .catch((error: unknown) => say(`clone ${workspace.id} could not be restored: ${error instanceof Error ? error.message : String(error)}`));
     };
+    /*
+     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569). It opens once the contacts have, so after
+     * the watch below: what a clone brings (its flows, processes and tabs) is restored as for any other.
+     */
+    const assignedNow = managed ? startAssignedWorkspaces({
+        home, tynnHost: TYNN_HOST, contacts: contactsOpening, registry: phoneRegistry,
+        defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
+        menu: () => phoneApi, schedule: tynnTimer, log: (line) => { say(line); lifecycleLog(line); },
+    }) : null;
     watchNewWorkspaces({ workspaceStates: () => hostRegistry.workspaceStates(), subscribe: (listener) => phoneRegistry.subscribe(() => listener()) }, restoreWorkspaceClone);
     // The person's yes (Tynn #756, PR9b): what waited for it is restored now, by the same restore (it leaves what is already here alone).
     hostingStack?.trust.onTrusted?.((id) => restoreWorkspaceClone(id));
@@ -4696,6 +4720,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            assignedNow?.stop();
             contactMail.stop();
             hostContactsNow?.stop();
             await mcp?.stop();

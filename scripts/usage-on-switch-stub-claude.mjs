@@ -16,6 +16,7 @@
  *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
  *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
  *    `servers` in its entry: the MCP servers a turn reports, each with one tool when it is connected; `holdMs`: how long that Bash call takes (Tynn #1483).
+ *    `spent: true` in its entry: an agent's turn is refused there, as Claude Code refuses a used-up 5-hour window (Tynn #1643).
  *  - `auth logout`: nobody is signed in to that folder any more; and `noStart` in its entry: an agent does not start there (Tynn #1480).
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
@@ -95,6 +96,13 @@ async function answer(n, long, design) {
         // As Claude Code ends a turn it may not run (Tynn #789): an assistant message carrying the error, then an error result.
         send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: fail, message: { id, model: '<synthetic>', content: [{ type: 'text', text: `API Error: ${fail}` }], usage: { input_tokens: 0, output_tokens: 0 } } });
         send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: `API Error: ${fail}`, usage: { input_tokens: 0, output_tokens: 0 } });
+        return;
+    }
+    if (!probe && status()[dir ?? '']?.spent === true) {
+        const at = Math.floor(Date.now() / 1000) + 3 * 3600, words = "You've hit your session limit";
+        send({ type: 'rate_limit_event', session_id: SESSION, rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: at, isUsingOverage: false, unifiedWindows: { five_hour: { utilization: 1, resetsAt: at } } } });
+        send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: 'rate_limit', message: { id, model: '<synthetic>', content: [{ type: 'text', text: words }], usage: { input_tokens: 0, output_tokens: 0 } } });
+        send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: words, usage: { input_tokens: 0, output_tokens: 0 } });
         return;
     }
     const reported = probe || n === 1 ? limit() : null;
