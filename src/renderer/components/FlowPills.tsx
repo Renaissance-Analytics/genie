@@ -42,9 +42,8 @@ export function StopFlowButton({ pill, onStop }: { pill: FlowPill; onStop: (flow
 }
 
 const STATE_WORDS: Record<FlowPill['state'], string> = { running: 'running', paused: 'paused at its limit', failed: 'failed', held: 'held' };
-const clockOf = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 /** What the pill says about its state: a paused one says when it resumes (Tynn #749). */
-const wordsOf = (pill: FlowPill): string => (pill.state === 'paused' ? pausedWords(pill.resumesAtMs, clockOf) : STATE_WORDS[pill.state]);
+const wordsOf = (pill: FlowPill): string => (pill.state === 'paused' ? pausedWords(pill.resumesAtMs) : STATE_WORDS[pill.state]);
 
 /** The state's icon: a spinner while it runs, a cross for a failure, a pause for a held run. */
 function StateIcon({ state }: { state: FlowPill['state'] }) {

@@ -363,7 +363,7 @@ probe "the-trust-set-is-the-machines" src/main/host-https-fetch.ts \
     test/host-https-fetch.test.ts "a CA in the OS store answers"
 
 probe "a-redirect-is-refused" src/main/host-https-fetch.ts \
-    "            if (status >= 300 && status < 400) {" "            if (status === 999) {" \
+    "            if (status >= 300 && status < 400 && !options.redirectAsAnswer) {" "            if (status === 999) {" \
     test/host-https-fetch.test.ts "a redirect is REFUSED"
 
 probe "only-https" src/main/host-https-fetch.ts \
@@ -421,7 +421,7 @@ probe "never-through-a-running-turn" src/main/host-tynn-recovery.ts \
     test/host-tynn-recovery.test.ts "mid-turn it waits"
 
 probe "a-stopped-agent-stays-stopped" src/main/host-tynn-recovery.ts \
-    "        if (!live || live.running === false) { owed.delete(id); return; }" "" \
+    "        if (!live || live.running === false) { owed.delete(id); since.delete(id); return; }" "" \
     test/host-tynn-recovery.test.ts "A STOPPED AGENT IS NOT STARTED"
 
 probe "the-conversation-on-the-record-is-resumed" src/main/host-tynn-recovery.ts \

@@ -28,6 +28,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useArrived } from '../arrived.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
+import { DeployPlanCard } from './DeployPlanCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
 import { ChatActivityLine } from './ChatActivityLine.js';
 import { PinnedTab } from './PinnedTab.js';
@@ -267,6 +268,8 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                     {(says.lines ?? []).map((line, i) => <p key={i} data-deck-line="" className="flex flex-col text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}<span>{line.text}</span></p>)}
                     <DeckPress item={item} onAnswer={onAnswer} className={TOUCH} />
                 </div>
+            ) : item.deploy ? (
+                <DeployPlanCard item={item} plan={item.deploy} touch {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId)} />
             ) : item.answer.kind === 'inline' ? (
                 <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(says, refused) }} lines={says.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
