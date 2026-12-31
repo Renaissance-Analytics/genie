@@ -40,6 +40,16 @@ describe('the instructions of a request', () => {
             expect((JSON.parse(carried(JSON.stringify({ input: [...before, say('developer', other)] })).body) as { input: unknown[] }).input[0]).toEqual(say('system', `one\n\n${other}`));
     });
 
+    it('a later instruction Genie does not know goes to the start as ever, and the log says that this is slow; no word of it is in the log', () => {
+        const late = (text: string) => carried(JSON.stringify({ input: [say('developer', 'one'), say('user', 'a'), say('developer', text)] }));
+        const other = late('<shell_sessions>heron 7</shell_sessions>');
+        expect((JSON.parse(other.body) as { input: unknown[] }).input).toEqual([say('system', 'one\n\n<shell_sessions>heron 7</shell_sessions>'), say('user', 'a')]);
+        expect(other.late).toContain('reads the whole conversation again');
+        expect(other.late).not.toContain('heron');
+        expect(late('<command_sessions>running 1</command_sessions>').late).toBeUndefined();
+        expect(carried(JSON.stringify({ input: [say('developer', 'one'), say('developer', 'two'), say('user', 'a')] })).late).toBeUndefined();
+    });
+
     it('all else stays as it was written, to the byte: odd spaces, escapes, numbers and tool calls', () => {
         const call = '{ "type":"function_call" , "name":"exec_command","arguments":"{\\"cmd\\":\\"echo \\\\u00e9 \\u00e9 ]}\\"}","call_id":"c1", "n":1.0, "big":12345678901234567890 }';
         const out = '{"type":"function_call_output","call_id":"c1","output":"[{\\"role\\":\\"developer\\"}] \\ud83d\\ude00"}';
@@ -214,6 +224,15 @@ describe('the forwarder', () => {
         await send(f, { body: JSON.stringify({ input: [say('developer', 'Gr\u00fc\u00dfe'), say('developer', 'two'), say('user', 'a')] }) });
         expect(JSON.parse(seen[0]!.body)).toEqual({ input: [say('system', 'Gr\u00fc\u00dfe\n\ntwo'), say('user', 'a')] });
         expect(Number(seen[0]!.headers['content-length'])).toBe(Buffer.byteLength(seen[0]!.body));
+    });
+
+    it('each thing worth a line in the log is said once, also when another was said before', async () => {
+        const lines: string[] = [], s = await local((_q, res) => { res.end('{}'); }), f = await startForwarder({ to: s.at, server: 'ollama', system: 'linux', log: (l) => { lines.push(l); } }); forwarders.push(f);
+        const post = async (input: unknown[]): Promise<void> => { await send(f, { body: JSON.stringify({ input }) }); };
+        const words = say('developer', 'Use apply_patch.'), late = say('developer', 'late');
+        await post([words, say('user', 'a')]); await post([words, say('user', 'a'), late]); await post([words, say('user', 'a'), late]);
+        expect(lines.filter((l) => l.includes('apply_patch'))).toHaveLength(1);
+        expect(lines.filter((l) => l.includes('reads the whole conversation again'))).toHaveLength(1);
     });
 
     it('a streamed answer goes back byte for byte, each piece as it comes', async () => {
