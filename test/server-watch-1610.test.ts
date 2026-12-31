@@ -26,7 +26,9 @@ describe('what the looks say', () => {
     });
 
     it('it does not answer but works: busy, for an hour too', () => {
-        expect(new Set(all(silent(Array.from({ length: 720 }, (_, i) => i * 2 * S))).map((s) => s.kind))).toEqual(new Set(['busy']));
+        // The first look of `silent` is one that answers.
+        const kinds = all(silent(Array.from({ length: 720 }, (_, i) => i * 2 * S))).map((s) => s.kind);
+        expect(kinds[0]).toBe('fine'); expect(new Set(kinds.slice(1))).toEqual(new Set(['busy']));
     });
 
     it('it does not answer and does no work: hanging after 30 seconds of that, not before', () => {
