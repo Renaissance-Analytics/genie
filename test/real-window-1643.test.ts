@@ -25,6 +25,10 @@ describe('the window', () => {
         expect([w.sent, w.asked]).toEqual([['Emulation.clearDeviceMetricsOverride'], [[1440, 900]]]);
         expect(size.said()).toEqual({ ok: true, words: "Genie's window really was this wide: 1440; the page was only told so: none" });
     });
+    it('is asked again while it is not so: Windows may still hold it to the screen as it was', async () => {
+        const w = over([...Array<number>(12).fill(1024), 1440]); await sizer({ ...w, win: true, screen: LARGE })(1440);
+        expect(w.asked).toEqual([[1440, 900], [1440, 900]]);
+    });
     it('that is not shown is a failure, which says so', async () => {
         await expect(sizer({ ...over([1440]), main: { evaluate: async () => null }, win: true, screen: LARGE })(1440)).rejects.toThrow('Genie shows no window');
     });
