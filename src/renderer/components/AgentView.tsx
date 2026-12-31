@@ -71,7 +71,8 @@ import { AgentPulse } from './AgentPulse.js';
 import { activityChips } from '../../core/session-timeline.js';
 import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js';
 import { comingBack, findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
-import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
+import { toolEditPathIn } from '../../core/revert-edit.js';
+import { revertAt } from '../revert-at.js';
 import type { RepoCommit } from '../../core/commits.js';
 import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
@@ -523,16 +524,17 @@ function AgentViewBody({
     // workspace's files change (a commit follows edits); never polled.
     const [commits, setCommits] = useState<readonly RepoCommit[] | null>(initialCommits ?? null);
     const [commitsProblem, setCommitsProblem] = useState<string | null>(null);
-    const [commitsTry, setCommitsTry] = useState(0);
+    const readCommitsAgain = useRef<() => unknown>(() => undefined);
     const windowStart = takeOver?.startedAt ?? null;
     useEffect(() => {
         if (!readCommits || !workspace || windowStart === null) return;
         let live = true;
-        const read = () => { void readCommits(workspace.id, windowStart).then((c) => { if (live) { setCommits(c); setCommitsProblem(null); } }, () => { if (live) setCommitsProblem('Git did not answer in time, so these commits may be out of date.'); }); };
-        read();
-        const off = files?.onChange((id) => { if (id === workspace.id) read(); });
+        const read = () => readCommits(workspace.id, windowStart).then((c) => { if (live) { setCommits(c); setCommitsProblem(null); } }, () => { if (live) setCommitsProblem('Git did not answer in time, so these commits may be out of date.'); });
+        readCommitsAgain.current = read;
+        void read();
+        const off = files?.onChange((id) => { if (id === workspace.id) void read(); });
         return () => { live = false; off?.(); };
-    }, [readCommits, workspace, windowStart, files, commitsTry]);
+    }, [readCommits, workspace, windowStart, files]);
     const [changeOpen, setChangeOpen] = useState<string | null>(null);
     // THE STREAM CURSOR (§4.2 `j`/`k`): a focus, drawn as a ring, that is NOT the Inspector's selection. Enter opens
     // the Inspector on it; a click (a selection) brings the cursor along, so the keys continue from where the reader is.
@@ -809,19 +811,14 @@ function AgentViewBody({
     // this view has the file panel's bridge and the edit names a file inside the workspace.
     const [revertOutcome, setRevertOutcome] = useState<string | null>(null);
     useEffect(() => { setRevertOutcome(null); }, [selectedId]);
+    const selectedNow = useRef(selectedId); selectedNow.current = selectedId;
     const revertPath = selectedRow && selectedRow.event.kind === 'tool' && workspace ? toolEditPathIn(selectedRow.event, workspace.path) : null;
     const revertSelected = (inspector?.kind === 'diff' || inspector?.kind === 'unified') && files && workspace && revertPath !== null && selectedRow && selectedRow.event.kind === 'tool'
         ? () => {
               const event = selectedRow.event;
-              if (event.kind !== 'tool') return;
-              void (async () => {
-                  const opened = await files.open(workspace.id, revertPath);
-                  if (!opened.ok) { setRevertOutcome(opened.error); return; }
-                  const reverted = revertToolEdit(opened.text, event);
-                  if (!reverted.ok) { setRevertOutcome(reverted.reason); return; }
-                  const written = await files.write(workspace.id, revertPath, reverted.text, opened.sha);
-                  setRevertOutcome(written.ok ? `reverted ${revertPath}` : written.reason);
-              })();
+              if (event.kind !== 'tool') return undefined;
+              // Said for the edit it was, never under another that is looked at by then.
+              return revertAt(files, workspace.id, revertPath, event).then((r) => { if (r.ok && selectedNow.current === selectedId) setRevertOutcome(`reverted ${revertPath}`); return r; });
           }
         : null;
 
@@ -1674,7 +1671,7 @@ function AgentViewBody({
                                     );
                                 })() : null}
                                 {/* COMMITS (the board's blind index): git's own account of the workspace's repos since this window opened. */}
-                                {commitsProblem ? <GitReadProblem reason={commitsProblem} onRetry={() => setCommitsTry((n) => n + 1)} /> : null}
+                                {commitsProblem ? <GitReadProblem reason={commitsProblem} of={`commits:${workspace?.id ?? ''}`} onRetry={() => readCommitsAgain.current()} /> : null}
                                 {commits ? (
                                     <section data-observed-commits={agent.id} className="flex flex-col gap-1">
                                         <h3 className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Commits since this window opened</h3>
@@ -1732,7 +1729,7 @@ function AgentViewBody({
                 {railModeNow === 'strip' ? (
                     <Button variant="ghost" size="xs" type="button" data-action="collapse-rail" onClick={() => setRailOpen(false)} className="flex h-7 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] px-3 text-[11px] text-[var(--fg-3)] hover:bg-[var(--bg-2)]">Close</Button>
                 ) : null}
-                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(activity, selectedId, calls)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOutcome={revertOutcome} /> : null}
+                {inspector ? <Inspector content={inspector} onClose={() => onSelect(null)} embedded header={diffHeader(activity, selectedId, calls)} filesRoute={workspaceFiles} onNavigate={onNavigate} onRevert={revertSelected ?? undefined} revertOf={`${workspace?.id ?? ''}:${selectedId ?? ''}`} revertOutcome={revertOutcome} /> : null}
                 {ended || termBlock ? (
                 <div data-rail-column className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 text-xs">
                     {/* THE PERSONA (the board's empty state): the one thing known before the first turn, so it is on screen. */}
