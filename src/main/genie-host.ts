@@ -438,7 +438,8 @@ import { hostProviderPrograms } from './host-provider-programs.js';
 import { ScratchTerminals, scratchTerminalFor } from './scratch-terminal.js';
 import { hostQuestionReads } from './host-question-reads.js';
 import { hostShellFor } from './host-shell.js';
-import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { fileLockIdentityStatus, warmLockIdentity } from '@particle-academy/prism-harness';
+import { lockIdentityLine } from './lock-identity-line.js';
 import { repoStatus } from './repo-git.js';
 import { saveChatUploads, uploadWorkspaceOf } from './chat-uploads.js';
 import { hostWindowView, v1DatabaseFrom } from './host-window-view.js';
@@ -2864,6 +2865,8 @@ async function main(): Promise<void> {
     headroomFeed.subscribe(() => { limitAlerts.check(); switchOffers.check(); checkActiveOut(); });
     bootStep('remote and genie 1 imports', stepAt);
     await lockIdentity;
+    const identityLine = lockIdentityLine(fileLockIdentityStatus());
+    if (identityLine !== null) lifecycleLog(identityLine);
     bootStep('lock identity', stepAt);
     // THE PLAN KEEPALIVE (Tynn #754): built below, once the host exists; a turn that ends before then has nothing to nudge.
     let planKeepalive: HostPlanKeepalive | null = null;
