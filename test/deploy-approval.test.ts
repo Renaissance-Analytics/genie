@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApprovalBook, APPROVAL_TTL_MS } from '../src/main/deploy-approval.js';
+import { ApprovalBook, APPROVAL_TTL_MS, typedNamesNeeded } from '../src/main/deploy-approval.js';
 import { makePlan, type PlanInput } from '../src/main/deploy-plan.js';
 
 /**
@@ -97,11 +97,28 @@ describe('who may approve, and what must be typed', () => {
         expect(b.grant(destroy, person, ['shop-db']).ok).toBe(true);
     });
 
-    it('caches and buckets are data too; an app destroy needs no typed name', () => {
+    it('caches and buckets are data too', () => {
         const { b } = book();
         for (const kind of ['cache', 'bucket'] as const) {
             expect(b.grant(makePlan(input({ steps: [{ kind: 'destroy', resource: { kind, name: `x-${kind}` } }] })), person).ok, kind).toBe(false);
         }
-        expect(b.grant(makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'app', name: 'shop' } }] })), person).ok).toBe(true);
+    });
+
+    const app = { kind: 'destroy', resource: { kind: 'app', name: 'shop' } } as const;
+    it.each([['says that data goes with it', { ...app, data: true }], ['does not say', app]])('an app with data inside: a step that %s needs its name typed', (_what, step) => {
+        const { b } = book(), plan = makePlan(input({ steps: [step] }));
+        expect(b.grant(plan, person)).toMatchObject({ ok: false, reason: expect.stringContaining('shop') });
+        expect(b.grant(plan, person, ['shop']).ok).toBe(true);
+    });
+
+    it('only a step that says that no data goes with it needs none; and of a database nothing it says counts', () => {
+        const { b } = book();
+        expect(b.grant(makePlan(input({ steps: [{ ...app, data: false }] })), person).ok).toBe(true);
+        expect(b.grant(makePlan(input({ steps: [{ kind: 'destroy', resource: { kind: 'database', name: 'shop-db' }, data: false }] })), person).ok).toBe(false);
+    });
+
+    it('what it says of data is in what was approved; and one name is typed once', () => {
+        expect(makePlan(input({ steps: [{ ...app, data: false }] })).hash).not.toBe(makePlan(input({ steps: [{ ...app, data: true }] })).hash);
+        expect(typedNamesNeeded(makePlan(input({ steps: [app, { kind: 'destroy', resource: { kind: 'database', name: 'shop' } }] })))).toEqual(['shop']);
     });
 });

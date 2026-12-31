@@ -25,6 +25,7 @@ import type { AgentDetail } from '../bridge.js';
 import type { AttachmentReply } from '../../core/thread-store.js';
 import { MOBILE_PANELS, deviceLabelFromUserAgent, panelAfter, swipeStep, type MobilePanel } from '../../core/mobile.js';
 import { timeLeftWords } from '../../core/pair-confirm.js';
+import { useArrived } from '../arrived.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { DeployPlanCard } from './DeployPlanCard.js';
@@ -256,7 +257,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
 function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, onAnswerForm, onTell, label, workspace }: { item: DeckItem; refused?: RefusedAnswer | null | undefined; onTell?: ((item: DeckItem, text: string) => void) | undefined; onOpenCouncils?: ((route: string) => void) | undefined; host: string; answering: string | null; onAnswer: (item: DeckItem, optionId: string, note?: string) => unknown; onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined; label: string | null; workspace: string | null }) {
     // A form the phone can draw (it carries its questions) is answered here, with the desktop's own form (Tynn #652).
     const draft = useKeptAnswer(item.id);
-    const read = questionRead(item, draft);
+    const read = questionRead(item, draft), says = useArrived(item);
     const questions = read.answer.kind === 'form' && onAnswerForm ? read.answer.questions ?? null : null;
     return (
         <>
@@ -270,14 +271,14 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 // The host's own work (Tynn #1616): nothing to write a note to, and its button says how far it is.
                 <div className="mt-1 flex flex-col items-start gap-2 text-[13px]">
                     <p className="font-semibold">{personLine(item.title)}</p>
-                    {item.why ? <p className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{item.why}</p> : null}
-                    {(item.lines ?? []).map((line, i) => <p key={i} data-deck-line="" className="flex flex-col text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}<span>{line.text}</span></p>)}
+                    {says.why ? <p className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{says.why}</p> : null}
+                    {(says.lines ?? []).map((line, i) => <p key={i} data-deck-line="" className="flex flex-col text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}<span>{line.text}</span></p>)}
                     <DeckPress item={item} onAnswer={onAnswer} className={TOUCH} />
                 </div>
             ) : item.deploy ? (
                 <DeployPlanCard item={item} plan={item.deploy} touch {...refusedOn(refused, item)} onAnswer={(it, optionId) => onAnswer(it, optionId)} />
             ) : item.answer.kind === 'inline' ? (
-                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(says, refused) }} lines={says.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}

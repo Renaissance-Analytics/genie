@@ -39,7 +39,7 @@ const STEPS = [
 function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, deployedBefore = true, there: { adopted?: boolean; managed?: boolean; rules?: DeployRules } = {}) {
     const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore, adopted: there.adopted ?? false, managed: there.managed ?? true } as const;
     const plan = makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] } });
-    const item: DeployItem = { id: 'i-1', at: NOW, by: { kind: 'agent', name: 'atlas', workspace: 'ws-1' }, workspaceId: 'ws-1', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here: ask before making services.', trial: null, first: [], state: 'waiting', said: null, steps: steps.map(() => ({ state: 'not-started', reason: null, made: null, stays: [] })), cleans: null, own: [], endedAt: null, ...over };
+    const item: DeployItem = { id: 'i-1', at: NOW, by: { kind: 'agent', name: 'atlas', workspace: 'ws-1' }, workspaceId: 'ws-1', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here: ask before making services.', trial: null, first: [], state: 'waiting', said: null, steps: steps.map(() => ({ state: 'not-started', reason: null, made: null, stays: [] })), cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null, ...over };
     const approve = vi.fn((_id: string, _by: unknown, _typed?: readonly string[], _manage?: boolean) => ({ ok: true }) as { ok: true } | { ok: false; reason: string }), reject = vi.fn(async (_id: string, _by: unknown) => ({ ok: true }) as const);
     const made = deployDeck({
         runner: { items: () => [item], approve, reject }, accounts: { list: () => [{ id: 'acc-1', label: 'Main team' }] as never }, now: () => NOW,
@@ -142,6 +142,7 @@ describe('what the person sees', () => {
     it.each<[string, ProviderStep[], Partial<DeployItem>, boolean, string]>([
         ['again', [STEPS[2]!], {}, true, 'atlas wants to deploy web again'], ['a first deploy', [STEPS[2]!], {}, false, 'atlas wants to deploy web for the first time'],
         ['destroying', [STEPS[3]!], {}, true, 'atlas wants to destroy orders-old'], ['a cleanup', [STEPS[3]!], { by: { kind: 'genie' }, cleans: 'i-0' }, true, 'Clean up after the failed deploy of web'],
+        ['a cleanup after nobody knows what', [STEPS[3]!], { by: { kind: 'genie' }, cleans: 'i-0', unsure: true }, true, 'Clean up after the deploy of web'],
     ])('%s has its own title', (_what, steps, over, before, title) => { expect(deck(steps, over, before).item().title).toBe(title); });
 
     it('what the person planned, and what does not wait, is not on the Deck', () => {
@@ -176,6 +177,11 @@ describe('in a notice, whose height is set', () => {
         expect(stays).not.toContain('data-deploy-type');
         expect(button(stays, 'approve') !== '' && button(stays, 'reject') !== '').toBe(true);
         for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first']) expect(markupText(stays)).toContain(words);
+    });
+
+    it('what only the person can do first stands beside the answers, for Approve does nothing before it', () => {
+        const { scrolls, stays } = parts(deck(TWO, { first: [{ what: 'Add a payment method', pageUrl: 'https://cloud.example/pay' }] }).item());
+        expect([markupText(stays).includes('First: Add a payment method'), stays.includes('https://cloud.example/pay'), scrolls.includes('data-deploy-first')]).toEqual([true, true, false]);
     });
 
     it('why Approve is off is said only while a name is missing', () => {

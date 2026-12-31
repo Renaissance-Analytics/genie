@@ -92,6 +92,8 @@ export const HOST_ACTIONS = {
     // Asked again it puts the same key where the first one did: safe.
     'accounts.replace-key': check,
     'accounts.check-key': check,
+    // An account that is let go already stays so: safe (Tynn #1643).
+    'accounts.resume-limit': check,
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.
     'accounts.install-program': opening,

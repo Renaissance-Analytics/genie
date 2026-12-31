@@ -29,7 +29,11 @@ import type { KeptTarget, TargetBook } from './deploy-targets.js';
  * - EACH STEP IS WRITTEN DOWN BEFORE IT IS SENT. When that cannot be done, it is not sent.
  * - NOT KNOWN IS NOT FAILED. No answer, or no end after a long time, is said so, and nothing is sent a second time by itself.
  *
- * The values of env vars are held in memory only: after a restart a waiting plan is still there, and one that needs a value asks for it.
+ * The values of env vars are held in memory only: after a restart a waiting plan is still there. Every value its steps ask for must be there
+ * before the first one is sent, so nothing that costs is made for a plan that cannot end.
+ *
+ * WHAT IS NOT KNOWN NEVER LEADS TO DESTROYING. Genie cleans up alone only what that deploy made, when it is known how it ended and it changed
+ * nothing that was there before; else the person sees why first.
  */
 
 export type StepState = 'not-started' | 'working' | 'done' | 'failed' | 'unknown';
@@ -58,6 +62,12 @@ export interface DeployItem {
     readonly cleans: string | null;
     /** Of what it cleans up: the ids of what that deploy made, wrote down, and had not found there. */
     readonly own: readonly string[];
+    /** Nobody knows how the deploy ended that it cleans up after. */
+    readonly unsure: boolean;
+    /** What that deploy changed and had not made: it may still use what this destroys. */
+    readonly uses: readonly string[];
+    /** Whose marks these are: the mark of nothing, with the key of the start that made this plan. */
+    readonly marks: string;
     readonly endedAt: number | null;
 }
 
@@ -104,6 +114,15 @@ const UNSTARTED: StepResult = { state: 'not-started', reason: null, made: null, 
 const no = (reason: string): No => ({ ok: false, reason });
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const sameActor = (a: AuditActor, b: AuditActor): boolean => canonicalJson(a) === canonicalJson(b);
+/** What a plan cleans up after, and what is known of it. */
+type Cleans = Pick<DeployItem, 'cleans' | 'own' | 'unsure' | 'uses'>;
+const NOT_A_CLEANUP: Cleans = { cleans: null, own: [], unsure: false, uses: [] };
+/** Why the person must see this cleanup first, whatever the rules say. Null: nothing speaks against it. */
+const against = ({ unsure, uses }: Cleans): string | null => [
+    ...(unsure ? ['Genie does not know how that deploy ended. Look at the provider first.'] : []),
+    ...(uses.length > 0 ? [`That deploy changed ${uses.join(', ')}, which was there before. It may still use what this destroys.`] : []),
+].join(' ') || null;
+const both = (a: string | null, b: string | null): string | null => [a, b].filter((part) => part !== null).join(' ') || null;
 const approvalPart = ({ id, accountId, provider, deployedBefore, adopted, managed }: KeptTarget): DeployTarget => ({ id, accountId, provider, deployedBefore, adopted, managed });
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
@@ -209,6 +228,7 @@ export class DeployRunner {
     /* ---------- from a want to a plan ---------- */
 
     async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want'>, values: Values): Promise<Reading | No> {
+        await this.#ports.sessions.ready();
         const { sessions, accounts, targets } = this.#ports, target = targets.get(ask.targetId);
         if (!target || target.workspaceId !== ask.workspaceId) return no(targets.problem() ?? 'There is no such place to deploy to in this workspace.');
         const account = accounts.forWorkspace(ask.workspaceId).find((a) => a.id === target.accountId && a.provider === target.provider);
@@ -269,13 +289,14 @@ export class DeployRunner {
         return { kind: 'be', spec: { ...want.spec, env: want.spec.env.map((e) => (Object.hasOwn(values, e.name) ? { ...e, mark: this.#ports.sessions.mark(accountId, e.name, values[e.name]!) } : e)) } };
     }
 
-    async #post(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'by'>, read: Reading, values: Values, said: string | null, { cleans, own }: Pick<DeployItem, 'cleans' | 'own'> = { cleans: null, own: [] }): Promise<Proposed> {
-        const { cls, why, rule } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own));
+    async #post(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'by'>, read: Reading, values: Values, said: string | null, { cleans, own, unsure, uses }: Cleans = NOT_A_CLEANUP): Promise<Proposed> {
+        const known: Cleans = { cleans, own, unsure, uses };
+        const { cls, why, rule } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own), against(known) !== null);
         if (cls === 'free') return { kind: 'nothing' };
         if (cls === 'refused') return { kind: 'refused', reason: why, ...(rule === undefined ? {} : { rule }) };
         const item: DeployItem = {
             id: randomUUID(), at: this.#now(), by: ask.by, workspaceId: ask.workspaceId, targetId: ask.targetId, want: read.want,
-            plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said, steps: read.plan.steps.map(() => UNSTARTED), cleans, own, endedAt: null,
+            plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said: both(said, against(known)), steps: read.plan.steps.map(() => UNSTARTED), ...known, marks: this.#whoseMarks(), endedAt: null,
         };
         if (!await this.#record(item, ask.by, 'plan', cls)) return { kind: 'refused', reason: NO_RECORD };
         // The same asker's newer plan stands for its older one. What would clean up after a failure is never taken away so.
@@ -286,6 +307,15 @@ export class DeployRunner {
         if (cls !== 'alone' || item.first.length > 0) return { kind: 'waiting', itemId: item.id };
         this.#start(item, null);
         return { kind: 'running', itemId: item.id };
+    }
+
+    /** The mark of nothing: another one is of another key, as when the keychain did not answer at one start. */
+    #whoseMarks(): string { return this.#ports.sessions.mark('', '', ''); }
+
+    /** The variables whose value one of these steps asks for and that is not here, or is not the one that was approved. */
+    #missing(want: Want, steps: readonly ProviderStep[], values: Values, accountId: string): readonly string[] {
+        if (want.kind !== 'be') return [];
+        return want.spec.env.filter(({ name, mark }) => steps.some((step) => step.asks?.includes(name) ?? true) && !(Object.hasOwn(values, name) && this.#ports.sessions.mark(accountId, name, values[name]!) === mark)).map((e) => e.name);
     }
 
     /* ---------- doing it ---------- */
@@ -305,20 +335,26 @@ export class DeployRunner {
         const item = this.#items.find((i) => i.id === id)!, values = this.#values.get(id) ?? {};
         const actor: AuditActor = approvalId === null ? item.by : { kind: 'person' };
         /** Nothing was sent: what the person approved waits again, and what would clean up waits for the person; what else went alone has ended. */
-        const notBegun = (reason: string, first = item.first): void => { if (approvalId === null && item.cleans === null) this.#end(id, 'failed', reason); else this.#set(id, { state: 'waiting', said: reason, first }); };
+        const notBegun = (reason: string, first = item.first): void => { if (approvalId === null && item.cleans === null) this.#end(id, 'failed', reason); else this.#set(id, { state: 'waiting', said: both(reason, against(item)), first }); };
         if (!await this.#record(item, actor, approvalId === null ? 'alone' : 'approve', 'begun', approvalId)) return notBegun(NO_RECORD);
 
+        await this.#ports.sessions.ready();
+        // With another key the marks in it say nothing, so nothing is compared with them.
+        const sameMarks = item.marks === this.#whoseMarks();
+        if (!sameMarks && item.want.kind === 'be' && item.want.spec.env.length > 0) return notBegun(giveAgain(item.want.spec.env.map((e) => e.name)));
         const read = await this.#read(item, values);
         if (this.#stop.signal.aborted) return notBegun('Genie was closed before anything was sent.');
         if (!read.ok) return notBegun(read.reason);
         if (read.first.length > 0) return notBegun('Something is to be done at the provider first.', read.first);
-        const now = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), approvalId === null ? item.by.kind : 'person', onlyOwn(read.plan, item.own));
+        const now = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), approvalId === null ? item.by.kind : 'person', onlyOwn(read.plan, item.own), against(item) !== null);
         if (now.cls === 'free') return this.#end(id, 'done', 'It is so already. Nothing was changed.');
         if (now.cls === 'refused') return this.#end(id, 'failed', now.why);
+        const missing = this.#missing(read.want, read.plan.steps, values, read.account.accountId);
+        if (missing.length > 0) return notBegun(giveAgain(missing));
         const used = approvalId !== null ? this.#approvals.consume(approvalId, read.plan) : now.cls === 'alone' ? { ok: true } as const : no(now.why);
         if (!used.ok) {
             await this.#record(item, actor, 'apply', 'refused: the plan is not the approved one', approvalId);
-            const posted = await this.#post(item, read, values, approvalId === null ? null : 'It changed since you approved it, and nothing was done. Look at it again.', item);
+            const posted = await this.#post(item, read, values, approvalId === null ? null : sameMarks ? 'It changed since you approved it, and nothing was done. Look at it again.' : 'Genie was started again, so this plan was made anew. Nothing was done. Look at it again.', item);
             return posted.kind === 'refused' ? this.#end(id, 'failed', posted.reason) : this.#drop(id);
         }
         if (manage && approvalId !== null && read.target.adopted && !read.target.managed && await this.#record(item, actor, 'manage', 'from now on', approvalId)) this.#ports.targets.update(item.targetId, { managed: true, managedSince: { at: this.#now(), by: actor } });
@@ -329,26 +365,31 @@ export class DeployRunner {
     }
 
     async #steps(item: DeployItem, read: Reading, values: Values, approvalId: string | null, actor: AuditActor): Promise<void> {
-        const { sessions } = this.#ports, { id } = item, { steps } = item.plan, made = new Map<number, ProviderRef>(), leftovers: ProviderRef[] = [], own: string[] = [];
+        const { sessions } = this.#ports, { id } = item, { steps } = item.plan, made = new Map<number, ProviderRef>(), leftovers: ProviderRef[] = [], own: string[] = [], uses = new Set<string>();
+        const service = read.target.service, stopsAt = (reason: string | null, state: 'failed' | 'unknown' = 'failed'): Promise<void> => this.#failed(item, leftovers, { cleans: id, own, unsure: state === 'unknown', uses: [...uses] }, reason);
         const before = canonicalJson([read.plan.live, read.target.service]);
         const newestCommit: ApplyPorts['newestCommit'] = (repo) => this.#ports.newestCommit({ url: asReached(repo.url, read.target.repo?.url), branch: repo.branch });
         const hidden = secretsIn(item.want, values, HIDE_FROM);
-        const secret: ApplyPorts['secret'] = async (name) => {
-            const value = Object.hasOwn(values, name) ? values[name]! : null, wanted = item.want.kind === 'be' ? item.want.spec.env.find((e) => e.name === name) : undefined;
-            if (value === null || !wanted || sessions.mark(read.account.accountId, name, value) !== wanted.mark) throw new ProviderProblem({ ok: false, why: 'refused', reason: `Genie does not have the value of ${name} any more. Give it again.` }, false);
-            return value;
+        /** All of them were found there before the first step (`#missing`). One that this step did not name was not looked for, so it is not given. */
+        const secretOf = (step: ProviderStep): ApplyPorts['secret'] => async (name) => {
+            const wanted = item.want.kind === 'be' && item.want.spec.env.some((e) => e.name === name) && (step.asks?.includes(name) ?? true);
+            if (!wanted || !Object.hasOwn(values, name)) throw new ProviderProblem({ ok: false, why: 'refused', reason: `Genie did not send this: the plan did not say that this step needs the value of ${name}.` }, false);
+            return values[name]!;
         };
+        /** It is about what was there before this deploy, or nobody can say that it is not. */
+        const wasThere = ({ resource }: ProviderStep): boolean => (resource.providerId !== undefined ? !own.includes(resource.providerId) : service !== null && ![...made.values()].some((m) => m.kind === resource.kind && m.name === resource.name && own.includes(m.id)));
         for (const [at, step] of steps.entries()) {
             const name = `${step.kind} ${step.resource.kind} ${step.resource.name}`, place = `${at + 1} of ${steps.length}`;
             const stopped = this.#stop.signal.aborted ? 'Genie was closed before this was sent.' : await this.#sameAccount(read.adapter, read.account, read.whose) ?? (await this.#record(item, actor, `${place}: ${name}`, 'sending', approvalId) ? null : NO_RECORD);
-            if (stopped !== null) { this.#step(id, at, { state: 'failed', reason: stopped }); return this.#failed(item, leftovers, own, stopped); }
+            if (stopped !== null) { this.#step(id, at, { state: 'failed', reason: stopped }); return stopsAt(stopped); }
             this.#step(id, at, { state: 'working' });
-            const done = redactSecrets(await sessions.apply(read.adapter, read.account, step, { secret, newestCommit, operationKey: `${id}/${at}`, made }, this.#stop.signal), hidden) as Applied;
+            const done = redactSecrets(await sessions.apply(read.adapter, read.account, step, { secret: secretOf(step), newestCommit, operationKey: `${id}/${at}`, made }, this.#stop.signal), hidden) as Applied;
             if (done.ok && done.made) {
                 made.set(at, done.made);
                 if (step.kind === 'create') { leftovers.push(done.made); this.#isNow(item.targetId, done.made); }
                 this.#step(id, at, { made: done.made });
             }
+            if (step.kind !== 'create' && (done.ok || done.made === 'unknown') && wasThere(step)) uses.add(step.resource.providerId === undefined ? service!.name : step.resource.name);
             const end = !done.ok ? { state: done.made === 'nothing' ? 'failed' as const : 'unknown' as const, reason: done.reason }
                 : done.state === 'done' ? { state: 'done' as const, reason: null }
                 : await this.#follow(read, step, done.made, hidden);
@@ -360,12 +401,12 @@ export class DeployRunner {
             if (mine !== null && written && !before.includes(JSON.stringify(mine.id))) own.push(mine.id);
             if (end.state === 'done') {
                 if (step.kind === 'destroy') this.#isGone(item.targetId, step.resource.providerId);
-                if (!written && at + 1 < steps.length) return this.#failed(item, leftovers, own, NO_RECORD);
+                if (!written && at + 1 < steps.length) return stopsAt(NO_RECORD);
                 continue;
             }
             // It was begun and no end was seen: it may still come up, so nothing is said of destroying it.
             if (end.state === 'unknown' && done.ok) return this.#end(id, 'unknown', end.reason);
-            return this.#failed(item, leftovers, own, end.reason, end.state);
+            return stopsAt(end.reason, end.state);
         }
         if (steps.some((s) => s.kind === 'deploy' || s.kind === 'rollback' || (s.kind === 'create' && isService(s.resource.kind)))) this.#ports.targets.update(item.targetId, { deployedBefore: true });
         this.#end(id, 'done', null);
@@ -391,14 +432,14 @@ export class DeployRunner {
     }
 
     /** It stopped on the way. What it had made is there and may cost, so there is a plan to destroy it, and the rules say who decides. */
-    async #failed(item: DeployItem, leftovers: readonly ProviderRef[], own: readonly string[], reason: string | null, state: 'failed' | 'unknown' = 'failed'): Promise<void> {
+    async #failed(item: DeployItem, leftovers: readonly ProviderRef[], known: Cleans, reason: string | null): Promise<void> {
         let left = '';
         if (leftovers.length > 0 && !this.#stop.signal.aborted) {
             const ask = { workspaceId: item.workspaceId, targetId: item.targetId, by: { kind: 'genie' } as const, want: { kind: 'destroy', refs: [...leftovers].reverse() } as const };
-            const read = await this.#read(ask, {}), posted = read.ok ? await this.#post(ask, read, {}, null, { cleans: item.id, own }) : { kind: 'refused', reason: read.reason } as const;
+            const read = await this.#read(ask, {}), posted = read.ok ? await this.#post(ask, read, {}, null, known) : { kind: 'refused', reason: read.reason } as const;
             if (posted.kind === 'refused') left = ` What it made is still there (${leftovers.map((r) => r.name).join(', ')}), and Genie could not plan to remove it: ${posted.reason}`;
         }
-        this.#end(item.id, state, `${reason ?? ''}${left}`.trim() || null);
+        this.#end(item.id, known.unsure ? 'unknown' : 'failed', `${reason ?? ''}${left}`.trim() || null);
     }
 
     /* ---------- what is known of the target ---------- */
@@ -466,6 +507,7 @@ export class DeployRunner {
     }
 }
 
+const giveAgain = (names: readonly string[]): string => (names.length === 1 ? `Genie does not have the value of ${names[0]} any more. Give it again.` : `Genie does not have the values of ${names.join(', ')} any more. Give them again.`);
 const onlyOwn = (plan: Plan, own: readonly string[]): boolean => plan.steps.every(({ resource }) => resource.providerId !== undefined && own.includes(resource.providerId));
 const isService = (kind: ProviderRef['kind']): boolean => kind === 'app' || kind === 'service';
 
@@ -474,7 +516,7 @@ function isItem(value: unknown): value is DeployItem {
     const i = value as Partial<DeployItem> | null;
     try {
         return i !== null && typeof i === 'object' && typeof i.id === 'string' && typeof i.targetId === 'string' && typeof i.workspaceId === 'string' && typeof i.at === 'number'
-            && ['waiting', 'running', 'done', 'failed', 'unknown'].includes(i.state as string) && Array.isArray(i.first) && Array.isArray(i.own) && Array.isArray(i.steps)
+            && ['waiting', 'running', 'done', 'failed', 'unknown'].includes(i.state as string) && Array.isArray(i.first) && Array.isArray(i.own) && Array.isArray(i.uses) && typeof i.unsure === 'boolean' && typeof i.marks === 'string' && Array.isArray(i.steps)
             && i.plan !== undefined && i.steps.length === i.plan.steps.length && makePlan(i.plan).hash === i.plan.hash;
     } catch { return false; }
 }

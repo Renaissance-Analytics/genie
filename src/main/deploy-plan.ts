@@ -32,8 +32,11 @@ export type ResourceKind = 'app' | 'environment' | 'service' | 'database' | 'cac
 
 export interface PlanStep {
     readonly kind: StepKind;
+    /** `providerId`: always there for what is at the provider already. A step without one is about what this plan makes. */
     readonly resource: { readonly kind: ResourceKind; readonly name: string; readonly providerId?: string };
     readonly detail?: string;
+    /** Of a `destroy`: whether data goes with it, as a disk or a database inside an app. Left out counts as yes, and its name must be typed. */
+    readonly data?: boolean;
 }
 
 /** One (repo, branch, provider account, provider environment) Genie manages, as far as approval needs it. */
@@ -119,12 +122,13 @@ const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying a
 
 const FOUND = 'This service was there already, and Genie does not manage it.';
 
-/** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
-export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string; /** The rule that refused it to an agent. */ readonly rule?: RuleName } {
+/** Of a cleanup. `ownOnly`: all that it destroys is known to be made by the deploy that failed. `unsafe`: something is known that the person must see first. */
+export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false, unsafe = false): { readonly cls: ApprovalClass; readonly why: string; /** The rule that refused it to an agent. */ readonly rule?: RuleName } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     const found = plan.target.adopted && !plan.target.managed;
     if (by === 'genie') {
         if (found) return { cls: 'approval', why: FOUND };
+        if (unsafe) return { cls: 'approval', why: 'Genie always asks before this one.' };
         // The rules on prices do not hold it back: the bill is as it was before that deploy. What the deletion itself costs does.
         if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
         if (plan.steps.some((step: PlanStep & { readonly price?: StepPrice }) => step.price !== undefined && costsMore(step.price))) return { cls: 'approval', why: 'Cleaning this up costs something itself.' };
