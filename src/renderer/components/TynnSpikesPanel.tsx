@@ -3,6 +3,7 @@ import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { BoardRefusal, SliceRefusalDetail } from '../../core/tynn-board.js';
 import type { TynnPageState } from '../../core/tynn-pages.js';
 import { canDecide, decideBlockers, type Spike, type SpikeGroupDetail, type SpikeGroupRow, type SpikesView } from '../../core/tynn-spikes.js';
+import { momentDay } from '../day.js';
 import { sentFrom, useFormHere, useSavedOnce } from '../kept-forms.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
@@ -20,7 +21,6 @@ export interface TynnSpikesPanelProps {
     decide: SpikeDecideOp | null;
 }
 
-const day = (iso: string | null) => (iso ? iso.slice(0, 10) : null);
 
 function GroupRow({ g, chosen, onGroup }: { g: SpikeGroupRow; chosen: boolean; onGroup: (n: number) => void }) {
     return (
@@ -153,7 +153,7 @@ function GroupDetail({ g, decide, onDecide }: { g: SpikeGroupDetail; decide: Spi
                 <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-[12px]">
                     {g.successBoundary ? <><dt className="text-[var(--fg-3)]">Success boundary</dt><dd data-spike-boundary="" className="text-[var(--fg-1)]">{g.successBoundary}</dd></> : null}
                     {g.baseline ? <><dt className="text-[var(--fg-3)]">Baseline</dt><dd data-spike-baseline="" className="text-[var(--fg-1)]">{g.baseline}</dd></> : null}
-                    {g.timeboxEndsAt ? <><dt className="text-[var(--fg-3)]">Time-box</dt><dd data-spike-timebox="" {...(g.overdue ? { 'data-spike-overdue': '' } : {})} className={g.overdue ? 'text-[var(--warning)]' : 'text-[var(--fg-1)]'}>{`ends ${day(g.timeboxEndsAt)}${g.overdue ? ' · overdue' : ''}`}</dd></> : null}
+                    {g.timeboxEndsAt ? <><dt className="text-[var(--fg-3)]">Time-box</dt><dd data-spike-timebox="" {...(g.overdue ? { 'data-spike-overdue': '' } : {})} className={g.overdue ? 'text-[var(--warning)]' : 'text-[var(--fg-1)]'}>{`ends ${momentDay(g.timeboxEndsAt)}${g.overdue ? ' · overdue' : ''}`}</dd></> : null}
                 </dl>
             </div>
             <div className="flex flex-wrap gap-2">{g.spikes.map((s) => <SpikeCard key={s.id} s={s} />)}</div>
