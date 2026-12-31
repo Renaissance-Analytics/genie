@@ -1296,6 +1296,8 @@ function ShellBody({
                             onLocateFolder={onLocateFolder}
                             // The board's fix buttons act (`fixRoute`): two verbs Genie performs, else the agent's page.
                             onFix={readOnly ? undefined : (fix) => (fix.kind === 'restart' ? onRestartAgent?.(fix.agentId) : onTakeOver?.(fix.agentId))}
+                            onStopAgent={readOnly ? undefined : onStopAgent}
+                            onStartAgent={readOnly ? undefined : onStartAgent}
                             onOpenAgentPage={onOpenAgent}
                             takingOver={new Set(takeOvers.filter((t) => t.refused === null).map((t) => t.agentId))}
                             onChat={() => onNavigate(formatRoute({ ...parsed, chat: 'genie' }))}

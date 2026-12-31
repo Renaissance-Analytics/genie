@@ -62,6 +62,7 @@ export function helperAt(p: {
     if (p.asked(id)) return 'asks';
     const live = p.host.probe(id);
     // Not running: its mail starts it, and a restart is over in a moment. One that stays away rests.
+    if (!live?.running && p.stoppedByPerson?.(id) === true) return 'stopped';
     if (!live || !live.running) return live?.account?.restarting === true || p.toCome(id) ? 'works' : 'rests';
     if (live.pendingApproval !== null) return 'asks';
     if (p.host.inTurn(id) || live.starting === true || (live.background ?? 0) !== 0 || live.overloadRetry) return 'works';
@@ -98,6 +99,8 @@ export function wireHostPlanKeepalive(p: {
     readonly waitingChanged?: (agentId: AgentId) => void;
     /** The agent has its own open ForceTheQuestion. */
     readonly asked: (agentId: AgentId) => boolean;
+    /** The person stopped it (Tynn #1771): whoever waits for it is told so. */
+    readonly stoppedByPerson?: (agentId: AgentId) => boolean;
     readonly settings: Pick<SettingsStore, 'snapshot'>;
     readonly log: (line: string) => void;
     /** The Deck's stalled turns (Tynn #855): one item per agent whose turn Genie ended as stalled. Absent = not on the Deck. */
@@ -142,7 +145,7 @@ export function wireHostPlanKeepalive(p: {
         schedule: (ms, look) => schedule(ms, timed(look)),
         waiters: () => p.registry.listAgents().filter((a) => { if (a.mode !== 'automated') return false; const s = plain(a.id); return s !== null && s.promptable && skipReason(s, 'replied') === null; }).map((a) => a.id),
         waits: waitsNow,
-        helper: (id) => helperAt({ host: p.host, known, asked: p.asked, toCome }, id as AgentId),
+        helper: (id) => helperAt({ host: p.host, known, asked: p.asked, toCome, stoppedByPerson: p.stoppedByPerson }, id as AgentId),
         busy: (id) => { const live = p.host.probe(id as AgentId); return p.host.inTurn(id as AgentId) || live?.starting === true || live?.account?.restarting === true || (live?.background ?? 0) !== 0; },
         name: nameOf,
         tell: (id, text) => {

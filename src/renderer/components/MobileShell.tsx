@@ -598,7 +598,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const broken = !coming && detail.session?.turnState === 'failed';
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
-    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming?.tone === 'muted' && !detail.refusal ? coming.detail : null;
+    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming && comingSaid?.phase === 'starting' && !detail.refusal ? coming.detail : null;
     // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page, and what is that machine's own
     // takes full control of it: said by its name, never a button here that could only refuse.
     const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;

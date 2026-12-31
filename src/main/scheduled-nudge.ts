@@ -32,7 +32,7 @@ export interface NudgeOnRosterDeps {
 
 /** What a nudge says it is from. */
 export const nudgeSender = (task: string): string => `scheduled task "${task}"`;
-export const isNudgeSender = (_by: string | null): boolean => false;
+export const isNudgeSender = (by: string | null): boolean => by !== null && /^scheduled task "[\s\S]*"$/.test(by);
 
 export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, text: string, task: string): Promise<NudgeOutcome> {
     const found = deps.resolve(address);
@@ -43,6 +43,10 @@ export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, te
         // Woken first, as mail wakes it: a new session holds the prompt while its provider starts, and sends it when ready.
         if (deps.wake) {
             const woke = await deps.wake(found.id);
+            if (!woke.ok && woke.stoppedByPerson === true && deps.keep) {
+                await deps.keep(found.id, text, nudgeSender(task));
+                return { ok: false, kept: true, reason: `${address} gets it when it is started: ${woke.reason}` };
+            }
             if (!woke.ok) return { ok: false, reason: `${address} could not be started for the nudge: ${woke.reason}` };
         }
         const delivered = await deps.deliver(found.id, text, nudgeSender(task));

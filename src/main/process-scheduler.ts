@@ -193,8 +193,8 @@ export class ProcessScheduler implements HeldClock {
                 const ended = this.#deps.now();
                 await this.#record(p.id, outcome.ok
                     ? { at, endedAt: ended, status: 'ok', sent: prompt }
-                    : { at, endedAt: ended, status: 'failed', reason: outcome.reason, sent: prompt });
-                return outcome.ok ? 'ok' : 'failed';
+                    : { at, endedAt: ended, status: outcome.kept ? 'skipped' : 'failed', reason: outcome.reason, sent: prompt });
+                return outcome.ok ? 'ok' : outcome.kept ? 'held' : 'failed';
             } finally {
                 this.#inFlight.delete(p.id);
                 finishNudge();

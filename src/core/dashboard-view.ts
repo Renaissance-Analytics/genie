@@ -181,16 +181,22 @@ export function rankOf(row: Pick<AgentRow, 'state' | 'fidelity' | 'background' |
 }
 
 /** AN AGENT ABOUT TO START, OR THAT COULD NOT (Tynn #1164): one state and one word, for its row and for its own page's header. */
-export function comingStatus(coming: ComingAgent): { readonly state: 'starting' | 'broken'; readonly cell: { readonly word: string; readonly detail: string; readonly tone: 'muted' | 'bad' } } {
+export function comingStatus(coming: ComingAgent): { readonly state: 'starting' | 'broken' | 'stopped'; readonly cell: { readonly word: string; readonly detail: string; readonly tone: 'muted' | 'bad' } } {
+    if (coming.phase === 'stopped-by-you') return { state: 'stopped', cell: { word: 'Stopped by you', detail: coming.words, tone: 'muted' } };
     return coming.phase === 'starting'
         ? { state: 'starting', cell: { word: 'Starting', detail: coming.words, tone: 'muted' } }
         : { state: 'broken', cell: { word: 'Could not start', detail: coming.words, tone: 'bad' } };
 }
 
+/** The person stopped it (Tynn #1771): why nothing happens there, and what changes that. */
+const STOPPED_BY_YOU: ComingAgent = { phase: 'stopped-by-you', words: 'Its mail and flows wait until you start it or write to it.' };
+/** What is said of a stopped agent: that it starts, or could not, comes before who stopped it. */
+const standing = (row: Pick<AgentRow, 'state' | 'coming' | 'stoppedByYou'>): ComingAgent | null => (row.state !== 'stopped' ? null : row.coming ?? (row.stoppedByYou === true ? STOPPED_BY_YOU : null));
+
 /** What the snapshot says of one agent that does not run, Genie's own included; `null` = nothing. */
 export function comingOf(snapshot: { readonly agents: readonly AgentRow[]; readonly osAgent?: AgentRow | null | undefined }, id: string): ComingAgent | null {
     const row = snapshot.agents.find((a) => a.id === id) ?? (snapshot.osAgent?.id === id ? snapshot.osAgent : null);
-    return row?.state === 'stopped' ? row.coming ?? null : null;
+    return row ? standing(row) : null;
 }
 
 /** What the background rule reads. The state is a string for the tab strip's roster, and a row with no fidelity is not declared. */
@@ -242,7 +248,8 @@ export interface StatusCell {
  */
 export function statusOf(row: AgentRow): StatusCell {
     // ABOUT TO START BY ITSELF, or could not (Tynn #1164): the host's own words, and no error for one that only waits.
-    if (row.state === 'stopped' && row.coming) return comingStatus(row.coming).cell;
+    const stands = standing(row);
+    if (stands) return comingStatus(stands).cell;
     if (row.state === 'stopped') return { word: 'Stopped', detail: null, tone: 'bad' };
     if (row.fidelity === 'remote') {
         return { word: 'Unreachable', detail: row.reason, tone: 'muted' };
@@ -355,7 +362,7 @@ export function commsOf(row: AgentRow): CommsCell {
 }
 
 /** The board's columns, in order. */
-export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'delivery' | 'comms' | 'context' | 'windows';
+export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'delivery' | 'comms' | 'context' | 'windows' | 'stop';
 
 /**
  * EACH COLUMN'S TRACK (Tynn #769; the owner, 2026-11-29, ~1130 px and ~20 agents: "so much wasted space and cutoff data").
@@ -379,11 +386,12 @@ export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     comms: 'max-content',
     context: 'max-content',
     windows: 'max-content',
+    stop: 'max-content',
 };
 
 export const COLUMN_LABEL: Readonly<Record<DashboardColumn, string>> = {
     agent: 'Agent', workspace: 'Workspace', status: 'Status', target: 'Current target', delivery: 'Latest delivery',
-    comms: 'Comms', context: 'Context', windows: 'Open in a new window',
+    comms: 'Comms', context: 'Context', windows: 'Open in a new window', stop: 'Stop or start',
 };
 
 /**
@@ -398,6 +406,8 @@ export function dashboardColumns(rows: readonly AgentRow[], has: { windows: bool
     if (rows.some((row) => commsOf(row) !== null)) columns.push('comms');
     if (rows.some((row) => contextOf(row) !== null)) columns.push('context');
     if (has.windows) columns.push('windows');
+    // On every row, whether it has a Stop now or not: nothing moves when one comes or goes (Tynn #1771).
+    if (has.stop) columns.push('stop');
     return columns;
 }
 
@@ -406,12 +416,12 @@ export function dashboardColumns(rows: readonly AgentRow[], has: { windows: bool
  * is estimated from the longest name (`agentColumnPx`): its track is `max-content`, which only layout knows exactly.
  */
 const COLUMN_MIN_PX: Readonly<Record<Exclude<DashboardColumn, 'agent'>, number>> = {
-    workspace: 96, status: 96, target: 96, delivery: 96, comms: 56, context: 80, windows: 28,
+    workspace: 96, status: 96, target: 96, delivery: 96, comms: 56, context: 80, windows: 28, stop: 28,
 };
 /** The row's own edge: `pl-7` + its 2 px status border + `pr-5`; and the table's column gap (`gap-x-4`). */
 const ROW_EDGE_PX = 28 + 2 + 20;
 const COLUMN_GAP_PX = 16;
-/** Least needed first: what the board gives up as it narrows. The floors keep Workspace and Current target both down to ~580 px; below that Current target goes first, then Workspace. Agent and Status are never dropped. */
+/** Least needed first: what the board gives up as it narrows. The floors keep Workspace and Current target both down to ~580 px; below that Current target goes first, then Workspace. Agent, Status and Stop (Tynn #1771) are never dropped. */
 export const DROP_ORDER: readonly DashboardColumn[] = ['delivery', 'context', 'comms', 'windows', 'target', 'workspace'];
 
 /**

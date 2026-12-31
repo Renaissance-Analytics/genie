@@ -12,6 +12,7 @@ import { placesTaken, type AgentStart } from './agent-start.js';
 import type { SessionHost } from './session-host.js';
 import type { SettingsStore } from './settings-store.js';
 import { startForWork } from './start-on-demand.js';
+import { STOPPED_BY_PERSON } from './stopped-by-person.js';
 import { startRefusal } from './workspace-ops-host.js';
 import type { HeldWakes } from './update-hold.js';
 
@@ -59,6 +60,8 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
         if (!p.registry.mailParticipantVisible(agentId)) return { ok: false, reason: 'its workspace is hibernating, so nothing is started' };
         const record = p.registry.find(agentId);
         if (!record) return { ok: false, reason: 'no such agent' };
+        // Stopped by the person (Tynn #1771): what came for it waits until the person starts it.
+        if (p.stoppedByPerson?.(record.id) === true && p.host.probe(record.id as AgentId)?.running !== true) return { ok: false, name: record.name, reason: STOPPED_BY_PERSON, stoppedByPerson: true };
         // SAFE MODE (Tynn #386): no stopped agent is started by itself. A running one (the person started it) is reached as ever.
         if (p.safeMode?.() === true && p.host.probe(record.id as AgentId)?.running !== true) {
             return { ok: false, name: record.name, reason: 'Genie is in safe mode, so nothing is started by itself' };

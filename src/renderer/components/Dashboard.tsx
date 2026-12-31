@@ -1,7 +1,7 @@
 import { updateAction } from '../../core/host-actions.js';
 import { editFrom } from '../../core/files-panel.js';
 import { pressOfFeature, workspacePress } from '../../core/feature-press.js';
-import { HostButton } from './HostButton.js';
+import { HostButton, useAtWork, useWhyNot } from './HostButton.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
@@ -63,6 +63,7 @@ import {
     targetOf,
     type AgentRow,
     type AgentState,
+    type StatusCell,
     type Delivery,
     type Fidelity,
     type WorkspaceFault,
@@ -292,10 +293,16 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     );
 }
 
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
+/** From the press on, whatever it does meanwhile. */
+const STOPPING: StatusCell = { word: 'Stopping', detail: null, tone: 'muted' };
+
+function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
+    /** Ends it (Tynn #1771); starts one the person stopped. Absent = this window may not. */
+    onStop?: ((id: string) => unknown) | undefined;
+    onStart?: ((id: string) => unknown) | undefined;
     workspaceName: string;
     workspaceColor?: string | undefined;
     workspaceFault?: WorkspaceFault | null | undefined;
@@ -325,7 +332,11 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
-    const status = statusOf(row);
+    // The run it has now, if any: what Stop ends (Tynn #1771). An older Genie does not say when it began.
+    const run = row.state !== 'stopped' && row.fidelity === 'declared' && (row.runSince !== undefined || row.state !== 'broken');
+    const atWork = useAtWork(), whyNot = useWhyNot(), ending = { action: 'agent.stop', of: row.id, during: row.runSince } as const;
+    const notStopped = run ? whyNot(ending) : null;
+    const status = run && atWork(ending) ? STOPPING : notStopped !== null ? { word: 'Did not stop', detail: notStopped, tone: 'bad' as const } : statusOf(row);
     const target = targetOf(row);
     const comms = commsOf(row);
     const context = contextOf(row);
@@ -344,7 +355,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             {...(role ? { 'data-reveal': role } : {})}
             // The windows column's button and its menu (portalled, still React children of this row) open windows, not the agent.
             // Nor does what is said at a button of the row, which stands outside it.
-            onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"]')) return; onOpen(row.id); }}
+            onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"], [data-column="stop"]')) return; onOpen(row.id); }}
             className={`${SUBGRID} ${ROW_EDGE} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             // The reveal: the rest dims to .32; the row and its peers carry a 2px violet left border (the board).
             style={{ ...stateStyle(shownState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
@@ -497,6 +508,17 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                         </Dropdown>
                     )}</HostMenu>
                 ) : null}
+            </div> : null}
+
+            {/* Stop (Tynn #1771): it ends the agent. One the person stopped has its Start here. The place is there on every row, so nothing moves. */}
+            {has('stop') ? <div data-column="stop" className="flex items-center justify-end">
+                {run && onStop ? (
+                    <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="square" data-stop-agent={row.id}
+                        aria-label={`Stop ${row.name}`} title="Stop this agent. It stays stopped until you start it or write to it." className="px-1 text-[var(--danger)]" run={() => onStop(row.id)} />
+                ) : row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && onStart ? (
+                    <HostButton action="agent.start" of={row.id} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="play" data-start-agent={row.id}
+                        aria-label={`Start ${row.name}`} title="Start this agent. It gets what waited for it." className="px-1 text-[var(--success)]" run={() => onStart(row.id)} />
+                ) : <span data-stop-slot="" aria-hidden="true" className="size-6 shrink-0" />}
             </div> : null}
         </div>
     );
@@ -751,7 +773,7 @@ const upTo99 = (count: number): string => (count > 99 ? '99+' : String(count));
 /** Something in it the person has not seen. */
 const PILL_FRESH = `${TAB_PILL} bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]`;
 
-export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
+export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onStartAgent, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
@@ -859,7 +881,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
     const badgesOf = (row: AgentRow) => waitingBadges(groups.byAgent.get(row.id) ?? []);
-    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
+    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows), stop: onStopAgent !== undefined }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
 
     if (workspaces === null) {
         return (
@@ -1023,14 +1045,16 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              */}
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
-                {columns.map((column) => column === 'windows'
+                {columns.map((column) => column === 'stop'
+                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="flex items-center justify-end"><Icon name="square" size="xs" /></div>
+                    : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>
                     : <span key={column} data-column-header={column} className="truncate">{COLUMN_LABEL[column]}</span>)}
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} onStop={onStopAgent} onStart={onStartAgent} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}

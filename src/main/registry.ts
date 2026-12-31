@@ -312,7 +312,8 @@ export class Registry {
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
         const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
-        return coming || waiting ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}) } : row;
+        const stoppedByYou = row.state === 'stopped' && this.#stoppedByPerson(row.id as AgentId);
+        return coming || waiting || stoppedByYou ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}), ...(stoppedByYou ? { stoppedByYou: true as const } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */

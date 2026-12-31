@@ -54,6 +54,10 @@ export function inboxAgentPaused(session: ReturnType<InboxSessionProbe>): boolea
 
 /** Only public availability is reported; provider and account diagnostics stay out of the reply. */
 export function pausedAgentReply(session: ReturnType<InboxSessionProbe>): string | null {
+    if (session?.stoppedByPerson === true) {
+        return 'Automatic reply from Genie: the person stopped this agent, so it cannot respond now. '
+            + 'Your message is kept, and it gets it when the person starts it again. Do not wait for it. If you are blocked, ask your user for guidance.';
+    }
     if (!inboxAgentPaused(session)) return null;
     return 'Automatic reply from Genie: this agent is paused and cannot respond right now. '
         + 'Your message has been saved for them. If you are blocked, ask your user for guidance.';

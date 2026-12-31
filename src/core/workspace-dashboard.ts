@@ -113,7 +113,7 @@ export function workspaceDashboard(input: {
             provider: row.provider,
             fidelity: row.fidelity,
             state: shownState(row),
-            word: stopped ? 'Stopped' : status.word,
+            word: stopped && row.stoppedByYou !== true ? 'Stopped' : status.word,
             tone: stopped ? 'muted' : status.tone,
             stopped,
             inState: feed && feed.since !== null && !stopped ? ageOf(feed.since, now) : null,

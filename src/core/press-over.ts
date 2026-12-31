@@ -38,7 +38,7 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
         case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
         case 'agent.start': case 'agent.start-fix': case 'queue.send-all': return session?.running === true;
-        case 'agent.stop': return session !== undefined && session?.running !== true;
+        case 'agent.stop': return session !== undefined ? session?.running !== true : row?.state === 'stopped';
         case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
         case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
         case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
