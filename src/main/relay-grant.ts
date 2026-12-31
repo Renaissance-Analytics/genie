@@ -48,7 +48,8 @@ export interface HostGrant {
     shareOrigin: 'link' | 'invite' | 'member' | null;
 }
 
-export type GrantCheck = { ok: true; grant: HostGrant } | { ok: false; reason: string };
+/** `refusedByTynn`: Tynn said no, and `reason` is for the person as it is. `unanswered`: Tynn gave no answer (it was busy, faulty or not reached), which is not a no (Tynn #1587). */
+export type GrantCheck = { ok: true; grant: HostGrant } | { ok: false; reason: string; unanswered?: true; refusedByTynn?: true };
 
 const MEMBER_GRANT_TYPE = 'wsgrant+jwt';
 

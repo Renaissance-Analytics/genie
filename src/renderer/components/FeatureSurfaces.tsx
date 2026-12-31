@@ -2416,15 +2416,6 @@ function DefaultMark({ lang, version, current, busy, onAction }: { lang: 'node' 
     );
 }
 
-/** The composer's attachment state, held by the Shell: picked host paths, the picker, removal, and the clear after a send. */
-export interface InboxCompose {
-    readonly attachments: readonly string[];
-    readonly onPick: () => void;
-    readonly onRemove: (path: string) => void;
-    readonly onClear?: (() => void) | undefined;
-}
-
-
 /** 2048 → "2.0 kB"; 14 → "14 B"; honest units, one decimal above bytes. */
 export function formatSize(bytes: number): string {
     if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

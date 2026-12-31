@@ -239,6 +239,8 @@ export interface GenieBridge {
     remoteWindows?: {
         open(url: string, name?: string | null): Promise<void>;
         onReconnectAsked?(listener: () => void): () => void;
+        /** Tells main whether this window's connection is over for good and it says why (Tynn #1587). */
+        connectionOver?(over: boolean): void;
         /**
          * TAKE OVER FROM ANOTHER MACHINE (Tynn #529 part A): a Take Over window HERE on that host's terminal. Main keeps the
          * ticket for the window it opens, never in its URL or title; that window reads it once (`takeOverTicket`).

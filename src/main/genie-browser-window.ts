@@ -72,6 +72,8 @@ export interface BrowserSnapshot extends BrowserState {
     /** The picker's rows, this computer first, and the one chosen (Tynn #1078). */
     readonly machines?: readonly BrowserMachineRow[];
     readonly machine?: string;
+    /** The sites being opened in the person's own browser now, whoever asked (Tynn #1285). */
+    readonly openingYours?: readonly string[];
     /** Asked over the page, which is hidden meanwhile; null: nothing is asked. */
     readonly question?: BrowserQuestion | null;
 }
@@ -138,6 +140,7 @@ export class GenieBrowser {
     /** What the window asks, the first one shown, each with the machine it is about. */
     #questions: ReadonlyArray<BrowserQuestion & { readonly machine: string; readonly done: (close: boolean) => void }> = [];
     #asked = 0;
+    #openingYours: readonly string[] = [];
     #page: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 
     constructor(ports: GenieBrowserPorts) {
@@ -357,6 +360,12 @@ export class GenieBrowser {
         this.#push();
     }
 
+    setOpeningYours(hosts: readonly string[]): void {
+        if (hosts.join('|') === this.#openingYours.join('|')) return;
+        this.#openingYours = hosts;
+        this.#push();
+    }
+
     snapshot(): BrowserSnapshot {
         const other = this.#others.get(this.#chosen), asked = this.#questions[0];
         return {
@@ -364,7 +373,7 @@ export class GenieBrowser {
             ...(other
                 ? { notice: other.connected ? other.notice : notConnectedWords(other.name), noticeRestart: false, sites: [...other.hosts], elsewhere: true as const }
                 : { notice: this.#notice, noticeRestart: this.#noticeRestart, sites: [...this.#ports.enabledHosts()], ...(this.#ports.siteLabels ? { siteLabels: this.#ports.siteLabels() } : {}) }),
-            handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })),
+            openingYours: this.#openingYours, handedOff: this.#handedOff, presetId: this.#presetId, presets: DEVICE_PRESETS.map((p) => ({ id: p.id, label: p.label })),
             machines: machineRows(this.#others.values()), machine: this.#chosen,
             question: asked ? { id: asked.id, name: asked.name, pages: asked.pages } : null,
         };
