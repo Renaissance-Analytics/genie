@@ -297,6 +297,51 @@ describe('Tynn ends the sign-in', () => {
         await r.host.stopAll();
     });
 
+    /** In a turn, and its key has just come from an older Genie: that is said once, when the keys were moved, and by no sign-in. */
+    const keyMoved = async () => {
+        const t = tynnFake(), f = fakeHost(), agent = record(), secrets = fakeKeychain(), given: (string | null)[] = [];
+        const keys = hostAgentKeys({ vaultFile, keychain: secrets, tynn: () => t.port, workspaces: () => [{ id: 'ws', path: workspace }] });
+        await keys(agent, workspace);
+        const [entry, key] = [...secrets.held.entries()][0]!;
+        secrets.held.clear();
+        await keys(agent, workspace);
+        secrets.held.set(entry, key);
+        const start = f.host.start;
+        f.host.start = async (r) => { given.push(bearer((await keys(agent, workspace)).servers)); return start(r); };
+        const recovery = hostTynnRecovery({ names: (asked) => keys.recovery(asked), waiting: () => keys.waiting(), account: () => t.port.userId!(), recheck: async () => {}, host: f.host as never, record: () => agent, threadOf: () => null, cwdFor: () => workspace });
+        f.state.inTurn = true;
+        await recovery.recover({ secretsMoved: true });
+        t.state.signedIn = false;
+        await recovery.recover();
+        f.state.inTurn = false;
+        f.fire(agent.id);
+        await settle();
+        expect(f.calls, 'nobody is signed in').toEqual([]);
+        return { t, f, recovery, given };
+    };
+
+    it('a key that an older Genie left is named only once: the same person signs in again, and the agent still gets it, once', async () => {
+        const { t, f, recovery, given } = await keyMoved();
+        t.state.signedIn = true;
+        await recovery.recover();
+        await until(() => given.length === 1, 10_000);
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+        expect(given).toEqual([expect.stringContaining(`rpk_${'1'.padStart(26, '0')}`)]);
+    }, 30_000);
+
+    it('a key that an older Genie left, and ANOTHER person signs in: the agent gets theirs, once', async () => {
+        const { t, f, recovery, given } = await keyMoved();
+        Object.assign(t.state, { signedIn: true, user: 'user-8' });
+        await recovery.recover();
+        await until(() => given.length === 1, 10_000);
+        await recovery.recover();
+        await settle();
+        expect(f.calls.filter((c) => c === 'stop')).toHaveLength(1);
+        expect(given).toEqual([expect.stringContaining(`rpk_${'2'.padStart(26, '0')}`)]);
+    }, 30_000);
+
     it('CONTROL: the same person signs in again: what was owed them stands', async () => {
         const t = tynnFake(), r = rig(t);
         await r.unchecked();
