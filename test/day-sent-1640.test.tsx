@@ -66,7 +66,7 @@ describe('the day a Spike’s time-box ends', () => {
         const input = sentFor(day);
         expect(shown(input)).toMatch(says);
         const at = String(input.body!.timebox_ends_at);
-        // What tynn.ai's form sends for the last minute of that day (triage.js, timeboxIso).
+        // What tynn.ai's form sends for the last minute of that day.
         expect(at).toBe(new Date(`${day}T23:59`).toISOString());
         if (moment !== null) expect(at).toBe(moment);
     });
