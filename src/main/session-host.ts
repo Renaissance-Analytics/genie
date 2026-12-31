@@ -2573,7 +2573,7 @@ export class SessionHost {
             if (!started?.ok && !this.#blockedStarts.has(id)) this.#betweenStarts.delete(id);
             if (started && !started.ok && !this.#blockedStarts.has(id)) this.notComingBack(id);
             if (started?.ok && asked.how.says) this.notice(id, asked.how.says.words, { chat: true, ...(asked.how.says.level ? { level: asked.how.says.level } : {}) });
-            if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
+            if (started && (asked.how.why === 'settings' || asked.how.why === 'called-off' || asked.how.why === 'account-move-back')) void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
             this.#emit(id);
         }
         for (const [id, entry] of [...this.#running]) {
@@ -3851,7 +3851,14 @@ export class SessionHost {
     /** A move left no run to tell: what it cut is owed, in the agent's chat, to its next Restart. Not to one the person had stopped. */
     async #keepCut(agentId: AgentId, fresh?: boolean): Promise<void> {
         const owed = this.#oweCut(agentId, fresh);
-        if (owed !== null) await this.#inOrder(agentId, () => this.#keepWords(agentId, owed));
+        if (owed === null) return;
+        if (!this.#blockedStarts.has(agentId)) { await this.#inOrder(agentId, () => this.#keepWords(agentId, owed)); return; }
+        // Its start only waits for something short: carried to that run, here or in the next Genie, which so need not say it again (Tynn #1745).
+        owed.keep = true;
+        await this.#writeKept(agentId, owed.id, owed.text, owed.by, null, owed).catch(() => { /* still owed: that start is handed it, or it is written before Genie ends */ });
+        const again = this.#startsAgain.get(agentId);
+        if (again) again.cut = false;
+        this.#emit(agentId);
     }
 
     #oweCut(agentId: AgentId, fresh?: boolean): OwedWords | null {
