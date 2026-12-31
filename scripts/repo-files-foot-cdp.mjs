@@ -108,9 +108,13 @@ try {
     }
     if (!(await until(() => page((c) => document.querySelector(`${c} [data-git-path]`) !== null, CARD), 30_000, 250))) throw new Error('the changed files did not come');
     const count = () => page((c) => document.querySelectorAll(`${c} [data-git-path]`).length, CARD);
+    // What is changed there from the start is committed, so that few files are few.
+    git('add', '-A'); git('commit', '-q', '-m', 'As it was');
     /** As many changed files as wanted: Genie keeps some of its own in a workspace, so what is there is counted first. */
     async function filesTo(wanted) {
         mkdirSync(join(shop, 'src/suppliers'), { recursive: true });
+        await pressAt(await spot(['[data-action="repo-refresh"]', 0]));
+        await sleep(1_000);
         for (let n = await count(); n < wanted; n += 1) writeFileSync(join(shop, `src/suppliers/price-list-${String(n).padStart(2, '0')}.ts`), `export const page = ${n};\n`);
         const at = await spot(['[data-action="repo-refresh"]', 0]);
         await pressAt(at);
@@ -163,6 +167,13 @@ try {
                 await press(field);
                 await page((s) => { document.querySelector(s).select(); return true; }, field[0]);
                 for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46, nativeVirtualKeyCode: 46 });
+            }
+            if (files === 60) {
+                await page((c) => { document.querySelector(`${c} [data-git-path] :is([role="checkbox"], input)`).focus(); return true; }, CARD);
+                for (let n = 0; n < 20; n += 1) for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+                await sleep(400);
+                const on = await page((c) => [...document.querySelectorAll(`${c} [data-git-path]`)].findIndex((li) => li.contains(document.activeElement)), CARD);
+                check(on > 5 && (await spot([`${CARD} [data-git-path]:focus-within`, 0]))?.whole === true, `${at}-a-file-reached-with-the-keys-is-not-under-the-buttons`, { on, at: await spot([`${CARD} [data-git-path]:focus-within`, 0]) });
             }
             if ((await ticked()) > 0) { const top = await wheelTo(FIRST, true); if (top?.whole) await pressAt(top); await sleep(400); }
             check((await ticked()) === 0, `${at}-CONTROL-nothing-ticked-for-the-next`);
