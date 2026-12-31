@@ -10,7 +10,7 @@ import { memoryPair } from '../../src/core/line-transport.js';
 import type { PrivilegedStep } from '../../src/main/elevate.js';
 import { AttentionStore } from '../../src/main/attention-store.js';
 import type { WorkspaceRef } from '../../src/main/envelope-sites-host.js';
-import { HostFeatures } from '../../src/main/features-host.js';
+import { HostFeatures, type HostFeatureMachinePorts } from '../../src/main/features-host.js';
 import { FlowStore } from '../../src/main/flow-store.js';
 import { composeHosting, type HostingComposeInput, type HostingStack } from '../../src/main/hosting-compose.js';
 import { WindowElevation } from '../../src/main/hosting-host.js';
@@ -52,6 +52,8 @@ function fakePty(opened: PtySpawnOptions[]): PtyPort {
 export interface RigFeatures {
     snapshot(): Promise<FeatureData>;
     act(action: FeatureAction): Promise<FeatureData>;
+    /** Every picture the host sends by itself, as a window that listens gets them. */
+    onChange(listener: (data: FeatureData) => void): () => void;
 }
 
 /** A local window's protocol connection, as genie-host admits it (protocol-tunnels.ts: this machine's own window). */
@@ -76,7 +78,7 @@ export interface HostingRig {
     close(): Promise<void>;
 }
 
-export async function hostingRig(options: { /** Tynn #1103: this window's normal browser, as genie-host's features open it (HostFeaturePresentation.openExternal). */ externalOpened?: string[]; appEnv?: (source: { readonly kind: 'site' | 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => Readonly<Record<string, string>>; home?: string; docker?: DockerRunner; workspaces?: (ws: string) => WorkspaceRef[]; hosting?: Partial<HostingComposeInput>; server?: Partial<ConstructorParameters<typeof SessionEngineServer>[0]> } = {}): Promise<HostingRig> {
+export async function hostingRig(options: { /** Tynn #1103: this window's normal browser, as genie-host's features open it (HostFeaturePresentation.openExternal). */ externalOpened?: string[]; appEnv?: (source: { readonly kind: 'site' | 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => Readonly<Record<string, string>>; home?: string; docker?: DockerRunner; workspaces?: (ws: string) => WorkspaceRef[]; hosting?: Partial<HostingComposeInput>; server?: Partial<ConstructorParameters<typeof SessionEngineServer>[0]>; /** This machine's toolchain, as genie-host's features have it. */ toolchain?: NonNullable<HostFeatureMachinePorts['effects']['toolchain']> } = {}): Promise<HostingRig> {
     const home = options.home ?? mkdtempSync(join(tmpdir(), 'hosting-rig-'));
     const ws = mkdtempSync(join(tmpdir(), 'hosting-rig-ws-'));
     writeFileSync(join(ws, 'project.json'), `${JSON.stringify({ name: 'shop' }, null, 2)}\n`);
@@ -119,10 +121,11 @@ export async function hostingRig(options: { /** Tynn #1103: this window's normal
             settings, knowledge, flows, inbox, attention, roster: () => [], resolveAddress: () => ({ kind: 'none' }) as never,
             mailRefusal: () => null, workspaceIds: () => workspaces.map((w) => w.id), runFlow: async () => {}, refreshPlugins: async () => {}, applyRemote: async () => {},
             hosting: { api: stack, supervisor, processes: book, processScheduler: { runNow: async () => {} } as never, workspaceVisible: () => true, engineStatusWaitMs: 5 },
+            ...(options.toolchain ? { machine: { services: { pluginsDir: '', plugins: { list: () => [] }, catalogDefinitions: () => [], integrations: () => ({}), pairing: { requests: () => [] }, remote: { hostName: 'here', url: () => null, unavailable: () => null, locked: () => false, activePin: () => null, devices: () => [], connections: () => [] } } as never, effects: { toolchain: options.toolchain }, onChange: () => () => {} } } : {}),
             ...(options.externalOpened ? { presentation: () => ({ openExternal: async (url: string) => { options.externalOpened!.push(url); } }) } : {}),
         });
         return {
-            features: { snapshot: () => service.snapshot(WINDOW_CONTEXT), act: (action: FeatureAction) => service.act(action, WINDOW_CONTEXT) },
+            features: { snapshot: () => service.snapshot(WINDOW_CONTEXT), act: (action: FeatureAction) => service.act(action, WINDOW_CONTEXT), onChange: (listener: (data: FeatureData) => void) => service.onChange(listener) },
             close: async () => { service.close(); knowledge.close(); },
         };
     };

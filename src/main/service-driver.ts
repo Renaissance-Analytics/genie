@@ -57,6 +57,9 @@ export const DOCKER_QUERY_TIMEOUT_MS = 20_000;
 
 const DOCKER_QUERIES: ReadonlySet<string> = new Set(['version', 'image', 'container', 'ps', 'logs', 'info']);
 
+/** What changes something, but never whether a container runs: a look under way during one of these stays true. */
+const LEAVES_STATES: ReadonlySet<string> = new Set(['exec', 'pull', 'volume']);
+
 /** The exit code a runner answers when the `docker` binary is not on this machine (the shell's own "command not found"). */
 export const DOCKER_NOT_INSTALLED_EXIT = 127;
 export const DOCKER_NOT_INSTALLED = 'Docker is not installed on this machine; service engines need it';
@@ -207,13 +210,23 @@ export class ServiceDriver {
         this.#now = options.now ?? Date.now;
         this.#schedule = options.schedule ?? ((fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
         // Every change Genie makes (anything but a query) is read again at once: a start, a stop, a remove, an update.
-        this.#run = (args) => {
-            if (!DOCKER_QUERIES.has(args[0] ?? '')) {
-                this.#states.clear();
-                this.#availability = null;
-            }
-            return run(args);
+        // A look that began before the change ended is kept by nobody, and nobody waits for it (Tynn #1629): it may answer
+        // later, with what was true before.
+        this.#run = async (args) => {
+            const what = args[0] ?? '';
+            if (DOCKER_QUERIES.has(what)) return run(args);
+            if (LEAVES_STATES.has(what)) { this.#states.clear(); this.#availability = null; return run(args); }
+            this.#forget();
+            try { return await run(args); } finally { this.#forget(); }
         };
+    }
+
+    /** Nothing asked before now counts: neither what is kept, nor a look that is still under way. */
+    #forget(): void {
+        this.#states.clear();
+        this.#reading.clear();
+        this.#availability = null;
+        this.#checking = null;
     }
 
     /** Watch `docker events` from now on: container states are read once, then again only when they change. */
@@ -231,8 +244,7 @@ export class ServiceDriver {
         this.#stream = null;
         this.#live = false;
         s?.stop();
-        this.#states.clear();
-        this.#availability = null;
+        this.#forget();
     }
 
     #open(): void {
@@ -248,8 +260,7 @@ export class ServiceDriver {
             this.#stream = null;
             this.#live = false;
             // Nothing says a state changed while the stream was down: nothing read before is trusted.
-            this.#states.clear();
-            this.#availability = null;
+            this.#forget();
             if (!this.#events) return;
             for (const l of this.#watchListeners) l(false);
             const wait = this.#rewatchMs;
@@ -281,11 +292,12 @@ export class ServiceDriver {
         try {
             const e = JSON.parse(line) as { Actor?: { Attributes?: { name?: unknown } } };
             const name = e.Actor?.Attributes?.name;
-            if (typeof name === 'string') this.#states.delete(name);
-            else this.#states.clear();
+            if (typeof name === 'string') { this.#states.delete(name); this.#reading.delete(name); }
+            else { this.#states.clear(); this.#reading.clear(); }
         } catch {
             // A line that is not an event says nothing about any one container: read them all again.
             this.#states.clear();
+            this.#reading.clear();
         }
     }
 
