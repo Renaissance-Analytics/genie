@@ -224,7 +224,7 @@ describe('Settings', () => {
 describe('the page', () => {
     let box: HTMLDivElement, root: Root;
     beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box); });
-    afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
+    afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; vi.useRealTimers(); });
     const reading = (over: object = {}, machine: object = {}): AccessReading => ({ state: 'read', tynnUrl: MANAGE, machine: machineAccessOf(own(over, machine))! });
     const words = () => (document.body.textContent ?? '').replace(/\s+/g, ' ');
     const q = <T extends HTMLElement = HTMLButtonElement>(s: string) => document.body.querySelector(s) as T | null;
@@ -241,7 +241,7 @@ describe('the page', () => {
         expect([...document.querySelectorAll('[data-access-row]')].map((r) => (r.textContent ?? ''))).toEqual([
             expect.stringMatching(/Mara Lindqvist.*mara@example\.com, since Sep 12.*Whole machine.*Full control.*Take away/),
             expect.stringMatching(/ines@example\.com.*invited by email, since Oct 3.*Shop front.*Only looks.*Take away/),
-            expect.stringMatching(/Not opened yet.*ends Dec 31.*Booking desk.*Only looks.*End link/),
+            expect.stringMatching(/Not opened yet.*ends Dec 31(?!,).*Booking desk.*Only looks.*End link/),
         ]);
         expect(words()).toMatch(/To Studio PC, the machine this Genie runs on/);
         expect(q<HTMLAnchorElement>('[data-access-others] a')?.href).toBe(`${HOST}/workstations`);
@@ -270,6 +270,7 @@ describe('the page', () => {
         expect(q('[data-access-id="ln_1"]')).not.toBeNull();
     });
     it('a new link is made here with the same form, shown once, and then in the list', async () => {
+        vi.useFakeTimers({ now: NOW, toFake: ['Date'] }); // the sentence leaves this year out
         const made: NewLinkAnswer = { ok: true, url: `${HOST}/invites/accept/tok`, link: machineAccessOf(own())!.links[0] as LinkWithAccess };
         const { api } = await page(reading(), { newLink: vi.fn(async () => made) });
         await press('[data-action="new-share-link"]');

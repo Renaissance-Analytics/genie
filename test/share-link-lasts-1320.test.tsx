@@ -35,7 +35,7 @@ describe('the person who opened a link', () => {
     it('it stands under Shared with you with its end date, and one click opens it again', async () => {
         const open = vi.fn();
         await draw({ accessUntil: END }, open);
-        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until Dec 31/);
+        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until Dec 31(?!,)/);
         await act(async () => { document.querySelector<HTMLElement>('[data-tynn-workstation-row="ws_link"] [data-action="open-workstation"]')!.click(); });
         expect(open).toHaveBeenCalledOnce();
         await draw({ accessUntil: null });
