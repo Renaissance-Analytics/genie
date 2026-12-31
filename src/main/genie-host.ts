@@ -101,6 +101,8 @@ import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
 import { StalledTurnBook } from '../core/hung-call.js';
 import { mailClosedDeckItem } from '../core/mail-closed.js';
+import { mailLostDeckItem } from '../core/mail-lost.js';
+import { MAIL_COPY_STANDS_MS } from './mail-copy.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
@@ -3285,6 +3287,8 @@ async function main(): Promise<void> {
     });
     // The agents' mail, while it cannot be opened (Tynn #1257).
     const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
+    // That it was damaged, until the person closes it (Tynn #1684).
+    const mailLost = () => { const lost = own.inbox.lost(); return lost ? [mailLostDeckItem(lost)] : []; };
     // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
     const waitsSeen = Date.now();
     const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
@@ -3295,7 +3299,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...mailLost(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3654,6 +3658,7 @@ async function main(): Promise<void> {
             hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             deferDiskNotice: () => kept.notNow(),
+            mailLost: { kept: () => own.inbox.lost()?.kept ?? null, dismiss: () => own.inbox.dismissLost() },
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
@@ -4655,8 +4660,8 @@ async function main(): Promise<void> {
             if (outcome === 'held') restoreStates.nothingStarts();
             // What came due over the update starts once its agents are back (Tynn #1535); one that waits long holds nobody up for ever.
             await Promise.race([Promise.all(comingBack), sleepFor(MAKE_UP_WAIT_MS)]);
-        }).finally(() => { if (!shuttingDown) updateHold.back(); });
-    } else { restoreStates.nothingStarts(); updateHold.back(); }
+        }).finally(() => { if (!shuttingDown) { updateHold.back(); own.inbox.startIsOver(); } });
+    } else { restoreStates.nothingStarts(); updateHold.back(); own.inbox.startIsOver(); }
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 
@@ -4730,7 +4735,8 @@ async function main(): Promise<void> {
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
             // A step of its own: on a slow disk its copy takes a while, and the launcher ends a host that stands still in one (Tynn #1577).
             stopping.step('mail');
-            await own.inbox.close();
+            // It says that it goes on while it waits (Tynn #1684). One the system asks for waits for a copy that has not begun no longer than for one that stands still.
+            await own.inbox.close(undefined, undefined, { waiting: (left, words) => stopping.step('mail', left, words), ...(why === 'SIGTERM' || why === 'SIGINT' ? { beginsMs: MAIL_COPY_STANDS_MS } : {}) });
             // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
             stopping.step('saves');
             const unsaved = await savesSettled(SAVES_ON_STOP_MS);

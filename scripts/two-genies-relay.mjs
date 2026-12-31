@@ -394,8 +394,9 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             },
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
-            async restart() {
-                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); return me.start(); }
+            /** `between`: run while nothing of it is there. */
+            async restart(between = () => {}) {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(); }
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
@@ -406,6 +407,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                     await until(() => ours().length === 0, 5_000);
                 }
                 if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
+                between();
                 rmSync(`${spec}.again`);
                 return me.attach();
             },

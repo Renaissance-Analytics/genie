@@ -151,7 +151,9 @@ describe('the first copy', () => {
     it('one of ours that cannot be read any more is made again', async () => {
         const first = await open(); await send(first, 'kept'); await first.close(); closeMail(home);
         const s = statSync(at('mail.json'));
-        writeFileSync(at('mail.json'), Buffer.alloc(s.size)); utimesSync(at('mail.json'), s.atime, s.mtime);
+        writeFileSync(at('mail.json'), Buffer.alloc(s.size));
+        // The disk lost its bytes, not its size and time: it is still the file this database knows.
+        const d = new DatabaseSync(at('mail.db')), now = statSync(at('mail.json')); d.prepare("UPDATE meta SET value = ? WHERE key = 'seen'").run(JSON.stringify(`${now.size}:${now.mtimeMs}`)); d.close();
         const store = await open(soon);
         store.startIsOver();
         await vi.waitFor(() => { expect(copied()).toEqual(['kept']); }, 10_000);
@@ -257,7 +259,7 @@ describe('the notice of it', () => {
     });
 
     it('says in plain words what happened, and names no file', () => {
-        expect(why(none)).toBe('Genie could not read the agents’ mail any more, and there was no copy of it. So Genie started with a new, empty mailbox.\nThe old file is kept.');
+        expect(why(none)).toBe('Genie could not read the agents’ mail any more, and there was no copy to take it from. So Genie started with a new, empty mailbox.\nThe old file is kept.');
         expect(why({ ...none, copyAt: '2026-12-26T11:30:00.000Z' })).toBe('Genie could not read the agents’ mail any more, so it took the mail from its copy of 2026-12-26T11:30.\nMail after that time is only in the old file, which is kept.');
         expect(why({ ...none, copyAt: '2026-12-26T11:30:00.000Z', more: 2 })).toContain('Genie could still read 2 later messages in the old file, and they are here too. Any others are only in the old file, which is kept.');
         expect(why({ ...none, more: 1 })).toContain('Genie could still read 1 message in the old file, and it is here.');

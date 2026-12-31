@@ -18,6 +18,7 @@ import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
+import { MAIL_LOST_DECK_ID, MAIL_LOST_SHOW_OPTION } from './mail-lost.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -84,6 +85,9 @@ export type DeckCommand =
     | { kind: 'save-chat'; agentId: string }
     /** The agents' mail cannot be opened (core/mail-closed.ts, Tynn #1257): try it now, or start with an empty mailbox. */
     | { kind: 'open-mail'; empty: boolean }
+    /** The agents' mail was damaged (core/mail-lost.ts, Tynn #1684): the old file in its folder, or read and put away. */
+    | { kind: 'show-kept-mail' }
+    | { kind: 'dismiss-mail-lost' }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
@@ -261,6 +265,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             // A CHAT THAT IS NOT BEING SAVED (Tynn #1251): its one button, here and in the chat.
             if (item.id.startsWith(NOT_SAVED_DECK_PREFIX) && optionId === SAVE_CHAT_OPTION) return { kind: 'save-chat', agentId: item.id.slice(NOT_SAVED_DECK_PREFIX.length) };
             if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
+            if (item.id === MAIL_LOST_DECK_ID) return { kind: optionId === MAIL_LOST_SHOW_OPTION ? 'show-kept-mail' : 'dismiss-mail-lost' };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id === NOT_STARTED_DECK_ID) return { kind: 'dismiss-not-started', id: item.id };

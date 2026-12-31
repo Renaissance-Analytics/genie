@@ -66,6 +66,7 @@ export interface DeckAnswerPorts {
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
     /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
+    readonly mailLost?: { kept(): string | null; dismiss(): Promise<boolean> };
     readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
     readonly agentWider?: ((agentId: string, choice: 'allow' | 'keep', token: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | undefined;
@@ -76,7 +77,7 @@ export interface DeckAnswerPorts {
     /** What genie-host survived (Tynn #1362), as this caller is shown it; absent or undefined = this caller has none and may dismiss none. */
     readonly hostErrors?: { items(): readonly DeckItem[]; dismiss(id: string): boolean } | undefined;
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
-    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
+    readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null>; showKeptMail?(name: string): Promise<string | null> };
 }
 
 const NEEDS_WINDOW = (what: string): string => `${what} needs Genie’s window on this machine: open Genie there`;
@@ -290,6 +291,18 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             if (!opened.ok) throw new Error(opened.reason);
             break;
         }
+        case 'show-kept-mail': {
+            if (!ports.mailLost || !ports.mainErrors?.showKeptMail) throw new Error('The old file is on the computer Genie runs on. Open Genie there to see it.');
+            const kept = ports.mailLost.kept();
+            if (kept === null) throw new Error(DECK_ITEM_GONE);
+            const failed = await ports.mainErrors.showKeptMail(kept);
+            if (failed !== null) throw new Error(failed);
+            break;
+        }
+        case 'dismiss-mail-lost':
+            if (!ports.mailLost) throw new Error(NEEDS_WINDOW('putting this away'));
+            if (!(await ports.mailLost.dismiss())) throw new Error(DECK_ITEM_GONE);
+            break;
         case 'stalled-turn':
             // A turn Genie ended as stalled (Tynn #855): the agent is stopped or restarted on its conversation here, on its host.
             if (!ports.stalledTurns) throw new Error('this Genie does not keep stalled turns; nothing was done');

@@ -469,7 +469,7 @@ describe('the copy older versions read', () => {
         writeFileSync(json(), 'theirs');
         const { Worker } = await import('node:worker_threads');
         const worker = new Worker(MAIL_COPY_SOURCE, { eval: true, workerData: { db: join(box(), 'not-there.db'), json: json(), seen: '1:1', pid: 1 } });
-        expect(await new Promise((heard) => { worker.on('message', heard); })).toEqual({ foreign: true });
+        expect(await new Promise((heard) => { worker.on('message', (said: object) => { if (!('moving' in said)) heard(said); }); })).toEqual({ foreign: true });
         expect([readdirSync(box()), readFileSync(json(), 'utf8')]).toEqual([['mail.json'], 'theirs']);
     });
 });
