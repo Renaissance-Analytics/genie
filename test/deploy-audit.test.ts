@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeployAudit, redactSecrets, type AuditRecord } from '../src/main/deploy-audit.js';
+import { DeployAudit, redactSecrets, withoutSecretTexts, type AuditRecord } from '../src/main/deploy-audit.js';
 
 /**
  * DEPLOYMENT D0-1 (Tynn #871; spec §4.7). The deploy audit log is append-only JSONL in host state. Each record carries the
@@ -52,6 +52,40 @@ describe('redaction', () => {
         const text = JSON.stringify(out);
         for (const s of ['hunter2', 'base64:xyz', '"abc"', '"p"']) expect(text).not.toContain(s);
         expect(text).toContain('DB_PASSWORD');
+    });
+});
+
+describe('a value behind a name that says it is secret, in a text (Tynn #874)', () => {
+    const clean = (text: string): string => String(redactSecrets(text, []));
+    it.each([
+        ['token=abc', 'token=[redacted]'], ['DB_PASSWORD=hunter2 npm run build', 'DB_PASSWORD=[redacted] npm run build'], ['key=abc', 'key=[redacted]'], ['password=(a[b', 'password=[redacted]'], ['password=[ab', 'password=[redacted]'],
+        ['password: abc', 'password: [redacted]'], ['X-Api-Key: abc', 'X-Api-Key: [redacted]'], ['SecretAccessKey => "a b"', 'SecretAccessKey => "[redacted]"'],
+        ['Authorization: Basic YWJj then 401', 'Authorization: [redacted] then 401'], ['authorization: abc', 'authorization: [redacted]'],
+        ['https://a.example/x?page=2&signature=0a1b&token=abc#top', 'https://a.example/x?page=2&signature=[redacted]&token=[redacted]'],
+        ['https://a.example/?X-Amz-Credential=me/today&X-Amz-Signature=0a', 'https://a.example/?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]'],
+        ['postgres://app:hunter2@db:5432/app', 'postgres://app:[redacted]@db:5432/app'],
+        ['{"client_secret":"a, b","n":1}', '{"client_secret":"[redacted]","n":1}'], ['{\\"token\\":\\"abc\\"}', '{\\"token\\":\\"[redacted]\\"}'], ["{'password': 'abc'}", "{'password': '[redacted]'}"],
+        ['{"password":"a\\"b","n":1}', '{"password":"[redacted]","n":1}'], ['APP_KEY=base64:x=', 'APP_KEY=[redacted]'], ['password="not closed', 'password=[redacted] closed'], ['key: 5f3a9c0e7b21', 'key: [redacted]'],
+    ])('%s', (text, stands) => {
+        expect(clean(text)).toBe(stands);
+        // Cleaned twice on its way (the session, then the record): it stays as it is.
+        expect(clean(stands)).toBe(stands);
+    });
+
+    it.each([
+        'key: value pairs', '{"key":"DB_HOST","scope":"RUN_TIME"}', 'commit: 4f2a91c04f2a91c04f2a91c04f2a91c04f2a91c0', 'service id: srv-c9x8y7z6w5v4', 'tokens: 1200 used', 'monkey: business-12345678', '{"secret":false,"token":null}',
+        'The sign-in is refused. Give a new key.', 'https://a.example:8080/team/web?page=2', 'git@git.example:team/web.git', 'secret: { }', '{"credentials":[{"id":1}]}',
+    ])('CONTROL: ordinary words stay: %s', (text) => { expect(clean(text)).toBe(text); });
+
+    it('a very long line is read in no time', () => {
+        const started = performance.now();
+        for (const part of ['a', 'token_', 'key-', 'a-', '://a:', 'password="', 'authorization ']) clean(part.repeat(200_000));
+        expect(performance.now() - started).toBeLessThan(5_000);
+    });
+
+    it('an answer is cleaned text by text: its fields stay, and so does its form', () => {
+        const answer = { ok: true, value: 's-1', secret: false, lines: ['Enter password: ', 'token=abc', 'own-canary-1'], 'own-canary-1': null };
+        expect(withoutSecretTexts(answer, ['own-canary-1'])).toEqual({ ok: true, value: 's-1', secret: false, lines: ['Enter password: ', 'token=[redacted]', '[redacted]'], '[redacted]': null });
     });
 });
 
