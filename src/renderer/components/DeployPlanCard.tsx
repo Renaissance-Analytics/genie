@@ -51,6 +51,13 @@ function Scrolls({ children }: { children: ReactNode }) {
     return <div ref={useCardLeast('[data-deploy-step]')} data-deploy-scrolls="" className="flex flex-col gap-3 overflow-y-auto">{children}</div>;
 }
 
+/** The field of this name, in view with its words, and the cursor in it. */
+function toTheName(from: Element, name: string | undefined): void {
+    const field = [...from.closest('[data-deploy-plan]')?.querySelectorAll<HTMLInputElement>('[data-deploy-type]') ?? []].find((one) => one.dataset['deployType'] === name);
+    field?.focus({ preventScroll: true });
+    field?.closest('label')?.scrollIntoView?.({ block: 'nearest' });
+}
+
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
     const { off, pressed } = useApprovalHold(heldAs(props.item));
@@ -95,7 +102,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                     <div className="flex flex-wrap items-center gap-2">
                         <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} loading={answering === DEPLOY_APPROVE} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
                         <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
-                        {bounded && waits ? <span className={MUTED}>Type what is lost first.</span> : null}
+                        {/* In a notice the fields are at the end of what scrolls. */}
+                        {waits ? <Button type="button" size={size} icon="pencil" data-action="type-first" disabled={answering !== null} onClick={(e) => toTheName(e.currentTarget, plan.type.find((name) => typed[name]?.trim() !== name))}>Type what is lost first</Button> : null}
                     </div>
                 </>}
             </div>
