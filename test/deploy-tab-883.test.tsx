@@ -34,14 +34,14 @@ const type = (el: Element | null, text: string) => act(async () => {
     el.dispatchEvent(new Event(select ? 'change' : 'input', { bubbles: true })); await flush();
 });
 
-interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; there?: readonly PageBeside[]; answers?: (what: DeployAct) => Acted; props?: Partial<DeployTabProps> }
+interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; there?: readonly PageBeside[]; answers?: (what: DeployAct) => Acted; asOf?: string; props?: Partial<DeployTabProps> }
 async function open(setup: Setup = {}) {
     let page = setup.page ?? pageOf(), listener: (id: string) => void = () => undefined;
     const acts: DeployAct[] = [], asks: unknown[] = [];
     const bridge: DeployBridge = {
         page: async () => ({ ok: true, page, here: setup.here ?? true, guest: setup.guest ?? false }),
         place: async () => { const is = setup.now ?? now(); return typeof is === 'string' ? { ok: false, reason: is } : { ok: true, now: is }; },
-        costs: async () => ({ ok: true, costs: { spent: [{ amount: '6.10', currency: 'USD' }], end: null, asOf: null, readAt: NOW, places: { 'p-1': { spent: [{ amount: '4', currency: 'USD' }], days: [1, 3] } } } }),
+        costs: async () => ({ ok: true, costs: { spent: [{ amount: '6.10', currency: 'USD' }], end: null, asOf: setup.asOf ?? null, readAt: NOW, places: { 'p-1': { spent: [{ amount: '4', currency: 'USD' }], days: [1, 3] } } } }),
         logs: async () => ({ ok: true, page: { lines: [{ at: null, text: 'Error: it cannot start' }], next: null } }), record: async () => ({ ok: true, csv: 'a,b' }),
         ask: async (_ws, question) => { asks.push(question); return question.ask === 'services' ? { ok: true, services: setup.services ?? [] } : question.ask === 'beside' ? { ok: true, makes: ['database', 'domain'], there: setup.there ?? [] } : question.ask === 'fields' ? { ok: true, fields: [{ field: 'region', label: 'Region', kind: 'choice', needed: true }, { field: 'copies', label: 'Copies', kind: 'number', needed: false }] } : { ok: true, choices: [{ value: 'fra', label: 'Frankfurt' }], source: 'x' }; },
         act: async (_ws, what) => { acts.push(what); return setup.answers?.(what) ?? { ok: true }; },
@@ -50,6 +50,28 @@ async function open(setup: Setup = {}) {
     await act(async () => { root.render(<OnlyLookProvider reason={setup.looking ?? null}><DeployTab bridge={bridge} workspaceId="ws-1" {...setup.props} /></OnlyLookProvider>); await flush(); });
     return { acts, asks, show: (next: DeployPage) => act(async () => { page = next; listener('ws-1'); await flush(); }) };
 }
+
+/** A day is said as it is meant, west of UTC too, where the start of a day in UTC is the evening before (Tynn #1640). */
+describe('a day', () => {
+    const ZONE = process.env.TZ;
+    beforeEach(() => { process.env.TZ = 'America/New_York'; expect(new Date('2026-11-28T12:00:00Z').getHours()).toBe(7); });
+    afterEach(() => { if (ZONE === undefined) delete process.env.TZ; else process.env.TZ = ZONE; });
+    const said = (year: number, month: number, day: number, full: boolean): string => new Date(year, month, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(full || year !== new Date(NOW).getFullYear() ? { year: 'numeric' as const } : {}) });
+
+    it.each([['a day', '2025-03-04', 4], ['a time, the evening before here', '2025-03-04T02:00:00Z', 3]] as const)('costs that are old say of when they are: %s', async (_what, asOf, day) => {
+        await open({ asOf });
+        expect(q('[data-deploy-account="a-1"]')!.textContent).toContain(`as of ${said(2025, 2, day, false)}`);
+    });
+
+    it('a key ends on the day that was typed', async () => {
+        const w = await open({ page: pageOf({ places: [], accounts: [] }), answers: (what) => (what.do === 'connect' ? { ok: true, accountId: 'a-9' } : { ok: true }) });
+        await click(q('[data-provider="render"]'));
+        await type(q('input[type="password"]'), KEY);
+        await click(q('[data-action="connect-key"]'));
+        await w.show(pageOf({ accounts: [account({ id: 'a-9', label: 'New team', expiresAt: '2027-03-04' })] }));
+        expect(q('[data-deploy-connected="a-9"]')!.textContent).toContain(`it ends on ${said(2027, 2, 4, true)}`);
+    });
+});
 
 describe('the list', () => {
     it('says where each repository runs, how it is and what it costs, and an unknown cost is not known', async () => {
