@@ -62,10 +62,17 @@ describe('a git setting Genie does not know', () => {
         const step = renderToStaticMarkup(<ReposStepView draft={draft} onPatch={() => {}} onMode={() => {}} onPrimary={() => {}} />);
         expect(step).toContain(NAMES); expect(step).not.toContain('No remote');
     });
+    it('says the way out at the repository already, in the words of the last step', async () => {
+        await gitClone(from, into); git(into, 'config', 'newtool.command', 'x');
+        const draft = startDraft(await analyseFolder(into), { parent: '/w', staged: true }), OUT = 'Clone orchard yourself, and add its folder instead.';
+        const step = (d: typeof draft) => renderToStaticMarkup(<ReposStepView draft={d} onPatch={() => {}} onMode={() => {}} onPrimary={() => {}} />);
+        expect(planProblem(buildPlan(draft))).toContain(OUT); expect(step(draft)).toContain(OUT);
+        expect(step({ ...draft, repos: draft.repos.map((r) => ({ ...r, name: ' ' })) })).toContain('Clone it yourself, and add its folder instead.');
+    });
     it('is named beside a folder that is brought in from the disk, which can still be added', async () => {
         git(from, 'config', 'newtool.command', 'x');
         const draft = startDraft(await analyseFolder(from), { parent: join(home, 'projects') }), step = renderToStaticMarkup(<ReposStepView draft={draft} onPatch={() => {}} onMode={() => {}} onPrimary={() => {}} />);
-        expect(step).toContain(NAMES); expect(step).toContain('Local path'); expect(planProblem(buildPlan(draft))).toBeNull();
+        expect(step).toContain(NAMES); expect(step).toContain('Local path'); expect(step).not.toContain('yourself'); expect(planProblem(buildPlan(draft))).toBeNull();
     });
     it('is named for a repository inside the folder too', async () => {
         const inner = join(from, 'inner'); execFileSync('git', ['clone', '-q', repo('inner-from'), inner], { windowsHide: true }); git(inner, 'config', 'newtool.command', 'x');
@@ -80,6 +87,12 @@ describe('a git setting Genie does not know', () => {
     it('that names an address is shown without it', async () => {
         git(from, 'config', 'http.https://someone:secret@git.example.test/.proxyfoo', 'x');
         expect(await unknownGitSetting(from)).toBe('http.….proxyfoo');
+    });
+    it('with a long name is cut at 80 characters', async () => {
+        git(from, 'config', `newtool.${'a'.repeat(200)}.command`, 'x');
+        const named = (await unknownGitSetting(from))!; expect(named).toBe(`newtool.${'a'.repeat(71)}…`); expect(named).toHaveLength(80);
+        git(from, 'config', '--remove-section', `newtool.${'a'.repeat(200)}`); git(from, 'config', `newtool.${'a'.repeat(64)}.command`, 'x');
+        expect(await unknownGitSetting(from)).toBe(`newtool.${'a'.repeat(64)}.command`);
     });
     it('is asked for only where git may not run', async () => {
         git(from, 'config', 'newtool.command', 'x'); expect(await unknownGitSetting(from)).toBe('newtool.command');

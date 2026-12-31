@@ -5,7 +5,8 @@
  *   node scripts/git-address-cdp.mjs <out>
  * One state a picture:
  *   1 the last step, ready to build     2 the workspace is there
- *   3 the setting is named at the repository     4 and at the last step
+ *   3 the setting is named at the repository, with the way out     4 and at the last step     5 the table of a repository with submodules
+ * each at 1440 and 480, in dark and in light.
  * `### git-address <check>=PASS|FAIL`, then `### git-address=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -43,6 +44,7 @@ mkdirSync(OUT, { recursive: true });
 
 const FORM = '[data-form="add-from-git"]', ADDRESS = `${FORM} [name="url"]`, CLONE = '[data-action="clone-and-read"]', NEXT = '[data-action="wizard-next"]', BUILD = '[data-action="build-workspace"]', LEAVE = '[data-action="cancel-add"]';
 const UNREAD = '[data-remote-unread]', NONE = '[data-no-source]', DIALOG = '[role="dialog"]';
+const address = (name) => `http://127.0.0.1:${server.address().port}/${name}.git`;
 const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); };
 
 /** The files of the bare repositories by their address, as any web server gives them: read once they are made. */
@@ -64,10 +66,18 @@ try {
             git(from, 'init', '-q', '-b', 'main'); git(from, 'add', '-A'); git(from, 'commit', '-q', '-m', 'first');
             git(served, 'clone', '-q', '--bare', from, bare); git(bare, 'update-server-info');
         }
+        // One with two submodules, each named by its address.
+        const from = join(served, 'grove-from'), bare = join(served, 'grove.git');
+        mkdirSync(from); writeFileSync(join(from, 'readme.md'), '# grove\n'); git(from, 'init', '-q', '-b', 'main');
+        for (const [name, at] of [['orchard', 'packages/checkout-and-payments'], ['pantry', 'packages/storefront']]) {
+            git(from, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '--name', at, join(served, `${name}.git`), at);
+            git(from, 'config', '-f', '.gitmodules', `submodule.${at}.url`, address(name));
+        }
+        git(from, 'add', '-A'); git(from, 'commit', '-q', '-m', 'first'); git(served, 'clone', '-q', '--bare', from, bare); git(bare, 'update-server-info');
     } } });
     for (const e of readdirSync(served, { recursive: true, withFileTypes: true })) if (e.isFile()) { const path = join(e.parentPath, e.name); files.set(`/${relative(served, path).split(sep).join('/')}`, readFileSync(path)); }
     await g.host.start();
-    const p = g.host.page, address = (name) => `http://127.0.0.1:${server.address().port}/${name}.git`;
+    const p = g.host.page;
     await uncover(g.host, p);
     await closeWhatsNew((e) => p.evaluate(e));
     await p.size(1440, 900);
@@ -75,7 +85,27 @@ try {
     const onScreen = () => p.evaluate((s) => [...document.querySelectorAll(s)].map((e) => e.innerText.replace(/\s+/g, ' ')).join(' '), DIALOG);
     /** All of it in the window, and nothing in it cut off. */
     const fits = (sel) => p.evaluate((s) => { const e = document.querySelector(s); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return b.width > 0 && b.left >= 0 && b.top >= 0 && b.right <= window.innerWidth && b.bottom <= window.innerHeight && e.scrollWidth <= e.clientWidth + 1; }, sel);
-    const shot = async (name) => { for (const [w, h] of [[1440, 900], [480, 900]]) { await p.size(w, h); await sleep(500); await p.shot(join(OUT, `${name}-${w}.png`)); } await p.size(1440, 900); await sleep(500); };
+    /** What of the table stands past the dialog's own margins, at both widths. */
+    const past = async () => {
+        const out = [];
+        for (const w of [480, 1440]) {
+            await p.size(w, 900); await sleep(500);
+            out.push(...await p.evaluate((s, at) => {
+                const box = document.querySelector(s), b = box?.getBoundingClientRect(); if (!b || b.width === 0) return [`${at}: no table`];
+                return [...box.querySelectorAll('table, tr, td, th, input, button, select, span')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && (r.right > b.right + 1 || r.left < b.left - 1)).map(([e, r]) => `${at}: ${e.tagName} ${(e.innerText ?? '').slice(0, 40)} ${Math.round(r.right)} of ${Math.round(b.right)}`);
+            }, '[data-wizard-repos]', w));
+        }
+        await p.size(1440, 900); await sleep(500);
+        return out;
+    };
+    const setTheme = async (theme) => { await p.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true), theme); return until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, theme === 'dark'), 10_000); };
+    const shot = async (name) => {
+        for (const theme of ['light', 'dark']) {
+            if (!(await setTheme(theme))) check(false, `the-theme-${theme}`);
+            for (const w of [1440, 480]) { await p.size(w, 900); await sleep(500); await p.shot(join(OUT, `${name}-${w}-${theme}.png`)); }
+        }
+        await p.size(1440, 900); await sleep(500);
+    };
     /** A repository from its address, up to its first step. */
     const add = async (name) => {
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
@@ -100,11 +130,19 @@ try {
     check(existsSync(join(made, 'repos', 'orchard', 'readme.md')) && modules.includes(address('orchard')), '2b-its-repository-comes-from-that-address', words(modules));
     await shot('2-the-workspace-is-there');
 
+    // ONE WITH SUBMODULES: its table has the most columns.
+    check(await add('grove') && await on('[data-wizard-repos] [name="wizard-host"]'), '5a-CONTROL-its-submodules-are-listed', await onScreen());
+    const wide = await past(); check(wide.length === 0, '5-its-table-stays-inside-the-dialog', words(wide));
+    await shot('5-with-submodules');
+    check(await click(p, LEAVE) && await gone(p, '[data-wizard-repos]'), '5b-put-away');
+
     // A SETTING GENIE DOES NOT KNOW, which git put into the clone.
     writeFileSync(join(template, 'config'), '[newtool]\n\tcommand = x\n');
     const NAMES = 'newtool.command, a setting Genie does not know';
     check(await add('pantry') && await on(UNREAD), '3a-CONTROL-the-step-with-the-repositories');
     check((await text(p, UNREAD))?.includes(NAMES) && !(await has(p, NONE, 300)) && await fits(UNREAD), '3-the-setting-is-named-at-the-repository', words([await text(p, UNREAD), await fits(UNREAD)]));
+    check(((await text(p, '[data-wizard-repos]')) ?? '').replace(/\s+/g, ' ').includes('Clone pantry yourself, and add its folder instead.'), '3b-with-the-way-out');
+    const outside = await past(); check(outside.length === 0, '3c-inside-the-dialog', words(outside));
     await shot('3-named-at-the-repository');
     check(await on(BUILD) && await off(BUILD) === true, '4a-CONTROL-the-last-step-cannot-build');
     const last = await onScreen();
