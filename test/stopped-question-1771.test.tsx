@@ -103,7 +103,7 @@ async function questionPage(first: DeckItem[], started: unknown = { ok: true }) 
     let closed: () => void = () => {};
     const asked: string[] = [];
     const ctl = new QuestionWindow({
-        items: () => items, answer: async () => {}, dismiss: async () => {},
+        items: () => items, answer: async (item) => { asked.push(`answer ${item.id}`); items = items.filter((i) => i.id !== item.id); }, dismiss: async () => {},
         open: (onClosed) => { open = true; closed = onClosed; return { show: (v) => { last = v; push(v); }, close: () => { open = false; onClosed(); } }; },
     });
     ctl.changed();
@@ -112,7 +112,7 @@ async function questionPage(first: DeckItem[], started: unknown = { ok: true }) 
         agents: { restart: async (id: string, how: string) => { asked.push(`start ${id} ${how}`); return started; } },
     } }) }));
     Object.assign(window, { genieLocalProtocol: { send: () => {}, onFrame: () => () => {} }, genieQuestion: {
-        current: async () => last, later: async () => { ctl.later(); }, select: async (id: string) => { ctl.select(id); }, onShow: (f: typeof push) => { push = f; return () => {}; }, remote: async () => ({ ok: true }),
+        current: async () => last, later: async () => { ctl.later(); }, select: async (id: string) => { ctl.select(id); }, onShow: (f: typeof push) => { push = f; return () => {}; }, remote: async (r: { kind: string; id: string; selections: string[][]; notes: string[] }) => (r.kind === 'answer' ? ctl.answer(r.selections, r.notes, r.id) : { ok: true }),
         draft: async (id: string, d: Parameters<QuestionWindow['draft']>[1]) => { ctl.draft(id, d); }, done: async (id: string, says?: boolean) => { (ctl.done as (id: string, says?: boolean) => void).call(ctl, id, says); },
     } });
     box.id = 'root'; await act(async () => { root.unmount(); });
@@ -130,6 +130,13 @@ describe('after it, in the question window', () => {
         expect([w.isOpen(), $('[data-answer-kept]')?.textContent, $('[data-question-option]')]).toEqual([true, expect.stringContaining(AFTER), null]);
         await press(START); await w.flush();
         expect([w.asked, w.isOpen()]).toEqual([['deck.answerForm', 'start agent_a graceful'], false]);
+    });
+    it('a question of another computer: the window stays to say so too, without a Start, and goes once it is put away', async () => {
+        const w = await questionPage([q('remote:w1:q_1', STOPPED)]);
+        await w.answer();
+        expect([w.asked, w.isOpen(), $('[data-answer-kept]')?.textContent, $(START)]).toEqual([['answer remote:w1:q_1'], true, expect.stringContaining(AFTER), null]);
+        await press(CLOSE); await w.flush();
+        expect(w.isOpen()).toBe(false);
     });
     it('put away, by its button or by Esc, the window goes and the agent stays stopped', async () => {
         const w = await questionPage([q('q_1', STOPPED)]);

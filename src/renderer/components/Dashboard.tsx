@@ -312,12 +312,12 @@ function StopCell({ row, running, onStop, onStart }: { row: AgentRow; running: b
     const starts = !stops && onStart !== undefined && row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && !row.ending;
     useLayoutEffect(() => {
         since.current = starts ? performance.now() : null;
-        if (starts && here.current && (document.activeElement === document.body || document.activeElement === null)) cell.current?.querySelector('button')?.focus();
+        if (starts && here.current && (document.activeElement === document.body || document.activeElement === null)) cell.current?.querySelector('button')?.focus({ preventScroll: true });
     }, [starts]);
     return (
         <div ref={cell} data-column="stop" className="-ml-2 flex items-center justify-end" onFocus={() => { here.current = true; }} onBlur={(e) => { if (e.relatedTarget !== null) here.current = false; }}
-            // A press here never opens the agent's page, in the moment between the two buttons either.
-            onClick={(e) => { e.stopPropagation(); }} onPointerLeave={() => { since.current = null; }} onKeyDownCapture={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}
+            // A press here never opens the agent's page, in the moment between the two buttons either: the row looks at where it was.
+            onPointerLeave={() => { since.current = null; }} onKeyDownCapture={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}
             onClickCapture={(e) => { if (starts && e.detail > 0 && since.current !== null && performance.now() - since.current < NEW_START_MS) { e.preventDefault(); e.stopPropagation(); } }}>
             {stops ? (
                 <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" size="xs" icon="square" data-stop-agent={row.id}
@@ -1081,7 +1081,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'stop'
-                    ? <div key={column} data-column-header="stop" className="relative"><span className="sr-only">{COLUMN_LABEL.stop}</span></div>
+                    ? <div key={column} data-column-header="stop" className="relative -ml-2"><span className="sr-only">{COLUMN_LABEL.stop}</span></div>
                     : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>

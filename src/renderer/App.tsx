@@ -1112,8 +1112,10 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What a phone that may only look says on every page (Tynn #1265).
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, host);
+    // The phone's Start is the one restart too (genie#1238).
+    const startIt = (id: string) => bridge.agents.restart(id, 'graceful');
     const answerWaits = answerKept !== null && stoppedByYou(answerKept.agentId) ? {
-        ...answerKept, onClose: () => setAnswerKept(null), ...(look === null ? { onStart: () => bridge.agents.restart(answerKept.agentId, 'graceful') } : {}),
+        ...answerKept, onClose: () => setAnswerKept(null), ...(look === null ? { onStart: () => startIt(answerKept.agentId) } : {}),
     } : null;
     const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
@@ -1203,8 +1205,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                         }, (error: unknown): ChatSendOutcome => { const reason = (error as Error).message; setSendRefusal(reason); return { kind: 'failed', reason }; })
                         .finally(() => setSending(false));
                 }}
-                // The phone's Start is the one restart too (genie#1238).
-                onStart={() => bridge.agents.restart(agentId, 'graceful')}
+                onStart={() => startIt(agentId)}
                 onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
                 onRenewTynnKey={renewKeyDoor(remote.state, bridge.agents.renewTynnKey, agentId)}
                 onSettleSync={settleSyncDoor(remote.state, bridge.agents.settleTynnSync, agentId)}

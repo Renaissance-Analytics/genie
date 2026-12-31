@@ -527,10 +527,13 @@ try {
     // GREY FOR THE PERSON'S OWN STOP, RED FOR ONE THAT ENDED BY ITSELF (Tynn #1771): the program of a third one is ended from outside.
     const fell = AGENTS[12];
     for (const p of programsOf(fell.id)) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
-    await waitFor(`${fell.name} ended by itself`, [(id) => !/^Working/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? 'Working'), fell.id], 30_000);
+    // One that ends by itself goes behind the "Stopped" filter, as every such agent does: it is looked for there.
+    const away = await waitFor(`${fell.name} to leave the board`, [(id) => document.querySelector(`[role="row"][data-agent="${id}"]`) === null, fell.id], 30_000);
+    await ev([() => { document.querySelector('[data-dashboard-filter="stopped"]').click(); return true; }]);
+    await waitFor(`${fell.name} under "Stopped"`, [(id) => document.querySelector(`[role="row"][data-agent="${id}"] [data-fidelity]`) !== null, fell.id], 10_000);
     const looks = await ev([(ids) => { const red = document.createElement('i'); red.style.color = 'var(--danger)'; document.body.append(red); const danger = getComputedStyle(red).color; red.remove(); return ids.map((id) => { const r = document.querySelector(`[role="row"][data-agent="${id}"]`); return r && { says: r.querySelector('[data-column="status"]').textContent, red: getComputedStyle(r).borderLeftColor === danger, dot: getComputedStyle(r.querySelector('[data-fidelity]')).color === danger }; }); }, [pair[0].id, fell.id]]);
-    check("13. the person's own stop is not red, and one that ended by itself is", looks[0]?.red === false && looks[0].dot === false && looks[1]?.red === true && looks[1].dot === true, looks);
-    // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows, light and dark, with one agent they stopped (Tynn #1771).
+    check("13. the person's own stop is not red, and one that ended by itself is", looks[0]?.red === false && looks[0].dot === false && looks[1]?.red === true && looks[1].dot === true, { away, looks });
+    // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows and on two boards, light and dark, with agents they stopped beside one that ended by itself (Tynn #1771).
     if (process.env.DASHBOARD_TABLE_PICTURES === '1') {
         await sizeWindow(1440);
         await ev([(id) => { document.querySelector(`[data-stop-agent="${id}"]`).click(); return true; }, AGENTS[3].id]);
@@ -538,6 +541,7 @@ try {
         for (const theme of ['dark', 'light']) {
             await ev([(value) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value }).then(() => true), theme]);
             for (const width of [1440, 1050, 480]) { await sizeWindow(width); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-${width}-${theme}`); }
+            for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
     }
 } catch (error) {

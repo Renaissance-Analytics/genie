@@ -184,6 +184,8 @@ describe('Stopped by you', () => {
         await board([row('one')], { onStopAgent: () => undefined });
         const head = $('[data-column-header="stop"]')!;
         expect([head.textContent, head.querySelector('.sr-only')?.textContent, head.querySelector('svg')]).toEqual(['Stop or start', 'Stop or start', null]);
+        // It begins where the buttons begin, which are wider than their track.
+        expect([head, $('[data-column="stop"]')!].map((el) => el.classList.contains('-ml-2'))).toEqual([true, true]);
     });
 
     it('why nothing happens there is on its page and on the phone in full, where nothing can be pointed at', () => {
