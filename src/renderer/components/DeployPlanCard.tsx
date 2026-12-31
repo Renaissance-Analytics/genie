@@ -22,12 +22,14 @@ export interface DeployPlanCardProps {
     refusal?: string | null | undefined;
     /** The answer that is on its way, where the card stays until it has ended. On the Deck it leaves when it is pressed. */
     answering?: string | null | undefined;
-    /** In a card of a set height: the steps scroll, the answers do not. */
+    /** In a card of a set height: all of the plan scrolls as one; the sum, what is lost and the answers stay. */
     bounded?: boolean | undefined;
     touch?: boolean | undefined;
 }
 
 const MUTED = 'text-xs text-[var(--fg-3)]';
+/** Large enough for a finger; and no zoom into a field that is typed in. */
+const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:text-[16px]';
 
 function Step({ step }: { step: DeployStepView }) {
     return (
@@ -52,58 +54,68 @@ export function DeployPlanCard(props: DeployPlanCardProps) {
 
 /** Hook-free, so a test can press it. */
 export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, manage, onManage, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; /** Genie is to manage it from now on, not only change it this time. */ manage: boolean; onManage: (on: boolean) => void; off: boolean; looking: boolean }) {
-    const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE;
-    return (
-        <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'}`}>
-            <div className="flex shrink-0 items-center gap-3">
-                <CloudMark of={plan.provider} />
-                <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
+    const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE, doubt = plan.pricesUrls.length > 0;
+    const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
+    const names = looking ? null : plan.type.map((name) => (
+        <label key={name} className="flex flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
+    ));
+    // An older host sends none.
+    const keys = plan.keys ? (
+        <div data-deploy-keys={plan.keys.looked ? 'found' : 'not-looked'} className={`flex items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${plan.keys.looked ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
+            <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
+            <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
+        </div>
+    ) : null;
+    const manages = plan.manage ? (
+        <div data-deploy-manage={manage ? 'on' : 'once'} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] px-3 py-2 text-[13px] [overflow-wrap:anywhere]">
+            <span className="flex items-start gap-3"><Icon name="check" size="sm" className="mt-0.5 shrink-0" /><span className="font-medium">{plan.manage.now}</span></span>
+            <div className="flex items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-medium">{plan.manage.on}</span>
+                    {/* Both stand in one place, so the buttons below stay where they are. */}
+                    <span className="grid text-[var(--fg-3)]">{([[true, plan.manage.means], [false, 'Only this one time. The next change asks you again.']] as const).map(([on, text]) => <span key={text} aria-hidden={on === manage ? undefined : true} className={`[grid-area:1/1] ${on === manage ? '' : 'invisible'}`}>{text}</span>)}</span>
+                </div>
+                {looking ? null : <Switch size={size} checked={manage} disabled={off || answering !== null} onCheckedChange={onManage} aria-label={plan.manage.on} />}
             </div>
-            {item.why ? <p data-deploy-said="" className="shrink-0 text-[13px] text-[var(--warning)]">{item.why}</p> : null}
+        </div>
+    ) : null;
+    const said = bounded ? [waits ? 'Type what is lost first.' : null, plan.manage && manage ? plan.manage.on : null].filter((one) => one !== null).join(' ') : '';
+    return (
+        <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
             <div className={`flex flex-col gap-3 ${bounded ? 'min-h-16 overflow-y-auto' : ''}`}>
+                <div className="flex items-center gap-3">
+                    <CloudMark of={plan.provider} />
+                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
+                </div>
+                {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]">{item.why}</p> : null}
+                {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
+                {bounded ? keys : null}
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
                 {plan.first.map(({ what, pageUrl }) => (
                     <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
                 ))}
                 {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
                 <p className={MUTED}>{plan.why}</p>
+                {bounded ? <>{doubt ? null : sources}{manages}{names}</> : null}
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
-                <span data-deploy-price="" className="text-[15px] font-semibold tabular-nums">{plan.price}</span>
-                {plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>)}
-                {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
-            </div>
-            {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex shrink-0 items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
-            {/* An older host sends none. */}
-            {plan.keys ? (
-                <div data-deploy-keys={plan.keys.looked ? 'found' : 'not-looked'} className={`flex shrink-0 items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${plan.keys.looked ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
-                    <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
-                    <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
+            <div data-deploy-answer="" className="flex shrink-0 flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span data-deploy-price="" className="text-[15px] font-semibold tabular-nums">{plan.price}</span>
+                    {bounded && !doubt ? null : sources}
+                    {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
                 </div>
-            ) : null}
-            {plan.manage ? (
-                <div data-deploy-manage={manage ? 'on' : 'once'} className="flex shrink-0 flex-col gap-2 rounded-md border border-[var(--border-1)] px-3 py-2 text-[13px] [overflow-wrap:anywhere]">
-                    <span className="flex items-start gap-3"><Icon name="check" size="sm" className="mt-0.5 shrink-0" /><span className="font-medium">{plan.manage.now}</span></span>
-                    <div className="flex items-start gap-3">
-                        <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="font-medium">{plan.manage.on}</span>
-                            {/* Both stand in one place, so the buttons below stay where they are. */}
-                            <span className="grid text-[var(--fg-3)]">{([[true, plan.manage.means], [false, 'Only this one time. The next change asks you again.']] as const).map(([on, text]) => <span key={text} aria-hidden={on === manage ? undefined : true} className={`[grid-area:1/1] ${on === manage ? '' : 'invisible'}`}>{text}</span>)}</span>
-                        </div>
-                        {looking ? null : <Switch size={size} checked={manage} disabled={off || answering !== null} onCheckedChange={onManage} aria-label={plan.manage.on} />}
+                {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
+                {bounded ? null : <>{keys}{manages}{names}</>}
+                {looking ? null : <>
+                    {refusal ? <p data-approval-refusal="" role="alert" className="text-xs text-[var(--danger)]">{refusal}</p> : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
+                        <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                        {/* What Approve does besides, where the switch may be scrolled away. */}
+                        {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}>{said}</span>}
                     </div>
-                </div>
-            ) : null}
-            {looking ? null : <>
-                {plan.type.map((name) => (
-                    <label key={name} className="flex shrink-0 flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
-                ))}
-                {refusal ? <p data-approval-refusal="" role="alert" className="shrink-0 text-xs text-[var(--danger)]">{refusal}</p> : null}
-                <div className="flex shrink-0 items-center gap-2">
-                    <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
-                    <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
-                </div>
-            </>}
+                </>}
+            </div>
         </div>
     );
 }
