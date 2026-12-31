@@ -291,17 +291,30 @@ try {
         await sleep(1500);
 
         // ELEVEN EVENTS, NINE KINDS: on agents of all three workspaces, on workspaces with no agent, and on no workspace.
-        await alert(cdp, { kind: 'finished', workspace: 'tynn', agent: WREN.name, agentId: WREN.id, detail: 'wren finished: PR #2210 is up' });
-        await action(cdp, { agentId: KAI.id, kind: 'edits' });
-        await action(cdp, { agentId: KAI.id, kind: 'thumbsup', reason: 'tests pass' });
-        await action(cdp, { agentId: null, kind: 'exits', workspaceId: 'aionima' });
-        await action(cdp, { agentId: null, kind: 'ghpr' });
-        await action(cdp, { agentId: null, kind: 'sitedown', workspaceId: 'fancy' });
-        await action(cdp, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
-        await alert(cdp, { kind: 'ghsecurity', workspace: '—', agent: 'Toolchain', detail: 'git 2.45.1 needs a security update' });
-        await alert(cdp, { kind: 'broken', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'exited with code 1' });
-        await alert(cdp, { kind: 'question', workspace: 'tynn', agent: ATLAS.name, agentId: ATLAS.id, detail: 'Ship beta.67 now?' });
-        await alert(cdp, { kind: 'mail', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'mira: the migration plan is ready' });
+        // Each is a row of genie-host's before the next is raised: the window's calls to it can overtake one another, and a row's
+        // place is when it got there (1231-132353-a9181e had the security alert under three that were raised before it).
+        const keptRows = () => cdp.evaluate(`${bridge}.activityLog.list().then((list) => list?.length ?? -1)`);
+        let kept = await keptRows();
+        const raised = async (raise, event) => {
+            await raise(cdp, event);
+            const there = await waitFor(cdp, `${bridge}.activityLog.list().then((list) => (list?.length ?? -1) > ${kept})`, 15_000);
+            if (!there) check(false, `genie-host kept the event ${event.kind}`, `${await keptRows()} rows, as before`);
+            kept = await keptRows();
+        };
+        await raised(alert, { kind: 'finished', workspace: 'tynn', agent: WREN.name, agentId: WREN.id, detail: 'wren finished: PR #2210 is up' });
+        await raised(action, { agentId: KAI.id, kind: 'edits' });
+        await raised(action, { agentId: KAI.id, kind: 'thumbsup', reason: 'tests pass' });
+        await raised(action, { agentId: null, kind: 'exits', workspaceId: 'aionima' });
+        await raised(action, { agentId: null, kind: 'ghpr' });
+        await raised(action, { agentId: null, kind: 'sitedown', workspaceId: 'fancy' });
+        await raised(action, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
+        await raised(alert, { kind: 'ghsecurity', workspace: '—', agent: 'Toolchain', detail: 'git 2.45.1 needs a security update' });
+        await raised(alert, { kind: 'broken', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'exited with code 1' });
+        await raised(alert, { kind: 'question', workspace: 'tynn', agent: ATLAS.name, agentId: ATLAS.id, detail: 'Ship beta.67 now?' });
+        await raised(alert, { kind: 'mail', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'mira: the migration plan is ready' });
+        // THE BOARD CHANGES MEANWHILE, as it does in any real workspace: genie-host looks at every agent again.
+        const changed = await cdp.evaluate(`${bridge}.agents.setAppWakeCap(${JSON.stringify(KAI.id)}, 7).then((r) => JSON.stringify(r))`);
+        check(JSON.parse(changed).ok === true, '6b. an agent of the board is changed after the events', changed);
         await sleep(1500);
 
         const rows = JSON.parse(await cdp.evaluate(ROWS));
