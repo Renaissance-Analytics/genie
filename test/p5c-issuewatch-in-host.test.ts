@@ -325,7 +325,7 @@ describe('genie-host’s tools read its IssueWatch directly, and ask it by call 
         r.tynn.pushNewPr(r.tynn.sockets[0]!);
         await settle(40);
         expect(open.sounds).toEqual(['ghpr']);
-        expect(open.signals).toEqual([{ kind: 'issuewatch', sound: 'ghpr' }]);
+        expect(open.signals).toEqual([{ kind: 'issuewatch', sound: 'ghpr', workspaceId: 'acme' }]);
         const later = await windowOn(r.server);
         await settle();
         expect(later.sounds).toEqual([]);

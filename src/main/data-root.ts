@@ -77,7 +77,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/workspaces.json', true, 'the registry: the workspaces'),
     state('runtime/agents.json', true, 'the registry: the agents'),
     state('runtime/sessions/', true, 'the agents’ threads, their segments and what was attached to them', { names: ['.index.json', 'attachments.json'], transient: [LOCKS, TEMPS] }),
-    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json', 'mail.db'], transient: [TEMPS] }),
+    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json', 'mail.db', 'mail-lost.json'], transient: [TEMPS] }),
     state('runtime/attention.json', true, 'the questions, lists and handoffs that wait for the person'),
     state('runtime/attention-history.json', true, 'the finished ones'),
     state('runtime/attention-archive.jsonl', true, 'the finished ones, archived'),
