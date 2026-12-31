@@ -249,6 +249,8 @@ export interface ChatDetail {
     rowsBefore?: number | undefined;
     /** `rows` are not yet its conversation (Tynn #659, `AgentDetail.rowsPending`): the thread is not loaded, and shows no mail alone. */
     rowsPending?: boolean | undefined;
+    /** `rows` are the newest of a chat the page had no room for (Tynn #1748, `AgentDetail.rowsKept`): the rest is on its way by itself. */
+    rowsKept?: boolean | undefined;
 }
 
 /** `coming`: what the host will do with it while it does not run, from its row (Tynn #1164): the chat says what the Dashboard does. */
@@ -623,8 +625,8 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     const conversation = detail !== null && detail.rowsPending !== true ? detail : null;
     let start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
     // The pages are this agent's once they have been asked about; until then a ledger that was cut has more before it.
-    const pages = conversation && older?.agentId === conversation.agent.id ? older : null;
-    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null;
+    const kept = conversation?.rowsKept === true, pages = conversation && !kept && older?.agentId === conversation.agent.id ? older : null;
+    const more = kept || (pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null);
     let read = conversation;
     if (conversation && start === 0 && pages && pages.rows.length > 0) {
         // In front of the ledger, whose own first row only says rows were left out.
@@ -646,7 +648,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         activity,
         loaded: conversation !== null && !waiting,
         earlier: start > 0 || more,
-        ...(pages?.loading ? { earlierLoading: true } : {}),
+        ...(pages?.loading || kept ? { earlierLoading: true } : {}),
         ...(pages?.problem != null ? { earlierProblem: pages.problem } : {}),
         ...(pages?.tooOld ? { earlierTooOld: true } : {}),
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
