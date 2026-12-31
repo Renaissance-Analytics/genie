@@ -138,13 +138,11 @@
     border-top: 1px solid var(--border-1);
     background: var(--bg-0);
 }
-/* The column keeps its own padding free under them; no file shows there. The card cuts this off where the list ends. */
-[data-repo-panel] [data-git-working-tree] > footer::after {
-    content: "";
-    position: absolute;
-    inset: 100% 0 auto;
-    height: 1rem;
-    background: inherit;
+/* Beside the changes the list has a column of its own, which keeps its padding free under them: they go down by that much, or a file shows there. */
+@container (min-width: 42rem) {
+    [data-repo-panel] [data-git-working-tree] > footer {
+        bottom: -0.5rem;
+    }
 }
 [data-repo-body],
 [data-repo-body] > div:first-child {
