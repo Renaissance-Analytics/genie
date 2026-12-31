@@ -33,7 +33,7 @@ const isDir = async (p: string) => { try { return (await stat(p)).isDirectory();
 const exists = async (p: string) => { try { await stat(p); return true; } catch { return false; } };
 
 /** One read-only git command; `null` when it fails (not a repo, no such config, no git). Past the limit it rejects: the wizard says so, rather than showing no remote. */
-async function gitRead(cwd: string, args: readonly string[]): Promise<string | null> {
+export async function gitRead(cwd: string, args: readonly string[]): Promise<string | null> {
     if (!(await gitMayRun(cwd))) return null;
     return withinGitLimit((limit) => new Promise((done) => {
         limit.git(args, { cwd, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => done(error ? null : String(stdout)));
@@ -58,7 +58,7 @@ async function gitInfo(cwd: string): Promise<{ origin: string | null; head: stri
 }
 
 /** The root repo's `.gitmodules`, as git reads it (`config -f --list`), else Genie 1's tolerant parser. */
-async function declaredSubmodules(root: string): Promise<Array<{ name: string; path: string; url: string }>> {
+export async function declaredSubmodules(root: string): Promise<Array<{ name: string; path: string; url: string }>> {
     const file = join(root, '.gitmodules');
     if (!(await exists(file))) return [];
     const listed = await gitRead(root, ['config', '-f', '.gitmodules', '--list']);
