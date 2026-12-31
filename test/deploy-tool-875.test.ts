@@ -66,7 +66,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         said.push(r.text);
         return { isError: r.isError === true, answer: JSON.parse(r.text) as Answer };
     };
-    return { dir, ask, said, start, did, is, accounts, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
+    return { dir, desk, ask, said, start, did, is, accounts, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
 }
 const person = { kind: 'person' } as const;
 const making = (w: { step: ReturnType<typeof world>['step'] }) => () => [w.step('create', { kind: 'database', name: 'orders' })];
@@ -205,6 +205,12 @@ describe('an account that two workspaces have', () => {
         expect((await w.ask({ action: 'found', account: 'acc-1' }, 'birch')).answer.services.map((s: Answer) => s.service)).toEqual(['app-9']);
         expect((await w.ask({ action: 'adopt', account: 'acc-1', service: 'app-1' }, 'birch')).isError).toBe(true);
         expect(w.targets.forWorkspace('ws-2')).toEqual([]);
+    });
+
+    it('nor is anything offered while the list of places cannot be read: whose they are is not known then', async () => {
+        const w = world({ shared: true }); await w.accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [], tooWide: null, tooWideKnown: false, workspaces: ['ws-1'], expiresAt: null }, CANARY);
+        writeFileSync(join(w.dir, 'targets.json'), 'half');
+        expect(await w.desk.found('ws-1', 'acc-1')).toMatchObject({ ok: false, reason: expect.stringContaining('Genie could not read') as string });
     });
 
     it('nor is a new one of the same name and environment written down there', async () => {

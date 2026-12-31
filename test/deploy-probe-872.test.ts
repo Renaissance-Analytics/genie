@@ -428,6 +428,18 @@ describe('what a failure may not say', () => {
     });
 });
 
+describe('what the sign-in was opened with', () => {
+    it('is taken out of a reason also when the keychain does not answer any more', async () => {
+        const w = world(() => json({}), [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: async (kept) => ({ ok: true, kept, until: null, sign: async () => ({ authorization: 'Bearer short-lived-7' }) }) }]);
+        let reads = 0;
+        const handle = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => (reads++ === 0 ? { ok: true, kept: JSON.stringify({ refresh_token: 'long-lived-canary-7' }) } as const : { ok: false, why: 'unreachable', reason: 'It is locked.' } as const), write: async () => ({ ok: true }) as const } };
+        const wrong = { ok: false, why: 'refused', reason: 'No long-lived-canary-7 here.' } as const, get = { method: 'GET', url: 'https://api.cloud.example/x' };
+        expect(await w.sessions.call(w.adapter, handle, async (s) => { await s.http(get); return wrong; })).toMatchObject({ reason: 'No [redacted] here.' });
+        expect(await changing(w, handle, async (s) => { await s.http(get); return { ...wrong, made: 'nothing' }; })).toMatchObject({ reason: 'No [redacted] here.' });
+        expect(reads).toBeGreaterThan(2);
+    });
+});
+
 describe('two at once', () => {
     it('the same account connected twice at the same time is one row and one key', async () => {
         const w = world(provider(['app:read']));
