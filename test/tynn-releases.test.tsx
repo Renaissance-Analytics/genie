@@ -63,7 +63,7 @@ describe('the Releases page', () => {
         expect(html).toMatch(/data-releases-total="slices"[^>]*>7</);
         expect(html).toContain('Second &lt;drop&gt;');
         expect(html).not.toContain('<drop>');
-        expect(html).toContain('2026-10-30');
+        expect(html).toContain(new Date('2026-10-30T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }));
         expect(html).toContain('#42');
         expect(html).toContain('7 Slices · 6 accepted');
         expect(html).toContain('Slice 5');
