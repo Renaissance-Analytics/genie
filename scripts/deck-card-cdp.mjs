@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { Page, until } from './two-genies-relay.mjs';
@@ -44,12 +44,11 @@ async function run() {
     writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'Northwind' })}\n`);
     writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'northwind', path: workspace }]));
     writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({ id: a.id, workspaceId: 'northwind', provider: 'codex', name: a.name, instructions: null, threadId: null, createdAt: now, lastUsedAt: null, mode: 'manual', accessScope: 'none' }))));
-    writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+    seedSettings(genie, { theme: 'dark' });
     // Two of an agent that is there no more, one of an agent that is: all three older than a day.
     const asked = (id, agent, what) => ({ id, key: id, agentId: agent.id, agentName: agent.name, workspaceId: 'northwind', questions: [{ header: what, question: `${what}: which one?`, options: [{ label: 'The first' }, { label: 'The second' }] }], priority: 'normal', askedAt: new Date(began - 2 * DAY).toISOString() });
     const gone = { id: `agent_${'9a'.repeat(16)}`, name: 'changelog-writer' }, long = { id: `agent_${'9b'.repeat(16)}`, name: 'keeper-of-the-old-release-notes-and-changelogs' };
     writeFileSync(join(runtime, 'attention.json'), JSON.stringify({ lists: [], questions: [asked('q_card0001', gone, 'Changelog'), asked('q_card0002', long, 'Which day the release goes out'), asked('q_card0003', AGENTS[1], 'Docs')] }));
-    seedWhatsNewSeen(genie);
     const env = {
         ...process.env, HOME: root, USERPROFILE: root, APPDATA: join(root, 'AppData', 'Roaming'), LOCALAPPDATA: join(root, 'AppData', 'Local'), GENIE_HOME: genie,
         XDG_CONFIG_HOME: join(root, '.config'), XDG_DATA_HOME: join(root, '.local', 'share'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub,

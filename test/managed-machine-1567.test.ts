@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, verify, createPublicKey } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -49,6 +50,10 @@ describe('who the machine is, as it was given', () => {
     it.each([
         ['an id and no key', { GENIE_MACHINE_ID: ID }, /GENIE_MACHINE_KEY_FILE is not set/],
         ['a key and no id', { GENIE_MACHINE_KEY_FILE: '/x' }, /GENIE_MACHINE_ID is not set/],
+        ['both names there and empty, as a compose file with unset values gives them', { GENIE_MACHINE_ID: '', GENIE_MACHINE_KEY_FILE: '' }, /GENIE_MACHINE_ID and GENIE_MACHINE_KEY_FILE are there and empty/],
+        ['both names there with only spaces', { GENIE_MACHINE_ID: ' ', GENIE_MACHINE_KEY_FILE: ' ' }, /are there and empty/],
+        ['the id there and empty, and no key', { GENIE_MACHINE_ID: '' }, /GENIE_MACHINE_ID is there and empty/],
+        ['the key there and empty, and no id', { GENIE_MACHINE_KEY_FILE: '' }, /GENIE_MACHINE_KEY_FILE is there and empty/],
         ['an id that is not one', { GENIE_MACHINE_ID: '../else', GENIE_MACHINE_KEY_FILE: '/x' }, /GENIE_MACHINE_ID is not a workstation id/],
         ['a key file that is not there', { GENIE_MACHINE_ID: ID, GENIE_MACHINE_KEY_FILE: '/nowhere/machine.pem' }, /could not be read \(ENOENT\)/],
     ])('%s: refused in words, never taken for an ordinary computer', async (_name, env, words) => {
@@ -70,6 +75,51 @@ describe('who the machine is, as it was given', () => {
         const read = await managedMachineFrom({ GENIE_MACHINE_ID: ID, GENIE_MACHINE_KEY_FILE: await keyFile(pem(), 0o640) });
         expect(read.kind === 'refused' && read.reason).toMatch(/others on this machine can read/);
         expect((await managedMachineFrom({ GENIE_MACHINE_ID: ID, GENIE_MACHINE_KEY_FILE: await keyFile() })).kind).toBe('machine');
+    });
+
+    describe.skipIf(process.platform === 'win32')('the key may also come through a pipe', () => {
+        const pipe = async (): Promise<string> => {
+            const file = `${await keyFile()}.pipe`;
+            execFileSync('mkfifo', ['-m', '600', file]);
+            return file;
+        };
+        const start = (file: string) => managedMachineFrom({ GENIE_MACHINE_ID: ID, GENIE_MACHINE_KEY_FILE: file }, { pipeWaitMs: 1000 });
+        const reason = async (file: string): Promise<string> => { const r = await start(file); return r.kind === 'refused' ? r.reason : r.kind; };
+
+        it('whole, and also in two parts: that machine', async () => {
+            const text = pem(), one = await pipe(), two = await pipe();
+            expect((await Promise.all([start(one), writeFile(one, text)]))[0]).toEqual({ kind: 'machine', machine: { workstationId: ID, privateKeyPem: text } });
+            const inParts = async (): Promise<void> => { const w = await open(two, 'w'); await w.write(text.slice(0, 40)); await new Promise((r) => setTimeout(r, 200)); await w.write(text.slice(40)); await w.close(); };
+            expect((await Promise.all([start(two), inParts()]))[0]).toEqual({ kind: 'machine', machine: { workstationId: ID, privateKeyPem: text } });
+        });
+
+        it('one that closes early holds no key', async () => {
+            const file = await pipe();
+            expect((await Promise.all([reason(file), writeFile(file, pem().slice(0, 60))]))[0]).toMatch(/does not hold an Ed25519 private key/);
+        });
+
+        it('one that gives nothing, one nobody closes, and one that was read before: refused in words, after a fixed time', async () => {
+            const NO_KEY = /is a pipe that gave no whole key within 1 seconds[.] A pipe gives its key once, so each start of Genie needs a new one[.]$/;
+            const empty = await pipe(), held = await pipe(), used = await pipe();
+            expect((await Promise.all([reason(empty), writeFile(empty, '')]))[0]).toMatch(NO_KEY);
+            const hold = async () => { const w = await open(held, 'w'); await w.write(pem()); return w; };
+            const [said, writer] = await Promise.all([reason(held), hold()]);
+            await writer.close();
+            expect(said).toMatch(NO_KEY);
+            expect((await Promise.all([start(used), writeFile(used, pem())]))[0].kind).toBe('machine');
+            expect(await reason(used)).toMatch(NO_KEY);
+        });
+
+        it('one that never ends is no key, and is not read for ever', async () => {
+            const file = await pipe();
+            const flood = async (): Promise<void> => { const w = await open(file, 'w'); try { for (;;) await w.write('x'.repeat(4096)); } catch { /* the reader is gone */ } finally { await w.close(); } };
+            expect((await Promise.all([reason(file), flood()]))[0]).toMatch(/does not hold an Ed25519 private key/);
+        });
+    });
+
+    it('a folder is no key file', async () => {
+        const read = await managedMachineFrom({ GENIE_MACHINE_ID: ID, GENIE_MACHINE_KEY_FILE: tmpdir() }, linux);
+        expect(read.kind === 'refused' && read.reason).toMatch(process.platform === 'win32' ? /not a key file|could not be read/ : /is not a key file/);
     });
 });
 

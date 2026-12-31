@@ -17,7 +17,7 @@ import type { StopVerdict } from '../core/session.js';
  * THE THREAD is the one on the agent's record, which this host writes as it hears it, window or not (session-record.ts).
  */
 export const RECOVERY_STEPS_MS: readonly number[] = [30_000, 120_000, 300_000];
-const BACK_NOTICE = 'Tynn is available again. Genie restarted this session on the same conversation to bring its Tynn tools up to date.';
+const backNotice = (same: boolean): string => `Tynn is available again. Genie restarted this session${same ? ' on the same conversation' : ''} to bring its Tynn tools up to date.`;
 
 export interface HostTynnRecoveryPorts {
     /** Who should restart to get their tools back. */
@@ -38,6 +38,8 @@ export interface HostTynnRecoveryPorts {
         deliverOwed(id: AgentId): Promise<number>;
         /** Taken right after `stop`; called when that try is over, with a start or without (Tynn #1542). */
         againTry(id: AgentId): () => void;
+        /** Nobody stopped it for good, and nobody else is starting it again, since that stop. */
+        onlyTry(id: AgentId): boolean;
     };
     record(id: string): AgentRecord | null;
     cwdFor(record: AgentRecord): string;
@@ -96,10 +98,15 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
                 log(`tynn recovery: ${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}`);
                 return;
             }
-            const started = await ports.host.start(record, ports.cwdFor(record), { why: 'tynn-recovery' });
+            // WHAT THE PERSON DID WHILE IT ENDED STANDS (Tynn #1685). A Stop, Start fresh, Switch provider and Remove stop it too, and change the
+            // record only after this same end: whoever does that has it from here, and its next start brings its Tynn tools.
+            if (!ports.host.onlyTry(agent)) { log(`tynn recovery: ${record.name} was stopped or restarted by someone else meanwhile, and is left to them`); return; }
+            const now = ports.record(id);
+            if (!now) { log(`tynn recovery: ${record.name} is gone, so it was not started again`); return; }
+            const started = await ports.host.start(now, ports.cwdFor(now), { why: 'tynn-recovery' });
             if (!started.ok) { log(`tynn recovery: ${record.name} could not start again: ${started.reason}`); return; }
             // In the new run's chat, where it is seen, and only once it is true.
-            ports.host.notice(agent, BACK_NOTICE);
+            ports.host.notice(agent, backNotice(now.threadId !== null && now.threadId === record.threadId));
             await ports.host.deliverOwed(agent);
         } finally { over(); }
     };

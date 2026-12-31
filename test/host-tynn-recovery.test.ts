@@ -356,15 +356,15 @@ describe('Tynn ends the sign-in', () => {
 function fakeHost() {
     const calls: string[] = [];
     const listeners = new Set<(id: AgentId) => void>();
-    const state = { inTurn: false, running: true, startOk: true, survivors: false, helpers: [] as { state: string; since: number; last: { at: number } | null }[] };
+    const state = { inTurn: false, running: true, startOk: true, survivors: false, alone: true, whileItEnds: null as (() => void) | null, helpers: [] as { state: string; since: number; last: { at: number } | null }[] };
     const host = {
         probe: () => (state.running ? { running: true, inTurn: state.inTurn, helpers: state.helpers } : null),
         subscribe: (l: (id: AgentId) => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
         notice: (_id: AgentId, text: string) => { calls.push(`notice: ${text}`); return true; },
         stop: () => { calls.push('stop'); return true; },
-        ended: async () => (state.survivors ? { verified: false, survivors: [1], reason: 'one left' } : { verified: true, survivors: [], reason: '' }),
+        ended: async () => { await Promise.resolve(); state.whileItEnds?.(); return state.survivors ? { verified: false, survivors: [1], reason: 'one left' } : { verified: true, survivors: [], reason: '' }; },
         start: async (r: AgentRecord) => { calls.push(`start:${r.threadId ?? 'no-thread'}`); return state.startOk ? { ok: true } : { ok: false, reason: 'refused by name' }; },
-        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => () => undefined,
+        deliverOwed: async () => { calls.push('deliverOwed'); return 0; }, againTry: () => () => undefined, onlyTry: () => state.alone,
     };
     return { host, calls, state, fire: (id: string) => { for (const l of [...listeners]) l(id as AgentId); } };
 }
@@ -478,6 +478,53 @@ describe('its conversation is kept', () => {
         await recovery.recover();
         await settle();
         expect(f.calls.filter((c) => c.startsWith('start:'))).toEqual(['start:no-thread']);
+    });
+
+    describe('WHAT THE PERSON DOES WHILE THE OLD RUN ENDS STANDS (Tynn #1685): the record is read again before the start', () => {
+        /** The old run's end takes a while; `meanwhile` is what happens to the agent's record in it. */
+        const restarted = async (meanwhile: (agent: AgentRecord) => AgentRecord | null, alone = true) => {
+            const f = fakeHost(), lines: string[] = [], started: AgentRecord[] = [];
+            let agent: AgentRecord | null = { ...record(), threadId: 'the-old-chat' };
+            const id = agent.id;
+            f.state.whileItEnds = () => { agent = agent && meanwhile(agent); f.state.alone = alone; };
+            const start = f.host.start;
+            f.host.start = async (r) => { started.push(r); return start(r); };
+            await hostTynnRecovery({ names: async () => [id], waiting: () => false, account: () => ACCOUNT, recheck: async () => {}, host: f.host as never, record: () => agent, cwdFor: () => workspace, log: (l) => lines.push(l) }).recover();
+            await settle();
+            return { started, lines: lines.join(' / '), notices: f.calls.filter((c) => c.startsWith('notice:')) };
+        };
+
+        it('CONTROL: nothing happened, so it goes on with its conversation and says so', async () => {
+            const got = await restarted((agent) => agent);
+            expect(got.started.map((r) => r.threadId)).toEqual(['the-old-chat']);
+            expect(got.notices.join()).toContain('on the same conversation');
+        });
+
+        it('a chat cleared meanwhile stays cleared, and no line says that it is the same one', async () => {
+            const got = await restarted((agent) => ({ ...agent, threadId: null }));
+            expect(got.started.map((r) => r.threadId)).toEqual([null]);
+            expect(got.notices).toHaveLength(1);
+            expect(got.notices.join()).not.toContain('same conversation');
+        });
+
+        it('a provider switched meanwhile is the one it runs on', async () => {
+            const got = await restarted((agent) => ({ ...agent, provider: 'claude', threadId: null }));
+            expect(got.started.map((r) => [r.provider, r.threadId])).toEqual([['claude', null]]);
+        });
+
+        it('an agent removed meanwhile does not come back, and the log says why', async () => {
+            const got = await restarted(() => null);
+            expect(got.started).toEqual([]);
+            expect(got.notices).toEqual([]);
+            expect(got.lines).toContain('atlas is gone');
+        });
+
+        it('stopped, or restarted by somebody else, meanwhile: it is left to them', async () => {
+            const got = await restarted((agent) => agent, false);
+            expect(got.started).toEqual([]);
+            expect(got.notices).toEqual([]);
+            expect(got.lines).toContain('left to them');
+        });
     });
 
     it('a restart that could not end the old run, or could not start, is said and starts nothing else', async () => {
