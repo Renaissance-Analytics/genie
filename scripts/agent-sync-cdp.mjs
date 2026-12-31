@@ -365,6 +365,21 @@ try {
     await shot('5-use-mine-on-its-way');
     check(await quiet('synced') && remote().config.model === 'model-of-mine', 'C7-use-mine', { tynn: remote().config.model });
     asked.slow = 0;
+    // The same press while another change is still being sent: it waits behind that one, and its button says so at once.
+    await differ('setModel', 'model-of-mine-2', { model: 'model-of-theirs-2b' });
+    asked.slow = 4000;
+    await set('setMode', 'automated');
+    await stands('clash');
+    const pressed = await press('sync-mine', 'model');
+    await sleep(300);
+    const works = await ev(() => document.querySelector('[data-sync-line="model"] [data-action="sync-mine"]')?.getAttribute('aria-busy') ?? null);
+    const first = remote().config;
+    check(pressed && works === 'true' && first.mode === 'manual' && first.model === 'model-of-theirs-2b', 'C7b-use-mine-shows-at-once-behind-another-change', { pressed, works, mode: first.mode, model: first.model });
+    await shot('5b-use-mine-behind-another-change');
+    check(await quiet('synced') && remote().config.model === 'model-of-mine-2' && remote().config.mode === 'automated', 'C7c-and-both-are-in-tynn', { mode: remote().config.mode, model: remote().config.model });
+    asked.slow = 0;
+    await set('setMode', 'manual');
+    await waitFor('the mode to be in Tynn again', () => remote().config.mode === 'manual');
     await differ('setAccessScope', 'self', { access_scope: 'none' });
     await set('setAutoApprove', true);
     const narrower = await stands('clash');
