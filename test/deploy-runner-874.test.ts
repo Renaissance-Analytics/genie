@@ -67,9 +67,9 @@ function world(setup: Setup = {}) {
         },
         plan: async (_s, want) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: want.kind === 'destroy' ? [...want.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: want.kind === 'deploy' ? want.commit : 'c-2' } })]))(want) } }),
         apply: async (s, one, ports) => {
-            const { repo } = one.with as { repo?: { url: string; branch: string } };
+            const { repo, variable } = one.with as { repo?: { url: string; branch: string }; variable?: string };
             if (repo) await ports.newestCommit(repo);
-            const value = one.kind === 'set-env' ? await ports.secret(one.resource.name) : '';
+            const value = one.kind === 'set-env' ? await ports.secret(variable ?? one.resource.name) : '';
             const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
             if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.', made: 'nothing' };
             if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
@@ -478,7 +478,7 @@ describe('when a step fails', () => {
 describe('a cleanup never goes alone, though the person lets it,', () => {
     const rules: OwnRules = { deeds: { tidy: 'alone' } }, app = { kind: 'app', name: 'shop' } as const, old = { ...app, providerId: APP.id };
     const run = async (steps: ProviderStep[], stopsAt: string, status: number, target: Partial<KeptTarget> = {}) => {
-        const w = world({ steps: () => steps, rules, target }), at = await waiting(w);
+        const w = world({ steps: () => steps, rules, target }), at = await waiting(w, spec([{ name: 'PORT', mark: 'x', secret: false }]), { PORT: '80' });
         w.cloud.answer = (path) => (path === stopsAt ? status : 200);
         at.runner.approve(at.id, person);
         await at.runner.quiet('tgt-1');
@@ -493,7 +493,7 @@ describe('a cleanup never goes alone, though the person lets it,', () => {
         expect(JSON.stringify([cleanup.said, cleanup.why])).not.toMatch(/fail/);
     });
 
-    it.each<[string, ProviderStep]>([['a variable of it', step('set-env', old)], ['a setting of it, that names no id', step('update', app)]])('when it changed what was there before, %s: that is named as what may still use it', async (_what, change) => {
+    it.each<[string, ProviderStep]>([['a variable of it', step('set-env', old, { with: { variable: 'PORT' } })], ['a setting of it, that names no id', step('update', app)]])('when it changed what was there before, %s: that is named as what may still use it', async (_what, change) => {
         const { item, cleanup, destroyed } = await run([make('orders'), change, make('cache', 'cache')], '/create/cache', 422);
         expect([item.state, destroyed, cleanup.state]).toEqual(['failed', [], 'waiting']);
         expect(cleanup.said).toBe('That deploy changed shop, which was there before. It may still use what this destroys.');
