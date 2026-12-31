@@ -756,14 +756,16 @@ export class RemoteHost {
 
     /** "Try again": said in words when the list still cannot be read. */
     async readDevicesAgain(): Promise<void> {
-        const unread = await this.#devicesRead();
+        const unread = await this.#devicesRead(() => this.#devices.readAgain());
         if (unread) throw new Error(`Genie tried again. ${devicesUnreadWords(this.#hostName, unread.why)}`);
     }
 
-    async #devicesRead(): Promise<DevicesUnread | null> {
-        await this.#devices.readAgain();
-        this.#changed();
-        return this.#devices.unread();
+    async #devicesRead(read: () => Promise<void>): Promise<DevicesUnread | null> {
+        const before = this.#devices.unread();
+        await read();
+        const unread = this.#devices.unread();
+        if (unread !== before) this.#changed();
+        return unread;
     }
 
     async dismissDevicesLost(): Promise<boolean> {
@@ -1195,7 +1197,7 @@ export class RemoteHost {
         } else if (auth.kind === 'token') {
             // Read again first: nobody need be at this machine for a list that was held for a moment only (Tynn #1733).
             if (this.#devices.unread() !== null) {
-                const unread = await this.#devicesRead();
+                const unread = await this.#devicesRead(() => this.#devices.readForDevice());
                 if (!this.#connections.has(connection.id)) return;
                 if (unread) return this.#refuse(connection, devicesUnreadToDevice(this.#hostName, unread.why), true);
             }

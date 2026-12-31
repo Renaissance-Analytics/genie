@@ -123,6 +123,14 @@ describe('a list that cannot be read now', () => {
         expect([store.unread(), store.lost()?.kept]).toEqual([null, `remote-devices.json.corrupt-${NOW}`]);
     });
 
+    it('asked for twice at once, it is read once: a damaged one is kept aside one time', async () => {
+        await hold();
+        const store = await open();
+        await letGo(); await writeFile(file, '{');
+        await Promise.all([store.readAgain(), store.readAgain()]);
+        expect([store.unread(), await asides()]).toEqual([null, [`remote-devices.json.corrupt-${NOW}`]]);
+    });
+
     it('no list at all is a first start, with nothing to say', async () => {
         await rm(file);
         const store = await open();
@@ -132,10 +140,12 @@ describe('a list that cannot be read now', () => {
 
 describe('through the host', () => {
     let doors: Array<(c: ServerConnection) => void>;
+    let clock = NOW;
     const host = (): Promise<RemoteAccessHost> => {
         doors = [];
+        clock = NOW;
         const api = hostRemoteApi({ hostName: 'workshop', own: {}, alone: () => null });
-        return RemoteAccessHost.open({ home, hostName: 'workshop', api, now, transport: { onConnection: (cb) => { doors.push(cb); return () => {}; } } });
+        return RemoteAccessHost.open({ home, hostName: 'workshop', api, now: () => clock, transport: { onConnection: (cb) => { doors.push(cb); return () => {}; } } });
     };
     const hello = (with_: string): Promise<WireMessage> => new Promise((done, fail) => {
         const pair = inMemoryPair();
@@ -165,8 +175,37 @@ describe('through the host', () => {
         await expect(service.call('window', 'readDevices', [])).rejects.toThrow('Genie tried again. The list of devices paired with workshop could not be read');
         await letGo();
         // The device that connects has it read again: nobody has to be at the machine.
+        clock += 5_000;
         expect(await hello(token)).toMatchObject({ kind: 'welcome', host: 'workshop' });
         expect(access.status()).not.toHaveProperty('devicesUnread');
+        await access.close();
+    });
+
+    it('devices that keep connecting have it read once in five seconds; Try again reads it at once', async () => {
+        await hold();
+        const access = await host(), service = new RemoteAccessService(access, { switch: {} as never, send: () => {} });
+        await letGo();
+        // It is there again, but was read just now: nobody at the door has it read once more yet.
+        clock += 4_999;
+        for (const answer of await Promise.all([hello(token), hello('unknown'), hello(token)])) expect(answer).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/^workshop cannot read/) });
+        expect(await service.call('window', 'readDevices', [])).toBe(true);
+        expect(await hello(token)).toMatchObject({ kind: 'welcome' });
+        await access.close();
+    });
+
+    it('twenty at once: one read, no window is told of nothing new, and the next read is five seconds later', async () => {
+        await hold();
+        const access = await host();
+        let said = 0;
+        access.onChange(() => { said += 1; });
+        clock += 5_000;
+        expect((await Promise.all(Array.from({ length: 20 }, () => hello(token)))).every((m) => m.kind === 'refused')).toBe(true);
+        expect(said).toBe(0);
+        await letGo();
+        clock += 4_999;
+        expect(await hello(token)).toMatchObject({ kind: 'refused' });
+        clock += 1;
+        expect(await hello(token)).toMatchObject({ kind: 'welcome' });
         await access.close();
     });
 

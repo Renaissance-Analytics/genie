@@ -62,6 +62,9 @@ const hash = (token: string): string => createHash('sha256').update(token).diges
  */
 export const DEVICE_IDLE_MS = DEVICE_EXPIRY_DAYS * DAY_MS;
 
+/** How soon after a read a device that connects has the list read once more (Tynn #1733). */
+const KNOCK_READ_MS = 5_000;
+
 /** What a token is: a paired device (now renewed), a pairing that lapsed, or nothing this host ever paired. */
 export type TokenCheck = { ok: true; device: Device } | { ok: false; expired: boolean };
 
@@ -76,6 +79,7 @@ export class DeviceStore {
     /** A damaged list that was kept aside, until the person closes the notice of it. */
     #lost: DevicesLost | null = null;
     #reading: Promise<void> | null = null;
+    #readAt = 0;
     /** Token hashes whose pairing lapsed while this process ran — so the device is told it EXPIRED, not that it is unknown. */
     readonly #lapsed = new Set<string>();
     /** Writes are serialized and awaitable: a caller that is about to leave (or a test about to delete the dir) awaits `flushed()`. */
@@ -114,7 +118,14 @@ export class DeviceStore {
      * kept aside whole and a new one begins. One that cannot be read says nothing about who is paired, so nobody is, and it is left as it is.
      */
     readAgain(): Promise<void> {
-        return (this.#reading ??= this.#read().finally(() => { this.#reading = null; }));
+        return (this.#reading ??= this.#read().finally(() => { this.#reading = null; this.#readAt = this.#now(); }));
+    }
+
+    /** The same for a device at the door: together with others, and not again for `KNOCK_READ_MS`, so knocking cannot keep the disk busy. */
+    async readForDevice(): Promise<void> {
+        const since = this.#now() - this.#readAt;
+        if (this.#reading === null && since >= 0 && since < KNOCK_READ_MS) return;
+        await this.readAgain();
     }
 
     async #read(): Promise<void> {
@@ -131,6 +142,7 @@ export class DeviceStore {
     }
 
     #cannot(why: string, log: string): void {
+        if (this.#unread?.why === why) return;
         this.#unread = { why, since: this.#unread?.since ?? this.#now() };
         console.error(`[genie] the list of paired devices is not known, so no paired device gets in: ${log}`);
     }
