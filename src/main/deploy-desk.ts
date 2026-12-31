@@ -180,7 +180,7 @@ export class DeployDesk {
             ok: true, account, adapter,
             call: async (ask) => {
                 const reply = await this.#ports.sessions.call(adapter, handle, ask);
-                if (!reply.ok && reply.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(accountId);
+                if (!reply.ok && reply.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(accountId, account.signIn);
                 return reply;
             },
         };
