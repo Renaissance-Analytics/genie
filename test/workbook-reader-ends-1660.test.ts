@@ -119,7 +119,7 @@ describe('what is kept of it', () => {
         const app = new EventEmitter(), records: CrashRecord[] = [], lines: string[] = [];
         new WindowCrashRecorder({ pid: 1, rss: () => 0, agents: () => [], write: (r) => { records.push(r); return 'f'; }, remove: () => {}, header: () => UNKNOWN_HEADER, ownEnd: (d) => ends.has(d) }).install(new EventEmitter(), app);
         // As main.ts gives it to the log.
-        app.on('child-process-gone', (_e: unknown, d: { reason: string }) => { if (!ends.has(d)) lines.push(d.reason); });
+        app.on('child-process-gone', (_e: unknown, d: { name: string; reason: string }) => { if (!ends.has(d)) lines.push(`${d.name}: ${d.reason}`); });
         return { says: (d: object) => { app.emit('child-process-gone', {}, d); }, records, lines };
     }
 
@@ -133,7 +133,7 @@ describe('what is kept of it', () => {
         const ends = new OwnEnds(NAME), k = kept(ends);
         ends.ended(); k.says(gone('killed'));
         k.says(details);
-        expect([k.records.length, k.lines]).toEqual([1, [details.reason]]);
+        expect([k.records.length, k.lines]).toEqual([1, [`${details.name}: ${details.reason}`]]);
     });
 
     it('one that Genie ended, of which nothing is said, does not hide the next one', () => {
@@ -141,13 +141,13 @@ describe('what is kept of it', () => {
         gone1();
         vi.advanceTimersByTime(1_000);
         k.says(gone('killed'));
-        expect([k.records.length, k.lines]).toEqual([1, ['killed']]);
+        expect([k.records.length, k.lines]).toEqual([1, [`${NAME}: killed`]]);
     });
 
     it.each([['one that crashes', gone('crashed')], ['another process of Genie', gone('killed', 'Audio Service')]] as const)('%s while a reader is being ended is recorded', (_name, details) => {
         const ends = new OwnEnds(NAME), k = kept(ends);
         ends.ended(); k.says(details); k.says(gone('killed'));
-        expect([k.records.length, k.lines]).toEqual([1, [details.reason]]);
+        expect([k.records.length, k.lines]).toEqual([1, [`${details.name}: ${details.reason}`]]);
     });
 
     it('the window asks it in both places', () => {
