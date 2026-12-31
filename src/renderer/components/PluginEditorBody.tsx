@@ -154,7 +154,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     if (!vetted) {
         return <p data-plugin-refused={path} className="m-4 text-sm text-[var(--fg-3)]">{pluginId} asked for {fancyExport}, which is not a Fancy editor Genie bundles; this file is not opened.</p>;
     }
-    const opening = <p data-plugin-opening={path} className="p-4 text-sm text-[var(--fg-3)]">{turn === 'waiting' ? `${baseName(path)} is waiting for its turn: Genie reads ${READ_AT_ONCE} workbooks at a time.` : `Opening ${baseName(path)}…`}</p>;
+    const opening = <p data-plugin-opening={path} className="p-4 text-sm text-[var(--fg-3)]">{turn === 'waiting' ? `Waiting: Genie reads ${READ_AT_ONCE} workbooks at a time.` : `Opening ${baseName(path)}…`}</p>;
     const banner = tooBig ? (
         <div data-would-not-open={path} role="alert" className="m-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning)] p-2 text-xs">
             <span className="min-w-0 basis-full">{baseName(path)} is not saved yet: {tooBig.why} If you save it anyway, Genie will not open this file again. A spreadsheet program on this computer, such as Excel or LibreOffice, still does.</span>

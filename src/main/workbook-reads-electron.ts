@@ -12,7 +12,7 @@ const LEAVES_WITHIN_MS = 3_000;
 export function serveWorkbookReads(): void {
     const reads = new WorkbookReads<MessagePortMain>({
         start: () => {
-            // It is given nothing but this number and its channel: no environment of this process, no pipe.
+            // It is given nothing but this number and its channel: nothing of this process's environment, no pipe (READER_OPTIONS).
             const child = utilityProcess.fork(fileURLToPath(new URL('./workbook-process.js', import.meta.url)), [String(process.pid)], READER_OPTIONS);
             let pid: number | undefined, over = false, ended: (() => void) | null = null, begun = false;
             const kill = (): void => {

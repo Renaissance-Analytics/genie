@@ -16,8 +16,9 @@ export interface ReaderProcess<Port> {
     leave(): void;
 }
 
-/** How the process is started, beside its program and the number of the process it ends with: no pipe. */
-export const READER_OPTIONS = { serviceName: 'Genie workbook reader', stdio: 'ignore', env: {} } as const;
+/** How the process is started, beside its program and the number of the process it ends with: no pipe, and
+ *  an environment of one entry. With none at all, Electron gives it the one of this process. */
+export const READER_OPTIONS = { serviceName: 'Genie workbook reader', stdio: 'ignore', env: { GENIE_PROCESS: 'workbook-reader' } } as const;
 
 export interface WorkbookReadsPorts<Port> {
     readonly start: () => ReaderProcess<Port>;

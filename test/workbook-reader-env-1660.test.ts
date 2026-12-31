@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { READER_OPTIONS } from '../src/main/workbook-reads.js';
@@ -9,10 +9,10 @@ import { READER_OPTIONS } from '../src/main/workbook-reads.js';
 /**
  * WHAT ENVIRONMENT THE PROCESS THAT READS A WORKBOOK HAS (Tynn #1660), told by a real one: Electron starts it with the options
  * Genie gives, and it says its own `process.env`. What is passed says nothing about that. Only where a test may start Electron:
- * CI, or a test machine.
+ * a test machine (its user is genie, as scripts/ci/linux.sh has it), or CI.
  */
 const electron = createRequire(import.meta.url)('electron') as string;
-const allowed = process.env.CI === 'true' || process.env.CI === '1';
+const allowed = process.env.GENIE_TEST_MACHINE === '1' || userInfo().username === 'genie' || process.env.CI === 'true';
 
 const APP = `
 const { app, utilityProcess } = require('electron');
