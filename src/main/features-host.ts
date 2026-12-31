@@ -53,7 +53,7 @@ export interface HostFeatureMachinePorts {
 /** The canonical host dependencies for service/site/process reads and actions. */
 export interface HostFeatureHostingPorts {
     readonly api: Pick<HostingApi, 'sites' | 'envelopeSites' | 'engines' | 'routes' | 'trust' | 'engineStatuses'
-        | 'startEngine' | 'startDocker' | 'dockerView' | 'onDockerChange' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
+        | 'startEngine' | 'startDocker' | 'dockerStartedBy' | 'dockerView' | 'onDockerChange' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
         | 'externalFrontDoor' | 'onFrontDoorChange' | 'syncHosts' | 'retryFrontDoor' | 'trustCertificate'>;
     readonly supervisor: SupervisorApi;
     readonly processes: ProcessBookApi;
@@ -425,7 +425,7 @@ export class HostFeatures {
             ...(tc.install ? { install: (tool: string, consent: boolean, _elevate?: unknown, options?: InstallOptions) => (options ? tc.install!(tool, consent, elevate, options) : tc.install!(tool, consent, elevate)) } : {}),
             update: (tool: string, version?: string, progress?: (step: string | null) => void, _elevate?: unknown, options?: { readonly systemUpdate?: boolean }) => (options ? tc.update(tool, version, progress, elevate, options) : tc.update(tool, version, progress, elevate)),
             // Tynn #970: Docker's Start asks THIS connection too.
-            ...(tc.startDocker ? { startDocker: () => tc.startDocker!(elevate) } : {}),
+            ...(tc.startDocker ? { startDocker: () => (this.ports.hosting ? this.ports.hosting.api.dockerStartedBy(() => tc.startDocker!(elevate)) : tc.startDocker!(elevate)) } : {}),
             login: async provider => {
                 const started = await this.ports.signIn?.(provider, context);
                 if (!started) return { ok: false, reason: 'this host cannot start a sign-in' };
