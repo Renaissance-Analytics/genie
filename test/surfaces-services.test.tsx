@@ -45,6 +45,21 @@ describe('the Services tab', () => {
         expect(html).toMatch(/exited/);
     });
 
+    it('a service whose state is being read says so once, quietly, and its button goes on working instead of turning into the other one (Tynn #1629)', () => {
+        const row = (over: object) => render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), ...over } as never], adding: null } });
+        const stop = (html: string) => /<button[^>]*aria-label="Stop"[^>]*>/.exec(html)?.[0] ?? 'no Stop';
+        const stopping = row({ status: 'reading', before: 'running', note: 'Genie is reading this service’s state.' });
+        expect(stopping).toContain('reading state');
+        expect(stopping).not.toContain('state unknown');
+        expect(/<p data-service-reading[^>]*>/.exec(stopping)?.[0]).toContain('text-[var(--fg-3)]');
+        expect(stop(stopping)).toMatch(/ disabled|aria-busy="true"/);
+        expect(stopping).not.toContain('aria-label="Start"');
+        // CONTROL: the same row read as running has a Stop that can be pressed.
+        expect(stop(row({ status: 'running' }))).toContain('aria-label="Stop"');
+        expect(stop(row({ status: 'running' }))).not.toMatch(/ disabled|aria-busy="true"/);
+        expect(row({ status: 'unknown', note: 'the spawn host exited' })).toContain('state unknown');
+    });
+
     it('with Docker not running the row SAYS so, with Docker’s reason — never `absent`; a row Docker answered for shows its state (control)', () => {
         const reason = 'Docker is installed but its daemon is not running; start Docker Desktop (or dockerd) and try again';
         const html = render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), status: 'docker-not-running', note: reason }], adding: null } });

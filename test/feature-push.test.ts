@@ -47,13 +47,15 @@ afterEach(async () => {
 });
 
 const PG = { id: 'pg', engine: 'postgres' } as unknown as EngineStatusView['instance'];
+/** The one service there is, which nobody changes. */
+const ONLY_PG = { list: () => [PG], changeMark: () => 0 } as unknown as ComposedServices['engines'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => {
     it('MEASURED: with Docker taking 4 s, a snapshot after the first comes back within the wait (not 4 s), carrying the last read', async () => {
         let slow = false;
         const reads: string[] = [];
-        const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => {
+        const s = { ...services, engines: ONLY_PG, engineStatuses: async (): Promise<EngineStatusView[]> => {
             reads.push(slow ? 'slow' : 'fast');
             if (slow) await sleep(4_000);
             return [{ instance: PG, status: slow ? 'exited' : 'running' }];
@@ -78,7 +80,7 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
 
     it('as Genie runs it: a Docker that takes well over a second does not make every picture take as long (Tynn #1629)', async () => {
         let slow = false;
-        const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => {
+        const s = { ...services, engines: ONLY_PG, engineStatuses: async (): Promise<EngineStatusView[]> => {
             if (slow) await sleep(1_400);
             return [{ instance: PG, status: slow ? 'exited' : 'running' }];
         } } as ComposedServices;
@@ -97,7 +99,7 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
         const DOWN = { state: 'down', why: 'down', reason: 'Docker is not running', canStart: true } as never;
         const rig = (): { s: ComposedServices; set: (p: { view?: unknown; status?: EngineStatusView['status']; ms?: number }) => void; late: () => number; ports: object } => {
             let view: unknown = null, status: EngineStatusView['status'] = 'running', ms = 0, late = 0;
-            const s = { ...services, dockerView: () => view, engineStatuses: async (): Promise<EngineStatusView[]> => {
+            const s = { ...services, engines: ONLY_PG, dockerView: () => view, engineStatuses: async (): Promise<EngineStatusView[]> => {
                 const now = status;
                 if (ms > 0) await sleep(ms);
                 return [{ instance: PG, status: now, ...(now === 'docker-not-running' ? { note: 'Docker is not running' } : {}) }];
@@ -120,7 +122,7 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
             r.set({ view: DOWN, status: 'docker-not-running' });
             expect((await shown(r)).instances[0]!.status).toBe('docker-not-running');
             r.set({ view: null, status: 'running', ms: 400 });
-            expect((await shown(r)).instances).toEqual([{ instance: PG, status: 'unknown', note: 'Docker has started. Genie is reading this service’s state.' }]);
+            expect((await shown(r)).instances).toEqual([{ instance: PG, status: 'reading', note: 'Docker has started. Genie is reading this service’s state.' }]);
             await sleep(600);
             expect(r.late()).toBe(1);
             r.set({ ms: 0 });
@@ -137,6 +139,22 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
             expect(r.late()).toBe(1);
         });
 
+        it('Docker started while it was still being asked: what it was asked before that does not count as its state now', async () => {
+            const r = rig();
+            r.set({ view: DOWN, status: 'docker-not-running' });
+            await shown(r);
+            r.set({ ms: 200 });
+            await shown(r);
+            r.set({ view: null });
+            await sleep(400);
+            r.set({ status: 'running', ms: 300 });
+            expect((await shown(r)).instances[0]!.status).toBe('reading');
+            await sleep(500);
+            expect(r.late()).toBeGreaterThan(0);
+            r.set({ ms: 0 });
+            expect((await shown(r)).instances).toEqual([{ instance: PG, status: 'running' }]);
+        });
+
         it('while Docker is still down, it says so', async () => {
             const r = rig();
             r.set({ view: DOWN, status: 'docker-not-running' });
@@ -148,7 +166,7 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
 
     it('a late answer that changes NOTHING asks for no push: a Docker that is merely slow must not push forever (each push reads it again)', async () => {
         let slow = false;
-        const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => {
+        const s = { ...services, engines: ONLY_PG, engineStatuses: async (): Promise<EngineStatusView[]> => {
             if (slow) await sleep(800);
             return [{ instance: PG, status: 'running' }];
         } } as ComposedServices;
@@ -163,7 +181,7 @@ describe('a snapshot never waits on a slow Docker for long (genie#1393)', () => 
 
     it('POSITIVE CONTROL: a Docker that answers within the wait is read fresh, every snapshot', async () => {
         let n = 0;
-        const s = { ...services, engineStatuses: async (): Promise<EngineStatusView[]> => [{ instance: PG, status: ++n % 2 ? 'running' : 'exited' }] } as ComposedServices;
+        const s = { ...services, engines: ONLY_PG, engineStatuses: async (): Promise<EngineStatusView[]> => [{ instance: PG, status: ++n % 2 ? 'running' : 'exited' }] } as ComposedServices;
         const ports = { engineStatusWaitMs: 300 };
         expect((await featureSnapshot(s, state(), ports)).services!.instances[0]!.status).toBe('running');
         expect((await featureSnapshot(s, state(), ports)).services!.instances[0]!.status).toBe('exited');
