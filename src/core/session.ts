@@ -1786,7 +1786,12 @@ export class AgentSession {
         const known = this.#guardEnded || outcome.startFailure !== undefined ? this.#failure : null;
         const words = known ?? refused?.words ?? (report?.kind === 'ended' ? report.words : null);
         this.#guardEnded = true;
-        if (outcome.unsolicited !== true) this.#settleGiven((outcome.startFailure ?? outcome.pluginGuard)?.noToolRan === true);
+        if (outcome.unsolicited !== true) {
+            const none = (outcome.startFailure ?? outcome.pluginGuard)?.noToolRan === true;
+            // It goes to the next start by itself, and what waits behind it too: kept for that, and not the person's to send (Tynn #1541).
+            if (none) this.#carryQueue = true;
+            this.#settleGiven(none);
+        }
         return { ...rest, stopReason: null, isError: true, raw: words ?? (outcome.startFailure === undefined ? null : outcome.raw) };
     }
 
