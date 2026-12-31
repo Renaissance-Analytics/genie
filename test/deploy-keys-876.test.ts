@@ -7,6 +7,7 @@ import { keyLines, keysInText, type KeysRead } from '../src/core/deploy-keys.js'
 import { redactSecrets } from '../src/main/deploy-audit.js';
 import { keyLook, type OwnTexts } from '../src/main/deploy-keys.js';
 import { approvalClass, makePlan, type PlanInput } from '../src/main/deploy-plan.js';
+import type { Reply } from '../src/main/deploy-provider.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 import { rulesFrom } from '../src/core/deploy-rules.js';
 
@@ -91,7 +92,73 @@ describe('a commit that is about to be deployed', () => {
     });
 });
 
+/** A block as a program writes it: every key of one kind begins with the same line. */
+const block = (body: string, kind = 'OPENSSH PRIVATE KEY'): string => s('-----BEGIN ', kind, '-----\n', body, '\n-----END ', kind, '-----');
+
+describe('what was not looked through', () => {
+    const commitWith = (repo: ReturnType<typeof repository>, ...links: readonly (readonly [path: string, id: string])[]): string => {
+        for (const [path, id] of links) repo.git('update-index', '--add', '--cacheinfo', `160000,${id},${path}`);
+        repo.git('commit', '--quiet', '-m', 'links');
+        return repo.git('rev-parse', 'HEAD');
+    };
+    const pointer = (oid: string): string => `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 12345\n`;
+
+    it('a submodule and a file in Git LFS are named, and wait; once let pass they are asked about again only when they are others', async () => {
+        const at = folder(), repo = repository({ 'a.txt': 'x', 'big/data.bin': pointer('1'.repeat(64)) }), look = keyLook(at, undefined, repo.env);
+        const commit = commitWith(repo, ['libs/shared', 'a'.repeat(40)]), read = (of: string) => look.look({ workspaceId: 'ws-1', url: URL_, commit: of, own: none });
+        const keys = await read(commit);
+        expect(keys).toMatchObject({ looked: true, found: [], unread: [{ file: 'big/data.bin', what: 'a file in Git LFS' }, { file: 'libs/shared', what: 'a submodule' }] });
+        expect(keyLines(keys)).toEqual(['Not looked through: big/data.bin, a file in Git LFS', 'Not looked through: libs/shared, a submodule']);
+        look.letPass('ws-1', keys);
+        expect(await read(commit)).toBeUndefined();
+        expect(await read(commitWith(repo, ['libs/shared', 'b'.repeat(40)]))).toMatchObject({ found: [], unread: [{ file: 'libs/shared' }] });
+    });
+    it('CONTROL: a text that only speaks of Git LFS is read as any other', async () => {
+        expect(places(await looked(folder(), repository({ 'a.md': `See ${pointer('1'.repeat(64))} and ${DO}` })))).toEqual([['a.md', 4, 'a DigitalOcean token']]);
+    });
+    it('the sign-in in use could not be read: Genie says so, and does not say that there is nothing', async () => {
+        const at = folder(), repo = repository({ 'a.txt': 'x' });
+        expect(await keyLook(at, undefined, repo.env).look({ workspaceId: 'ws-1', url: URL_, commit: repo.commit, own: null })).toEqual({ looked: false, reason: 'the sign-in Genie uses there could not be read on this computer.' });
+    });
+    it('more than a person can go through is not shown as if it were all of it, and lets nothing pass; the sign-in in use is still said', async () => {
+        const many = Array.from({ length: 600 }, (_, i) => s('AK', 'IA', String(1_000_000_000_000_000 + i))).join('\n'), at = folder(), repo = repository({ 'a.txt': many, 'b.txt': CANARY }), look = keyLook(at, undefined, repo.env);
+        const keys = await look.look({ workspaceId: 'ws-1', url: URL_, commit: repo.commit, own: none });
+        expect(keys).toEqual({ looked: false, reason: 'more than 500 places look like a key, too many to show.' });
+        look.letPass('ws-1', keys);
+        expect(readdirSync(at)).toEqual([]);
+        expect(places(await looked(at, repo, canary))).toEqual([['b.txt', 1, 'the sign-in Genie uses here']]);
+    });
+});
+
+describe('a big repository does not hold this computer\'s host', () => {
+    it('8 MB with 20 000 places in it: the thread is free meanwhile', async () => {
+        const line = `${'x'.repeat(380)} ${AWS}\n`, repo = repository({ 'big.txt': line.repeat(20_000) });
+        let last = performance.now(), longest = 0;
+        const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 5);
+        try { expect(await looked(folder(), repo)).toMatchObject({ looked: false }); } finally { clearInterval(tick); }
+        expect(longest).toBeLessThan(1_000);
+    }, 60_000);
+    it('the lines are right however many there are', async () => {
+        const keys = await looked(folder(), repository({ 'a.txt': Array.from({ length: 300 }, (_, i) => `${'\n'.repeat(i % 3)}${s('AK', 'IA', String(1_000_000_000_000_000 + i))}`).join('\n') }));
+        const lines = keys?.looked ? keys.found.map((k) => k.line) : [];
+        let at = 1;
+        expect(lines).toEqual(Array.from({ length: 300 }, (_, i) => { at += i % 3; return at++; }));
+    });
+});
+
 describe('what the person let pass', () => {
+    it('one private key does not let another one pass, though both begin with the same line', async () => {
+        const at = folder(), repo = repository({ 'one.pem': block('first-body') }), look = keyLook(at, undefined, repo.env);
+        look.letPass('ws-1', await look.look({ workspaceId: 'ws-1', url: URL_, commit: repo.commit, own: none }));
+        expect(await looked(at, repo)).toBeUndefined();
+        expect(places(await looked(at, repo, none, repo.write({ 'two.pem': `# mine\n${block('second-body')}\n` })))).toEqual([['two.pem', 2, 'a private key']]);
+        // One that is cut off counts with all that follows it.
+        const cut = s('-----BEGIN ', 'RSA PRIVATE KEY-----\n');
+        const third = repo.write({ 'two.pem': 'x', 'cut.pem': `${cut}one` });
+        look.letPass('ws-1', await look.look({ workspaceId: 'ws-1', url: URL_, commit: third, own: none }));
+        expect(places(await looked(at, repo, none, repo.write({ 'cut.pem': `${cut}another` })))).toEqual([['cut.pem', 1, 'a private key']]);
+    });
+
     it('is not asked about again, elsewhere in the repository too; another key is, and so is another workspace', async () => {
         const at = folder(), repo = repository({ 'a.txt': DO }), look = keyLook(at, undefined, repo.env);
         look.letPass('ws-1', await look.look({ workspaceId: 'ws-1', url: URL_, commit: repo.commit, own: none }));
@@ -130,7 +197,7 @@ describe('what the person let pass', () => {
 describe('the shapes', () => {
     it.each([
         ['a DigitalOcean token', s('doo', '_v1_', A)], ['a DigitalOcean token', s('dor', '_v1_', A)], ['a Render key', s('rn', 'd_', A)], ['an Azure secret', s('abc', '8Q', '~', A.slice(0, 34))],
-        ['a private key', s('-----BEGIN ', 'OPENSSH PRIVATE KEY-----')], ['a GitHub token', s('gh', 'p_', A)], ['a Stripe key', s('sk', '_live_', A)], ['an AI provider’s key', s('sk', '-ant-', A)],
+        ['a private key', s('-----BEGIN ', 'OPENSSH PRIVATE KEY-----')], ['a private key', s('-----BEGIN ', 'PGP PRIVATE KEY BLOCK-----')], ['a private key', s('-----BEGIN ', 'PRIVATE KEY-----')], ['a GitHub token', s('gh', 'p_', A)], ['a Stripe key', s('sk', '_live_', A)], ['an AI provider’s key', s('sk', '-ant-', A)],
     ])('%s', (what, key) => { expect(keysInText(`see "${key}" here`).map((k) => [k.what, k.at])).toEqual([[what, 5]]); });
 
     it.each(['password: "x9kQ2mVb7LpT"', s('pk', '_live_', A), s('sk', '_test_', A), 'commit 91b47b04a1b2c3d4e5f60718293a4b5c6d7e8f90', '-----BEGIN PUBLIC KEY-----', 'dop_v1_…', 'https://git.example/a?b=1'])('no key by itself: %s', (text) => { expect(keysInText(text)).toEqual([]); });
@@ -142,7 +209,12 @@ describe('the shapes', () => {
 const USUAL = rulesFrom([{ deeds: { again: 'alone' } }]);
 
 describe('the sign-in of the account', () => {
-    const find = async (kept: string | null, text: string) => (await new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch }).ownTexts({ accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept }), write: async () => ({ ok: true }) } }))(text);
+    const own = (read: () => Promise<Reply<{ readonly kept: string | null }>>) => new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch }).ownTexts({ accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read, write: async () => ({ ok: true }) } });
+    const find = async (kept: string | null, text: string) => (await own(async () => ({ ok: true, kept })))!(text);
+    it.each<[string, () => Promise<Reply<{ readonly kept: string | null }>>]>([
+        ['the keychain says no', async () => ({ ok: false, why: 'unreachable', reason: 'locked' })], ['the keychain breaks', async () => { throw new Error('gone'); }],
+        ['nothing in it is known to be secret', async () => ({ ok: true, kept: '{"a":"b"}' })], ['it is too short to look for', async () => ({ ok: true, kept: 'short' })],
+    ])('%s: it is not known, which is not the same as not there', async (_what, read) => { expect(await own(read)).toBeNull(); });
     it.each<[string, string | null, string, readonly number[]]>([
         ['a plain key', CANARY, `x ${CANARY} ${CANARY}`, [2, 3 + CANARY.length]],
         ['each secret of one that has parts', JSON.stringify({ access: CANARY, refreshToken: 'refresh-canary-77', scope: 'read write admin', expiresAt: '2026-12-30T10:00:00Z', tokenType: 'bearer-of-this' }), 'read write admin refresh-canary-77 bearer-of-this 2026-12-30T10:00:00Z', [17]],
@@ -161,10 +233,12 @@ describe('the plan', () => {
     it('a rule that says never still says so', () => { expect(approvalClass(plan(found()), { ...USUAL, deeds: { ...USUAL.deeds, again: 'never' } }, 'agent').cls).toBe('refused'); });
     it('an approval is for these keys at these places, and no others', () => {
         expect(plan(found()).hash).toBe(plan(found()).hash);
-        expect(new Set([plan(undefined).hash, plan(found()).hash, plan(found(4)).hash]).size).toBe(3);
+        const unread = (id: string): KeysRead => ({ looked: true, found: [], unread: [{ file: 'libs/shared', what: 'a submodule', mark: id }] });
+        expect(new Set([plan(undefined).hash, plan(found()).hash, plan(found(4)).hash, plan(unread('1')).hash, plan(unread('2')).hash]).size).toBe(5);
+        expect(approvalClass(plan(unread('1')), USUAL, 'agent')).toEqual({ cls: 'approval', why: 'Genie could not look through all of it.' });
     });
-    it('many are said in few lines', () => {
+    it('all that one yes lets pass is said, and counted', () => {
         const many: KeysRead = { looked: true, found: Array.from({ length: 9 }, (_, i) => ({ file: `f${i}`, line: 1, what: 'an AWS key', mark: String(i), own: false })) };
-        expect([keyLines(many).length, keyLines(many).at(-1)]).toEqual([6, 'and 4 more']);
+        expect([keyLines(many).length, keyLines(many)[0], keyLines(many).at(-1)]).toEqual([10, '9 places look like a key:', 'f8, line 1: looks like an AWS key']);
     });
 });
