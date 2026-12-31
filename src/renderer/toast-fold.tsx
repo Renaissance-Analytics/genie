@@ -19,6 +19,8 @@ export interface ToastRoom {
     /** The card that is open while it is tight. */
     readonly open: string | null;
     readonly onOpen: (id: string) => void;
+    /** The card that was asked for, until it was brought in view: in a page with room for whole cards it may lie over the top of the column. */
+    readonly asked?: { current: string | null } | undefined;
 }
 export const ToastRoomContext = createContext<ToastRoom>({ tight: false, open: null, onOpen: () => {} });
 
@@ -31,6 +33,7 @@ export function useToastRoom(ids: readonly string[], wantedId: string | null): {
     const [page, setPage] = useState<HTMLElement | null>(null);
     const [tight, setTight] = useState(false);
     const [chosen, setChosen] = useState<string | null>(null);
+    const brought = useRef<string | null>(null);
     useLayoutEffect(() => {
         if (!page || typeof ResizeObserver === 'undefined') return;
         let was = false;
@@ -55,16 +58,23 @@ export function useToastRoom(ids: readonly string[], wantedId: string | null): {
     const want = asked !== wantedId && wanted !== null ? wanted : chosen;
     const open = want !== null && cards.includes(want) ? want : cards[0] ?? null;
     if (open !== chosen && open !== null && (tight || (wanted !== null && want === wanted))) setChosen(open);
-    return { room: useMemo(() => ({ tight, open, onOpen: (id) => setChosen(cardOf(id)) }), [tight, open]), page: setPage };
+    // Asked for once more while it is the chosen one already, it is brought in view all the same.
+    const [times, setTimes] = useState(0);
+    return { room: useMemo(() => ({ tight, open, onOpen: (id) => { brought.current = cardOf(id); setChosen(cardOf(id)); setTimes((n) => n + 1); }, asked: brought }), [tight, open, times]), page: setPage };
 }
 
 /** One card of the column, or its line. `title` is what the line says, `needs` that it waits for the person. */
 export function ToastFold({ id, title, needs = false, children }: { id: string; title: string; needs?: boolean; children: ReactNode }) {
-    const { tight, open, onOpen } = useContext(ToastRoomContext);
+    const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
     const folded = tight && open !== cardOf(id);
     const card = useRef<HTMLDivElement | null>(null);
     const pressed = useRef(false);
+    useEffect(() => {
+        if (folded || !asked || asked.current !== cardOf(id)) return;
+        asked.current = null;
+        card.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [room, folded, asked, id]);
     // The line that was pressed is gone: the keyboard goes on in the card.
     useEffect(() => {
         if (folded || !pressed.current) return;
