@@ -181,7 +181,7 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
     return (
         <li data-deploy-place={place.id} data-light={asked ? state.light : 'asking'}>
             <div className={`${COLS} min-h-15 py-2`}>
-                <Button size="xs" labelClassName="contents" type="button" aria-expanded={open} data-action="open-place" onClick={onOpen} className="flex h-auto min-w-0 items-center justify-start gap-3 whitespace-normal rounded-md border-0 bg-transparent p-0 text-left font-normal shadow-none hover:bg-[var(--bg-2)]">
+                <Button size="xs" labelClassName="contents" type="button" aria-expanded={open} data-action="open-place" onClick={onOpen} className="flex h-auto min-w-0 items-center justify-start gap-3 whitespace-normal rounded-md border-0 bg-transparent p-0 text-left font-normal shadow-none hover:bg-[var(--bg-2)] dark:bg-transparent dark:hover:bg-[var(--bg-2)]">
                     <CloudMark of={place.provider} />
                     <span className="flex min-w-0 flex-col gap-1">
                         <span className="text-sm font-medium [overflow-wrap:anywhere]">{place.name}</span>
