@@ -94,7 +94,7 @@ const live = (): boolean => false;
  */
 export const RestsContext = createContext(false);
 
-/** Whether a card that is `up` still rests. Outside a window nothing does. */
+/** Whether a card that is `up` still rests; from the first frame it is drawn in. Outside a window nothing does. */
 export function useComesUp(up: boolean): boolean {
     const window_ = useContext(ApprovalHoldContext) !== null, [live, setLive] = useState(false);
     if (!up && live) setLive(false);
@@ -104,7 +104,7 @@ export function useComesUp(up: boolean): boolean {
         const most = setTimeout(() => setLive(true), REST_AT_MOST_MS), stop = afterPaint(() => { over = setTimeout(() => setLive(true), REST_MS); });
         return () => { stop(); clearTimeout(most); clearTimeout(over); };
     }, [up, window_]);
-    return window_ && !live;
+    return window_ && up && !live;
 }
 
 /** For the card that draws `request`: whether its answers are off, and what to say when one is pressed. */
