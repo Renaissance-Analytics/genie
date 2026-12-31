@@ -184,6 +184,11 @@ describe('in a notice, whose height is set', () => {
         expect([markupText(stays).includes('First: Add a payment method'), [...stays.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), scrolls.includes('data-deploy-first')]).toEqual([true, ['https://cloud.example/pay'], false]);
     });
 
+    it('a step that does not say whether data goes with it says that it may; its name is typed all the same', () => {
+        const words = (data: { data?: boolean }, kind: 'app' | 'database' = 'app') => { const html = parts(deck([step('destroy', { kind, name: 'shop-old', providerId: 'x-1' }, costs('-10'), data)]).item()).html; return [/Its data is lost for good/.test(html), /It may hold data, which is lost for good/.test(html), html.includes('data-deploy-type="shop-old"')]; };
+        expect([words({}), words({ data: true }), words({ data: false }), words({}, 'database')]).toEqual([[false, true, true], [true, false, true], [false, false, false], [true, false, true]]);
+    });
+
     it('why Approve is off is said only while a name is missing', () => {
         const typed = { 'orders-old': 'orders-old', 'a-second-one': 'a-second-one' };
         expect(markupText(parts(deck(TWO).item(), { typed }).html)).not.toContain('Type what is lost first');
