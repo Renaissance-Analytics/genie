@@ -36,7 +36,7 @@ function world(setup: Setup = {}) {
     if (setup.dir === undefined) dirs.push(dir);
     const clock = { now: NOW };
     /** What is there, and what was sent. `answer`: the status of a change, by its path. */
-    const cloud = { live: { commit: 'c-1' } as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed')[], begun: false, down: false };
+    const cloud = { live: { commit: 'c-1' } as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
     const held = new Map<string, string>();
     const keychain = {
         get: async (n: SecretName): Promise<KeychainRead> => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
@@ -47,7 +47,7 @@ function world(setup: Setup = {}) {
         now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }),
         fetch: (async (url: string, init: RequestInit) => {
             const path = new URL(url).pathname;
-            if (init.method === 'GET') return new Response(JSON.stringify(path === '/me' ? { id: cloud.who } : cloud.live), { status: cloud.down ? 503 : 200 });
+            if (init.method === 'GET') return new Response(JSON.stringify(path === '/me' ? { id: cloud.who } : cloud.live), { status: cloud.down ? 503 : cloud.signedOut && path !== '/me' ? 401 : 200 });
             cloud.sent.push(path);
             cloud.bodies.push(String(init.body ?? ''));
             const status = cloud.answer(path);
@@ -62,6 +62,7 @@ function world(setup: Setup = {}) {
         identity: async (s) => { const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/me' }); return { ok: true, identity: { id: (JSON.parse(a.text) as { id: string }).id, name: 'Main team' } }; },
         live: async (s, service) => {
             const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
+            if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' };
             return a.status === 200 ? { ok: true, live: { service, state: JSON.parse(a.text) as Record<string, string> } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
         },
         plan: async (_s, want) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: want.kind === 'destroy' ? [...want.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: want.kind === 'deploy' ? want.commit : 'c-2' } })]))(want) } }),
@@ -70,10 +71,11 @@ function world(setup: Setup = {}) {
             if (repo) await ports.newestCommit(repo);
             const value = one.kind === 'set-env' ? await ports.secret(one.resource.name) : '';
             const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
+            if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.', made: 'nothing' };
             if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
             return { ok: true, state: cloud.begun && one.kind === 'deploy' ? 'begun' : 'done', made: one.kind === 'create' ? { id: `new-${one.resource.name}`, kind: one.resource.kind, name: one.resource.name } : null, requestId: 'req-1', ...(one.kind === 'destroy' ? { stays: ['Its backups'] } : {}) };
         },
-        follow: async () => { const state = cloud.follow.shift() ?? 'done'; return { ok: true, followed: state === 'failed' ? { state, reason: 'The build stopped.' } : { state } }; },
+        follow: async () => { const state = cloud.follow.shift() ?? 'done'; if (state === 'signed out') return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' }; return { ok: true, followed: state === 'failed' ? { state, reason: 'The build stopped.' } : { state } }; },
     } as Partial<ProviderAdapter> as ProviderAdapter;
 
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), keychain), targets = targetBook(join(dir, 'targets.json')), auditFile = join(dir, 'audit.jsonl');
@@ -464,6 +466,18 @@ describe('secret values', () => {
 });
 
 describe('the right account', () => {
+    it.each<[string, (cloud: ReturnType<typeof world>['cloud']) => void]>([
+        ['when it is planned', (cloud) => { cloud.signedOut = true; }],
+        ['at a step', (cloud) => { cloud.answer = () => 401; }],
+        ['while a step is under way', (cloud) => { cloud.begun = true; cloud.follow = ['signed out']; }],
+    ])('the sign-in is refused %s: the account asks to sign in', async (_when, now) => {
+        const w = world(), runner = await w.start();
+        now(w.cloud);
+        await runner.propose(ask(again('c-2')));
+        await runner.quiet('tgt-1');
+        expect(w.accounts.list()[0]!.status).toBe('sign-in-again');
+    });
+
     it('the provider\'s own program is signed in to another account now: nothing is planned, and the account asks to sign in', async () => {
         const w = world({ how: 'tool' }), runner = await w.start();
         w.cloud.who = 'team-9';
