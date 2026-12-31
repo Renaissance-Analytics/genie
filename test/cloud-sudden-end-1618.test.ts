@@ -248,6 +248,18 @@ describe('what Tynn is told (Tynn #1650)', () => {
             expect(t.waits).toEqual([]);
         }
     });
+    it('its clock is behind what Tynn last took, and the answer to what the start said is lost: leaving safe mode still has a later order, each change its own', () => {
+        const clock = { here: T0 + 4 * MIN }, { dir, mode } = inSafeMode(clock);
+        mode.told(mode.suddenEnds()!.order);
+        mode.writeCleanExit('SIGTERM');
+        clock.here = T0 - 2 * MIN;
+        const again = SafeMode.open(dir, { now: () => clock.here, pid: 1, unattended: true });
+        const on = again.suddenEnds()!;
+        expect(on).toMatchObject({ order: T0 + 4 * MIN + 1, safeMode: true });
+        expect(again.suddenEnds()).toEqual(on); // asked again without a change, it says the same
+        again.leave();
+        expect(again.suddenEnds()).toMatchObject({ order: T0 + 4 * MIN + 2, safeMode: false });
+    });
     it('its clock was so far ahead that Tynn took nothing: once it is set right the same thing is said with an order and times of now, and what comes after it too', async () => {
         const clock = { tynn: T0, here: T0 + 60 * MIN }, t = tynn(clock), { dir, mode } = inSafeMode(clock);
         t.report(mode).check(); await settle();
