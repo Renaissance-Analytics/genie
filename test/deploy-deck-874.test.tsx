@@ -146,13 +146,13 @@ describe('in a notice, whose height is set', () => {
         expect([scrolls.includes('overflow-y-auto'), scrolls.match(/data-deploy-step=""/g)?.length, scrolls.match(/data-deploy-type="/g)?.length, markupText(scrolls).includes('atlas wants to change web')]).toEqual([true, 5, 2, true]);
         expect(stays).not.toContain('data-deploy-type');
         expect(button(stays, 'approve') !== '' && button(stays, 'reject') !== '').toBe(true);
-        for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first.']) expect(markupText(stays)).toContain(words);
+        for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first']) expect(markupText(stays)).toContain(words);
     });
 
     it('why Approve is off is said only while a name is missing', () => {
         const typed = { 'orders-old': 'orders-old', 'a-second-one': 'a-second-one' };
-        expect(markupText(parts(deck(TWO).item(), { typed }).html)).not.toContain('Type what is lost first.');
-        expect(markupText(parts(deck([STEPS[0]!]).item()).html)).not.toContain('Type what is lost first.');
+        expect(markupText(parts(deck(TWO).item(), { typed }).html)).not.toContain('Type what is lost first');
+        expect(markupText(parts(deck([STEPS[0]!]).item()).html)).not.toContain('Type what is lost first');
     });
 
     it('a price that is in doubt stays beside the answers with its link; one that is not only says where it is from, above', () => {
