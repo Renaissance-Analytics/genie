@@ -3029,6 +3029,7 @@ async function main(): Promise<void> {
             phase: (agentId, run, phase) => { lifecycleLog(`agent start owner=${agentId} run=${run} phase=${phase}`); },
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); kept.tell(); },
+            asks: (agentId, run, why) => { lifecycleLog(`agent start owner=${agentId} run=${run} asks under all tools: ${why}`); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
                 loadTold.agentEnded(agentId, run);
