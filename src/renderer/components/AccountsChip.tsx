@@ -3,9 +3,9 @@ import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@partic
 import { useEffect, useRef, useState } from 'react';
 import { holdWords, MOVE_NOW_TITLE, switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
-import { shortDateTime } from '../../core/clock-words.js';
+import { clockOrDay, shortDateTime } from '../../core/clock-words.js';
 import { apartOf, noneWords, type PerUseQuestion } from '../../core/account-payment.js';
-import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
+import { limitLevel, nearness, usedPct, usedSaid, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { planName } from '../../core/plan-name.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
@@ -73,7 +73,7 @@ type LiveWindow = Extract<WindowReading, { refreshed: false }>;
 function tightest(account: AccountView): LiveWindow | null {
     const live = account.windows.filter((w): w is LiveWindow => !('unknown' in w) && w.refreshed === false);
     if (live.length === 0) return null;
-    return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
+    return live.reduce((a, b) => (nearness(b) < nearness(a) ? b : a));
 }
 
 /**
@@ -182,8 +182,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     /** One on somebody's cloud, or with an API key, has no usage to read; it is tried instead (Tynn #752, #1452). */
     const ask = (a: AccountView): AccountsAction => (a.cloud || a.method === 'key' ? { kind: 'test-account', id: a.id } : { kind: 'read-usage', provider, id: a.id, manual: true });
     /** Its answer is the button's to show. */
+    const resume = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'resume-limit', id: a.id }) : undefined);
     const checkKey = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'check-key', id: a.id }) : undefined);
-    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} />;
+    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} onResume={resume(a)} />;
     const notices = {
         news: news ? (
             // Whole here (Tynn #1428): beside the chip it may be cut short. Going back is a warning only when it failed, in all three places.
@@ -254,7 +255,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {...(offer ? { 'data-offer': offer.id } : {})}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${stuck ? '. Agents wait for room' : ''}${offer ? '. A switch is offered' : ''}`}
+                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${usedSaid(tight)} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${stuck ? '. Agents wait for room' : ''}${offer ? '. A switch is offered' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
                     labelClassName="contents"
                     className={`min-w-0 max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${stuck ? 'ring-1 ring-[var(--danger)]' : offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
@@ -298,7 +299,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {view.follow?.left && onAccountsAct ? (
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={onAccountsAct} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
-                    <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
+                    <ActiveAccount account={active} now={now} onResume={resume(active)} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
                     <NoticePlaces notices={notices} asked={askFresh ? 'stillOn' : undefined} />
                     </>}
                 </div>
@@ -331,7 +332,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
         {beside ? (
             // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): asked beside the chip, open or not, with one click to switch. The way back to
             // the account that was left is offered in the same place (Tynn #1428), and is a warning only when it failed.
-            <span data-accounts-active-out="" role="status" data-title-fits="" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
+            <span data-accounts-active-out="" role="status" data-title-fits="" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${LESS.kept} ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className={`min-w-20 max-w-[26rem] truncate ${LESS.words}`} title={beside.words}>{beside.words}</span>
                 <HostButton action="accounts.switch" of={beside.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account" className="shrink-0 whitespace-nowrap" labelClassName="whitespace-pre"
                     aria-label={beside.back ? 'Switch back' : `Switch to ${beside.switchTo.label}`}
@@ -360,9 +361,12 @@ export function PlanChip({ plan }: { plan: string | null }) {
 
 /** What the card of an account with an API key asks of the host (Tynn #1452). */
 interface KeyCalls { readonly onKeepKey?: OnKeepKey | undefined; readonly onCheckKey?: (() => unknown) | undefined }
+/** Its held agents go on now (Tynn #1643). */
+interface ResumeCall { readonly onResume?: (() => unknown) | undefined }
 
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */
-function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & { account: AccountView; now: number; onSignIn?: (() => unknown) | undefined; onCheck?: (() => unknown) | undefined }) {
+function ActiveAccount({ account, now, onSignIn, onCheck, onResume, ...key }: KeyCalls & ResumeCall & { account: AccountView; now: number; onSignIn?: (() => unknown) | undefined; onCheck?: (() => unknown) | undefined }) {
+    const ownLine = account.method !== 'key' && !account.cloud;
     return (
         <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -380,12 +384,13 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
                 <div className="flex h-6 min-w-0 items-center">{account.live ? <LiveBadge live={account.live} /> : null}</div>
             </div>
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
-                {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). */}
-                <div className={`flex min-w-0 flex-wrap items-start gap-2 ${account.method === 'key' || account.cloud ? '' : 'max-sm:min-h-16 max-sm:content-start'}`.trim()}>
+                {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). In a narrow window there is
+                    no room beside it: there it has a line of its own at the end, which is kept for it, and no empty one in the middle (Tynn #1643). */}
+                <div className={`flex min-w-0 flex-wrap items-start gap-2 ${ownLine ? 'max-sm:contents' : ''}`.trim()}>
                     <UsageState account={account} onCheck={onCheck} {...key} />
-                    {onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}
+                    {ownLine || onSignIn ? <div data-account-sign-in-place="" className={`flex ${ownLine ? 'max-sm:order-last max-sm:min-h-7' : ''}`.trim()}>{onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}</div> : null}
                 </div>
-                {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
+                {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}
                 <UsageSays account={account} asks={onCheck !== undefined} />
                 {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
                 {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
@@ -395,7 +400,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
 }
 
 /** THE RIGHT COLUMN: another account, compact: its name, plan, a line per window and its Switch. */
-function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }: KeyCalls & { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => unknown }; onCheck?: (() => unknown) | undefined }) {
+function OtherAccount({ account, rank, now, action, signingIn, onCheck, onResume, ...key }: KeyCalls & ResumeCall & { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => unknown }; onCheck?: (() => unknown) | undefined }) {
     return (
         <section data-account={account.id} data-active="false" {...(rank !== undefined ? { 'data-switch-rank': rank } : {})} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
@@ -407,7 +412,7 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }
             <div className="flex h-6 min-w-0 items-center gap-1">{account.live ? <LiveBadge live={account.live} /> : null}{account.perUse ? null : <BillingChip account={account} />}</div>
             {account.perUse ? <div className="flex h-6 min-w-0 items-center gap-1"><BillingChip account={account} /></div> : null}
             <UsageState account={account} onCheck={onCheck} {...key} />
-            {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
+            {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}
             {account.read === false && !usageReadPaid(account) && account.method !== 'key' && !account.cloud ? <UsageUnknown reading={account.usage?.state === 'reading'} /> : null}
             {signingIn
                 ? <span data-account-signing-in="" className="flex h-7 items-center self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
@@ -472,7 +477,30 @@ function UsageUnknown({ reading }: { reading: boolean }) {
  */
 const noFigure = (w: AccountWindowRow, now: number): boolean => 'unknown' in w || w.refreshed || w.resetsAtMs <= now;
 
-function CompactWindow({ w, now, unavailable }: { w: AccountWindowRow; now: number; unavailable: boolean }) {
+type LiveRow = Extract<WindowReading, { refreshed: false }>;
+/** A share read this short a time ago was read "just" now. */
+const JUST_MS = 5 * 60_000;
+
+/**
+ * A LIMIT THAT IS OUT: until when, and what a later look at it said (Tynn #1643). The agents wait until then, but a limit is sometimes reset
+ * early: a share read AFTER the refusal is said beside it, with the way to go on now. Its line is there before it is known, so nothing moves.
+ */
+function OutUntil({ w, now, of, onResume, compact = false }: ResumeCall & { w: LiveRow; now: number; of: string; compact?: boolean }) {
+    const { checked } = w;
+    return (
+        <div data-account-out="" className={`flex flex-col text-[11px] text-[var(--fg-2)] ${compact ? '' : 'pl-14 @max-[18rem]:pl-0'}`}>
+            <span data-account-out-until="" className="whitespace-nowrap">Out until {shortDateTime(w.resetsAtMs)}.</span>
+            <div className={`flex flex-wrap content-start items-center gap-x-2 gap-y-1.5 ${compact ? 'min-h-14' : 'min-h-7 @max-[18rem]:min-h-14'}`}>
+                {checked ? <>
+                    <span data-account-checked="" className="whitespace-nowrap">{now - checked.at < JUST_MS ? 'Just checked' : `Checked ${clockOrDay(checked.at, now)}`}: {usedPct(checked)}% used.</span>
+                    {onResume ? <Acts><HostButton action="accounts.resume-limit" of={of} type="button" size="xs" icon="play" className="shrink-0 whitespace-nowrap" data-action="account-resume" title="Its agents go on now, and do not wait for the reset" run={onResume}>Resume now</HostButton></Acts> : null}
+                </> : null}
+            </div>
+        </div>
+    );
+}
+
+function CompactWindow({ w, now, unavailable, of, onResume }: ResumeCall & { w: AccountWindowRow; now: number; unavailable: boolean; of: string }) {
     if (unavailable && noFigure(w, now)) {
         return <div data-account-window={w.window} data-level="unavailable" className="flex gap-2 text-[11px] text-[var(--fg-3)]"><span className="w-10 shrink-0">{w.window}</span><span>Usage unavailable</span></div>;
     }
@@ -491,12 +519,13 @@ function CompactWindow({ w, now, unavailable }: { w: AccountWindowRow; now: numb
                 <span className={`w-14 shrink-0 text-right tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(w)}</span>
             </div>
             {/* The reset is half of the switch-next rule, so it is read in full, not cut short. */}
-            <span data-account-reset-in="" className="pl-12 text-[var(--fg-4)]" title={shortDateTime(w.resetsAtMs)}>{resetsIn(w.resetsAtMs, now)}</span>
+            {w.out ? <OutUntil w={w} now={now} of={of} onResume={onResume} compact />
+                : <span data-account-reset-in="" className="pl-12 text-[var(--fg-4)]" title={shortDateTime(w.resetsAtMs)}>{resetsIn(w.resetsAtMs, now)}</span>}
         </div>
     );
 }
 
-function WindowRow({ w, now, unavailable }: { w: AccountWindowRow; now: number; unavailable: boolean }) {
+function WindowRow({ w, now, unavailable, of, onResume }: ResumeCall & { w: AccountWindowRow; now: number; unavailable: boolean; of: string }) {
     if (unavailable && noFigure(w, now)) {
         return (
             <div data-account-window={w.window} data-level="unavailable" className="flex items-center gap-2 text-[var(--fg-3)]">
@@ -532,10 +561,12 @@ function WindowRow({ w, now, unavailable }: { w: AccountWindowRow; now: number; 
                 <span className={`w-16 shrink-0 text-right tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(w)}</span>
             </div>
             {/* Each on one line, and in a narrow column one under the other: "3h" that became "2h 59m" broke the date into a third line and moved what stands below (Tynn #1643). */}
-            <div className="flex gap-x-2 whitespace-nowrap pl-14 text-[11px] @max-[18rem]:flex-col @max-[18rem]:pl-0">
-                <span data-account-resets-in="" className="text-[var(--fg-2)]">{resetsIn(w.resetsAtMs, now)}</span>
-                <span data-account-reset-at="" className="text-[var(--fg-4)]">{shortDateTime(w.resetsAtMs)}</span>
-            </div>
+            {w.out ? <OutUntil w={w} now={now} of={of} onResume={onResume} /> : (
+                <div className="flex gap-x-2 whitespace-nowrap pl-14 text-[11px] @max-[18rem]:flex-col @max-[18rem]:pl-0">
+                    <span data-account-resets-in="" className="text-[var(--fg-2)]">{resetsIn(w.resetsAtMs, now)}</span>
+                    <span data-account-reset-at="" className="text-[var(--fg-4)]">{shortDateTime(w.resetsAtMs)}</span>
+                </div>
+            )}
         </div>
     );
 }

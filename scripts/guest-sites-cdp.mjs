@@ -158,8 +158,21 @@ async function saveWindow() {
     return { ready, at, press: () => writeFileSync(go, 'go'), end: () => child.kill() };
 }
 const isLive = async () => sockets.size > 0 && /WebSocket: live/.test((await siteSays('tracker.gen'))?.text ?? '');
-/** The link revoked with the site open: the page says so on a reload and nothing arrives; connected again, a reload opens it. */
-async function lostAndBack(g, n, wasOpen, shots) {
+/** The other machine's window while it is not connected: what it says, and whether its Retry can be seen and pressed. */
+const connecting = (p) => p.evaluate(() => {
+    const b = document.querySelector('[data-action="retry-connect"]'), at = b?.getBoundingClientRect();
+    return {
+        state: document.querySelector('[data-relay-connecting]')?.getAttribute('data-relay-connecting') ?? null,
+        says: document.querySelector('[data-problem="connect"] p')?.textContent ?? null,
+        retry: b !== null && b.textContent.trim() === 'Retry' && !b.disabled && at.width > 0 && b.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)),
+    };
+});
+/**
+ * The link revoked with the site open: the page says so on a reload and nothing arrives. The window of that machine says why, and
+ * asks no more by itself (Tynn #1587): Retry is the person's, and gives nothing while the access is gone. Once it is back, Retry
+ * connects and a reload opens the site.
+ */
+async function lostAndBack(g, remote, n, wasOpen, shots) {
     g.revoke();
     const gone = await until(() => sockets.size === 0, 60_000);
     check(wasOpen && gone === true, `${n}-the-link-revoked-ends-the-open-stream`);
@@ -169,8 +182,25 @@ async function lostAndBack(g, n, wasOpen, shots) {
     const words = await refusedWith(/is not connected/, 20_000); await sleep(3_000);
     check(wasOpen && words === `tracker.gen did not open: ${hostname()} is not connected. Connect to it again, then open the site again.` && asked.tracker === before, `${n}b-then-it-says-the-connection-is-gone`, JSON.stringify({ browser: await browserSays(), askedSince: asked.tracker - before }));
     await photo(shots[0]);
+    const why = await until(async () => { const s = await connecting(remote); return s.state === 'failed' && s.retry ? s : null; }, 20_000);
+    check(why?.says === 'Tynn no longer allows this connection.', `${n}d-its-window-says-why-with-a-retry`, JSON.stringify(why ?? await connecting(remote)));
+    await remote.shot(join(OUT, shots[2]));
+    // Watched from before the press: it dials, and ends with a no.
+    await remote.evaluate(() => { const seen = window.rowDialled = []; const look = () => { const s = document.querySelector('[data-relay-connecting]')?.getAttribute('data-relay-connecting') ?? 'connected'; if (seen.at(-1) !== s) seen.push(s); }; look(); window.rowWatch = new MutationObserver(look); window.rowWatch.observe(document.body, { subtree: true, childList: true, attributes: true }); return true; });
+    const dialled = () => remote.evaluate(() => window.rowDialled);
+    const pressed = await click(remote, '[data-action="retry-connect"]');
+    const still = await until(async () => { const seen = await dialled(), s = await connecting(remote); return seen.length > 2 && s.state === 'failed' && s.retry ? { seen, ...s } : null; }, 30_000);
+    await click(await chrome(), '[data-browser-nav="reload"]'); await sleep(3_000);
+    const seen = await dialled();
+    check(pressed && still !== null && !seen.includes('connected') && asked.tracker === before && (await browserSays())?.error === words, `${n}e-retry-gives-nothing-while-the-access-is-gone`, JSON.stringify({ pressed, seen, window: still ?? await connecting(remote), askedSince: asked.tracker - before }));
+    await remote.shot(join(OUT, shots[3]));
     g.state.active = true;
-    // The window dials again by itself; the person at the host lets it in when asked.
+    // The access is back, and nobody has pressed anything: the window stays as it is.
+    await sleep(10_000);
+    const untouched = await dialled(), waits = await connecting(remote);
+    check(untouched.length === seen.length && waits.state === 'failed' && waits.retry && asked.tracker === before, `${n}g-with-the-access-back-it-does-not-dial-by-itself`, JSON.stringify({ seen: untouched, window: waits }));
+    check(await click(remote, '[data-action="retry-connect"]'), `${n}f-CONTROL-retry-is-pressed-with-the-access-back`);
+    // The person at the host lets it in when asked.
     const back = await until(async () => {
         await g.host.page.evaluate(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (b && !b.disabled) b.click(); return true; });
         await click(await chrome(), '[data-browser-nav="reload"]');
@@ -179,6 +209,7 @@ async function lostAndBack(g, n, wasOpen, shots) {
     }, 120_000, 500);
     check(back === true && (await browserSays())?.error === null, `${n}c-connected-again-a-reload-opens-it`, JSON.stringify({ browser: await browserSays(), askedSince: asked.tracker - before }));
     await photo(shots[1]);
+    await remote.shot(join(OUT, shots[4]));
 }
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
 const hostSites = (p) => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => (d.hosting?.sites ?? []).map((s) => ({ id: s.id, host: s.host, state: s.state, workspaceId: s.workspaceId }))));
@@ -240,7 +271,7 @@ try {
             dialog.end();
             check(await (await chrome()).evaluate(() => document.querySelector('[data-browser-nav="open-in-your-browser"]') === null), 'w8-no-open-in-your-browser-for-another-machines-site');
         }
-        await lostAndBack(g, 'w9', await isLive(), ['4-the-connection-is-gone.png', '5-connected-again.png']);
+        await lostAndBack(g, far, 'w9', await isLive(), ['4-the-connection-is-gone.png', '5-connected-again.png', '4b-its-window-says-why.png', '4c-retry-gives-nothing.png', '5b-its-window-connected-again.png']);
         await over();
     }
 
@@ -325,7 +356,7 @@ try {
     await click(await chrome(), '[data-browser-nav="reload"]');
     const wasOpen = await until(async () => sockets.size > 0 && /WebSocket: live/.test((await siteSays('tracker.gen'))?.text ?? ''), 60_000) === true;
     check(wasOpen, '13a-CONTROL-the-site-is-open-again');
-    await lostAndBack(g, '14', wasOpen, ['9-the-connection-is-gone.png', '9b-connected-again.png']);
+    await lostAndBack(g, remote, '14', wasOpen, ['9-the-connection-is-gone.png', '9b-connected-again.png', '9c-its-window-says-why.png', '9d-retry-gives-nothing.png', '9e-its-window-connected-again.png']);
     remote.close(); await closeRemote(g);
 
     // 7. A READ-ONLY LINK.

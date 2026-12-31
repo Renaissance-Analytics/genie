@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
 import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, MESSAGE_WAIT_MS, READING_END_MS, StillThere, type CliReading } from '../src/core/cli-readings.js';
@@ -31,12 +32,15 @@ import { UsageLine, UsageReadAgain } from '../src/renderer/components/UsageFailu
  * before it says that its sign-in is over. Genie itself reads and changes no sign-in, here either: the stand-in's is a number.
  */
 const dirs: string[] = [];
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise waits for a program that reads who this
+// process is, 5 s and more on a busy machine.
+beforeAll(async () => { await warmLockIdentity(); }, 60_000);
 afterAll(() => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* the runner cleans up */ } } });
 afterEach(() => { vi.useRealTimers(); });
 const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'genie-1378-')); dirs.push(d); return d; };
 
 /** The stand-in Claude Code (scripts/slow-renew-stub-claude.mjs) and one account's folder, signed in. */
-function standIn(how: { startMs?: number; beforeMs?: number; afterMs?: number; deaf?: boolean }) {
+function standIn(how: { startMs?: number; beforeMs?: number; afterMs?: number; whenTold?: boolean; deaf?: boolean }) {
     const stub = folder(), account = folder(), script = join(stub, 'claude.mjs');
     copyFileSync(join(__dirname, '..', 'scripts', 'slow-renew-stub-claude.mjs'), script);
     writeFileSync(join(stub, 'how.json'), JSON.stringify(how));
@@ -50,6 +54,8 @@ function standIn(how: { startMs?: number; beforeMs?: number; afterMs?: number; d
         kept: () => read(join(account, 'sign-in.json'))['number'] === read(join(stub, 'service.json'))['takes'],
         renewals: () => read(join(stub, 'service.json'))['takes']! - 1,
         signedOut: () => { writeFileSync(join(stub, 'service.json'), JSON.stringify({ takes: 99 })); },
+        /** One with `whenTold` saves from now on, and not before. */
+        save: () => { writeFileSync(join(stub, 'save'), ''); },
         until: (what: string) => vi.waitFor(() => { expect(log()).toContain(what); }, 20_000),
         options: (over: Partial<ClaudeUsageReadOptions> = {}): ClaudeUsageReadOptions => ({ configDir: account, cwd: folder(), binary: process.execPath, binaryArgs: [script], timeoutMs: 30_000, ...over }),
     };
@@ -68,10 +74,12 @@ const leaves = () => { const all: Promise<unknown>[] = []; return { gone: (p: Pr
 
 describe('a reading never cuts Claude Code off while it renews or saves its sign-in', () => {
     it('it has its answer: the answer does not wait, and Claude Code ends by itself', async () => {
-        const s = standIn({ afterMs: 2_000 }), l = leaves();
+        const s = standIn({ afterMs: 0, whenTold: true }), l = leaves();
         const room = await readClaudeUsage(s.options({ gone: l.gone }));
         expect(room.windows.map((w) => Math.round(w.usedPct))).toEqual([30]);
-        expect(s.log()).not.toContain('saved');
+        // It saves only when it is told to: however late this process looks, the answer was there before.
+        expect(s.log()).toEqual(['began', 'renewing']);
+        s.save();
         await l.all();
         expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
     }, 40_000);

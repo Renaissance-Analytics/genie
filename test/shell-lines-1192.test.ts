@@ -354,6 +354,29 @@ describe('a Claude agent whose tool setting changes while it runs', () => {
         expect(JSON.stringify(runs[1]!.prompts)).not.toContain(SETTING_CUT);
     });
 
+    it.each(['goes on by itself once it is over', 'comes back after an update that begins meanwhile'])('the driver ended the session over it while a start has to wait: it says so, and %s', async (how) => {
+        const HELD = 'Claude Code is being updated; the agent starts once that is done.';
+        let wait: string | null = HELD;
+        host = new SessionHost({ userData: dir, driverFor, processTree: noProcessTree, currentRecord: () => record, untrustedNow: () => untrusted, launchHeld: () => wait });
+        change = () => { runs[0]!.events.onExit!(null, 'SIGKILL'); return Promise.reject(refusal('shell_lines_refused')); };
+        wait = null; await start('all'); busy(); wait = HELD;
+        set('ask');
+        await vi.waitFor(() => { expect(host.refusals.get(record.id)).toBe(HELD); }, { timeout: 10_000 });
+        await tick(100);
+        expect([runs.length, host.startHeld(record.id)]).toEqual([1, true]);
+        if (how.startsWith('comes back')) {
+            const returns: unknown[] = [];
+            host.setReturns((...said) => { returns.push(said); });
+            host.holdForShutdown();
+            expect([returns, host.endedForShutdown(record.id), host.startHeld(record.id)]).toEqual([[[record.id, true, true]], true, false]);
+            return;
+        }
+        wait = null; host.launchUnblocked();
+        await vi.waitFor(() => { expect(runs).toHaveLength(2); expect(JSON.stringify(runs[1]!.prompts)).toContain(SETTING_CUT); }, { timeout: 10_000 });
+        await tick(50);
+        expect([runs.length, notices().filter((n) => n === SETTING_RESTARTED).length, JSON.stringify(runs[1]!.prompts).split(SETTING_CUT).length - 1]).toEqual([2, 1, 1]);
+    });
+
     it.each(['shell_lines_refused', 'shell_lines_no_answer'].flatMap((code) => [[code, 'before'], [code, 'after']]))('the driver ended the session over it (%s, the exit %s the answer): started again at once, and told that its turn was cut', async (code, when) => {
         change = () => {
             const end = () => { runs[0]!.events.onExit!(null, 'SIGKILL'); };
