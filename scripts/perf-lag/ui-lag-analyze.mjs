@@ -129,14 +129,21 @@ export function budgetVerdict(gaps, budgetMs) {
  * sat in its event loop with a timer due, or its own sampler (another thread of the same process, at 1 ms) did not run
  * either. That is a process the machine did not schedule, a MACHINE STALL. A gap no profile covers is Genie's: missing
  * evidence never excuses a gap. Returns the numbers the verdict is made on, for the MACHINE STALL line.
+ *
+ * ALMOST NO SAMPLE is no sample too, where the sampler samples every hold (`samplesEveryHold`, Tynn #1629): one "(program)"
+ * sample in 102.7 ms was read as busy for all of it. Measured on Windows in native and system calls with every processor busy:
+ * never fewer than one sample in 4 ms on average, never silent for more than 28.5 ms. So: fewer than one in 50 ms, and none
+ * that shows JavaScript or GC. On Linux a large file read alone silences the sampler for longer than that.
  */
-export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5 } = {}) {
+const SILENT_MS_A_SAMPLE = 50;
+export function hostGapCause(index, fromMs, toMs, { busyShare = 0.5, samplesEveryHold = false } = {}) {
     const first = index?.samples[0]?.t, last = index?.samples.at(-1)?.t;
     if (!index || !(first <= fromMs) || !(last >= toMs)) return { cause: 'genie', busyMs: null, idleMs: null, samples: 0, why: 'no profile covers it' };
     const w = windowProfile(index, fromMs, toMs, { top: 1 });
     const busyMs = Math.round((w.ms.js + w.ms.program + w.ms.gc) * 10) / 10, idleMs = w.ms.idle;
     const base = { busyMs, idleMs, samples: w.samples, top: w.stacks[0]?.stack ?? null };
     if (w.samples === 0) return { cause: 'machine', ...base, why: 'no sample inside it: the profiler thread was not run either' };
+    if (samplesEveryHold && w.ms.js + w.ms.gc === 0 && (toMs - fromMs) / w.samples > SILENT_MS_A_SAMPLE) return { cause: 'machine', ...base, why: `${w.samples} sample${w.samples === 1 ? '' : 's'} in ${Math.round((toMs - fromMs) * 10) / 10} ms, where one is due every ms: the profiler thread was not run either` };
     if (busyMs >= busyShare * (busyMs + idleMs)) return { cause: 'genie', ...base, why: `busy ${busyMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms` };
     return { cause: 'machine', ...base, why: `idle ${idleMs} of ${Math.round((busyMs + idleMs) * 10) / 10} sampled ms, over ${w.samples} samples` };
 }

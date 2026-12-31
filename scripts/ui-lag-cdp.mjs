@@ -616,7 +616,7 @@ try {
         const hostOffset = hostIdx ? (firstSampleWith(hostIdx, 'uiLagControlBusyHost') ?? NaN) - ctl.hostCtl.start : null;
         pass.alignment = { mainOffsetMs: mainOffset, pageOffsetMs: pageOffset, hostOffsetMs: hostOffset };
         // What genie-host's own profile shows over one of its gaps (gauge clock): Genie's work, or a machine stall.
-        pass.hostCause = (g) => (hostIdx && Number.isFinite(hostOffset) ? hostGapCause(hostIdx, g.startedMs + hostOffset, g.endedMs + hostOffset) : hostGapCause(null, 0, 0));
+        pass.hostCause = (g) => (hostIdx && Number.isFinite(hostOffset) ? hostGapCause(hostIdx, g.startedMs + hostOffset, g.endedMs + hostOffset, { samplesEveryHold: WIN }) : hostGapCause(null, 0, 0));
         pass.rows = pass.phases.map((ph) => {
             const inMain = (x) => x >= ph.mainMs && x <= ph.end.mainMs, inPage = (x) => x >= ph.pageMs && x <= ph.end.pageMs;
             const mainGaps = worstGaps(pass.mainState.gauge.gaps, ph.mainMs, ph.end.mainMs, 8);
