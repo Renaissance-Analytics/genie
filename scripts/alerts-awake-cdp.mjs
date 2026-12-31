@@ -71,7 +71,7 @@ const heard = (p) => p.evaluate(() => { const n = {}; for (const e of document.q
 const places = (p) => p.evaluate(async () => {
     const names = ((await (window.genieTest ?? window.genie).snapshot()).workspaces ?? []).map((w) => w.name ?? w.id);
     return [...document.querySelectorAll('[data-activity] [data-activity-row]')].filter((e) => e.getAttribute('data-cue-kind')?.startsWith('gh'))
-        .map((e) => { const cell = (c) => e.querySelector(`[data-activity-col="${c}"]`)?.innerText.trim() ?? null, text = e.innerText; return { kind: e.getAttribute('data-cue-kind'), agent: cell('agent'), workspace: cell('workspace'), named: names.filter((n) => text.includes(n)), machine: text.includes('This workstation') }; });
+        .map((e) => { const cell = (c) => e.querySelector('[data-activity-col="' + c + '"]')?.innerText.trim() ?? null, text = e.innerText; return { kind: e.getAttribute('data-cue-kind'), agent: cell('agent'), workspace: cell('workspace'), named: names.filter((n) => text.includes(n)), machine: text.includes('This workstation') }; });
 });
 const goTo = (p, where) => p.evaluate((w) => { window.location.hash = `#genie://${w}`; return true; }, where);
 const PLACE = (s) => {

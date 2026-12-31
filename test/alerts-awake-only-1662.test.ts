@@ -5,7 +5,7 @@ import { activityView, MACHINE_NAME } from '../src/core/activity.js';
 import { EMPTY_ACTIVITY_LOG, logAdd, logCuesFor } from '../src/core/activity-log.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
-import { issueWatchSoundSignal } from '../src/core/issue-watch-signal.js';
+import { issueWatchSoundSignal, readIssueWatchSignal } from '../src/core/issue-watch-signal.js';
 import { SECURITY_HAND_WAIT_MS, SECURITY_NOBODY_MS, SECURITY_OVERDUE_MS, SecurityNoticeBook, securityAlertOf, securityDeckId, type SecurityNoticeFile } from '../src/core/security-notices.js';
 import type { NewCue } from '../src/core/sound-cues.js';
 import { ActivityRecorder } from '../src/main/activity-log-host.js';
@@ -290,6 +290,13 @@ describe('its day is the time its workspace is awake (Tynn #1693)', () => {
         clock.now = T0 + 2 * HOUR; book.here(new Set([SHOP]));
         clock.now = T0 + SECURITY_OVERDUE_MS - 1; expect(reasons(book)).toEqual([]);
         clock.now = T0 + SECURITY_OVERDUE_MS; expect(reasons(book)).toEqual([DAY_OLD]);
+        // Nor from the hour of an agent it waits for.
+        const other = { now: T0 }, waits = book1(other);
+        hand(waits, 'queued');
+        other.now = T0 + HOUR / 2; waits.here(new Set());
+        other.now = T0 + HOUR / 4; waits.here(new Set([SHOP]));
+        other.now = T0 + HOUR - 1; expect(reasons(waits)).toEqual([]);
+        other.now = T0 + HOUR; expect(reasons(waits)).toEqual(['atlas could not be given it yet.']);
     });
 
     it('one an earlier Genie kept has no such count: its day begins when its sleeping workspace first wakes', () => {
@@ -332,7 +339,10 @@ describe('Activity names the workspace a GitHub event is about (Tynn #1693)', ()
     });
 
     it('a workspace that does not read is none', () => {
-        for (const workspaceId of ['', 7, null, {}]) expect(recorded({ ...event(), workspaceId }).workspaceId).toBeNull();
+        for (const workspaceId of ['', 7, null, {}]) {
+            expect(readIssueWatchSignal({ ...event(), workspaceId })?.workspaceId).toBeNull();
+            expect(recorded({ ...event(), workspaceId }).workspaceId).toBeNull();
+        }
     });
 
     it('a guest of that workspace gets none of GitHub’s rows, as before; the owner has them', () => {
