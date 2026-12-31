@@ -311,7 +311,8 @@ describe('an agent on such an account', () => {
     /** Ended over a plugin that the person decides about: the message it was given, and each button that is there (Tynn #1541). */
     describe('the message it was given when it was ended for good', () => {
         const restart = () => restartAgent({ registry: { find: () => record, clearThread: async () => true }, host, startRefusal: () => null, cwdFor: () => ws } as unknown as AgentRestartPorts, record.id, 'graceful', 'restart');
-        const mine = () => chatThreadFrom({ agent: { id: record.id, name: record.name, provider: 'claude', fidelity: 'declared', cwd: ws }, session: host.probe(record.id), rows: host.rowsFor(record.id), turns: 1, cost: null, refusal: null } as never, record.id, [], Date.now).messages.filter((m) => m.who === 'you' && m.text === 'first');
+        /** As the chat draws it: from the whole conversation, of the run before too. */
+        const mine = () => chatThreadFrom({ agent: { id: record.id, name: record.name, provider: 'claude', fidelity: 'declared', cwd: ws }, session: host.probe(record.id), rows: host.ledgerFor(record.id), turns: 1, cost: null, refusal: null } as never, record.id, [], Date.now).messages.filter((m) => m.who === 'you' && m.text === 'first');
         let id = '';
         const over = async () => {
             await begin('ask'); await give(0, 'first');
@@ -335,6 +336,7 @@ describe('an agent on such an account', () => {
             await over();
             await press();
             await vi.waitFor(() => { expect(got(runs.length - 1, 'first')).toBe(1); }, slow);
+            await vi.waitFor(() => { expect(mine()[0]?.delivered).toBe(true); }, slow);
             expect([await arrived(), mine().length, mine()[0]?.delivered]).toEqual([1, 1, true]);
         }, 30_000);
         it('two starts at once, from two buttons: once, and Claude Code had not written it down when the first was ended', async () => {
@@ -343,6 +345,7 @@ describe('an agent on such an account', () => {
             expect(both.some((r) => r.ok)).toBe(true);
             await vi.waitFor(() => { expect(got(runs.length - 1, 'first')).toBe(1); }, slow);
             await tick(400);
+            await vi.waitFor(() => { expect(mine()[0]?.delivered).toBe(true); }, slow);
             expect([got(runs.length - 1, 'first'), mine().length]).toEqual([1, 1]);
         }, 30_000);
         it('a second start while the first works on it: it is in the conversation, and is not given again', async () => {
@@ -352,6 +355,7 @@ describe('an agent on such an account', () => {
             written('first');
             await restart();
             await vi.waitFor(() => { expect(runs).toHaveLength(3); }, slow);
+            await vi.waitFor(() => { expect(mine()[0]?.delivered).toBe(true); }, slow);
             expect([await arrived(), mine().length]).toEqual([1, 1]);
         }, 30_000);
         it('taken back, it never goes', async () => {
