@@ -350,13 +350,15 @@ try {
         const el = document.querySelector(box), b = el?.querySelector(press) ?? document.querySelector(press); if (!el || !b) return null;
         b.scrollIntoView({ block: 'nearest' });
         const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth, press: b.textContent, reached: Boolean(hit) && (hit === b || b.contains(hit)) && r.left >= 0 && r.right <= innerWidth };
+        return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth, press: b.textContent,
+            // The words beside or over the button, line by line: none lies under it.
+            clear: [...el.querySelectorAll('span')].filter((s) => !b.contains(s) && s.textContent.trim() && !s.querySelector('span')).every((s) => { const line = document.createRange(); line.selectNodeContents(s); return s.scrollWidth <= s.clientWidth + 1 && [...line.getClientRects()].every((q) => q.right <= r.left || q.left >= r.right || q.bottom <= r.top || q.top >= r.bottom); }), reached: Boolean(hit) && (hit === b || b.contains(hit)) && r.left >= 0 && r.right <= innerWidth };
     };
     demand(await maybe('it is held', () => there(ROW), 30_000), 'the panel names atlas');
     await pictures('09-held-panel', async (width) => {
         await panel(false); await panel(true);
         const seen = await page.evaluate(REACH, ROW, '[data-action="move-held"]');
-        check(`E1-${width}`, seen?.words === `atlas switches to Main ${HOLDS}Move now` && seen.whole && seen.reached, 'the panel says whole what holds it, with Move now where a click reaches it', seen);
+        check(`E1-${width}`, seen?.words === `atlas switches to Main ${HOLDS}Move now` && seen.whole && seen.clear && seen.reached, 'the panel says whole what holds it, with Move now where a click reaches it and over none of the words', seen);
     });
     await panel(false);
     for (const width of [1440, 480]) {
