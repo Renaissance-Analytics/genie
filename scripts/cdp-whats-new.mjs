@@ -55,6 +55,8 @@ export const CLOSE_WHATS_NEW = `(() => {
     return { version: body.getAttribute('data-whats-new') ?? '', clicked: Boolean(button) };
 })()`;
 export const WHATS_NEW_GONE = `!document.querySelector('[data-whats-new]')`;
+/** For the probe `GENIE_PROBE_WHATS_NEW=late`: only the first look of a run waits. */
+let lateLooked = false;
 
 /**
  * If What's new is open over the page, close it by its Close button and wait until it has gone. `evaluate` runs an
@@ -62,7 +64,20 @@ export const WHATS_NEW_GONE = `!document.querySelector('[data-whats-new]')`;
  * open, `{ closed: true, version }` when it closed one; throws when it would not close (a row must not click on through
  * a dialog it could not move).
  */
-export async function closeWhatsNew(evaluate, { log = console.log, timeoutMs = 15_000, pollMs = 100 } = {}) {
+export async function closeWhatsNew(evaluate, { log = console.log, timeoutMs = 15_000, pollMs = 100, lateMs = 10_000 } = {}) {
+    if (process.env.GENIE_PROBE_WHATS_NEW === 'late') {
+        // BREAK PROBE: this look came before the window opened, as it sometimes does. The first look waits until What's new
+        // has had its time to open, and nothing is closed: only a home where the version is seen stays free of it.
+        if (lateLooked) return { closed: false };
+        lateLooked = true;
+        let opened = false;
+        for (const until = Date.now() + lateMs; Date.now() < until && !opened;) {
+            opened = !(await evaluate(WHATS_NEW_GONE));
+            if (!opened) await new Promise((r) => setTimeout(r, pollMs));
+        }
+        log(`  PROBE: looked before What's new could open; ${opened ? 'it OPENED over the page after that' : `it did not open in ${lateMs} ms`}`);
+        return { closed: false };
+    }
     const open = await evaluate(CLOSE_WHATS_NEW);
     if (!open) return { closed: false };
     if (!open.clicked) throw new Error(`What's new ${open.version} is open and has no Close button`);
