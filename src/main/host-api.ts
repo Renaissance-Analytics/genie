@@ -39,6 +39,7 @@ import type { AppSourceKind } from '../core/app-inbox.js';
 import type { AppInboxCardState } from '../renderer/components/AppInboxCard.js';
 import type { TynnWorkstationList, TynnNetworkBridge } from '../renderer/relay-transport.js';
 import { isLocalFilesMethod } from '../core/local-files.js';
+import { folderForOthers } from '../core/terminal-names.js';
 import { invokeLocalFiles, type LocalFilesDeps } from './local-files-api.js';
 import type { FilesWatchPort } from './local-files-watches.js';
 import { isLocalDraftMethod } from '../core/local-drafts.js';
@@ -986,7 +987,12 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
             }
             case 'terminals.list': {
                 const workspaceId = str(args[0]);
-                return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd }) => ({ id, pid, shell, ...(cwd === undefined ? {} : { folder: cwd }) }));
+                const root = deps.snapshot().workspaces?.find((w) => w.id === workspaceId)?.path ?? '';
+                return deps.terminals.list().filter((t) => t.workspaceId === workspaceId).map(({ id, pid, shell, cwd, number }) => ({
+                    id, pid, shell, number: number ?? 1,
+                    // The whole path is for the person whose Genie this is (Tynn #1723).
+                    ...(cwd === undefined ? {} : { folder: context.isOwner ? cwd : folderForOthers(cwd, root, homedir()) }),
+                }));
             }
             case 'features.snapshot':
                 if (!context.connectionId) throw new Error('features.snapshot needs an admitted caller before reading its state');
