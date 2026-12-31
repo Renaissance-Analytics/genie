@@ -187,13 +187,17 @@ describe('Stopped by you', () => {
         everyRow(); await board(all, { onStopAgent: () => undefined, onStartAgent: h.ask });
         expect(all.map((r) => start(r.id) !== null)).toEqual([true, true, true, false, false, false]);
         // It ends under the pointer that was on its Stop: that click is not for Start.
+        vi.useFakeTimers();
         await board([row('dies')], { onStopAgent: () => undefined, onStartAgent: h.ask });
         await board([stoppedRow('dies')], { onStopAgent: () => undefined, onStartAgent: h.ask });
         const click = () => act(async () => { start('dies')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
+        const drawn = () => [box.textContent, foot.textContent];
+        const quiet = drawn();
         await click();
-        expect(h.asked).toEqual([]);
-        await act(async () => { await new Promise((r) => setTimeout(r, 550)); });
-        await click();
+        await act(async () => { await vi.advanceTimersByTimeAsync(499); }); await click();
+        // Up to the edge: nothing is asked, and nothing is said.
+        expect([h.asked, drawn()]).toEqual([[], quiet]);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); }); await click(); await click();
         expect(h.asked).toEqual(['dies']);
         await h.answer();
     });

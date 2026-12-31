@@ -546,14 +546,42 @@ try {
             for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
     }
-    // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with a real click.
+    // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with real clicks. A Start that has just come takes none for half a
+    // second (it may be the one meant for the Stop in its place), and says nothing of it; the next one starts it, once.
     await sizeBoard(1130);
-    // A Start that has just come takes no click for half a second (the one meant for the Stop in its place); a person is slower than that.
-    await sleep(700);
-    const again = await ev([(id) => { const r = document.querySelector(`[data-start-agent="${id}"]`)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, fell.id]);
-    if (again) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: again.x, y: again.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
-    const upAgain = await waitFor(`${fell.name} runs again`, [(id) => document.querySelector(`[data-stop-agent="${id}"]`) !== null, fell.id], 30_000), itsPrograms = programsOf(fell.id);
-    check('14. one that ended by itself is started from its row, and its program runs', again !== null && upAgain && itsPrograms.length > 0, { again, upAgain, programs: itsPrograms.length });
+    const spotOf = () => ev([(id) => { const r = document.querySelector(`[data-start-agent="${id}"]`)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, fell.id]);
+    const realClick = async (p) => { for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 }); };
+    await ev([(id) => {
+        const seen = (window.__starts = { came: null, ages: [] });
+        const look = () => { const there = document.querySelector(`[data-start-agent="${id}"]`) !== null; if (there && seen.came === null) seen.came = performance.now(); if (!there) seen.came = null; };
+        new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+        document.addEventListener('click', (e) => { if (e.target.closest?.(`[data-start-agent="${id}"]`)) seen.ages.push(Math.round(performance.now() - seen.came)); }, true);
+        return true;
+    }, fell.id]);
+    const again = await spotOf(), said = () => ev([(id) => ({ status: document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent, start: document.querySelector(`[data-start-agent="${id}"]`) !== null, wrong: [...document.querySelectorAll('[role="alert"]')].map((x) => x.textContent).join(' | '), at: document.querySelector('[data-surface]')?.getAttribute('data-surface') }), fell.id]);
+    const calmBefore = await said();
+    if (again) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: again.x, y: again.y, button: 'none' });
+    // Its row is drawn anew, and the click is there at once. A click before the row was drawn is made again.
+    let early = null;
+    for (let i = 0; again && early === null && i < 6; i += 1) {
+        const filter = (want) => ev([(on) => { const b = document.querySelector('[data-dashboard-filter="stopped"]'); if ((b.getAttribute('aria-pressed') === 'true') !== on) b.click(); return true; }, want]);
+        await filter(false);
+        await waitFor('its row to go', [(id) => document.querySelector(`[role="row"][data-agent="${id}"]`) === null, fell.id], 5_000);
+        const count = await ev(`window.__starts.ages.length`);
+        await filter(true);
+        await realClick(again);
+        const age = await ev([(n) => window.__starts.ages[n] ?? null, count]);
+        if (age !== null && age < 500) early = age;
+        else if (age !== null) break;
+    }
+    await sleep(1_500);
+    const calmAfter = await said(), stillDown = programsOf(fell.id).length;
+    check('14a. a click on a Start that came less than half a second ago starts nothing and says nothing', early !== null && stillDown === 0 && JSON.stringify(calmAfter) === JSON.stringify(calmBefore), { early, programs: stillDown, before: calmBefore, after: calmAfter });
+    if (again) await realClick(again);
+    const upAgain = await waitFor(`${fell.name} runs again`, [(id) => document.querySelector(`[data-stop-agent="${id}"]`) !== null, fell.id], 30_000);
+    await sleep(1_000);
+    const itsPrograms = programsOf(fell.id).length, ages = await ev(`window.__starts.ages`);
+    check('14b. the next click starts it, and its program runs', again !== null && upAgain && itsPrograms > 0 && ages.length >= 2 && ages.at(-1) >= 500, { again, upAgain, programs: itsPrograms, ages });
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
