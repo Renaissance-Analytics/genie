@@ -32,17 +32,32 @@ export async function windowsAway(gone, pages, say = console.log) {
     return ps !== '' && ps.split(',').every((x) => (x === 'True') === gone);
 }
 
+/** The windows of the Genie on this debugger port that can be seen or are covered, and with a handle given: that one goes to the foreground. */
+const FRONT = (port, handle) => `Add-Type 'using System;using System.Collections.Generic;using System.Runtime.InteropServices;public class Z{delegate bool E(IntPtr h,IntPtr p);
+[DllImport("user32.dll")]static extern bool EnumWindows(E e,IntPtr p);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();
+public static List<long> Of(int[] ids){var l=new List<long>();EnumWindows((h,p)=>{uint q;GetWindowThreadProcessId(h,out q);if(IsWindowVisible(h)&&!IsIconic(h)&&Array.IndexOf(ids,(int)q)>=0)l.Add(h.ToInt64());return true;},IntPtr.Zero);return l;}}'
+${handle ? `[void][Z]::SetForegroundWindow([IntPtr]${handle}); Start-Sleep -Milliseconds 500; [Z]::GetForegroundWindow().ToInt64() -eq ${handle}` : `$ids = [int[]]@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--remote-debugging-port=${port} *' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.ProcessId }); [Z]::Of($ids) -join ','`}`;
+const powershell = (script) => { const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000 }); return String(r.stdout).trim() || `no answer: ${String(r.stderr).trim().slice(0, 200)}`; };
+
 /**
- * On Windows a window that lies wholly behind another draws nothing, and its page is told that it is hidden. So the window of the Genie on this debugger
- * port goes over all others, or under them. Elsewhere nothing is needed: the windows stand side by side.
+ * On Windows a window that lies wholly behind another draws nothing, and its page is told that it is hidden and keeps the size it had. This brings the
+ * window of `page`, of the Genie on this debugger port, to the front, and says how many pictures it draws in a second then. Only the foreground does it:
+ * SetWindowPos answers True and the window stays where it was in the order (measured, Tynn #1718). A Genie can have several windows; the right one is the one
+ * whose page draws. Elsewhere nothing is moved: the windows stand side by side.
  */
-export function inFront(port, front, say = console.log) {
-    if (!WIN) return;
-    const script = `Add-Type 'using System;using System.Runtime.InteropServices;public class Z{[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int t,uint flags);}'
-$ids = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--remote-debugging-port=${port} *' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { $_.ProcessId })
-Get-Process -Id $ids | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [Z]::SetWindowPos($_.MainWindowHandle, [IntPtr]${front ? -1 : 1}, 0, 0, 0, 0, 0x13) }`;
-    const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000 });
-    say(`  the window on ${port} ${front ? 'over' : 'under'} the others: ${String(r.stdout).trim() || String(r.stderr).trim().slice(0, 200) || 'no answer'}`);
+export async function inFront(port, page, say = console.log) {
+    if (!WIN || await drawn(page) >= 10) return drawn(page);
+    const handles = powershell(FRONT(port)).split(',').filter((h) => /^[0-9]+$/.test(h));
+    for (const h of handles) {
+        const there = powershell(FRONT(port, h));
+        await sleep(1_500);
+        const n = await drawn(page);
+        say(`  window ${h} of the Genie on ${port} to the front: ${there}; the page draws ${n} pictures in a second`);
+        if (n >= 10) return n;
+    }
+    say(`  none of the ${handles.length} windows on ${port} makes the page draw`);
+    return 0;
 }
 /** How many pictures this page draws in a second: none where its window cannot be seen. */
 export const drawn = (page) => page.evaluate(() => new Promise((done) => { let n = 0, on = true; const f = () => { if (!on) return; n += 1; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => { on = false; done(n); }, 1_000); }));
