@@ -27,7 +27,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 const ID = '5f0c1a52-made-up-1718';
 
 describe('what the window hears', () => {
-    const door = async (promptWith: (...a: unknown[]) => unknown) => resourceDoor(cleanups as Array<() => Promise<void>>, {}, { host: { start: () => ({ ok: true }), stop: () => true, cancel: () => ({ ok: true }), resumeLimit: () => {}, prompt: () => true, answerApproval: () => ({ ok: false }), resolvePrompt: () => ({ ok: true }), promptWith } });
+    const door = async (promptWith: (...a: unknown[]) => unknown) => resourceDoor(cleanups as Array<() => Promise<void>>, {}, { host: { subscribe: () => () => {}, start: () => ({ ok: true }), stop: () => true, cancel: () => ({ ok: true }), resumeLimit: () => {}, prompt: () => true, answerApproval: () => ({ ok: false }), resolvePrompt: () => ({ ok: true }), promptWith } });
     it('the connection went after the message and before the answer: it is lost, not refused', async () => {
         const f = await door(() => new Promise(() => {})), c = await f.client();
         const answer = c.bridge.prompt('agent_a', 'hello', undefined, ID);
