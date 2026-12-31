@@ -90,6 +90,7 @@ describe('what the person sees', () => {
     it.each<[string, ProviderStep[], Partial<DeployItem>, boolean, string]>([
         ['again', [STEPS[2]!], {}, true, 'atlas wants to deploy web again'], ['a first deploy', [STEPS[2]!], {}, false, 'atlas wants to deploy web for the first time'],
         ['destroying', [STEPS[3]!], {}, true, 'atlas wants to destroy orders-old'], ['a cleanup', [STEPS[3]!], { by: { kind: 'genie' }, cleans: 'i-0' }, true, 'Clean up after the failed deploy of web'],
+        ['a cleanup after nobody knows what', [STEPS[3]!], { by: { kind: 'genie' }, cleans: 'i-0', unsure: true }, true, 'Clean up after the deploy of web'],
     ])('%s has its own title', (_what, steps, over, before, title) => { expect(deck(steps, over, before).item().title).toBe(title); });
 
     it('what the person planned, and what does not wait, is not on the Deck', () => {
@@ -124,6 +125,11 @@ describe('in a notice, whose height is set', () => {
         expect(stays).not.toContain('data-deploy-type');
         expect(button(stays, 'approve') !== '' && button(stays, 'reject') !== '').toBe(true);
         for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first']) expect(markupText(stays)).toContain(words);
+    });
+
+    it('what only the person can do first stands beside the answers, for Approve does nothing before it', () => {
+        const { scrolls, stays } = parts(deck(TWO, { first: [{ what: 'Add a payment method', pageUrl: 'https://cloud.example/pay' }] }).item());
+        expect([markupText(stays).includes('First: Add a payment method'), stays.includes('https://cloud.example/pay'), scrolls.includes('data-deploy-first')]).toEqual([true, true, false]);
     });
 
     it('why Approve is off is said only while a name is missing', () => {

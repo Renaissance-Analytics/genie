@@ -29,14 +29,14 @@ const spec = (env: TargetSpec['env'] = []): Want => ({ kind: 'be', spec: { name:
 
 /** This person lets agents deploy again and go back; at the start everything asks. */
 const AGAIN: OwnRules = { deeds: { again: 'alone', back: 'alone' } };
-interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string }
+interface Setup { how?: ConnectHow; target?: Partial<KeptTarget>; rules?: OwnRules; steps?: (want: Want) => ProviderStep[]; /** What the provider destroys besides. */ alsoDestroys?: ProviderRef; ports?: Partial<RunnerPorts>; dir?: string; /** This start's key for the marks. */ markKey?: string }
 
 function world(setup: Setup = {}) {
     const dir = setup.dir ?? mkdtempSync(join(tmpdir(), 'deploy-runner-'));
     if (setup.dir === undefined) dirs.push(dir);
     const clock = { now: NOW };
     /** What is there, and what was sent. `answer`: the status of a change, by its path. */
-    const cloud = { live: { commit: 'c-1' } as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
+    const cloud = { live: { commit: 'c-1' } as Record<string, string>, /** The variables it has: a state holds their marks. */ vars: {} as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
     const held = new Map<string, string>();
     const keychain = {
         get: async (n: SecretName): Promise<KeychainRead> => (held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
@@ -44,7 +44,7 @@ function world(setup: Setup = {}) {
         delete: async (n: SecretName): Promise<KeychainResult> => { held.delete(n); return { ok: true }; },
     };
     const sessions = new ProviderSessions({
-        now: () => clock.now, markKey: 'of this machine', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }),
+        now: () => clock.now, markKey: setup.markKey ?? 'of this machine', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }),
         fetch: (async (url: string, init: RequestInit) => {
             const path = new URL(url).pathname;
             if (init.method === 'GET') return new Response(JSON.stringify(path === '/me' ? { id: cloud.who } : cloud.live), { status: cloud.down ? 503 : cloud.signedOut && path !== '/me' ? 401 : 200 });
@@ -63,7 +63,7 @@ function world(setup: Setup = {}) {
         live: async (s, service) => {
             const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
             if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' };
-            return a.status === 200 ? { ok: true, live: { service, state: JSON.parse(a.text) as Record<string, string> } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
+            return a.status === 200 ? { ok: true, live: { service, state: { ...JSON.parse(a.text) as Record<string, string>, ...Object.fromEntries(Object.entries(cloud.vars).map(([n, v]) => [n, s.mark(n, v)])) } } } : { ok: false, why: 'unreachable', reason: 'The provider did not answer.' };
         },
         plan: async (_s, want) => ({ ok: true, plan: { trial: cloud.trial, first: cloud.first, steps: want.kind === 'destroy' ? [...want.refs, ...(setup.alsoDestroys ? [setup.alsoDestroys] : [])].map((r) => step('destroy', { kind: r.kind, name: r.name, providerId: r.id })) : (setup.steps ?? (() => [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' }, { with: { commit: want.kind === 'deploy' ? want.commit : 'c-2' } })]))(want) } }),
         apply: async (s, one, ports) => {
@@ -408,6 +408,39 @@ describe('when a step fails', () => {
     });
 });
 
+/** Asked for by the review: what is not known never leads to destroying, and what still uses a thing is said before it is destroyed. */
+describe('a cleanup never goes alone, though the person lets it,', () => {
+    const rules: OwnRules = { deeds: { tidy: 'alone' } }, app = { kind: 'app', name: 'shop' } as const, old = { ...app, providerId: APP.id };
+    const run = async (steps: ProviderStep[], stopsAt: string, status: number, target: Partial<KeptTarget> = {}) => {
+        const w = world({ steps: () => steps, rules, target }), at = await waiting(w);
+        w.cloud.answer = (path) => (path === stopsAt ? status : 200);
+        at.runner.approve(at.id, person);
+        await at.runner.quiet('tgt-1');
+        await at.runner.quiet('tgt-1');
+        return { w, item: at.item()!, cleanup: at.runner.items().find((i) => i.cleans === at.id)!, destroyed: w.cloud.sent.filter((p) => p.startsWith('/destroy')) };
+    };
+
+    it('when no answer came to a step: nobody knows how that deploy ended, and it says so', async () => {
+        const { item, cleanup, destroyed } = await run([make('orders'), make('cache', 'cache')], '/create/cache', 0, { service: null });
+        expect([item.state, destroyed, cleanup.state]).toEqual(['unknown', [], 'waiting']);
+        expect(cleanup.said).toBe('Genie does not know how that deploy ended. Look at the provider first.');
+        expect(JSON.stringify([cleanup.said, cleanup.why])).not.toMatch(/fail/);
+    });
+
+    it.each<[string, ProviderStep]>([['a variable of it', step('set-env', old)], ['a setting of it, that names no id', step('update', app)]])('when it changed what was there before, %s: that is named as what may still use it', async (_what, change) => {
+        const { item, cleanup, destroyed } = await run([make('orders'), change, make('cache', 'cache')], '/create/cache', 422);
+        expect([item.state, destroyed, cleanup.state]).toEqual(['failed', [], 'waiting']);
+        expect(cleanup.said).toBe('That deploy changed shop, which was there before. It may still use what this destroys.');
+    });
+
+    it('CONTROL: when it changed only what it had made itself, or a change was refused, it goes alone', async () => {
+        const own = await run([make('orders'), make('shop', 'app'), step('update', app), make('cache', 'cache')], '/create/cache', 422, { service: null });
+        expect([own.destroyed, own.cleanup.state]).toEqual([['/destroy/shop', '/destroy/orders'], 'done']);
+        const refused = await run([make('orders'), step('update', old)], '/update/shop', 422);
+        expect([refused.destroyed, refused.cleanup.state]).toEqual([['/destroy/orders'], 'done']);
+    });
+});
+
 describe('what the provider works on', () => {
     it('it is looked at until it has ended', async () => {
         const w = world(), runner = await w.start();
@@ -468,6 +501,58 @@ describe('secret values', () => {
         runner.approve(id, person);
         await runner.quiet('tgt-1');
         expect([runner.items()[0]!.said, next.cloud.sent]).toEqual(['Genie does not have the value of DATABASE_URL any more. Give it again.', []]);
+    });
+});
+
+/** Asked for by the review: a paid database was made before the first value was missed. */
+describe('after a restart', () => {
+    const env = [{ name: 'DATABASE_URL', mark: 'x', secret: true }, { name: 'PORT', mark: 'x', secret: false }], values = { DATABASE_URL: SECRET, PORT: '80' };
+    const restarted = async (first: Setup, second: Setup = {}, want: Want = spec(env), vars: Record<string, string> = {}) => {
+        const w = world(first);
+        w.cloud.vars = vars;
+        const { id } = await waiting(w, want, want.kind === 'be' ? values : undefined), next = world({ ...first, ...second, dir: w.dir });
+        next.cloud.vars = vars;
+        await next.accounts.connect({ ...w.accounts.list()[0]! }, 'the-key-of-the-team');
+        const runner = await next.start();
+        expect(runner.approve(id, person)).toEqual({ ok: true });
+        await runner.quiet('tgt-1');
+        return { next, id, items: runner.items() };
+    };
+    const setUrl = (over: Partial<ProviderStep> = {}) => step('set-env', { kind: 'app', name: 'DATABASE_URL' }, over);
+
+    it('nothing is made while a later step lacks its value, and it says which to give again', async () => {
+        const { next, id, items } = await restarted({ steps: () => [make('orders'), setUrl(), step('deploy', { kind: 'app', name: 'shop' })] });
+        expect(next.cloud.sent).toEqual([]);
+        expect(items).toMatchObject([{ id, state: 'waiting', said: 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.', steps: [{ state: 'not-started' }, { state: 'not-started' }, { state: 'not-started' }] }]);
+    });
+
+    it('steps that say which values they ask for: only those count', async () => {
+        const one = await restarted({ steps: () => [make('orders'), setUrl({ asks: ['DATABASE_URL'] })].map((s) => ({ asks: [], ...s })) });
+        expect([one.next.cloud.sent, one.items[0]!.said]).toEqual([[], 'Genie does not have the value of DATABASE_URL any more. Give it again.']);
+        const none = await restarted({ steps: () => [make('orders')].map((s) => ({ asks: [], ...s })) });
+        expect([none.next.cloud.sent, none.items[0]!.state]).toEqual([['/create/orders'], 'done']);
+    });
+
+    it('a step gets no value that it did not say it asks for', async () => {
+        const w = world({ steps: () => [setUrl({ asks: ['PORT'] })] }), { runner, id, item } = await waiting(w, spec(env), values);
+        runner.approve(id, person);
+        await runner.quiet('tgt-1');
+        expect([w.cloud.sent, item()!.said]).toEqual([[], 'Genie did not send this: the plan did not say that this step needs the value of DATABASE_URL.']);
+    });
+
+    it('with another key for the marks: what the values are is not compared, they are asked for', async () => {
+        const { next, items } = await restarted({ steps: () => [setUrl()] }, { markKey: 'another' }, spec(env), { PORT: '80' });
+        expect([next.cloud.sent, items[0]!.said]).toEqual([[], 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.']);
+    });
+
+    it('with another key, and no values in it: it is made anew, and nobody is told that something changed', async () => {
+        const { next, items } = await restarted({ rules: { deeds: { again: 'ask' } } }, { markKey: 'another' }, again('c-2'), { PORT: '80' });
+        expect([next.cloud.sent, items.map((i) => [i.state, i.said])]).toEqual([[], [['waiting', 'Genie was started again, so this plan was made anew. Nothing was done. Look at it again.']]]);
+    });
+
+    it('CONTROL: with the same key what was approved is done', async () => {
+        const { next, items } = await restarted({ rules: { deeds: { again: 'ask' } } }, {}, again('c-2'), { PORT: '80' });
+        expect([next.cloud.sent, items[0]!.state]).toEqual([['/deploy/shop'], 'done']);
     });
 });
 
