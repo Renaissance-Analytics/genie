@@ -4,7 +4,7 @@ import { parseIssueQueue, performIssueAction, type IssueOp } from '../src/core/t
 import { TRIAGE_LOOK, TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { ICON_NAMES } from '../src/renderer/icons.js';
 import { ISSUE_TYPE_LOOK } from '../src/core/tynn-issues.js';
-import { Button } from '@particle-academy/react-fancy';
+import { fancyPaint, paintOf } from './helpers/fancy-paint.js';
 import { markupText } from './helpers/markup-text.js';
 
 /**
@@ -312,10 +312,7 @@ describe('the tab\'s nav', () => {
 });
 
 describe('a button that can be pressed looks like one (Tynn #1720)', () => {
-    /** The classes that paint: backgrounds, text colours and borders, at any state or look; sizes are left out. */
-    const paint = (html: string) => (html.match(/class="([^"]*)"/)?.[1] ?? '').split(/[ ]+/)
-        .filter((c) => /^(?:[a-z-]+:)*(?:bg|text|border)-/.test(c) && !/text-(?:[[][0-9]|xs|sm|base|left|center)/.test(c)).sort();
-    const violet = paint(renderToStaticMarkup(<Button color="violet" size="sm">send</Button>));
+    const violet = fancyPaint('violet', 'sm');
 
     it.each([
         ['Save', 'data-issue-action="save"', { open: 'i1' }],
@@ -325,6 +322,6 @@ describe('a button that can be pressed looks like one (Tynn #1720)', () => {
         ['New issue', 'data-issues-new', {}],
     ])('%s carries the paint of Genie’s main buttons, and nothing over it', (_word, attr, props) => {
         expect(violet.length).toBeGreaterThan(0);
-        expect(paint(tag(render(props), attr))).toEqual(violet);
+        expect(paintOf(tag(render(props), attr))).toEqual(violet);
     });
 });

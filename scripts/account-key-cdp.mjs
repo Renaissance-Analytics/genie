@@ -125,6 +125,24 @@ async function type(selector, words) {
     await p.send('Input.insertText', { text: words });
     return until(() => p.evaluate((s, w) => document.querySelector(s)?.value === w, selector, words), 5_000);
 }
+const QUIET = '[data-system-icon="DoNotDisturb"]';
+/** The window in one width and one theme, with the mouse away from every button. */
+const inLook = async (page, width, look) => {
+    await page.size(width, 900);
+    await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, look);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 896, button: 'none' });
+    await sleep(500);
+};
+/** How a button of one sign is drawn: its own ground, the sign's colour, and the contrast between the two as the screen has them. */
+const signOf = (page, selector) => page.evaluate((s) => {
+    const el = [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().width > 0), sign = el?.querySelector('svg');
+    if (!sign) return null;
+    const dot = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = (colour) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = colour; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+    const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect(), ground = rgba(cs.backgroundColor), ink = rgba(getComputedStyle(sign).color), [a, b] = [light(ground), light(ink)];
+    return { ground: ground.join(), ink: ink.join(), filled: ground[3] === 255, contrast: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, opacity: cs.opacity, size: `${Math.round(r.width)}x${Math.round(r.height)}` };
+}, selector);
 const LOOKS = [1440, 480].flatMap((width) => ['light', 'dark'].map((look) => ({ width, look }))), WIDE = LOOKS.slice(0, 2);
 /** The state in every look, one picture each: that it is drawn, that nothing runs out of its box (`fits`), and that it still stands after the picture. */
 async function pictures(name, selector, { looks = LOOKS, fits = true, page = p } = {}) {
@@ -378,6 +396,19 @@ try {
         const why = await until(async () => [await text(p, CHAT), await text(p, PAGE)].find((said) => /cannot read the key of Console work/.test(said ?? '')) ?? null, 60_000);
         check(why !== null && agentRuns().length === before && book().active === id, '11-the-agent-does-not-start-says-why-and-stays-on-its-account', why ?? `CHAT ${await text(p, CHAT)} PAGE ${await text(p, PAGE)}`);
         await pictures('11b-agent-does-not-start', PAGE, { fits: false });
+        // Two square buttons that are meant to stand out (Tynn #1720): Restart of an agent that is Broken, and Do not disturb while it is on.
+        await click(QUIET);
+        check(await has(p, `${QUIET}[data-dnd="on"]`, 15_000), '11c-control-do-not-disturb-is-on');
+        for (const { width, look } of WIDE) {
+            await inLook(p, width, look);
+            for (const [name, selector] of [['restart-of-a-broken-agent', RESTART], ['do-not-disturb-that-is-on', QUIET]]) {
+                const drawn = await signOf(p, selector);
+                check(drawn !== null && drawn.opacity === '1' && drawn.filled && drawn.contrast >= 3 && drawn.size === '24x24', `11c-${name}-is-filled-and-its-sign-is-read-${look}`, JSON.stringify(drawn));
+            }
+            await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-11c-both-stand-out-${width}-${look}.png`));
+        }
+        await click(QUIET);
+        check(await has(p, `${QUIET}[data-dnd="off"]`, 15_000), '11c-control-do-not-disturb-is-off-again');
         check(await answersAgain(), '11-control-the-keychain-answers-again');
         await go(SETTINGS);
         await click(`${row(id)} [data-action="account-key-again"]`);
