@@ -48,8 +48,13 @@ export async function fileIsTracked(root: string, relativePath: string): Promise
 }
 
 /** The first setting because of which git may not run here, by its name; `null` where it may (Tynn #1686). */
-export function unknownGitSetting(_cwd: string): Promise<string | null> {
-    return Promise.resolve(null);
+export async function unknownGitSetting(cwd: string): Promise<string | null> {
+    if (await gitMayRun(cwd)) return null;
+    const key = unsafeGitKeys(await folderGitConfig(cwd))[0]?.key;
+    if (key === undefined) return null;
+    // Between its first and its last word some name an address, which can hold a password.
+    const first = key.slice(0, key.indexOf('.')), last = key.slice(key.lastIndexOf('.') + 1);
+    return /[@:]/.test(key) ? `${first}.….${last}` : key;
 }
 
 /** Git runs in a trusted workspace, and in any other folder whose git config holds nothing that could run something. */

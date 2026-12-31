@@ -32,6 +32,7 @@ import {
     type SourceAnalysis,
     type SourceKind,
     type WizardDraft,
+    remoteUnread,
 } from '../../core/envelope-plan.js';
 
 /**
@@ -161,9 +162,10 @@ export function ReposStepView({ draft, onPatch, onMode, onPrimary, github = null
                                         <td>
                                             {options.length > 0 ? (
                                                 <Select list={options.map((o) => ({ value: o, label: SOURCE_LABEL[o] }))} value={r.source} onValueChange={(v) => onPatch(r.key, { source: v as RepoSource })} aria-label={`Where ${r.name} comes from`} />
-                                            ) : (
+                                            ) : r.unread ? null : (
                                                 <span data-no-source="" className="text-[var(--danger)]">No remote to clone from</span>
                                             )}
+                                            {r.unread ? <span data-remote-unread="" className={`block max-w-72 text-xs ${options.length > 0 ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{remoteUnread(r.unread)}</span> : null}
                                             {r.source === 'origin' && r.originUrl ? <span className={`block break-all font-mono text-[10px] ${muted}`}>{r.originUrl}</span> : null}
                                         </td>
                                     </tr>
