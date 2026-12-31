@@ -130,37 +130,43 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
-    // THE BAR while the chat's edge is dragged back and forth over the width where its words turn into icons.
-    await p.size(1440, 900); await tab('alone'); await settled(1);
+    // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
+    // in a wide window, and the arrow keys. (The mouse is taken by the site beside the edge: Tynn #1698.)
+    await p.size(1720, 900); await sleep(500); await settled(2);
     const bar = () => p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
-        const b = document.querySelector('[data-site-bar]'), at = b.getBoundingClientRect(), two = ['open-in-your-browser', 'pop'].map((action) => b.querySelector(`[data-site-action="${action}"]`));
+        const b = [...document.querySelectorAll('[data-site-bar]')].find((x) => x.getBoundingClientRect().width > 0), at = b.getBoundingClientRect(), two = ['open-in-your-browser', 'pop'].map((action) => b.querySelector(`[data-site-action="${action}"]`));
         const pop = two[1].getBoundingClientRect(), icons = two.filter((x) => x.innerText.trim() === '').length, edge = (x) => getComputedStyle(x);
         done({
-            wide: Math.round(at.width), icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round(document.querySelector('[data-site-panel-box]').getBoundingClientRect().top),
+            wide: Math.round(at.width), icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round([...document.querySelectorAll('[data-site-panel-box]')].find((x) => x.getBoundingClientRect().width > 0).getBoundingClientRect().top),
             named: two.every((x) => (x.innerText.trim() || (x.getAttribute('aria-label') ?? '')) !== '' && (x.getAttribute('title') ?? '') !== ''), bordered: two.every((x) => parseFloat(edge(x).borderTopWidth) > 0 && edge(x).borderTopColor !== 'rgba(0, 0, 0, 0)'),
         });
     }))));
-    const grip = await p.evaluate(() => { const b = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + 300 }; }), before = await bar(), seenAt = [before];
-    const mouse = (type, x) => p.send('Input.dispatchMouseEvent', { type, x, y: grip.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1 });
-    const to = async (wide) => { await mouse('mouseMoved', grip.x - (before.wide - wide)); const now = await bar(); seenAt.push(now); return now; };
-    await mouse('mousePressed', grip.x);
-    const turns = [];
-    for (let round = 0; round < 2; round += 1) {
-        for (let w = 560; w >= 430; w -= 5) { const was = seenAt.at(-1).icons, now = await to(w); if (now.icons !== was) turns.push(['icons', now.wide]); }
-        for (let w = 435; w <= 560; w += 5) { const was = seenAt.at(-1).icons, now = await to(w); if (now.icons !== was) turns.push(['words', now.wide]); }
-    }
-    // Held in the band, a hand that is not still changes nothing.
-    const kept = [];
-    await to(560); for (const w of [488, 472, 488, 472, 488]) kept.push((await to(w)).icons);
-    await to(440); for (const w of [488, 472, 488, 472, 488]) kept.push((await to(w)).icons);
-    const small = await to(440); await p.shot(join(OUT, '6-dragged-to-icons-1440.png'));
-    await to(560); await mouse('mouseReleased', grip.x - (before.wide - 560));
-    check(small.wide <= 445 && small.icons === 2 && before.icons === 0, '2c-CONTROL-the-edge-was-dragged', words([before, small]));
-    check(turns.length === 4 && turns.every(([what, at], i) => (i % 2 === 0 ? what === 'icons' && at < 470 && at >= 460 : what === 'words' && at >= 490 && at < 500)), '2d-it-turns-once-each-way', words(turns));
-    check(words(kept) === words([0, 0, 0, 0, 0, 2, 2, 2, 2, 2]), '2e-a-hand-that-is-not-still-changes-nothing', words(kept));
+    const before = await bar(), seenAt = [before], turns = [];
+    await p.evaluate(() => { document.querySelector('[data-chat-resize]').focus({ preventScroll: true }); return true; });
+    /** One press: the edge goes 16 px, each of the two bars 8. */
+    const press = async (key) => {
+        for (const type of ['rawKeyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'ArrowLeft' ? 37 : 39 });
+        const was = seenAt.at(-1), now = await bar(); seenAt.push(now);
+        if (now.icons !== was.icons) turns.push([now.icons > was.icons ? 'icons' : 'words', now.wide]);
+        return now;
+    };
+    const go16 = async (key, there) => { for (let n = 0; n < 60 && !there(seenAt.at(-1).wide); n += 1) await press(key); return seenAt.at(-1); };
+    const smaller = (to) => go16('ArrowLeft', (w) => w < to), widened = (to) => go16('ArrowRight', (w) => w >= to);
+    await widened(550); turns.length = 0;
+    for (let round = 0; round < 2; round += 1) { await smaller(446); await widened(550); }
+    const turned = [...turns];
+    // Back and forth inside the band, nothing changes.
+    const kept = [], hand = async (...keys) => { for (const key of [null, ...keys, ...keys]) { const now = key ? await press(key) : seenAt.at(-1); kept.push([now.wide, now.icons]); } };
+    await smaller(490); await hand('ArrowLeft', 'ArrowRight');
+    const small = await smaller(446); await p.shot(join(OUT, '6-icons-1720.png'));
+    await widened(470); await hand('ArrowRight', 'ArrowLeft');
+    const wide = await widened(550); await p.shot(join(OUT, '6-words-1720.png'));
+    check(small.wide <= 445 && small.icons === 2 && wide.wide >= 550 && wide.icons === 0, '2c-CONTROL-the-edge-was-moved', words([before, small, wide]));
+    check(turned.length === 4 && turned.every(([what, at], i) => (i % 2 === 0 ? what === 'icons' && at < 470 && at >= 460 : what === 'words' && at >= 490 && at < 500)), '2d-it-turns-once-each-way', words(turned));
+    check(kept.length === 10 && kept.every(([at, icons], i) => at >= 470 && at < 490 && icons === (i < 5 ? 0 : 2)), '2e-back-and-forth-in-between-changes-nothing', words(kept));
     const still = (k) => [...new Set(seenAt.map((n) => n[k]))];
     check(['high', 'fromTheRight', 'down', 'page'].every((k) => still(k).length === 1) && seenAt.every((n) => n.named && n.bordered && n.icons !== 1), '2f-nothing-jumps-and-each-has-its-name-and-its-border', words({ high: still('high'), fromTheRight: still('fromTheRight'), down: still('down'), page: still('page'), named: still('named'), bordered: still('bordered') }));
-    check(await settled(1) !== null, '2g-its-page-is-in-its-box-afterwards', words(await look(p)));
+    check(await settled(2) !== null, '2g-its-page-is-in-its-box-afterwards', words(await look(p)));
     await p.size(...SIZES[0]); await sleep(500);
 
     // THE SIDEBAR while a site is shown: a press in its rightmost pixels, where the page used to lie.
