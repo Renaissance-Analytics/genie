@@ -1,7 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { renameOverSync } from '../core/atomic-rename.js';
 import { KEYS_SHOWN, type KeysRead } from '../core/deploy-keys.js';
 import { billChange } from '../core/deploy-estimate.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
@@ -10,6 +7,7 @@ import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit
 import { asReached, repositoryAt } from './deploy-branch.js';
 import { handleOf } from './deploy-connect.js';
 import { approvalClass, canonicalJson, type ApprovalClass, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
+import { keptList, notRead, type KeptList } from './deploy-kept.js';
 import { ProviderProblem, type Applied, type ApplyPorts, type PersonFirst, type ProviderAdapter, type ProviderRef, type ProviderStep, type Want } from './deploy-provider.js';
 import type { KeyLook } from './deploy-keys.js';
 import type { AccountHandle, ProviderSessions } from './deploy-session.js';
@@ -132,16 +130,24 @@ export class DeployRunner {
     readonly #stop = new AbortController();
     readonly #values = new Map<string, Values>();
     readonly #turns = new Map<string, Promise<void>>();
-    #items: readonly DeployItem[];
+    readonly #file: KeptList<DeployItem>;
+    #items: readonly DeployItem[] = [];
+    /** Its file was read. Until then nothing new is taken on, for it could not be kept. */
+    #loaded = false;
 
     constructor(ports: RunnerPorts) {
         this.#ports = ports;
         this.#now = () => ports.now?.() ?? Date.now();
         this.#approvals = new ApprovalBook(this.#now);
-        this.#items = this.#load();
+        this.#file = keptList(ports.file, 'items', isItem);
+        this.#load();
     }
 
+    /** Null, or why nothing can be planned: the list of plans is there and cannot be read. */
+    problem(): string | null { return this.#load() ? null : notRead('its list of deployment plans', this.#ports.file); }
+
     items(workspaceId?: string): readonly DeployItem[] {
+        this.#load();
         return workspaceId === undefined ? this.#items : this.#items.filter((i) => i.workspaceId === workspaceId);
     }
 
@@ -158,6 +164,8 @@ export class DeployRunner {
 
     /** From an agent or the person. Nothing is changed by it but what the person's rules let go alone. `hash`: only when it is still this plan. */
     async propose(ask: DeployAsk, hash?: string): Promise<Proposed> {
+        const unread = this.problem();
+        if (unread !== null) return { kind: 'refused', reason: unread };
         const values = ask.values ?? {}, read = await this.#read(ask, values);
         if (read.ok && hash !== undefined && read.plan.steps.length > 0 && read.plan.hash !== hash) return { kind: 'refused', reason: 'It is not as it was when this was planned. Plan it again.' };
         return read.ok ? this.#post(ask, read, values, null) : { kind: 'refused', reason: read.reason };
@@ -201,7 +209,7 @@ export class DeployRunner {
 
     async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want'>, values: Values): Promise<Reading | No> {
         const { sessions, accounts, targets } = this.#ports, target = targets.get(ask.targetId);
-        if (!target || target.workspaceId !== ask.workspaceId) return no('There is no such place to deploy to in this workspace.');
+        if (!target || target.workspaceId !== ask.workspaceId) return no(targets.problem() ?? 'There is no such place to deploy to in this workspace.');
         const account = accounts.forWorkspace(ask.workspaceId).find((a) => a.id === target.accountId && a.provider === target.provider);
         if (!account) return no('This workspace may not use the cloud account of this service.');
         if (account.status === 'sign-in-again') return no(`Sign in to ${account.label} again.`);
@@ -427,21 +435,22 @@ export class DeployRunner {
     #keep(items: readonly DeployItem[]): void {
         this.#items = items;
         try {
-            mkdirSync(dirname(this.#ports.file), { recursive: true });
-            writeFileSync(`${this.#ports.file}.tmp`, JSON.stringify({ items }), { mode: 0o600 });
-            renameOverSync(`${this.#ports.file}.tmp`, this.#ports.file);
+            this.#file.set(items);
         } catch (error) { this.#ports.log(`deploy: its items were not kept: ${words(error)}`); }
         try { this.#ports.changed(); } catch (error) { this.#ports.log(`deploy: ${words(error)}`); }
     }
 
     /** What was under way when Genie ended: nobody here saw the end. */
-    #load(): DeployItem[] {
-        let kept: unknown;
-        try { kept = (JSON.parse(readFileSync(this.#ports.file, 'utf8')) as { items?: unknown }).items; } catch { return []; }
-        return (Array.isArray(kept) ? kept : []).filter(isItem).map((i) => (i.state !== 'running' ? i : {
+    #load(): boolean {
+        if (this.#loaded) return true;
+        const kept = this.#file.get();
+        if (kept === null) return false;
+        this.#loaded = true;
+        this.#items = kept.map((i) => (i.state !== 'running' ? i : {
             ...i, state: 'unknown', said: 'Genie was closed while this was under way. Look at the provider for what was done.', endedAt: this.#now(),
             steps: i.steps.map((s) => (s.state === 'working' ? { ...s, state: 'unknown' } : s)),
         }));
+        return true;
     }
 
     async #record(item: DeployItem, actor: AuditActor, action: string, result: string, approvalId: string | null = null, requestId?: string): Promise<boolean> {
