@@ -34,6 +34,8 @@ const LONG_ACCOUNT = 'Riverside Print Works, shared storefront team', SECOND_ACC
 
 const FILES = {
     'README.md': '# Storefront\n\nThe shop of Riverside Print Works.\n', '.gitignore': '.ai/compliance/\n',
+    // A file of the person's where Genie's folder for Cursor has to be (Tynn #1779).
+    '.cursor': 'Kept from the old editor.\n',
     'src/orders/list.ts': 'export const list = (orders: readonly { id: string; total: number }[]) => orders.map((o) => o.id);\n',
     'src/orders/total.ts': 'export const total = (prices: readonly number[]) => prices.reduce((sum, price) => sum + price, 0);\n',
     'src/checkout/summary.ts': 'export const summary = (count: number, total: number) => `${count} items, ${total}`;\n',
