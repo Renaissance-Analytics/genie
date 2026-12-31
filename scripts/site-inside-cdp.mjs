@@ -173,24 +173,37 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
-    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size: in one drag first over the chat, so that
-    // there is room to go back, then over the site; let go there, and the mouse moves on without a button.
+    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size. While the edge is under the mouse nothing is
+    // over the site; past the edge's stop the mouse is, and is let go there.
     await p.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_500); await settled(2);
     const mouse = await systemMouse(p), Y = 420;
     const edgeAt = () => p.evaluate(() => { const b = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return Math.round(b.left + b.width / 2); });
     /** What lies there: a site, or Genie. */
     const under = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, Y]);
-    const from = await edgeAt(); mouse.move(from, Y);
-    const on = await until(() => p.evaluate(() => document.querySelector('[data-chat-resize]').matches(':hover')), 5_000, 100); mouse.down(); await sleep(200);
-    mouse.move(from + 120, Y); await sleep(500);
-    // Far into the site, all at once. The chat has a greatest width, so the edge may stop before the mouse does.
-    const room = { on, from, went: await edgeAt() }, to = from - 20, over = await under(to);
+    /** Where the edge would stand at the width that is kept. */
+    const keptAt = () => p.evaluate(() => window.innerWidth - Number(localStorage.getItem('genie.chat.dockWidth')));
+    const arrow = async (key, times) => {
+        await p.evaluate(() => { document.querySelector('[data-chat-resize]').focus({ preventScroll: true }); return true; });
+        for (let n = 0; n < times; n += 1) for (const type of ['rawKeyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: key === 'ArrowLeft' ? 37 : 39 });
+        await sleep(300); return edgeAt();
+    };
+    // The chat at its widest, by the keyboard: there the edge stops. Two presses back, so that the drag has a way to it.
+    const stop = await arrow('ArrowLeft', 60), from = await arrow('ArrowRight', 2);
+    // The edge is 6 px wide, and a window's own frame can put the mouse a little beside where it was sent: it is on the edge before it presses.
+    let aim = null;
+    for (const by of [0, -3, 3, -6, 6]) { mouse.move(from + by, Y); await sleep(300); if (await p.evaluate(() => document.querySelector('[data-chat-resize]').matches(':hover'))) { aim = by; break; } }
+    mouse.down(); await sleep(200);
+    mouse.move(from + 40, Y); await sleep(500);
+    const carried = await edgeAt(), to = stop - 60, over = await under(to);
+    check(aim !== null && from === stop + 32 && Math.abs(carried - from - 40) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ stop, from, aim, carried, to, over }));
     mouse.move(to, Y); await sleep(500);
-    const there = { to, went: await edgeAt() }; mouse.up(); await sleep(300);
-    mouse.move(to + 40, Y); await sleep(500);
+    const past = await edgeAt(); mouse.up(); await sleep(500);
+    // Nothing has moved since: only the letting go itself can have been heard.
+    const saved = await keptAt(); mouse.move(stop + 60, Y); await sleep(500);
     const stays = await edgeAt();
-    check(Boolean(on) && Math.abs(room.went - from - 120) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ room, over }));
-    check(there.went <= from + 8 && there.went >= to - 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
+    check(Math.abs(past - stop) <= 1, '7-the-chats-edge-goes-to-its-stop-while-the-mouse-goes-on-over-the-site', words({ stop, past }));
+    check(Math.abs(saved - stop) <= 1, '7c-it-is-let-go-over-the-site-and-its-width-is-kept-at-once', words({ stop, from, saved }));
+    check(Math.abs(stays - stop) <= 1, '7d-and-it-stays-there-when-the-mouse-comes-back', words({ stop, stays }));
     const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
     mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
     check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
