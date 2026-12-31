@@ -70,7 +70,10 @@ describe('a day', () => {
         const w = await open({ page: pageOf({ places: [], accounts: [] }), answers: (what) => (what.do === 'connect' ? { ok: true, accountId: 'a-9' } : { ok: true }) });
         await click(q('[data-provider="render"]'));
         await type(q('input[type="password"]'), KEY);
+        await type(q('input[name="key-ends"]'), '2027-03-04');
         await click(q('[data-action="connect-key"]'));
+        // It works until that day is over here: a day alone is midnight in UTC, the evening before.
+        expect(w.acts).toMatchObject([{ do: 'connect', expiresAt: '2027-03-05T04:59:00.000Z' }]);
         await w.show(pageOf({ accounts: [account({ id: 'a-9', label: 'New team', expiresAt: '2027-03-04' })] }));
         expect(q('[data-deploy-connected="a-9"]')!.textContent).toContain(`it ends on ${said(2027, 2, 4, true)}`);
     });
