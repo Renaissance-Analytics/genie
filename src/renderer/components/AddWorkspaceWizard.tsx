@@ -32,6 +32,8 @@ import {
     type SourceAnalysis,
     type SourceKind,
     type WizardDraft,
+    cloneItYourself,
+    remoteUnread,
 } from '../../core/envelope-plan.js';
 
 /**
@@ -49,6 +51,9 @@ const primaryButton = 'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs fo
 const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs ${on ? `border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
 const muted = 'text-xs text-[var(--fg-3)]';
 const table = 'w-full border-collapse text-xs [&_td]:border-t [&_td]:border-[var(--border-1)] [&_td]:px-2 [&_td]:py-1.5 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold [&_th]:text-[var(--fg-3)]';
+/** The repos table in a narrow dialog: where a repository comes from goes under it, over the whole width. */
+const reposTable = `${table} @max-[36rem]:block @max-[36rem]:[&>*]:block`;
+const reposRow = (hosts: boolean) => `@max-[36rem]:grid ${hosts ? '@max-[36rem]:grid-cols-[2rem_3rem_minmax(0,1fr)_minmax(0,1fr)]' : '@max-[36rem]:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.5fr)]'}`;
 const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-0)] px-2 py-1';
 
 export const WIZARD_STEPS = ['Source', 'Repos', 'Knowledge', 'Workspace'] as const;
@@ -142,35 +147,36 @@ export function ReposStepView({ draft, onPatch, onMode, onPrimary, github = null
                         Each becomes a git submodule under <span className="font-mono">repos/</span>. <strong>Origin</strong> clones it from its remote; <strong>Local</strong> from the folder on disk{canFork ? <>; <strong>Fork</strong> forks it on GitHub into the account you choose, and the fork becomes the submodule</> : null}.
                         {exploding ? ' The host is the repo the workspace builds; the rest are packages it uses.' : ''}
                     </p>
-                    <table className={table}>
+                    <div className="@container"><table className={reposTable}>
                         <thead>
-                            <tr><th /> {exploding ? <th>Host</th> : null}<th>Source</th><th>repos/&lt;name&gt;</th><th>From</th></tr>
+                            <tr className={reposRow(exploding)}><th /> {exploding ? <th>Host</th> : null}<th>Source</th><th>repos/&lt;name&gt;</th><th className="@max-[36rem]:hidden">From</th></tr>
                         </thead>
                         <tbody>
                             {draft.repos.map((r) => {
                                 const options = sourceOptions(r, draft.staged, canFork);
                                 return (
-                                    <tr key={r.key} data-repo-row={r.key}>
+                                    <tr key={r.key} data-repo-row={r.key} className={reposRow(exploding)}>
                                         <td><input type="checkbox" aria-label={`Include ${r.relPath}`} checked={r.included} onChange={(e) => onPatch(r.key, { included: e.target.checked })} /></td>
                                         {exploding ? <td><input type="radio" name="wizard-host" aria-label={`${r.name} is the host`} checked={r.included && r.name.trim() === draft.primary} disabled={!r.included} onChange={() => onPrimary(r.name.trim())} /></td> : null}
                                         <td>
-                                            <span className="font-mono">{r.relPath === '.' ? '(this folder)' : `${r.relPath}/`}</span>
+                                            <span className="font-mono [overflow-wrap:anywhere]">{r.relPath === '.' ? '(this folder)' : `${r.relPath}/`}</span>
                                             {r.headRef ? <span className={`block ${muted}`}>@{r.headRef}</span> : null}
                                         </td>
-                                        <td><input data-repo-name={r.key} aria-label={`Name for ${r.relPath}`} value={r.name} onChange={(e) => onPatch(r.key, { name: e.target.value })} className={`${field} font-mono`} /></td>
-                                        <td>
+                                        <td><input data-repo-name={r.key} aria-label={`Name for ${r.relPath}`} value={r.name} onChange={(e) => onPatch(r.key, { name: e.target.value })} className={`${field} font-mono @max-[36rem]:w-full`} /></td>
+                                        <td className="@max-[36rem]:col-[2/-1] @max-[36rem]:!border-t-0">
                                             {options.length > 0 ? (
                                                 <Select list={options.map((o) => ({ value: o, label: SOURCE_LABEL[o] }))} value={r.source} onValueChange={(v) => onPatch(r.key, { source: v as RepoSource })} aria-label={`Where ${r.name} comes from`} />
-                                            ) : (
+                                            ) : r.unread ? null : (
                                                 <span data-no-source="" className="text-[var(--danger)]">No remote to clone from</span>
                                             )}
+                                            {r.unread ? <span data-remote-unread="" className={`block max-w-72 text-xs [overflow-wrap:anywhere] @max-[36rem]:max-w-none ${options.length > 0 ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{remoteUnread(r.unread)}{draft.staged && options.length === 0 ? ` ${cloneItYourself(r.name)}` : ''}</span> : null}
                                             {r.source === 'origin' && r.originUrl ? <span className={`block break-all font-mono text-[10px] ${muted}`}>{r.originUrl}</span> : null}
                                         </td>
                                     </tr>
                                 );
                             })}
                         </tbody>
-                    </table>
+                    </table></div>
                 </>
             )}
             {forking && github ? (

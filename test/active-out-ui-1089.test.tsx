@@ -27,12 +27,13 @@ describe('the held agent\'s chat line', () => {
         messages: [], ...(activeOut ? { activeOut } : {}),
     } as ChatThread);
 
-    it('says the active account is out and which has room, with one "Switch to" for it', () => {
+    it('says the active account is out and which has room, with one Switch for it, named whole for a reader', () => {
         const onSwitchAccount = vi.fn();
         const html = renderToStaticMarkup(<ChatFlyout thread={thread(OUT)} onSend={() => {}} onClose={() => {}} onSwitchAccount={onSwitchAccount} />);
         expect(html).toContain('data-chat-active-out');
         expect(html).toContain(WORDS);
-        expect(html).toMatch(/data-action="switch-account"[^>]*>(?:<[^>]+>)*Switch to Account 3</);
+        expect(html).toMatch(/data-action="switch-account"[^>]*>(?:<[^>]+>)*Switch</);
+        expect(html).toContain('aria-label="Switch to Account 3"');
     });
 
     it('is a row of its own under the context line, never squeezed into it (it read "Spent is out…")', () => {
