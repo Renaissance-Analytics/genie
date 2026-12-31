@@ -89,7 +89,9 @@ describe('its agents come back after a restart', () => {
         const host = await readFile('src/main/genie-host.ts', 'utf8');
         const end = host.slice(host.indexOf('async function shutdown(why: string)'));
         const at = (text: string) => { const i = end.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
-        expect(at('if (managed) await recordShutdown(')).toBeLessThan(at('host.stopAll()'));
+        expect(at('\n            await recordBeforeStop(recordAtStop, ')).toBeLessThan(at('host.stopAll()'));
+        // One record for every host, a cloud workstation's too, and with its limit (Tynn #1602).
+        expect([host.split('recordShutdown(').length, host.split('recordBeforeStop(').length]).toEqual([2, 2]);
         expect(at('stopMachineStatus()')).toBeLessThan(at('host.stopAll()'));
         expect(host).toContain("restoresAtBoot('host', process.env, managed !== null)");
         expect(host.indexOf('startMachineStatus({')).toBeGreaterThan(host.indexOf('say(`serving ${endpoint}'));

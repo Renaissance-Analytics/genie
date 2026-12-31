@@ -22,11 +22,13 @@ const s = JSON.parse(readFileSync(at('scenario.json'), 'utf8')), args = process.
 const keep = (what) => appendFileSync(at('seen.jsonl'), JSON.stringify({ pid: process.pid, ...what }) + '\\n');
 keep({ args, env: process.env });
 if (args.includes('--version')) { console.log(s.version); process.exit(0); }
-if (s.leaves) process.exit(1);
+if (s.says) console.error(s.says);
+if (s.leaves) process.exitCode = 1;
 const own = args.map((a) => /^default_permissions="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
+const search = args.map((a) => /^web_search="(.*)"$/.exec(a)).find(Boolean)?.[1] ?? null;
 let text = '';
-process.stdin.on('end', () => process.exit(0));
-process.stdin.on('data', (chunk) => {
+if (!s.leaves) process.stdin.on('end', () => process.exit(0));
+if (!s.leaves) process.stdin.on('data', (chunk) => {
     text += chunk;
     for (let n; (n = text.indexOf('\\n')) >= 0;) {
         const line = text.slice(0, n); text = text.slice(n + 1);
@@ -37,7 +39,10 @@ process.stdin.on('data', (chunk) => {
         const answer = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
-        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {} } });
+        else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, web_search: search, ...s.more } });
+        else if (method === 'experimentalFeature/list' && s.refuses) console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: s.refuses, message: 'it did not go' } }));
+        else if (method === 'experimentalFeature/list' && 'list' in s) answer(s.list);
+        else if (method === 'experimentalFeature/list') answer({ data: [...Object.entries({ shell_tool: true, ...Object.fromEntries(args.map((a) => /^features[.](.*)=false$/.exec(a)).filter(Boolean).map((m) => [m[1], false])), ...s.listed })].filter(([, enabled]) => enabled !== null).map(([name, enabled]) => ({ name, enabled })), nextCursor: null });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
         else answer({});
@@ -130,6 +135,24 @@ describe('how Codex is launched for a review', () => {
         expect(settings(launch)).toEqual(expect.arrayContaining(['shell_environment_policy.inherit="none"', 'shell_environment_policy.set={PATH="/usr/local/bin:/usr/bin:/bin"}']));
     });
 
+    it('it has only the tools it needs (Tynn #1586)', async () => {
+        const { thread } = await started();
+        for (const one of (await launches()).slice(1)) expect(settings(one)).toEqual(expect.arrayContaining(['features.apps=false', 'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.goals=false', 'web_search="disabled"']));
+        const given = thread['config'] as Record<string, unknown>;
+        // And said to the conversation.
+        expect(given).toMatchObject({ features: { apps: false, multi_agent: false, multi_agent_v2: false, goals: false } });
+        // What is no feature is said to be off by its own word.
+        expect(Object.values(given).filter((value) => value === 'disabled')).toHaveLength(1);
+    });
+
+    it('Codex itself gets the certificates this computer needs to reach its provider (Tynn #1586)', async () => {
+        const names = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+        for (const name of names) vi.stubEnv(name, `/certificates/${name}`);
+        const { launch } = await started();
+        for (const one of await launches()) for (const name of names) expect(one.env![name]).toBe(`/certificates/${name}`);
+        expect(settings(launch)).toContain('shell_environment_policy.set={PATH="/usr/local/bin:/usr/bin:/bin"}');
+    });
+
     it('it runs on the account that is chosen, under the same limits', async () => {
         const chosen = join(dir, 'work');
         await mkdir(chosen);
@@ -171,6 +194,11 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
 
     it('held: it starts (control)', async () => { expect(await refused({})).toBe('it started'); });
 
+    it('the stand-in Codex of the checks in the real app passes the look too (Tynn #1586)', async () => {
+        vi.stubEnv('GENIE2_CODEX_BINARY', resolve('scripts/stub-codex.mjs'));
+        expect(await refused({})).toBe('it started');
+    });
+
     it('a Codex before 0.180.0: which one it needs, and nothing more of it is run', async () => {
         expect(await refused({ version: 'codex-cli 0.179.9' })).toBe(`Codex reviews need Codex 0.180.0 or newer, and this computer has 0.179.9. Update it in Settings, Toolchain.${WHO}`);
         expect((await launches()).map((l) => l.args!.at(-1))).toEqual(['--version']);
@@ -193,7 +221,7 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     });
 
     it('a command in it is not held to the limits', async () => {
-        for (const more of ['reads-outside', 'writes', 'has HOME', 'has CODEX_HOME', 'has https_proxy']) {
+        for (const more of ['reads-outside', 'writes', 'has HOME', 'has CODEX_HOME', 'has https_proxy', 'has SSL_CERT_FILE']) {
             expect(await refused({ exec: { stdout: `reads-the-workspace\n${more}\n` } }), more).toBe(`${NOT_HELD}${WHO}`);
         }
     });
@@ -204,6 +232,97 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     });
 
     it('it leaves at once', async () => { expect(await refused({ leaves: true })).toBe(`${NOT_HELD}${WHO}`); });
+
+    it('it does not know a setting of the review: this version does not work for one yet, and which it is (Tynn #1586)', async () => {
+        const NOT_YET = `Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`;
+        for (const says of ['Error: unknown configuration field `features.goals` for -c/--config. Use a dedicated flag or set the key in config.toml.', 'Error: Unknown feature flag: goals']) {
+            expect(await refused({ version: 'codex-cli 0.199.0', leaves: true, says }), says).toBe(NOT_YET);
+        }
+        // Any other end is not that.
+        expect(await refused({ version: 'codex-cli 0.199.0', leaves: true, says: 'Error: something else' })).toBe(`${NOT_HELD}${WHO}`);
+    });
+
+    it('that is said only when Codex ended by itself, not when it gave no answer or another one (Tynn #1586)', async () => {
+        const says = 'warning: unknown feature `goals` in config.toml', log: string[] = [];
+        expect(await refused({ says, fails: 'something else' })).toBe(`${NOT_HELD}${WHO}`);
+        await is({ says, silent: true });
+        const { codexReviewLaunch, codexReviewReady } = await import('../src/main/codex-review.js');
+        await expect(codexReviewReady(codexReviewLaunch(ID), shop, ID, 6_000, (line) => { log.push(line); })).rejects.toThrow(NOT_HELD);
+        expect(log).toEqual(['A review with Codex did not start: no answer in time']);
+        // CONTROL: words beside its answers stop nothing.
+        expect(await refused({ says })).toBe('it started');
+    }, 40_000);
+
+    it('a tool with a word of its own is off by that word alone: no start for any other (Tynn #1586)', async () => {
+        for (const web_search of ['live', 'cached', 'a later word', true, null]) expect(await refused({ more: { web_search } }), String(web_search)).toBe(`${REPLACED}${WHO}`);
+        // CONTROL: off.
+        expect(await refused({ more: { web_search: 'disabled' } })).toBe('it started');
+    });
+
+    it('the launch, the conversation and the look go by one list (Tynn #1586)', async () => {
+        const { TOOLS_OFF } = await import('../src/main/codex-review.js');
+        const { launch, thread } = await started(), given = settings(launch);
+        await driver?.stop?.({ graceMs: 0 }); driver = null;
+        const at = (all: unknown, name: string): unknown => name.split('.').reduce<unknown>((o, part) => (o as Record<string, unknown> | undefined)?.[part], all);
+        for (const [name, off] of Object.entries(TOOLS_OFF)) {
+            expect(given).toContain(`${name}=${JSON.stringify(off)}`);
+            expect(at(thread['config'], name), name).toBe(off);
+            const on = off === false ? true : 'on', [table, key] = name.split('.');
+            expect(await refused({ more: key === undefined ? { [name]: on } : { [table!]: { [key]: on } } }), name).toBe(`${REPLACED}${WHO}`);
+        }
+        expect(Object.keys(TOOLS_OFF).sort()).toEqual(['features.apps', 'features.goals', 'features.multi_agent', 'features.multi_agent_v2', 'web_search']);
+    }, 60_000);
+
+    it('settings over the launch have a tool on that a review does not need: no start (Tynn #1586)', async () => {
+        for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) for (const on of [true, { enabled: true }]) {
+            expect(await refused({ more: { features: { [name]: on } } }), name).toBe(`${REPLACED}${WHO}`);
+        }
+        // CONTROL: off, and what is on beside them.
+        for (const features of [{ apps: false, multi_agent: false, multi_agent_v2: { enabled: false }, goals: false }, { shell_tool: true }]) expect(await refused({ more: { features } }), JSON.stringify(features)).toBe('it started');
+    });
+
+    it('a Codex that lists nothing, or answers without a list: no start (Tynn #1586)', async () => {
+        for (const list of [{ data: [], nextCursor: null }, {}, { data: 'all off' }]) expect(await refused({ version: 'codex-cli 0.199.0', list }), JSON.stringify(list)).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
+    });
+
+    it('a Codex that does not know the question for its list: no start, and its version is said (Tynn #1586)', async () => {
+        // An unknown request is refused as a method not found, or as an invalid request.
+        for (const refuses of [-32_601, -32_600]) expect(await refused({ version: 'codex-cli 0.199.0', refuses }), String(refuses)).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
+        // CONTROL: a Codex that knows it and could not answer says nothing of its version.
+        expect(await refused({ version: 'codex-cli 0.199.0', refuses: -32_603 })).toBe(`Genie could not see that Codex keeps to the limits of a review, so it did not start.${WHO}`);
+    }, 60_000);
+
+    it('what Codex lists as on counts too: no start; nor where it does not list one (Tynn #1586)', async () => {
+        for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) {
+            expect(await refused({ listed: { [name]: true } }), name).toBe(`${REPLACED}${WHO}`);
+            expect(await refused({ version: 'codex-cli 0.199.0', listed: { [name]: null } }), `${name}, not listed`).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
+        }
+        // CONTROL: any other one is no matter of a review.
+        expect(await refused({ listed: { another: true } })).toBe('it started');
+    }, 60_000);
+
+    describe('a provider of the person that needs a variable a review does not pass (Tynn #1586)', () => {
+        const mine = (provider: Record<string, unknown>) => ({ more: { model_provider: 'mine', model_providers: { mine: { name: 'Mine', ...provider }, other: { env_key: 'OTHER_KEY' } } } });
+        const needs = (name: string): string => `Codex takes a value from the variable ${name} here, and a review does not get it, so it did not start.${WHO}`;
+
+        it('its key: the name of the variable, never its value', async () => {
+            vi.stubEnv('PLANTED_KEY', 'planted-value');
+            expect(await refused(mine({ env_key: 'PLANTED_KEY' }))).toBe(needs('PLANTED_KEY'));
+            expect(JSON.stringify(await seen())).not.toContain('planted-value');
+        });
+
+        it('a header, where the variable is set; one that is not set is missing in every session', async () => {
+            const headers = mine({ env_http_headers: { 'X-A': 'PLANTED_HEAD' } });
+            expect(await refused(headers)).toBe('it started');
+            vi.stubEnv('PLANTED_HEAD', 'planted-value');
+            expect(await refused(headers)).toBe(needs('PLANTED_HEAD'));
+        });
+
+        it('one that a review passes, a provider that is not in use, and a name that is none: nothing is said', async () => {
+            vi.stubEnv('OTHER_KEY', 'planted-value');
+            for (const provider of [{}, { env_key: 'CODEX_HOME' }, { env_key: 'not a name' }, { env_key: 7 }, { env_http_headers: { 'X-A': '<b>' } }]) expect(await refused(mine(provider)), JSON.stringify(provider)).toBe('it started');
+        });
+    });
 
     it('it never answers: given up after its time, and ended', async () => {
         await is({ silent: true });
@@ -240,6 +359,9 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         ['own folder empty', { home: 'EMPTY' }],
         ['the sandbox does not run', { exec: { exitCode: 1, stdout: '' } }],
         ['the profile in the settings', { config: ':workspace' }],
+        ['the tools in the settings', { more: { features: { goals: true } } }],
+        ['the tools Codex has on', { listed: { goals: true } }],
+        ['goals is not in the list of Codex', { listed: { goals: null } }],
         ['the profile of the conversation', { thread: { activePermissionProfile: null } }],
         ['the sandbox of the conversation', { thread: { sandbox: { type: 'workspaceWrite', networkAccess: false } } }],
         ['the network of the conversation', { thread: { sandbox: { type: 'readOnly', networkAccess: true } } }],
@@ -299,6 +421,23 @@ describe('where there is none', () => {
             expect(rules.reviewRefusal('codex', os, []), os).toBe(`A review runs in a session that can only read, and Codex cannot be held to that on ${os === 'win32' ? 'Windows' : 'macOS'}. An agent on Claude Code can, and this workspace has none.`);
         }
         expect(rules.reviewRefusal('codex', 'linux', [])).toBeNull();
+    });
+
+    it('whoever that sentence names is one a person\'s own start can go to, on every system; it names nobody only where nobody can', () => {
+        const all = [['Ada', 'claude'], ['Bo', 'codex'], ['Cy', 'claude'], ['Di', 'codex']].map(([name, provider], i) => ({ id: String(i), name: name!, provider: provider! }));
+        const teams = Array.from({ length: 2 ** all.length }, (_, n) => all.filter((_a, i) => (n >> i) % 2 === 1));
+        let named = 0;
+        for (const os of ['linux', 'win32', 'darwin']) for (const team of teams) {
+            const names = /^Ask (.+) in this workspace, who can run it\.$/.exec(rules.whoCanReview(team))?.[1]!.split(' or ') ?? [], here = `${team.map((a) => a.name).join()} on ${os}`;
+            for (const name of names) {
+                const one = team.find((a) => a.name === name)!;
+                expect(rules.reviewerOf(one.id, team, os), `${name} of ${here}`).toEqual({ id: one.id, name, instead: null, cannot: null });
+                named++;
+            }
+            // Where Codex gets none, the two say the same of the whole workspace.
+            if (os !== 'linux' && team.length > 0) expect(rules.reviewerOf(null, team, os)!.cannot === null, here).toBe(names.length > 0);
+        }
+        expect(named).toBe(48);
     });
 
     it('Genie starts every review this way, on the account that is chosen, and names the others of that workspace', () => {
