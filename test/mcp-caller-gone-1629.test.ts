@@ -38,7 +38,7 @@ afterEach(async () => { await worker?.terminate(); worker = null; await server?.
 
 type Leaves = 'closes' | 'resets' | 'half' | 'stays';
 /** The calls arrive while this thread is held; it goes on once each client has left or stays on. */
-async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string, longHoldMs = 500) {
+async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: string; args?: JsonObject; headers?: readonly string[] }>, accept: string, longHoldMs = 500, before: readonly number[] = []) {
     const began: string[] = [], log: string[] = [];
     const tool = (name: string): Registration => ({
         definition: new ToolDefinition(name, 'Does something', { type: 'object', properties: { name: { type: 'string' }, handoff: { type: 'string' }, terminalId: { type: 'string', 'x-mcp-header': 'TerminalId' } } }),
@@ -56,6 +56,8 @@ async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: 
     worker = new Worker(CLIENT, { eval: true, workerData: { port: Number(at.port), flag, calls: calls.map((c, i) => ({ ...c, text: text(c, i + 1) })) } });
     const answered: string[] = [];
     await new Promise<void>((ready) => { worker!.on('message', (m: string) => { if (m === 'ready') ready(); else answered.push(m); }); });
+    // Held before that already, piece after piece: the loop turns between them and has no moment with nothing to do.
+    for (const ms of before) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); await new Promise<void>((next) => { setImmediate(next); }); }
     worker.postMessage('go');
     expect(Atomics.wait(flag, 0, 0, 20_000), 'the clients did what they should while this thread was held').not.toBe('timed-out');
     for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10));
@@ -93,6 +95,13 @@ describe('what is looked at, and what is not', () => {
         expect([...r.began].sort()).toEqual(['half', 'here', 'one']);
         expect(r.answered.sort()).toEqual(['half', 'here']);
         expect(r.log).toEqual([]);
+    });
+
+    it('a hold in pieces, one right after the other, is one hold: none of them is long by itself', async () => {
+        // The last one takes a little over a second.
+        const calls = [{ name: 'gone', leaves: 'closes' }, { name: 'here', leaves: 'stays' }] as const, r = await held(calls, accept, 2_000, [800, 800]);
+        expect(r.began).toEqual(['here']);
+        expect(r.log).toEqual(['tool call not begun, its caller had gone: act']);
     });
 
     /** One call after the other, 15 ms apart, each ending its own side in its own way. This thread is never held. */
@@ -134,11 +143,12 @@ describe('what is looked at, and what is not', () => {
 });
 
 describe('whether the loop is still at what came in during a long hold', () => {
-    const loop = () => {
+    const loop = (longMs = 1_000) => {
         let now = 0, idle = 0;
-        const hold = new LoopHold({ longMs: 1_000, now: () => now, idle: () => idle });
+        const hold = new LoopHold({ longMs, now: () => now, idle: () => idle });
         hold.start();
-        return { hold, held: (ms: number) => { now += 200 + ms; }, waits: (ms: number) => { now += ms; idle += ms; } };
+        // `held`: from its last sign the loop waits until the next is due, and is held then. `busy`: it had something to do all that time.
+        return { hold, held: (ms: number) => { now += 200 + ms; idle += 200; }, busy: (ms: number) => { now += ms; }, waits: (ms: number) => { now += ms; idle += ms; } };
     };
     afterEach(() => { vi.useRealTimers(); });
 
@@ -167,6 +177,32 @@ describe('whether the loop is still at what came in during a long hold', () => {
         l.hold.beat();
         l.held(5_000);
         l.hold.stop();
+        expect(l.hold.catchingUp()).toBe(false);
+    });
+
+    it('three holds of 10 s right after each other are a long one, from the third on', () => {
+        vi.useFakeTimers();
+        const l = loop(25_000), seen: boolean[] = [];
+        for (let i = 0; i < 3; i += 1) { l.busy(10_000); l.hold.beat(); seen.push(l.hold.catchingUp()); }
+        expect(seen).toEqual([false, false, true]);
+        l.waits(5);
+        expect(l.hold.catchingUp()).toBe(false);
+    });
+
+    it('not when it had nothing to do in between: what lay there was read then', () => {
+        vi.useFakeTimers();
+        const l = loop(25_000);
+        for (let i = 0; i < 6; i += 1) { l.busy(10_000); l.hold.beat(); expect(l.hold.catchingUp()).toBe(false); l.waits(5); l.busy(195); l.hold.beat(); }
+    });
+
+    it.each([['a sign every 200 ms', 200, 600], ['a sign every 4 s', 4_000, 30]])('a loop that is busy without a pause and goes round all the time serves its calls, so it is not held: %s', (_what, ms, times) => {
+        vi.useFakeTimers();
+        const l = loop(25_000);
+        for (let i = 0; i < times; i += 1) { l.busy(ms); l.hold.beat(); expect(l.hold.catchingUp()).toBe(false); }
+        // Nor for ever after one that was long.
+        l.held(26_000); l.hold.beat();
+        expect(l.hold.catchingUp()).toBe(true);
+        for (let i = 0; i < 5; i += 1) { l.busy(ms); l.hold.beat(); }
         expect(l.hold.catchingUp()).toBe(false);
     });
 
