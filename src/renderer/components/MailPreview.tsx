@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Icon, Progress, Tabs } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
 import type { GenieMailAttachment, GenieMailFile, GenieMailItem, GenieMailMessage, GenieMailSource } from '../../core/genie-mail-inbox.js';
+import { pressOfFeature } from '../../core/feature-press.js';
 import { MAIL_FILE_MAX } from '../../core/mail-source.js';
 import { mailDocument } from '../mail-html.js';
 import { bytesOf, saveBytes } from '../save-bytes.js';
@@ -38,6 +39,9 @@ export const TEXT_STEP = 256 * 1024;
 const PHONE = 390;
 const DESKTOP_MIN = 600;
 const TOO_OLD = 'The Genie on that computer is too old to show this.';
+
+/** What every window and machine is told while these are deleted (Tynn #1285). */
+export const deletionOf = (ids: readonly string[]) => pressOfFeature({ kind: 'mail.delete', ids });
 
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 export function sizeWords(bytes: number): string {
@@ -366,7 +370,7 @@ export function MailPreview({ id, item, message, problem, now, view, onView, ask
                 <h2 data-mail-subject="" className="max-h-[6.5rem] min-w-0 flex-1 overflow-y-auto text-[15px] font-semibold text-[var(--fg-1)] [overflow-wrap:anywhere]">{known ? known.subject || '(no subject)' : null}</h2>
                 {/* When it came, which only its row knows; the mail itself has the date the app wrote (Details). */}
                 {item && Number.isFinite(item.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(item.at, now)}</span> : null}
-                {onDelete ? <HostButton action="mail.delete" of={id} type="button" size="sm" variant="ghost" icon="trash-2" data-action="mail-delete-open" className="border border-[var(--border-2)]" run={() => onDelete([id])}>Delete</HostButton> : null}
+                {onDelete ? <HostButton action="mail.delete" of={id} listed={deletionOf([id])} type="button" size="sm" variant="ghost" icon="trash-2" data-action="mail-delete-open" className="border border-[var(--border-2)]" run={() => onDelete([id])}>Delete</HostButton> : null}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">
                 {problem ? <p data-mail-problem={id} className="text-[13px] text-[var(--danger)]">{problem}</p>
