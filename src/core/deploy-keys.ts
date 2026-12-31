@@ -5,8 +5,8 @@
  * mostly wrong is one nobody reads. Public ones (Stripe's `pk_`) are none.
  */
 export const KEY_SHAPES: readonly (readonly [what: string, shape: RegExp])[] = [
-    // All of it, for every one of a kind begins with the same line; one without its end is all that follows.
-    ['a private key', /-----BEGIN ((?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----(?:[^]*?-----END \1-----|[^]*)/g],
+    // All of it, for every one of a kind begins with the same line; one without its end is all that follows, up to the next private key. One pass over the text, whatever is in it.
+    ['a private key', /-----BEGIN ((?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----[^]*?(?:-----END \1-----|(?=-----BEGIN (?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----)|$)/g],
     ['a DigitalOcean token', /\bdo[opr]_v1_[A-Za-z0-9]{16,}/g],
     ['a Vercel token', /\bvc[pkir]_[A-Za-z0-9]{16,}/g],
     ['a Render key', /\brnd_[A-Za-z0-9]{20,}/g],
@@ -31,7 +31,7 @@ export interface KeyAt { readonly file: string; readonly line: number; readonly 
 /** What the commit names and does not hold: another repository, or a file that is kept elsewhere. `mark`: which one, as it is in this commit. */
 export interface NotRead { readonly file: string; readonly what: 'a submodule' | 'a file in Git LFS'; readonly mark: string }
 /** Part of a plan, when there is something to say: keys were found, not all of it could be looked through, or Genie could not look. */
-export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[]; readonly unread?: readonly NotRead[] } | { readonly looked: false; readonly reason: string };
+export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[]; readonly unread?: readonly NotRead[]; /** More than anybody goes through, so only how many: they are asked about at each deploy. `mark`: which ones, together. */ readonly unreadMany?: { readonly count: number; readonly mark: string } } | { readonly looked: false; readonly reason: string };
 
 /** Every one that a yes lets pass is said. More than this nobody goes through: then Genie says that, and none of them passes for good. */
 export const MOST_KEYS = 500;
@@ -42,5 +42,6 @@ export function keyLines(keys: KeysRead | undefined): string[] {
     return [
         ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${k.file}, line ${k.line}: looks like ${k.what}`),
         ...(keys.unread ?? []).map((n) => `Not looked through: ${n.file}, ${n.what}`),
+        ...(keys.unreadMany ? [`Not looked through: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
     ];
 }

@@ -72,14 +72,15 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
     const names = looking ? null : plan.type.map((name) => (
         <label key={name} className="flex flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
     ));
-    // An older host sends none.
+    // An older host sends no keys, or does not say whether one was found.
+    const found = plan.keys?.found ?? plan.keys?.looked ?? false;
     const keys = plan.keys ? (
-        <div data-deploy-keys={plan.keys.looked ? 'found' : 'not-looked'} className={`flex items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${plan.keys.looked ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
+        <div data-deploy-keys={found ? 'found' : plan.keys.looked ? 'not-all' : 'not-looked'} className={`flex items-start gap-2 text-[13px] [overflow-wrap:anywhere] ${found ? 'text-[var(--danger)]' : 'text-[var(--warning)]'}`}>
             <Icon name="key-round" size="sm" className="mt-0.5 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col">
                 {/* One yes lets all of them pass, so all are here; in a notice the part around them scrolls already. */}
-                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': 'What looks like a key', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
-                {plan.keys.found ?? plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
+                <div data-deploy-key-list="" {...(!bounded && plan.keys.lines.length > 6 ? { tabIndex: 0, role: 'group', 'aria-label': found ? 'What looks like a key' : 'What was not looked through', className: 'flex max-h-40 flex-col overflow-y-auto' } : { className: 'flex flex-col' })}>{plan.keys.lines.map((line, i) => <span key={i}>{line}</span>)}</div>
+                {found ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}
             </div>
         </div>
     ) : null;
