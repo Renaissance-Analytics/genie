@@ -133,7 +133,7 @@ describe('the relay member, in genie-host', () => {
     });
 
     it('says where it failed: signed out, Tynn\'s refusal (for the window to word), the relay', async () => {
-        expect(await rig({ signedIn: () => false }).service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation' });
+        expect(await rig({ signedIn: () => false }).service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true });
         const refused = { ok: false as const, reason: 'not your workstation', refusedByTynn: true as const };
         const noWayIn = rig({ mint: async () => refused });
         expect(await noWayIn.service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, stage: 'tynn', refusal: refused });
