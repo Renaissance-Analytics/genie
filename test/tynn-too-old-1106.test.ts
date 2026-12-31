@@ -320,6 +320,7 @@ describe('only Tynn-dependent features stop', () => {
     const READERS = [
         'src/core/tynn-apart.ts',
         'src/core/tynn-too-old.ts',
+        'src/main/contact-book.ts', // says that a refused call of a contact changed nothing (Tynn #1555)
         'src/main/contacts-page.ts',
         'src/main/genie-host.ts', // hands the latch to the contacts, whose calls are Tynn's (Tynn #1555)
         'src/main/host-contacts.ts',

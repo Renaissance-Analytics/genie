@@ -282,8 +282,9 @@ describe('the contact store', () => {
         const home = await mkdtemp(join(tmpdir(), 'contacts-'));
         homes.push(home);
         const file = join(home, 'contacts.json');
-        const b = await book({ file, cut: async () => { throw new Error('offline'); } });
+        const b = await book({ file, cut: async () => { throw new Error('offline'); }, answers: { 'GET ': { status: 200, body: { relationships: [row({ knocks: [knock({ state: 'connected' })] })] } } } });
         await b.store.refresh();
+        expect(b.store.mayWrite('r1', DESK, KEEPER), 'CONTROL').toBe(true);
         await mkdir(join(file, 'in-the-way'), { recursive: true });
         await expect(b.store.cut('r1')).rejects.toThrow('It is over here as long as Genie runs, but it could not be written down and Tynn did not answer. Cut it again in a while, or it is back when Genie starts again.');
         // Nobody of it may do anything, and it is still in the list, so that it can be cut again.
