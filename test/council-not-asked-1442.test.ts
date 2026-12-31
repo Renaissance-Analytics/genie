@@ -387,7 +387,7 @@ describe('what is kept of who was not asked', () => {
     });
 
     it('ended while one that only watches had not voted: its end is signed too, since an older Genie waits for that one', async () => {
-        const r = await rig();
+        const r = await rig({ workflow: { ...preset('consent'), needs: 'vote', asks: 'subject', others: 'nothing', delivery: 'at_once', closes: 'deadline', tells: 'each_vote' } as NewWorkflow });
         await r.store().updateMember(r.council.id, 'agent-f', { subjects: {}, watches: { ui: ['style'] } });
         const ref = await r.propose();
         await r.pass(MINUTE);
