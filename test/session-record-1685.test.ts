@@ -4,12 +4,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
+import { memoryPair } from '../src/core/line-transport.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriverFactory } from '../src/core/session.js';
 import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
+import { watchRegistryRefresh } from '../src/main/registry-refresh.js';
 import { Registry } from '../src/main/registry.js';
+import { SessionEngineClient } from '../src/main/session-engine-client.js';
+import { SessionEngineServer } from '../src/main/session-engine-server.js';
 import { SessionHost } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
+import { openWindowRegistryStore } from '../src/main/window-registry-store.js';
 
 /**
  * WHAT A SESSION TELLS IS WRITTEN BY GENIE-HOST, AND BY IT ALONE (Tynn #1685). An agent's conversation, its last turn, its plan and
@@ -196,6 +201,84 @@ describe('what comes late undoes nothing newer', () => {
         await settled(registry);
         expect((await kept(a.id))?.threadId).toBe('the-new-one');
         host.stop(a.id, { graceful: false }); await host.ended(a.id);
+    });
+});
+
+/**
+ * A window beside the host, over the real link and with its own model of the registry, re-read when the host says it was written.
+ * What it does with what a session tells is what main.ts does, and did before: it writes it.
+ */
+describe('a window of another version than its host', () => {
+    const beside = async (hostWrites: boolean) => {
+        const store = new Store(dir), a = agent({ carryOver: CARRY });
+        await store.changeAgents({ add: [a] });
+        let written = (): void => {};
+        const ofWindow: string[] = [], heard: string[] = [];
+        const own = { call: async (method: string, args: unknown[]) => {
+            const [name, given] = args as [string, unknown[] | undefined];
+            const value = name === 'dropped' ? [] : await (store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name]!(...(given ?? []));
+            if (method === 'registry.write') { ofWindow.push(name); written(); }
+            return { ok: true as const, value };
+        } };
+        const hostRegistry = new Registry(Object.assign(Object.create(store) as Store, { dropped: [], readAgents: () => store.readAgents(), readWorkspaces: () => store.readWorkspaces(), readRunningAtQuit: () => store.readRunningAtQuit(), readInterruptedAtQuit: () => store.readInterruptedAtQuit(), changeAgents: async (change: never) => { const after = await store.changeAgents(change); written(); return after; }, changeWorkspaces: (change: never) => store.changeWorkspaces(change) }));
+        await hostRegistry.load({ name: 'here', healthy: true });
+        const inWindow = new Registry(await openWindowRegistryStore(own as never));
+        await inWindow.load({ name: 'here', healthy: true });
+        watchRegistryRefresh({ onRegistryChanged: (l) => { written = l; return () => {}; } }, inWindow, (error) => { throw error; });
+
+        let events: DriverEvents = {}, id: string | null = null;
+        const server = new SessionEngineServer({ token: 'a-token', build: 'test', schedule: (_ms, fn) => { const t = setImmediate(fn); return () => clearImmediate(t); } });
+        const { tells, ready } = hostWrites ? record() : { tells: {}, ready: () => {} };
+        const host = new SessionHost({
+            userData: dir, processTree: { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) }, ...server.hostOptions(), ...tells,
+            driverFor: () => ((o: { events: DriverEvents }) => { events = o.events; return { start: () => {}, prompt: () => {}, kill: () => {}, get running() { return true; }, get cliSessionId() { return id; } }; }) as unknown as SessionDriverFactory,
+        } as never);
+        server.attach(host);
+        ready(hostRegistry);
+        const client = new SessionEngineClient({
+            onThreadId: (who, threadId) => { heard.push('conversation'); void inWindow.recordThread(who, threadId); },
+            onTurnNumbered: (who, n) => { heard.push('turn'); void inWindow.setLastTurn(who, n); },
+            onPlan: (who, steps) => { heard.push('plan'); void inWindow.setPlan(who, steps); },
+            onCarryOverSent: (who) => { heard.push('carry-over'); void inWindow.clearCarryOver(who); },
+        });
+        const [h, w] = memoryPair(); server.accept(h);
+        expect(await client.connect(w, 'a-token')).toMatchObject({ ok: true });
+        expect(await client.start(a, dir)).toEqual({ ok: true });
+        await until('it takes a prompt', async () => client.promptable(a.id) !== null);
+        expect(await client.prompt(a.id, 'Read the file', 'you')).toBe(true);
+        await until('its turn has begun', async () => host.inTurn(a.id));
+        id = 'thread-0009';
+        events.onUpdate?.({ sessionUpdate: 'plan', entries: [{ content: 'Read the file', status: 'in_progress' }, { content: 'Say what it holds', status: 'pending' }] } as never);
+        events.onTurnEnd?.({ stopReason: 'end_turn' } as never);
+        const end = async (): Promise<void> => { client.disconnect(); host.stopAll(); await host.settled(); };
+        return { a, client, inWindow, heard, ofWindow, end };
+    };
+    const whole = (r: AgentRecord | null | undefined) => [r?.threadId, r?.lastTurn, r?.plan?.map((s) => s.content), r?.carryOver];
+    const WHOLE = ['thread-0009', 1, ['Read the file', 'Say what it holds'], undefined];
+
+    it('an older window with this host: it shows them without being loaded again, is told nothing, and writes nothing', async () => {
+        const g = await beside(true);
+        try {
+            await until('the window has them', async () => JSON.stringify(whole(g.inWindow.find(g.a.id))) === JSON.stringify(WHOLE));
+            expect(g.client.probe(g.a.id)?.plan).toMatchObject({ of: 2 });
+            expect(whole(await kept(g.a.id))).toEqual(WHOLE);
+            expect(g.heard).toEqual([]);
+            expect(g.ofWindow).toEqual([]);
+        } finally { await g.end(); }
+    });
+
+    it('this window with an older host, which writes nothing itself: the window writes, as before', async () => {
+        const g = await beside(false);
+        try {
+            await until('they are on the disk', async () => JSON.stringify(whole(await kept(g.a.id))) === JSON.stringify(WHOLE));
+            expect(new Set(g.heard)).toEqual(new Set(['conversation', 'turn', 'plan', 'carry-over']));
+            expect(g.ofWindow.length).toBeGreaterThan(0);
+        } finally { await g.end(); }
+    });
+
+    it('and main.ts does write what an older host tells it', () => {
+        const main = readFileSync(resolve(__dirname, '../src/main/main.ts'), 'utf8');
+        for (const wired of [/onThreadId: [^\n]*\n\s*void theRegistry\.recordThread\(/, /onTurnNumbered: [^\n]*setLastTurn\(/, /onPlan: [^\n]*setPlan\(/, /onCarryOverSent: [^\n]*clearCarryOver\(/, /onRedockSent: [^\n]*clearRedock\(/, /markGenieWords: [^\n]*markGenieWords\(/]) expect(main).toMatch(wired);
     });
 });
 
