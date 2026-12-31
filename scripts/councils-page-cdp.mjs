@@ -24,7 +24,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -94,8 +94,7 @@ const AGENTS = Object.fromEntries((USERS ? TWELVE.map(([name]) => name) : WEIGHT
 const NIGHT = 'agent_'.padEnd(38, 'e');
 const EVERY = USERS ? [...Object.entries(AGENTS), ['Night shift', NIGHT]] : Object.entries(AGENTS);
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(EVERY.map(([name, id], i) => ({ id, workspaceId: !USERS ? WORKSPACE : id === NIGHT ? 'own-2' : `own-${i}`, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', ...(USERS ? { __workspaces: { 'own-2': { agent_cap: '1' } } } : {}) }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark', default_agent: 'codex', ...(USERS ? { __workspaces: { 'own-2': { agent_cap: '1' } } } : {}) });
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
 
 // The stub provider writes here which MCP servers each start was really given (stub-codex.mjs, record mode).

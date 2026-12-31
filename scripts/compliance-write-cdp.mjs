@@ -24,7 +24,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { signInToGithub, startFakeGithub } from './fake-github.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -87,8 +87,7 @@ writeFileSync(join(bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && echo '{"B
 process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`;
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(Object.entries(folders).map(([id, path]) => ({ id, path })), null, 2));
 writeFileSync(join(runtime, 'agents.json'), '[]');
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
-seedWhatsNewSeen(genieHome);
+seedSettings(genieHome, { theme: 'dark' });
 
 // ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
 /** How long GitHub takes to answer: what Genie shows meanwhile can be looked at. */
