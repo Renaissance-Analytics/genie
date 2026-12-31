@@ -93,6 +93,29 @@ describe('agentShells', () => {
         expect(s.ended.map((x) => [x.key, x.state])).toEqual([['b1', 'gone']]);
     });
 
+    // Claude Code lists only what runs in the background: what is waited for is never in its set, and ends with a word of its own (Tynn #1542).
+    const states = (rows: TimedEvent[]) => { const s = agentShells(rows); return Object.fromEntries([...s.running, ...s.ended].map((x) => [x.key, x.state])); };
+    const waited = { event: 'started', taskId: 'h1', toolUseId: 'tu_h', taskType: 'local_agent', description: 'Fix the links', isBackgrounded: false };
+    it('a helper the agent waits for is not in the set, and runs on when another command comes to it or leaves it', () => {
+        const rows = [row({ kind: 'turn', n: 1, by: 'you' }, 1), task(waited, 2), live([{ taskId: 'b1', taskType: 'local_bash', description: 'watch' }], 3), live([], 4)];
+        expect(states(rows)).toEqual({ h1: 'running', b1: 'gone' });
+        expect(states([...rows, task({ event: 'ended', taskId: 'h1', status: 'completed' }, 5)])).toMatchObject({ h1: 'completed' });
+        // It cannot outlive the turn it is waited for in.
+        expect(states([...rows, row({ kind: 'finished', n: 1 } as StreamEvent, 5)])).toMatchObject({ h1: 'gone' });
+    });
+    it('once it goes on in the background the set speaks for it', () => {
+        const rows = [task(waited, 1), task({ event: 'updated', taskId: 'h1', patch: { isBackgrounded: true } }, 2), live([{ taskId: 'h1', taskType: 'local_agent', description: 'Fix the links' }], 3), row({ kind: 'finished', n: 1 } as StreamEvent, 4)];
+        expect(states(rows)).toEqual({ h1: 'running' });
+        expect(states([...rows, live([], 5)])).toEqual({ h1: 'gone' });
+        // Its own word is enough: the turn can end before the set comes.
+        expect(states([rows[0]!, rows[1]!, rows[3]!])).toEqual({ h1: 'running' });
+    });
+    it('a command a helper waits for runs until its own end or the helper’s, also after the agent’s turn', () => {
+        const rows = [live([{ taskId: 'h2', taskType: 'local_agent', description: 'tests' }], 1), task({ event: 'started', taskId: 'h2', taskType: 'local_agent' }, 2), task({ event: 'started', taskId: 'b2', taskType: 'local_bash', parentTaskId: 'h2', isBackgrounded: false }, 3), row({ kind: 'finished', n: 1 } as StreamEvent, 4), live([{ taskId: 'h2', taskType: 'local_agent', description: 'tests' }], 5)];
+        expect(states(rows)).toEqual({ h2: 'running', b2: 'running' });
+        expect(states([...rows, task({ event: 'ended', taskId: 'h2', status: 'completed' }, 6)])).toEqual({ h2: 'completed', b2: 'gone' });
+    });
+
     it('a new Claude process starts from NOTHING running: what ran before is marked gone, not still running', () => {
         const s = agentShells([
             bash('tu1', 'npm run dev', true, 1),
