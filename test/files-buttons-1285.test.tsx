@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_WORKBENCH, dirtyPaths, workbench, type WorkbenchAction } from '../src/core/editor-workbench.js';
 import { ofPanel, type DockNotice } from '../src/core/dock.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
@@ -382,6 +382,8 @@ describe('a panel that is moved, and an edit that is put back', () => {
 
 describe('a file in a plugin’s editor', () => {
     const DOC = '[data-doc]', editor: Pick<ClaimingEditor, 'pluginId'> = { pluginId: 'ai.genie.document' };
+    // What an editor loads with its first file, loaded before the tests: that first load alone took over a second on a busy machine.
+    beforeAll(async () => { await Promise.all([import('../src/renderer/plugin-documents.js'), import('../src/renderer/components/DocumentEditor.js')]); }, 60_000);
     const body = async () => {
         const write = later<unknown[], { ok: true; sha: string } | { ok: false; reason: string; conflict?: { path: string; sha: string } }>(), marks: boolean[] = [];
         let save: () => Promise<unknown> = async () => {};

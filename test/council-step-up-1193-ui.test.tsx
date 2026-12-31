@@ -52,11 +52,14 @@ describe('the switches in a council’s settings', () => {
 
     it('the ? says in one sentence what the check is and is not, and closes again', async () => {
         await show(settings());
-        expect(has('[data-council-help="check"]')).toBe(false);
+        const help = () => document.querySelector('[data-council-help="check"]');
+        expect(help()).toBeNull();
         await press('[data-council-ask-help="check"]');
-        expect(host.querySelector('[data-council-help="check"]')?.textContent).toBe('It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.');
-        await press('[data-council-ask-help="check"]');
+        // Over the page and not in it: opening it moves none of the switches (Tynn #1658).
         expect(has('[data-council-help="check"]')).toBe(false);
+        expect(help()?.textContent).toBe('It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.');
+        await press('[data-council-ask-help="check"]');
+        expect(help()).toBeNull();
     });
 
     it('switching off is not warned about; what was not touched is not sent', async () => {

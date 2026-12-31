@@ -93,6 +93,7 @@ import { SAVE_NOTE_SETTING } from '../../core/save-note.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { UNLOCK_WORDS } from '../../core/keyring-unlock.js';
 import type { MachineLockView } from '../../core/machine-lock.js';
+import { momentDay } from '../day.js';
 import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 
 /**
@@ -978,6 +979,12 @@ function sameScope(a: ServiceInstance, b: ServiceInstance): boolean {
     return a.scope.kind === b.scope.kind && (a.scope.kind === 'shared' || (b.scope.kind === 'dedicated' && a.scope.workspaceId === b.scope.workspaceId));
 }
 
+/** What making `to` active would cost, said on its row; two of one version are no switch of version (Tynn #1674), and shared ones are not made active here. */
+function activeWarning(to: ServiceInstance, from: ServiceInstance): string | null {
+    if (from.version !== to.version) return switchActiveWarning({ engine: to.engine, from: from.version, to: to.version });
+    return to.scope.kind === 'dedicated' ? `Its data is its own, apart from the active ${engineName(from)}. Making it active deletes nothing; switch back any time.` : null;
+}
+
 /** Where a Mailpit row's Open inbox goes: the Inbox page for Genie's own, else its web inbox at its .gen name (core/mailpit-name.ts). */
 export function inboxUrlOf(i: ServiceInstance): string | null {
     return opensInInbox(i) ? INBOX_PAGE : mailpitInboxUrl(i);
@@ -1081,7 +1088,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 <ul className="divide-y divide-[var(--border-1)]">
                     {services.instances.map(({ instance: i, status, note }) => {
                         const activeSibling = services.instances.find((o) => o.instance.engine === i.engine && o.instance.active && sameScope(o.instance, i))?.instance;
-                        const warning = !i.active && activeSibling ? switchActiveWarning({ engine: i.engine, from: activeSibling.version, to: i.version }) : null;
+                        const warning = !i.active && activeSibling ? activeWarning(i, activeSibling) : null;
                         const scope = i.scope;
                         const inbox = inboxUrlOf(i);
                         const myLog = logs?.serviceId === i.id ? logs : null;
@@ -3567,7 +3574,7 @@ function FirewallRow({ rule, enabled, outcome, onAction, button }: { rule: Firew
 function sinceWords(since: number, now: number = Date.now()): string {
     const at = new Date(since);
     const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    return at.toDateString() === new Date(now).toDateString() ? time : `${momentDay(at.getTime())} ${time}`;
 }
 
 /** Locked at Tynn (Tynn #1351), said where a device would be paired. What undoes it is on Tynn; what this machine needs to hear of it is here. */
