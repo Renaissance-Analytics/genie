@@ -72,7 +72,7 @@ const making = (w: { step: ReturnType<typeof world>['step'] }) => () => [w.step(
 describe('what an agent asks for', () => {
     it.each(['accounts.json', 'targets.json'])('%s cannot be read: that is the answer, and not that there is none', async (name) => {
         const w = world(); writeFileSync(join(w.dir, name), 'half');
-        for (const action of ['accounts', 'targets']) expect((await w.ask({ action })).answer).toMatchObject({ ok: false, reason: expect.stringContaining('Genie could not read') as string });
+        for (const action of ['accounts', 'targets']) expect((await w.ask({ action })).answer).toMatchObject({ ok: false, error: expect.stringContaining('Genie could not read') as string });
         expect(readFileSync(join(w.dir, name), 'utf8')).toBe('half');
     });
 
