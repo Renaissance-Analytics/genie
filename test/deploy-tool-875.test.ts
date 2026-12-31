@@ -264,6 +264,7 @@ describe('what comes out', () => {
             expect(text).not.toMatch(/MII|dGhl/);
             if (log.includes('after')) expect(text).toContain('after');
             if (log.includes('before')) expect(text).toContain('before');
+            expect(answer.lines).toHaveLength(log.length);
         }
     });
     it('no answer and no line of the record has the sign-in or what is shaped like one, though the provider says it', async () => {

@@ -76,10 +76,12 @@ export function withoutSecretTexts<T>(value: T, known: readonly string[]): T {
 
 /** A line that is nothing but the inside of a key, with or without the time before it; what ends one, for a page may begin in the middle of it. */
 const KEY_LINE = /^(?:[0-9T:.Z+-]{10,40} )?(?:[A-Za-z0-9+/=]{60,}|-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)\r?$/;
-/** The lines of a log without the private keys that stand over several of them: cleaned one by one, only the first line of each would be found. */
+/** The lines of a log without the private keys that stand over several of them: cleaned one by one, only the first line of each would be found. As many come back as were given. */
 export function withoutKeyBlocks(lines: readonly string[]): string[] {
-    const now = lines.join('\n').replace(PRIVATE_KEY, REDACTED).split('\n');
-    return now.map((line, i) => (KEY_LINE.test(line) || (/^(?:[0-9T:.Z+-]{10,40} )?[A-Za-z0-9+/=]+\r?$/.test(line) && /^(?:[0-9T:.Z+-]{10,40} )?-----END [A-Z0-9 ]{0,40}PRIVATE KEY/.test(now[i + 1] ?? '')) ? REDACTED : line));
+    const now = lines.join('\n').replace(PRIVATE_KEY, (all) => all.split('\n').map(() => REDACTED).join('\n')).split('\n')
+        .map((line, i, all) => (KEY_LINE.test(line) || (/^(?:[0-9T:.Z+-]{10,40} )?[A-Za-z0-9+/=]+\r?$/.test(line) && /^(?:[0-9T:.Z+-]{10,40} )?-----END [A-Z0-9 ]{0,40}PRIVATE KEY/.test(all[i + 1] ?? '')) ? REDACTED : line));
+    let at = 0;
+    return lines.map((line) => now.slice(at, at += line.split('\n').length).join('\n'));
 }
 
 /** The value with every secret removed (a new value; the input is not changed). */
