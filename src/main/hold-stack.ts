@@ -13,7 +13,8 @@ import { Worker } from 'node:worker_threads';
  * - It counts its OWN ticks, not the clock: a computer that slept stops both threads, and is no hold.
  * - It writes the line itself. The host cannot while it is held, and one ended for hanging would never have.
  * - Function names and file:line only, never a value.
- * - At most {@link LINES_AN_HOUR} lines an hour: past that it asks nothing either, and the first line of the next hour says how many holds went unread.
+ * - At most {@link LINES_AN_HOUR} lines an hour: past that it asks nothing either, and the first line of the next hour says how many questions went unasked: a long hold is
+ *   asked about more than once, so it can count several times.
  * - It never keeps the host: its thread ends with the host's first one, also in the middle of an answer. This thread counts as a
  *   debugger while it asks, and a host that ends at that moment says so on its error output (Node's own words); it is gone some
  *   milliseconds later (measured on both systems), so nothing here waits for anything.
@@ -75,7 +76,7 @@ export const HOLD_WORKER_SOURCE = [
     '    if (performance.now() - hour >= hourMs) { hour = performance.now(); written = 0; }',
     '    if (written >= most) { unread += 1; return; }',
     '    written += 1;',
-    "    if (unread > 0) { write('stall main stack: ' + unread + ' more in the hour before were not read, ' + most + ' an hour are'); unread = 0; }",
+    "    if (unread > 0) { write('stall main stack: ' + unread + ' more questions in the hour before were not asked, ' + most + ' an hour are'); unread = 0; }",
     '    ask();',
     '}, tickMs);',
 ].join('\n');
