@@ -349,13 +349,12 @@ export function startRelayHost(input: {
         detach = input.attach?.(link) ?? null;
         link.connect();
     };
+    const drop = (): void => { link?.close(); detach?.(); link = detach = null; };
     // A link that could not be started dials nothing, and stood as connecting for good (Tynn #1732): said, and started again.
     void (async () => {
         for (let attempt = 0; !stopped; attempt += 1) {
             try { await begin(); return; } catch (error) {
-                link?.close();
-                detach?.();
-                link = detach = null;
+                drop();
                 if (!stopped) await later(attempt, error instanceof Error ? error.message : String(error), 'starting the link again');
             }
         }

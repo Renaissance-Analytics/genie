@@ -309,8 +309,10 @@ describe('the running host serves its sites over its relay link', () => {
 
     it('genie-host hands the relay a site dialer on its front door, and its CA (counted: exactly one)', () => {
         const main = src('src/main/genie-host.ts');
-        expect(main.match(/const hostSites: HostSites \| null = hostingStack \? \{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*refusal: /g) ?? []).toHaveLength(1);
+        expect(main.match(/const hostSites = hostingStack \? hostSitesDoor\(\{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*\}\) : null;/g) ?? []).toHaveLength(1);
         expect(main.match(/dialFrontDoor\(/g) ?? []).toHaveLength(1);
+        // Who may open them is asked of RemoteHost, once it is there (Tynn #1732).
+        expect(main.match(/hostSites\?\.open\(remoteAccessHost\.remote\);/g) ?? []).toHaveLength(1);
         expect(main.match(/\{ site: hostSites \}/g) ?? []).toHaveLength(1);
     });
 
