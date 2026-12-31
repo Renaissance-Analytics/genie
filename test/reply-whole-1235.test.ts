@@ -8,7 +8,7 @@ import { activityFeed } from '../src/core/activity-feed.js';
 import { agentShells } from '../src/core/agent-shells.js';
 import { BackgroundCount } from '../src/core/background-count.js';
 import { buildCarryOver } from '../src/core/carry-over.js';
-import { chatFollowKey, chatThreadFrom, type ChatDetail, type MailLike } from '../src/core/chat-view.js';
+import { chatThreadFrom, type ChatDetail, type MailLike } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId } from '../src/core/identity.js';
 import { WindowReceiver, nextWindow, openWindow, type WindowState } from '../src/core/mobile-wire.js';
 import { Helpers } from '../src/core/helpers.js';
@@ -298,12 +298,6 @@ describe('the person’s own message sent mid-reply', () => {
         s.end();
         expect(s.chat()).toEqual([...during, 'agent: The log is clean.']);
         expect(await s.reloaded()).toEqual([...during, 'agent: The log is clean.']);
-    });
-
-    it('a chat at its end follows the reply growing above the last message', () => {
-        const at = (text: string) => chatFollowKey('main', [{ id: 'a', who: 'agent', text }, { id: 'b', who: 'you', text: 'Also this' }]);
-        expect(at(WHOLE)).not.toBe(at(A));
-        expect(at(A)).toBe(at(A));
     });
 
     it('a provider that names no message: words after a prompt it HAS are its answer, words after one still waiting are the reply', () => {

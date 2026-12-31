@@ -16,7 +16,7 @@ import { limitTitle, limitWords } from '../../core/limit-words.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { DeckItem } from '../../core/deck.js';
-import { chatAgentsKey, chatContext, chatFollowKey, chatThreadFrom } from '../../core/chat-view.js';
+import { chatAgentsKey, chatContext, chatThreadFrom } from '../../core/chat-view.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
 import type { ChatSendOutcome } from '../../core/chat-send.js';
 import { useFollowEnd } from '../follow-end.js';
@@ -581,7 +581,6 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     const arrived = thread ? [...sentRows(thread, mine).keys()].join(' ') : '';
     useEffect(() => { if (arrived !== '') grace.arrived(arrived.split(' ')); }, [arrived, grace]);
     const startedSince = useStartedSince(mine, up);
-    const followKey = chatFollowKey(thread?.agentId ?? null, messages);
     // Following the end of the chat, as the desktop's does: new words come into view unless you scrolled up to read.
     useLayoutEffect(() => {
         const el = chatScroll.current;
@@ -591,7 +590,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
         const moved = movedBy(el, place.current);
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
         place.current = messagesInView(el);
-    }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
+    }, [messages, panel, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(chatScroll, messages, detail?.session?.running === true && (detail.session.turnState === 'working' || detail.session.pendingApproval !== null), thread?.answered);
     if (!detail) {
         return (
@@ -730,7 +729,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     {sentPlace ? (
                         // Of no height, at the scroller's top wherever it stands: the messages do not move for it.
                         <div data-sent-place-layer="" className="pointer-events-none sticky top-2 z-20 flex h-0 items-start justify-center">
-                            <SentPlaceLine place={sentPlace} touch onShow={() => { following.current = false; showSent(); }} />
+                            <SentPlaceLine place={sentPlace} touch onShow={() => { following.current = false; showSent(); if (chatScroll.current) place.current = messagesInView(chatScroll.current); }} />
                         </div>
                     ) : null}
                     {!thread?.loaded && readProblem ? <AgentReadState name={thread?.name ?? 'This agent'} problem={readProblem} what="chat" /> : !thread?.loaded && messages.length === 0 ? (

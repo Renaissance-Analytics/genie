@@ -574,21 +574,6 @@ export function waitingMessages(ledger: readonly TimedEvent[]): Map<string, Chat
     return new Map([...waits].map(([m, w]) => [m, w.waiting]));
 }
 
-/**
- * WHAT THE CHAT FOLLOWS (beta.33 item 6): a person at the end of the thread stays at its end while this changes — a new
- * message, AND the last message growing as the agent writes it. Keyed on the count alone, a reply streamed below the
- * fold of a chat that did not move, and was seen only when the next message arrived ("when the message closes").
- * And one that comes in above the last one: mail above the message just sent, while an old mail goes, so that their number stays (Tynn #1718).
- */
-export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string; readonly who?: ChatWho }[]): string {
-    const last = messages[messages.length - 1];
-    // A reply can grow above the person's own message or a mail card (Tynn #1235): it moves the end too.
-    let above = messages.length - 1;
-    while (above >= 0 && messages[above]!.who !== 'agent') above -= 1;
-    const reply = above >= 0 && above < messages.length - 1 ? messages[above] : undefined;
-    return `${agentId ?? ''}:${messages.length}:${last ? `${last.id}:${last.text.length}` : ''}${reply ? `:${reply.id}:${reply.text.length}` : ''}:${messages.slice(-9, -1).map((m) => m.id).join(' ')}`;
-}
-
 /** Rows after which nothing earlier changes a chat message: each resets the waiting state, and starts a fresh run of thoughts. */
 const BOUNDARY = new Set(['turn', 'stopped', 'run']);
 

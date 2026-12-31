@@ -33,7 +33,7 @@ import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
-import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -642,11 +642,10 @@ function ChatFlyoutBody({
         onSendNow: (id) => { grace.sendNow(id, deliver); },
         onRemove: (id) => { const h = grace.undo(id); if (h) keeper?.sent(h.chat, sentRefs(h.attachments ?? [])); },
     };
-    // What the end of the thread IS: its agent, how many messages, and how long the last one is — a reply is one row that
-    // GROWS as the agent writes (beta.33 item 6), and keyed on the count alone its words were written below a chat that
-    // did not move until the next message arrived.
+    // THE LIST ITSELF is what the scroll effect below goes by, not a key made of its end (Tynn #1718): with the chat full, mail that
+    // comes in above the last message while the oldest goes leaves the number, the first and the last as they were. Every change is
+    // another list, a reply that grows too (beta.33 item 6).
     const drawn = thread?.messages ? withSends<ChatThreadMessage>(thread, mine) : NO_MESSAGES;
-    const followKey = chatFollowKey(thread?.agentId ?? null, drawn);
     /**
      * FOLLOWING LIVE = THE LAST 500 LINES (the owner, 2026-10-22; core/chat-window.ts). Only the messages holding the
      * thread's last `lines` lines are drawn; the rest stays in memory. Earlier history pages in, another
@@ -720,7 +719,7 @@ function ChatFlyoutBody({
         keepPlace(el);
         // What came may lie below what is read, with no scroll event for it: the way down is there then too.
         if (!atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight)) setAtEnd(false);
-    }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
+    }, [drawn, lines, thread?.agentId, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     /** Their message, when what came after it has pushed it out of view, or it is below what is read (Tynn #1718). */
     const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown, busy || Boolean(approval), thread?.answered);
     /**
@@ -1098,7 +1097,7 @@ function ChatFlyoutBody({
              */}
             {sentPlace?.where === 'above' ? (
                 <div data-sent-place-layer="" className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
-                    <SentPlaceLine place={sentPlace} onShow={() => { followRef.current = false; showSent(); }} />
+                    <SentPlaceLine place={sentPlace} onShow={() => { followRef.current = false; showSent(); if (scrollRef.current) keepPlace(scrollRef.current); }} />
                 </div>
             ) : null}
             {atEnd ? null : (
