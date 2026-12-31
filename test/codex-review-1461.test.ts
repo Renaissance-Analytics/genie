@@ -40,6 +40,7 @@ if (!s.leaves) process.stdin.on('data', (chunk) => {
         if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
         else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
         else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {}, web_search: search, ...s.more } });
+        else if (method === 'experimentalFeature/list' && s.refuses) console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: s.refuses, message: 'it did not go' } }));
         else if (method === 'experimentalFeature/list' && 'list' in s) answer(s.list);
         else if (method === 'experimentalFeature/list') answer({ data: [...Object.entries({ shell_tool: true, ...Object.fromEntries(args.map((a) => /^features[.](.*)=false$/.exec(a)).filter(Boolean).map((m) => [m[1], false])), ...s.listed })].filter(([, enabled]) => enabled !== null).map(([name, enabled]) => ({ name, enabled })), nextCursor: null });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
@@ -283,6 +284,13 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
     it('a Codex that lists nothing, or answers without a list: no start (Tynn #1586)', async () => {
         for (const list of [{ data: [], nextCursor: null }, {}, { data: 'all off' }]) expect(await refused({ version: 'codex-cli 0.199.0', list }), JSON.stringify(list)).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
     });
+
+    it('a Codex that does not know the question for its list: no start, and its version is said (Tynn #1586)', async () => {
+        // An unknown request is refused as a method not found, or as an invalid request.
+        for (const refuses of [-32_601, -32_600]) expect(await refused({ version: 'codex-cli 0.199.0', refuses }), String(refuses)).toBe(`Reviews do not work with Codex 0.199.0 yet, so this one did not start.${WHO}`);
+        // CONTROL: a Codex that knows it and could not answer says nothing of its version.
+        expect(await refused({ version: 'codex-cli 0.199.0', refuses: -32_603 })).toBe(`Genie could not see that Codex keeps to the limits of a review, so it did not start.${WHO}`);
+    }, 60_000);
 
     it('what Codex lists as on counts too: no start; nor where it does not list one (Tynn #1586)', async () => {
         for (const name of ['apps', 'multi_agent', 'multi_agent_v2', 'goals']) {
