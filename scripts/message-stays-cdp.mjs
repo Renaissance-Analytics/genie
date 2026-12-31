@@ -46,6 +46,7 @@ mkdirSync(OUT, { recursive: true });
 
 const own = mkdtempSync(join(tmpdir(), 'message-stays-')), stub = join(own, 'claude.mjs'), bin = join(own, 'bin');
 copyFileSync(resolve('scripts/esc-unsend-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
+const turns = () => { try { return readFileSync(join(own, 'esc-unsend-turns.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const received = () => { try { return readFileSync(join(own, 'esc-unsend-received.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 if (!WIN) {
     mkdirSync(bin);
@@ -187,6 +188,28 @@ try {
     check(Boolean(await until(async () => (await last(p)).includes('seen'), 5_000, 100)), '1-one-press-brings-it-in-view');
     await picture('1-brought-in-view');
     await p.evaluate(() => { document.querySelector('[data-chat-jump]')?.click(); return true; }); await sleep(800);
+    // THE OWNER'S CASE TO ITS END: the mail goes on, the agent writes its steps after the message, and the line stays until its turn is over.
+    await p.evaluate((mark, at) => {
+        const w = window.__line = { log: [], on: true };
+        const frame = () => {
+            if (!w.on) return;
+            const chat = document.querySelector(at.chat), rows = [...(chat?.querySelectorAll('[data-chat-message]') ?? [])], its = rows.findLastIndex((m) => m.dataset.who === 'you' && m.textContent.includes(mark));
+            const state = `${chat?.querySelector('[data-sent-place]')?.textContent.includes(mark.slice(0, 20)) ? 'line' : 'no line'}, ${its >= 0 && rows.slice(its + 1).some((m) => m.dataset.who === 'agent') ? 'written after' : 'nothing after'}`;
+            if (w.log.at(-1)?.[1] !== state) w.log.push([Date.now(), state]);
+            requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+        return true;
+    }, held, atlas);
+    check(Boolean(await until(() => p.evaluate(() => window.__line.log.at(-1)?.[1] === 'line, written after'), 15_000, 200)), '1-the-line-is-there-though-the-agent-wrote-after-it', await p.evaluate(() => window.__line.log));
+    await picture('1-the-agent-wrote-after-it');
+    const sentBefore = taken.length, ended = await until(() => turns().find((t) => t.stays) ?? null, 160_000, 500);
+    await sleep(12_000);
+    const line = await p.evaluate(() => { window.__line.on = false; return window.__line.log; }), gone = line.find(([, s], i) => i > 0 && s.startsWith('no line') && line[i - 1][1] === 'line, written after');
+    check(Boolean(ended) && taken.length > sentBefore, '1-CONTROL-the-turn-ended-and-the-mail-went-on', { ended, mails: taken.length - sentBefore });
+    check(Boolean(ended) && gone !== undefined && gone[0] >= ended.at - 250 && gone[0] <= ended.at + 5_000, '1-the-line-goes-when-the-agent-has-answered-and-is-at-rest', { ended: ended?.at, line });
+    check(Boolean(gone) && !line.some(([at, s]) => at > gone[0] && s.startsWith('line')), '1-and-stays-away-in-the-turns-that-mail-starts', line);
+    await picture('1-answered');
 
     // 2. THE READER FURTHER UP: nothing moves under the eyes, also when one of their own is sent.
     const place = () => p.evaluate((s) => { const box = document.querySelector(s), all = [...box.querySelectorAll('[data-chat-message]')], top = box.getBoundingClientRect().top, m = all.find((x) => x.getBoundingClientRect().top >= top); return m ? { id: m.dataset.chatMessage, y: Math.round(m.getBoundingClientRect().top - top) } : null; }, atlas.scroll);
@@ -252,6 +275,23 @@ try {
         check(found.still === true, `3-${name}-nothing-moves-for-the-line`);
         await picture(`3-the-line-at-${name}`);
     }
+    // REFUSED, at 480: the reason and all its buttons are there; Edit puts it back in the box, before what was typed since, and the row leaves.
+    const refused = '/nosuch please, on the second page', since = 'typed since';
+    await send(p, refused, rook);
+    check(Boolean(await until(async () => (await last(p)).includes('refused'), 20_000, 200)), '3-refused-it-stays-in-the-chat', await logOf(p));
+    await sleep(500);
+    const buttons = await p.evaluate((at) => {
+        const row = document.querySelector(`${at.chat} [data-chat-send-state="refused"]`), view = document.querySelector(at.scroll).getBoundingClientRect();
+        return { words: row?.innerText ?? null, all: ['send-again', 'edit-send', 'remove-send'].map((a) => { const b = row?.querySelector(`[data-action="${a}"]`), r = b?.getBoundingClientRect(); if (!r) return [a, 'not there']; const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return [a, r.width > 0 && r.left >= view.left && r.right <= view.right && r.top >= view.top && r.bottom <= view.bottom && b.contains(hit) ? 'can be pressed' : `covered or cut: ${JSON.stringify(r)}`]; }) };
+    }, rook);
+    check(buttons.all.every(([, s]) => s === 'can be pressed') && (buttons.words ?? '').includes('was not sent'), '3-refused-at-480-the-reason-and-every-button', buttons);
+    await picture('3-refused-at-480');
+    await p.evaluate((s) => { document.querySelector(s)?.focus(); return true; }, rook.field);
+    await p.send('Input.insertText', { text: since });
+    await p.evaluate((s) => { document.querySelector(`${s} [data-action="edit-send"]`)?.click(); return true; }, rook.chat);
+    const back = await until(() => p.evaluate((at, a, b) => { const f = document.querySelector(at.field), text = f?.value ?? f?.textContent ?? ''; return text.includes(a) && text.includes(b) && !document.querySelector(`${at.chat} [data-chat-send-state="refused"]`) ? text : null; }, rook, refused, since), 5_000, 100);
+    check(Boolean(back), '3-refused-edit-puts-it-in-the-box-and-keeps-what-was-typed', back);
+    await picture('3-refused-edited');
     await p.size(1440, 900); await sleep(800);
     await go(p, `#genie://agent/${BOLT}?tab=stream`); await sleep(800);
 

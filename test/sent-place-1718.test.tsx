@@ -149,7 +149,7 @@ describe('whether it was answered: the turn in which the agent wrote after it is
         expect(answered([...start, at(4, { kind: 'finished', n: 1 }), at(5, { kind: 'turn', n: 2, by: 'you' })])).toBeUndefined();
     });
     it('one that waited for the next turn is not answered by the turn before it', () => {
-        const queued = [...start.slice(0, 2), said(3, 'you', 'my message', { promptId: 'p1' }), at(4, { kind: 'prompt_delivery', id: 'p1', status: 'queued' }), said(5, 'agent', 'a step'), at(6, { kind: 'finished', n: 1 }), at(7, { kind: 'turn', n: 2, by: 'you' }), at(8, { kind: 'prompt_delivery', id: 'p1', status: 'sent' })];
+        const queued = [...start.slice(0, 2), said(3, 'you', 'my message', { pending: { id: 'p1', content: null } }), said(5, 'agent', 'a step'), at(6, { kind: 'finished', n: 1 }), at(7, { kind: 'turn', n: 2, by: 'you' }), at(8, { kind: 'prompt_delivery', id: 'p1', status: 'sent' })];
         expect(answered(queued)).toBeUndefined();
         expect(answered([...queued, said(9, 'agent', 'the answer'), at(10, { kind: 'finished', n: 2 })])).toBe('r3');
     });
