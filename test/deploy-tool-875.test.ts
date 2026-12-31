@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -64,12 +64,18 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
         said.push(r.text);
         return { isError: r.isError === true, answer: JSON.parse(r.text) as Answer };
     };
-    return { ask, said, start, did, is, accounts, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
+    return { dir, ask, said, start, did, is, accounts, runner, targets, clock, ended, step, breakAudit: () => { auditBroken = true; }, record: () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), records: () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; result: string }) };
 }
 const person = { kind: 'person' } as const;
 const making = (w: { step: ReturnType<typeof world>['step'] }) => () => [w.step('create', { kind: 'database', name: 'orders' })];
 
 describe('what an agent asks for', () => {
+    it.each(['accounts.json', 'targets.json'])('%s cannot be read: that is the answer, and not that there is none', async (name) => {
+        const w = world(); writeFileSync(join(w.dir, name), 'half');
+        for (const action of ['accounts', 'targets']) expect((await w.ask({ action })).answer).toMatchObject({ ok: false, reason: expect.stringContaining('Genie could not read') as string });
+        expect(readFileSync(join(w.dir, name), 'utf8')).toBe('half');
+    });
+
     it('the provider refuses the sign-in: the account asks the person to sign in, and is not asked with again', async () => {
         const w = world(); await w.start();
         w.is.signedOut = true;

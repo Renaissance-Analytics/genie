@@ -108,6 +108,16 @@ describe('what the person let pass', () => {
         expect(await looked(at, repo, canary)).toEqual(found);
     });
 
+    it('a file that cannot be read is not written over, and the yes to a deploy goes on', async () => {
+        const at = folder(), repo = repository({ 'a.txt': DO }), look = keyLook(at, undefined, repo.env), found = await looked(at, repo, none), file = join(at, 'keys-let-pass.json');
+        // A folder in its place cannot be read on any system.
+        mkdirSync(file, { recursive: true });
+        writeFileSync(join(file, 'mine'), 'x');
+        look.letPass('ws-1', found);
+        expect([readFileSync(join(file, 'mine'), 'utf8'), readdirSync(at)]).toEqual(['x', ['keys-let-pass.json']]);
+        expect(await looked(at, repo, none)).toEqual(found);
+    });
+
     it('a file that cannot be read lets nothing pass', async () => {
         const at = folder(), repo = repository({ 'a.txt': DO });
         writeFileSync(join(at, 'keys-let-pass.json'), '{"ws-1":');

@@ -26,7 +26,7 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  * what is shaped like a key: a log can hold anything.
  */
 export interface DeployForAgents {
-    readonly desk: Pick<DeployDesk, 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
+    readonly desk: Pick<DeployDesk, 'problem' | 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
     /** Where a rule was set that holds for it. */
@@ -135,6 +135,8 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             if (target === null || at === null) return {};
             return { by: 'rules', deed: rule, place: { id: target.id, name: target.name, environment: target.environment, provider: target.provider }, from: at.of === 'repo' ? { of: 'repo', repo: at.repo } : at.of === 'target' ? { of: 'place', placeId: at.targetId } : { of: 'workspace' } };
         };
+        const unread = desk.problem();
+        if (unread !== null) return { ok: false, reason: unread };
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {

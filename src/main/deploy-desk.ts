@@ -109,7 +109,7 @@ export class DeployDesk {
     async health(workspaceId: string, targetId: string): Promise<Said<{ readonly health: HealthReading }>> { return this.#ofService(workspaceId, targetId, 'health', (a, s, ref) => a.health(s, ref)); }
     /** Itself, as the provider lists it: its address, its page there, and what is its own. */
     async service(workspaceId: string, targetId: string): Promise<Said<{ readonly service: ServiceReading }>> {
-        const target = this.target(workspaceId, targetId), at = target === null ? no(NO_TARGET) : this.#reach(workspaceId, target.accountId);
+        const target = this.target(workspaceId, targetId), at = target === null ? this.#noTarget() : this.#reach(workspaceId, target.accountId);
         if (!at.ok) return at;
         const read = await this.#fresh(`services/${target!.accountId}`, FRESH_MS, () => at.call((s) => at.adapter.services(s)));
         if (!read.ok) return no(read.reason);
@@ -157,7 +157,7 @@ export class DeployDesk {
     /** The newest commit of its branch; the whole of one that is given. */
     async deployWant(workspaceId: string, targetId: string, commit: string | null): Promise<Said<{ readonly want: Want }>> {
         const target = this.target(workspaceId, targetId);
-        if (!target) return no(NO_TARGET);
+        if (!target) return this.#noTarget();
         if (commit !== null) return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ? { ok: true, want: { kind: 'deploy', commit } } : no('Give the whole name of the commit.');
         if (target.repo === null) return no('Genie does not know the repository of this service.');
         const now = await this.#ports.newestCommit(target.repo);
@@ -165,13 +165,13 @@ export class DeployDesk {
     }
     beWant(workspaceId: string, targetId: string, asked: Asked): Said<{ readonly want: Want }> {
         const target = this.target(workspaceId, targetId);
-        if (!target) return no(NO_TARGET);
+        if (!target) return this.#noTarget();
         if (target.repo === null) return no('Genie does not know the repository of this service.');
         return { ok: true, want: { kind: 'be', spec: { ...asked, name: target.name, environment: target.environment ?? 'production', repo: target.repo } } };
     }
     /** What it is and what is its own at the provider, as the provider names it: an id of anything else is refused, and nobody can give it a harmless name. */
     async destroyWant(workspaceId: string, targetId: string, ids: readonly string[]): Promise<Said<{ readonly want: Want }>> {
-        const target = this.target(workspaceId, targetId), at = target === null ? no(NO_TARGET) : this.#reach(workspaceId, target.accountId);
+        const target = this.target(workspaceId, targetId), at = target === null ? this.#noTarget() : this.#reach(workspaceId, target.accountId);
         if (!at.ok) return at;
         const read = await this.#fresh(`services/${target!.accountId}`, FRESH_MS, () => at.call((s) => at.adapter.services(s)));
         if (!read.ok) return no(read.reason);
@@ -195,7 +195,11 @@ export class DeployDesk {
 
     /* ---------- */
 
-    #put(target: KeptTarget): { readonly ok: true; readonly target: KeptTarget } { this.#ports.targets.put(target); return { ok: true, target }; }
+    /** Not found, or not known: a list that cannot be read is said so. */
+    #noTarget(): { readonly ok: false; readonly reason: string } { return no(this.#ports.targets.problem() ?? NO_TARGET); }
+    /** Null, or why there seem to be no accounts or no places. */
+    problem(): string | null { return this.#ports.accounts.problem() ?? this.#ports.targets.problem(); }
+    #put(target: KeptTarget): Said<{ readonly target: KeptTarget }> { const kept = this.#ports.targets.put(target); return kept.ok ? { ok: true, target } : kept; }
 
     #reach(workspaceId: string, accountId: string): Reached | { readonly ok: false; readonly reason: string } {
         const account = this.#ports.accounts.forWorkspace(workspaceId).find((a) => a.id === accountId);
@@ -216,7 +220,7 @@ export class DeployDesk {
 
     async #ofService<T extends object>(workspaceId: string, targetId: string, what: string, ask: (a: ProviderAdapter, s: ProviderSession, ref: ProviderRef) => Promise<Reply<T>>, cannot: (a: ProviderAdapter) => string | null = () => null): Promise<Said<T>> {
         const target = this.target(workspaceId, targetId);
-        if (!target) return no(NO_TARGET);
+        if (!target) return this.#noTarget();
         const { service } = target, at = this.#reach(workspaceId, target.accountId);
         if (!at.ok) return at;
         if (service === null) return no('It is not made at the provider yet.');

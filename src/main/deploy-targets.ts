@@ -1,7 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { renameOverSync } from '../core/atomic-rename.js';
 import type { AuditActor } from './deploy-audit.js';
+import { keptList, notRead } from './deploy-kept.js';
 import type { DeployTarget } from './deploy-plan.js';
 import type { ProviderRef } from './deploy-provider.js';
 
@@ -24,11 +22,14 @@ export interface KeptTarget extends DeployTarget {
 export interface TargetBook {
     forWorkspace(workspaceId: string): KeptTarget[];
     get(id: string): KeptTarget | null;
-    put(target: KeptTarget): void;
+    /** Refused, with why, while the list cannot be read. */
+    put(target: KeptTarget): { readonly ok: true } | { readonly ok: false; readonly reason: string };
     /** Null: there is no such target. */
     update(id: string, now: Partial<Pick<KeptTarget, 'service' | 'deployedBefore' | 'managed' | 'managedSince'>>): KeptTarget | null;
     /** Genie forgets it. Nothing is changed at the provider. */
     remove(id: string): void;
+    /** Null, or why there are none to see: the list is there and cannot be read. */
+    problem(): string | null;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -43,22 +44,17 @@ function isTarget(value: unknown): value is KeptTarget {
 }
 
 export function targetBook(file: string): TargetBook {
-    const read = (): KeptTarget[] => {
-        try {
-            const kept = JSON.parse(readFileSync(file, 'utf8')) as { targets?: unknown };
-            return Array.isArray(kept.targets) ? kept.targets.filter(isTarget) : [];
-        } catch { return []; }
-    };
-    const write = (targets: readonly KeptTarget[]): void => {
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(`${file}.tmp`, JSON.stringify({ targets }, null, 2), { mode: 0o600 });
-        renameOverSync(`${file}.tmp`, file);
-    };
-    const get = (id: string): KeptTarget | null => read().find((t) => t.id === id) ?? null;
+    const kept = keptList(file, 'targets', isTarget), unread = notRead('its list of places to deploy to', file);
+    const get = (id: string): KeptTarget | null => kept.get()?.find((t) => t.id === id) ?? null;
     /** In its place in the list, so that nothing moves for the person. */
-    const put = (target: KeptTarget): void => { const all = read(); write(all.some((t) => t.id === target.id) ? all.map((t) => (t.id === target.id ? target : t)) : [...all, target]); };
+    const put: TargetBook['put'] = (target) => {
+        const all = kept.get();
+        if (all === null) return { ok: false, reason: unread };
+        kept.set(all.some((t) => t.id === target.id) ? all.map((t) => (t.id === target.id ? target : t)) : [...all, target]);
+        return { ok: true };
+    };
     return {
-        forWorkspace: (workspaceId) => read().filter((t) => t.workspaceId === workspaceId),
+        forWorkspace: (workspaceId) => (kept.get() ?? []).filter((t) => t.workspaceId === workspaceId),
         get, put,
         update: (id, now) => {
             const found = get(id);
@@ -67,6 +63,7 @@ export function targetBook(file: string): TargetBook {
             put(next);
             return next;
         },
-        remove: (id) => write(read().filter((t) => t.id !== id)),
+        remove: (id) => { const all = kept.get(); if (all?.some((t) => t.id === id)) kept.set(all.filter((t) => t.id !== id)); },
+        problem: () => (kept.get() === null ? unread : null),
     };
 }

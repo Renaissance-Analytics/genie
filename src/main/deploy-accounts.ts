@@ -119,7 +119,7 @@ export function cloudAccountBook(file: string, keychain: Pick<Keychain, 'get' | 
     const unreadable = { ok: false, reason: `Genie could not read its list of cloud accounts, so it changed nothing. Try again. If it stays so, this file is damaged: ${file}` } as const;
     const state = (): State => {
         let text: string;
-        try { text = readFileSync(file, 'utf8'); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { ok: true, accounts: [], others: [], connecting: [] } : unreadable; }
+        try { text = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, accounts: [], others: [], connecting: [] }; return unreadable; }
         try {
             const { accounts, connecting } = JSON.parse(text) as { accounts?: unknown; connecting?: unknown };
             if (!Array.isArray(accounts)) return unreadable;

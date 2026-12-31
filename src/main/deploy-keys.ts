@@ -91,9 +91,12 @@ export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.Proce
     const file = join(folder, 'keys-let-pass.json');
     // Genie was ended in the middle of a look: what it had read is removed now.
     try { for (const name of readdirSync(folder)) if (name.startsWith('look-')) rmSync(join(folder, name), { recursive: true, force: true }); } catch { /* there is no folder yet, or a file is held: the next start tries again */ }
-    const passed = (): Record<string, string[]> => {
-        // What cannot be read lets nothing pass: the person is only asked again.
-        try { const kept = JSON.parse(readFileSync(file, 'utf8')) as unknown; return kept !== null && typeof kept === 'object' ? kept as Record<string, string[]> : {}; } catch { return {}; }
+    /** Null: it is there and cannot be read. That lets nothing pass, so the person is only asked again; and it is not written over. */
+    const passed = (): Record<string, string[]> | null => {
+        let text: string;
+        try { text = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; return null; }
+        // A damaged one holds nothing that could be used again.
+        try { const kept = JSON.parse(text) as unknown; return kept !== null && typeof kept === 'object' ? kept as Record<string, string[]> : {}; } catch { return {}; }
     };
     return {
         look: async ({ workspaceId, url, commit, own }) => {
@@ -103,12 +106,14 @@ export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.Proce
             let found: KeyAt[];
             // git's own words may quote an address with a password.
             try { found = await keysAtCommit(folder, url, commit, own, run, env); } catch (error) { return no(error instanceof GitDidNotAnswer ? 'reading the repository took too long.' : 'the repository could not be read.'); }
-            const pass = passed()[workspaceId], left = found.filter((k) => k.own || !(Array.isArray(pass) && pass.includes(k.mark)));
+            const pass = passed()?.[workspaceId], left = found.filter((k) => k.own || !(Array.isArray(pass) && pass.includes(k.mark)));
             return left.length === 0 ? undefined : { looked: true, found: left };
         },
         letPass: (workspaceId, keys) => {
             if (!keys?.looked) return;
-            const all = passed(), marks = keys.found.filter((k) => !k.own).map((k) => k.mark);
+            const all = passed();
+            if (all === null) return;
+            const marks = keys.found.filter((k) => !k.own).map((k) => k.mark);
             mkdirSync(dirname(file), { recursive: true });
             writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, [workspaceId]: [...new Set([...(all[workspaceId] ?? []), ...marks])] }), { mode: 0o600 });
             renameOverSync(`${file}.tmp`, file);
