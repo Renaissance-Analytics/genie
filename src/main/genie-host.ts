@@ -776,7 +776,7 @@ async function main(): Promise<void> {
     const folderFree = async (account: Pick<AccountRecord, 'provider' | 'configDir'>): Promise<void> => { const dir = readingFolder(account); if (dir !== undefined) await cliReadings.clear('claude', dir); };
     // One installed since this host began is found, and started, on the PATH Windows has saved.
     const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
-    const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
+    const measureProvider = (provider: AcpProvider, signal?: AbortSignal) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(signal === undefined ? execFileRunner : (binary, args, options) => execFileRunner(binary, args, { ...options, signal })), accounts.activeFor(provider)), (health) => health.fault === 'missing');
     // WHAT MAY NOT RUN BESIDE WHAT ON THIS MACHINE'S TOOLS (Tynn #1369): one for the whole host. Whoever waits is told for what.
     const toolLanes = new WorkLanes((says) => { hostFeatures?.laneSays(says); }, (line) => { lifecycleLog(line); });
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
@@ -2501,10 +2501,12 @@ async function main(): Promise<void> {
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
-    const providerHealth = new ProviderHealthBook(async (provider, own) => {
+    const providerHealth = new ProviderHealthBook(async (provider, own, signal) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-        const measure = () => measureProvider(provider);
+        const measure = () => measureProvider(provider, signal);
         const health = own ? await measure() : await cliReadings.run(provider, measure, readingFolder(accounts.activeFor(provider)));
+        // Ended because it is asked anew: that says nothing of the CLI.
+        signal?.throwIfAborted();
         hostForNotes?.cliMeasured(provider);
         hostForNotes?.cliRuns(provider, cannotRunWords(health));
         void readIdentity(provider);

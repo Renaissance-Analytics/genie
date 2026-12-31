@@ -166,7 +166,9 @@ describe('an agent that starts', () => {
         const native = readFileSync(new URL('../src/main/feature-native-toolchain.ts', import.meta.url), 'utf8');
         // One reader of a row, for a look at all of them and for one tool (Tynn #984).
         expect(native.match(/onSavedPath\(\(\) => probeTool/g)).toHaveLength(1);
-        expect(native.match(/rowOf\(name, newest\.(?:soon|fully)\)/g)).toHaveLength(2);
+        // The look at all of them, the check of all and one tool by itself read it, and nothing else does (Tynn #1769).
+        expect(native.match(/\browOf\(.*?\)/g)).toEqual(['rowOf(name, latest, signal)', 'rowOf(name, newest.fully)']);
+        expect(native.match(/\browOrWhy\(.*?\)/g)).toEqual(['rowOrWhy(name, newest.soon, signal)', 'rowOrWhy(name, newest.fully, signal)']);
     });
 });
 

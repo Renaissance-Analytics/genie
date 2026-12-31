@@ -166,7 +166,8 @@ function usePages(bridge: GenieBridge | null, detail: ChatDetail | null, kind: O
     const ask = useMemo<AskOlder | null>(() => (bridge?.agents?.olderMessages ? (id, a) => bridge.agents.olderMessages!(id, a) : null), [bridge]);
     const pages = useSyncExternalStore(store.subscribe, store.now, store.now);
     useEffect(() => {
-        if (ask === null || detail === null || detail.rowsPending === true) return;
+        // A short copy's first row is not where its ledger begins (Tynn #1748).
+        if (ask === null || detail === null || detail.rowsPending === true || detail.rowsKept === true) return;
         store.connect(ask);
         store.sync(detail.agent.id, detail.rows, detail.rowsBefore);
         if (lacks(store.pages)) store.load();

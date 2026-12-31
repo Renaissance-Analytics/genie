@@ -142,6 +142,41 @@ describe('#714 — the check, one tool at a time', () => {
     });
 });
 
+/**
+ * Tynn #1769: a Codex that never answered held the whole check for 80 to 161 seconds, with Stop where the button was. `checkTool` waits
+ * a few seconds for one program and answers `null` for one that takes longer; its row comes by itself (features-host.ts toolFound).
+ */
+describe('#1769 — a program that does not answer holds nobody', () => {
+    const late = (names: readonly string[], state: FeatureState = scanned()) => {
+        const p = ports();
+        const toolchain = { ...p.toolchain!, checkTool: async (name: string) => (names.includes(name) ? (order.push(name), null) : p.toolchain!.probeTool!(name)) };
+        return handleFeatureAction(services, { kind: 'toolchain.checkUpdates' } as FeatureAction, state, { ...p, toolchain } as FeaturePorts);
+    };
+    type Shown = { checkedAt: number; tools: ToolStatus[]; checkRun: { running: boolean; rows: Record<string, unknown> } };
+
+    it('the others are checked, the check is over, and its row says that it is still being checked, with what was known of it', async () => {
+        const tc = (await late(['git'])).toolchain as unknown as Shown;
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
+        expect(tc.checkRun).toEqual({ running: false, rows: { composer: { state: 'up-to-date' }, npm: { state: 'up-to-date' } } });
+        expect(tc.checkedAt).toBe(9_000);
+        expect(tc.tools.find((x) => x.tool === 'git')).toEqual({ ...tool('git', '2.56.0', 'unknown'), checking: true });
+    });
+
+    it('one that had no version yet, too: it is not called missing', async () => {
+        const tc = (await late(['rustc'])).toolchain as unknown as Shown;
+        expect(tc.checkRun.running).toBe(false);
+        expect(tc.tools.find((x) => x.tool === 'rustc')).toMatchObject({ installed: null, checking: true });
+    });
+
+    it('the next check asks it again, also while its row still says that it is being checked', async () => {
+        const state = { ...scanned(), toolStatuses: known().map((t) => (t.tool === 'rustc' ? { ...t, unanswered: true as const, checking: true as const } : t)) };
+        answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
+        const tc = (await late([], state)).toolchain as unknown as Shown;
+        expect(order).toEqual(['git', 'composer', 'npm', 'rustc']);
+        expect(tc.tools.find((x) => x.tool === 'rustc')).toEqual(answers['rustc']);
+    });
+});
+
 describe('the page opens within six hours of a scan', () => {
     it('only what was not there is looked for, and found; the time of the last check stays', async () => {
         answers['rustc'] = tool('rustc', '1.90.0', 'up-to-date', '1.90.0');
