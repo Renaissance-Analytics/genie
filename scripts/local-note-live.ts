@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LocalServer } from '../src/core/local-models.js';
 import { startForwarder } from '../src/main/local-forwarder.js';
+import { askLocal } from '../src/main/local-http.js';
 
 if (process.env['GENIE_TEST_MACHINE'] !== '1') throw new Error('only on a test machine');
 let bad = 0;
@@ -55,8 +56,9 @@ async function codex(program: string): Promise<void> {
 async function reads(server: LocalServer, to: string, model: string): Promise<void> {
     const f = await startForwarder({ to, server, log }), say = (role: string, text: string): unknown => ({ type: 'message', role, content: [{ type: 'input_text', text }] });
     const ask = async (input: unknown[]): Promise<{ text: string; s: number; read: number; kept: number }> => {
-        const began = Date.now(), r = await fetch(`${f.address}/responses`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${f.key}` }, body: JSON.stringify({ model, input, stream: false, store: false }) });
-        const a = await r.json() as { output?: Item[]; usage?: { input_tokens: number; input_tokens_details?: { cached_tokens?: number } } };
+        const began = Date.now(), r = await askLocal(`${f.address}/responses`, { method: 'POST', timeoutMs: 40 * 60_000, headers: { 'content-type': 'application/json', authorization: `Bearer ${f.key}` }, body: JSON.stringify({ model, input, stream: false, store: false }) });
+        if (r.kind !== 'answer' || r.status !== 200) throw new Error(`no answer: ${r.kind === 'answer' ? r.status : r.kind}`);
+        const a = JSON.parse(r.body.toString('utf8')) as { output?: Item[]; usage?: { input_tokens: number; input_tokens_details?: { cached_tokens?: number } } };
         return { text: (a.output ?? []).filter((o) => o.type === 'message').map(textOf).join(' '), s: (Date.now() - began) / 1000, read: a.usage?.input_tokens ?? -1, kept: a.usage?.input_tokens_details?.cached_tokens ?? -1 };
     };
     const rules = `You are a careful helper who answers in few words.\n${Array.from({ length: 220 }, (_, i) => `Rule ${i + 1}: be exact, be brief, and say only what you know.`).join('\n')}`;
@@ -71,14 +73,14 @@ async function reads(server: LocalServer, to: string, model: string): Promise<vo
         if (/ended/i.test(end.text) && !/runs/i.test(end.text)) over += 1;
         console.log(`TRY ${i} ${id} | without a note ${JSON.stringify(without)} | running ${JSON.stringify(seen)} | ended ${JSON.stringify(end)}`);
     }
-    // The control: moved to the start, as before. The same words in an element Genie does not know.
-    const start = [say('developer', rules), say('user', 'Hello.')]; await ask(start);
-    const moved = await ask([...start, say('developer', '<other_sessions>running 1</other_sessions>')]);
-    console.log('moved to the start', JSON.stringify(moved));
+    // The control: moved to the start, as before. The same words in an element Genie does not know, and the length is in what comes after the start.
+    const start = [say('developer', 'Answer in few words.'), say('user', `${rules} Say hello.`)]; await ask(start);
+    const stays = await ask([...start, say('developer', '<command_sessions>running 1</command_sessions>')]), moved = await ask([...start, say('developer', '<other_sessions>running 1</other_sessions>')]);
+    console.log('left in its place', JSON.stringify(stays), 'moved to the start', JSON.stringify(moved));
     ok('the model reads the note where it stands: which command runs', running === 5, `${running} of 5`);
     ok('and that it is over', over === 5, `${over} of 5`);
     ok('the server reads only what is new', quick === 5, `${quick} of 5`);
-    ok('the gauge: moved to the start, it reads all again', moved.kept < moved.read / 2, moved);
+    ok('the gauge: moved to the start, it reads all again', moved.kept < moved.read / 2 && stays.kept > stays.read / 2, { moved, stays });
     await f.close();
 }
 
