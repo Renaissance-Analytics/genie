@@ -19,13 +19,15 @@ import { reviews, TODAY, type Reviews, type ReviewsOver } from './support/review
  * on what is on the disk. The inbox is the real one. What is stopped does nothing any more: it waits for ever.
  *
  * How many places there are is not the same each time: that a run began is written while the run goes on, and on a slow disk that write
- * ends only after the run has. So no number goes from one run to the next: it is stopped one place later each time, until it gets through.
+ * ends only after the run has. So a place is not a number that goes from one run to the next, which could skip one, but what happens
+ * there and how often it happened before: the third time that the notes were written.
  */
-const disk = vi.hoisted(() => ({ watched: false, stopAt: Infinity, places: [] as string[], stopped: null as string | null, writing: 0, slow: 0 }));
+const disk = vi.hoisted(() => ({ watched: false, stopAt: null as string | null, places: [] as string[], stopped: null as string | null, writing: 0, slow: 0 }));
 /** A place where Genie can be stopped. */
-const place = vi.hoisted(() => async (name: string): Promise<void> => {
+const place = vi.hoisted(() => async (what: string): Promise<void> => {
     if (!disk.watched) return;
-    if (disk.stopped !== null || disk.places.length >= disk.stopAt) { disk.stopped ??= name; await new Promise<never>(() => undefined); }
+    const name = `${what}, time ${disk.places.filter((p) => p.startsWith(`${what}, `)).length + 1}`;
+    if (disk.stopped !== null || name === disk.stopAt) { disk.stopped ??= name; await new Promise<never>(() => undefined); }
     disk.places.push(name);
 });
 vi.mock('../src/main/store.js', async (original) => {
@@ -53,7 +55,7 @@ const until = async (what: string, so: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 1000; i += 1) { if (await so()) return; await new Promise((r) => { setTimeout(r, 5); }); }
     throw new Error(`never: ${what}`);
 };
-const fresh = async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1606-')); Object.assign(disk, { watched: false, stopAt: Infinity, places: [], stopped: null, slow: 0 }); };
+const fresh = async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1606-')); Object.assign(disk, { watched: false, stopAt: null, places: [], stopped: null, slow: 0 }); };
 const clear = async () => { disk.watched = false; for (const g of up.splice(0)) g.engine.stop(); await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); };
 beforeEach(async () => { up = []; await fresh(); });
 afterEach(clear);
@@ -114,8 +116,8 @@ const CASES = [
 ];
 
 describe.each(CASES)('$what that ends', ({ over, ready, go, there, saved, unsure, cut }) => {
-    /** It ends, and Genie is stopped at this place, or not at all when there are fewer. `slow`: how long the write that it began takes, in ms. */
-    async function ends(stopAt: number, slow = 0): Promise<Genie> {
+    /** It ends, and Genie is stopped at this place, or not at all when it does not come. `slow`: how long the write that it began takes, in ms. */
+    async function ends(stopAt: string | null, slow = 0): Promise<Genie> {
         const g = await genie(over);
         disk.slow = slow;
         await ready(g);
@@ -127,39 +129,44 @@ describe.each(CASES)('$what that ends', ({ over, ready, go, there, saved, unsure
     }
 
     it('CONTROL: not stopped, it is told once, that it is saved, and no note is left', async () => {
-        const g = await ends(Infinity);
+        const g = await ends(null);
         expect(g.told()).toEqual([expect.stringMatching(saved)]);
         expect(existsSync(there())).toBe(true);
-        expect(disk.places).toEqual(expect.arrayContaining(['before the mail', 'after the mail', 'after compliance-waiting.json']));
+        expect(disk.places).toEqual(expect.arrayContaining(['before the mail, time 1', 'after the mail, time 1', expect.stringMatching(/^after compliance-waiting[.]json/)]));
         const next = await genie();
         await next.mail.tellLost();
         expect(next.told()).toHaveLength(1);
     });
 
     it.each([['at once', 0], ['late', 150]])('stopped at any place on the way, that it began being written %s: the agent is told once in all, and nothing that is not so', async (_when, slow) => {
-        const heard: string[] = [], stops: string[] = [];
-        for (let at = 0; ; at += 1) {
-            expect(at, 'it never gets through').toBeLessThan(60);
+        const heard: string[] = [], stopped = new Set<string>(), tries = new Map<string, number>();
+        await ends(null, slow);
+        const seen = new Set(disk.places), isLate = (name: string): boolean => name.includes('compliance-runs.json');
+        /** The next one it was not stopped at yet. One that did not come this time is tried again. */
+        const next = (): string | undefined => [...seen].find((name) => !stopped.has(name) && (tries.get(name) ?? 0) < 5);
+        for (let at = next(); at !== undefined; at = next()) {
             await clear();
             await fresh();
             await ends(at, slow);
-            if (disk.stopped === null) break;
-            const { stopped, places } = disk;
-            stops.push(stopped);
-            const isThere = existsSync(there()), next = await genie();
-            await next.mail.tellLost();
-            const once = next.told(), third = await genie();
-            await third.mail.tellLost();
+            for (const name of disk.places) seen.add(name);
+            tries.set(at, (tries.get(at) ?? 0) + 1);
+            if (disk.stopped !== at) continue;
+            stopped.add(at);
             // From the mail on, how it ended is known: then it is not left open.
-            const known = [...places, stopped].includes('before the mail');
+            const known = [...disk.places, at].includes('before the mail, time 1');
+            const isThere = existsSync(there()), second = await genie();
+            await second.mail.tellLost();
+            const once = second.told(), third = await genie();
+            await third.mail.tellLost();
             const so = (text: string): boolean => (!known && unsure.test(text)) || (isThere ? saved : cut).test(text);
             const right = once.length === 1 && so(once[0]!) && third.told().length === 1;
-            heard.push(`stopped ${stopped} (place ${at + 1}), ${isThere ? 'saved' : 'not saved'}: ${right ? 'right' : JSON.stringify([once, third.told().length])}`);
+            heard.push(`stopped ${at}, ${isThere ? 'saved' : 'not saved'}: ${right ? 'right' : JSON.stringify([once, third.told().length])}`);
         }
         expect(heard.filter((line) => !line.endsWith(': right'))).toEqual([]);
-        // The places that matter were among them.
-        expect(stops).toEqual(expect.arrayContaining(['before the mail', 'after the mail', 'before compliance-waiting.json', 'after compliance-waiting.json']));
-        expect(stops.length).toBeGreaterThan(5);
+        // It was stopped at every place that was ever seen; only the write that a run began, which is no part of its ending, may not come again.
+        expect([...seen].filter((name) => !stopped.has(name) && !isLate(name))).toEqual([]);
+        expect([...stopped]).toEqual(expect.arrayContaining(['before the mail, time 1', 'after the mail, time 1']));
+        expect(stopped.size).toBeGreaterThan(5);
     }, 120_000);
 });
 
