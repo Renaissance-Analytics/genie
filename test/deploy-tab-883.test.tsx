@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Acted, DeployAct, DeployBridge, DeployPage, FoundService, PageAccount, PageBeside, PagePlace, PlaceNow } from '../src/core/deploy-page.js';
+import type { DeployPlanView } from '../src/core/deploy-view.js';
 import { DeployTab, type DeployTabProps } from '../src/renderer/components/DeployPage.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
@@ -34,7 +35,7 @@ const type = (el: Element | null, text: string) => act(async () => {
     el.dispatchEvent(new Event(select ? 'change' : 'input', { bubbles: true })); await flush();
 });
 
-interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; there?: readonly PageBeside[]; answers?: (what: DeployAct) => Acted; asOf?: string; props?: Partial<DeployTabProps> }
+interface Setup { page?: DeployPage; now?: PlaceNow | string; here?: boolean; guest?: boolean; looking?: string; services?: readonly FoundService[]; there?: readonly PageBeside[]; answers?: (what: DeployAct) => Acted | Promise<Acted>; record?: DeployBridge['record']; asOf?: string; props?: Partial<DeployTabProps> }
 async function open(setup: Setup = {}) {
     let page = setup.page ?? pageOf(), listener: (id: string) => void = () => undefined;
     const acts: DeployAct[] = [], asks: unknown[] = [];
@@ -42,7 +43,7 @@ async function open(setup: Setup = {}) {
         page: async () => ({ ok: true, page, here: setup.here ?? true, guest: setup.guest ?? false }),
         place: async () => { const is = setup.now ?? now(); return typeof is === 'string' ? { ok: false, reason: is } : { ok: true, now: is }; },
         costs: async () => ({ ok: true, costs: { spent: [{ amount: '6.10', currency: 'USD' }], end: null, asOf: setup.asOf ?? null, readAt: NOW, places: { 'p-1': { spent: [{ amount: '4', currency: 'USD' }], days: [1, 3] } } } }),
-        logs: async () => ({ ok: true, page: { lines: [{ at: null, text: 'Error: it cannot start' }], next: null } }), record: async () => ({ ok: true, csv: 'a,b' }),
+        logs: async () => ({ ok: true, page: { lines: [{ at: null, text: 'Error: it cannot start' }], next: null } }), record: setup.record ?? (async () => ({ ok: true, csv: 'a,b' })),
         ask: async (_ws, question) => { asks.push(question); return question.ask === 'services' ? { ok: true, services: setup.services ?? [] } : question.ask === 'beside' ? { ok: true, makes: ['database', 'domain'], there: setup.there ?? [] } : question.ask === 'fields' ? { ok: true, fields: [{ field: 'region', label: 'Region', kind: 'choice', needed: true }, { field: 'copies', label: 'Copies', kind: 'number', needed: false }] } : { ok: true, choices: [{ value: 'fra', label: 'Frankfurt' }], source: 'x' }; },
         act: async (_ws, what) => { acts.push(what); return setup.answers?.(what) ?? { ok: true }; },
         onChange: (l) => { listener = l; return () => undefined; },
@@ -136,6 +137,31 @@ describe('the list', () => {
         await act(async () => { (back as HTMLElement).click(); (back as HTMLElement).click(); await flush(); });
         expect(w.acts).toEqual([{ do: 'go-back', placeId: 'p-1', deployId: 'd-1' }]);
         expect(q('[data-deploy-refused]')!.textContent).toBe('It is not there any more.');
+    });
+
+    it.each([['approve', 'reject'], ['reject', 'approve']])('a plan that waits: %s shows that it works until the host has answered', async (pressed, other) => {
+        let answer: (done: Acted) => void = () => undefined;
+        const view: DeployPlanView = { provider: 'render', account: 'Main team', service: 'shop', environment: 'Production', steps: [], price: 'No cost', sources: [], pricesUrls: [], first: [], trial: null, why: 'Your rules ask.', keys: null, manage: null, type: [] };
+        await open({ page: pageOf({ plans: [{ id: 'pl-1', placeId: 'p-1', at: NOW, title: 'Deploy shop', said: null, mine: true, view }] }), answers: () => new Promise<Acted>((done) => { answer = done; }) });
+        const at = (id: string) => { const b = q(`[data-deploy-waiting="pl-1"] [data-approval-option="${id}"]`) as HTMLButtonElement; return [b.querySelector('.animate-spin') !== null, b.disabled]; };
+        expect([at(pressed), at(other)]).toEqual([[false, false], [false, false]]);
+        await click(q(`[data-approval-option="${pressed}"]`));
+        expect([at(pressed), at(other)]).toEqual([[true, true], [false, true]]);
+        await act(async () => { answer({ ok: false, reason: 'It cannot be reached.' }); await flush(); });
+        expect([at(pressed), at(other)]).toEqual([[false, false], [false, false]]);
+        expect(q('[data-approval-refusal]')!.textContent).toBe('It cannot be reached.');
+    });
+
+    it('the record is asked for once, shows that it works, and is handed over; what the host says no to is said', async () => {
+        const answers: ((got: Awaited<ReturnType<DeployBridge['record']>>) => void)[] = [], saved: string[][] = [];
+        await open({ record: () => new Promise((done) => { answers.push(done); }), props: { onSave: (...file) => { saved.push(file); } } });
+        const works = () => q('[data-action="record"] .animate-spin') !== null, end = (got: Parameters<(typeof answers)[number]>[0]) => act(async () => { answers.at(-1)!(got); await flush(); });
+        await click(q('[data-action="record"]')); await click(q('[data-action="record"]'));
+        expect([answers.length, works()]).toEqual([1, true]);
+        await end({ ok: false, reason: 'The record cannot be read.' });
+        expect([works(), q('[data-deploy-record-refused]')?.textContent, saved]).toEqual([false, 'The record cannot be read.', []]);
+        await click(q('[data-action="record"]')); await end({ ok: true, csv: 'a,b' });
+        expect([works(), q('[data-deploy-record-refused]'), saved]).toEqual([false, null, [['deployments.csv', 'a,b']]]);
     });
 
     it('it can be opened for one place', async () => {
