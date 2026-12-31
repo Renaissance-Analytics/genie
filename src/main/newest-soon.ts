@@ -13,8 +13,8 @@ export class Soon<T> {
     readonly #asked = new Map<string, Question<T>>();
     readonly #kept = new Map<string, { readonly value: T; readonly at: number; readonly after: number }>();
 
-    /** `changes`: how often something was installed or taken away. An answer kept from before the last time is not served. */
-    constructor(private readonly ask: (tool: string, installed?: string | null) => Promise<T | null>, private readonly came: (tool: string) => void, private readonly ms = SOON_MS, private readonly changes: () => number = () => 0) {}
+    /** `changes`: how often something was installed or taken away that this tool's answer depends on. An answer kept from before the last time is not served. */
+    constructor(private readonly ask: (tool: string, installed?: string | null) => Promise<T | null>, private readonly came: (tool: string) => void, private readonly ms = SOON_MS, private readonly changes: (tool: string) => number = () => 0) {}
 
     /** For a look at every tool. `null` after a few seconds; `came` says when the answer is there after all. `ask`: asked in this way instead. */
     readonly soon = async (tool: string, installed?: string | null, ask?: () => Promise<T | null>): Promise<T | null> => {
@@ -34,7 +34,7 @@ export class Soon<T> {
     late(tool: string, installed?: string | null): T | null {
         const key = keyOf(tool, installed), kept = this.#kept.get(key);
         this.#kept.delete(key);
-        return kept !== undefined && Date.now() - kept.at < KEPT_MS && kept.after === this.changes() ? kept.value : null;
+        return kept !== undefined && Date.now() - kept.at < KEPT_MS && kept.after === this.changes(tool) ? kept.value : null;
     }
 
     /** It is asked anew: an answer to a question from before is no news any more, whenever it comes. Whether one was still open (Tynn #1769). */
@@ -51,7 +51,7 @@ export class Soon<T> {
             if (this.#asked.get(key) !== question) return value;
             this.#asked.delete(key);
             if (question.late && value !== null) {
-                this.#kept.set(key, { value, at: Date.now(), after: this.changes() });
+                this.#kept.set(key, { value, at: Date.now(), after: this.changes(tool) });
                 this.came(tool);
             }
             return value;

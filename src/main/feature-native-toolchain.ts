@@ -144,6 +144,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
      * says what was here then: such a row is read again, and never takes the place of the newer one.
      */
     let changes = 0;
+    /** Genie's own look after its Composer, by itself: it changes that row alone. A silent Codex was asked for a second minute over it (Tynn #1769). */
+    let composerPasses = 0;
+    const changesFor = (tool: string): number => changes + (tool === 'composer' ? composerPasses : 0);
+    const composerPass = async () => { try { return await composer.pass(); } finally { composerPasses += 1; } };
     const afterwards = async <T>(work: () => Promise<T>): Promise<T> => { try { return await work(); } finally { changes += 1; } };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
@@ -330,7 +334,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
         // A machine's first PHP brings its Composer, and one that moved to another line the one that line can run (Tynn #1396).
-        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void afterwards(() => composer.pass()).then((r) => { if (r.changed) deps.composerChanged?.(); });
+        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void composerPass().then((r) => { if (r.changed) deps.composerChanged?.(); });
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
@@ -444,17 +448,17 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const listOf = (tool: string): ListState | null => (tool === 'php' ? (process.platform === 'darwin' ? null : phpFeed.state()) : tool === 'rustc' || tool === 'cargo' ? languageFeed.state('rust') : isFeedLang(tool) ? languageFeed.state(tool) : null);
     const rowOf = async (name: string, latest: LatestIndex): Promise<ToolStatus> => {
         for (;;) {
-            const before = changes;
+            const before = changesFor(name);
             const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
             if (status === null) throw new Error('Genie does not manage this tool');
             const row = byItsList((await agentRows([status]))[0]!, listOf(name));
-            if (before === changes) return row;
+            if (before === changesFor(name)) return row;
         }
     };
     // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
     // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
     const rowOrWhy = (name: string, latest: LatestIndex): Promise<ToolStatus> => rowOf(name, latest).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) }));
-    const looks = new Soon<ToolStatus>((name) => rowOrWhy(name, newest.soon), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
+    const looks = new Soon<ToolStatus>((name) => rowOrWhy(name, newest.soon), (tool) => deps.newestCame?.(tool), LOOK_MS, changesFor);
     const toolchain: NonNullable<FeaturePorts['toolchain']> = {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
             repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
@@ -574,7 +578,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
                 remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
-            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => afterwards(() => composer.pass()) } }),
+            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: composerPass } }),
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
                 const composerBin = (): string[] => (process.platform === 'darwin' ? [] : [composerDirs(toolchainDataDir(), process.platform).bin]);
