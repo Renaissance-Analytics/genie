@@ -94,7 +94,8 @@ async function click(p, selector, ms = 20_000) {
 const TICK = (agent) => `[data-agent-mail-mine="${agent}"] [role="checkbox"], [data-agent-mail-mine="${agent}"] input[type="checkbox"], [data-agent-mail-mine="${agent}"] label`;
 const PANEL = () => {
     const panel = document.querySelector('[data-agent-mail]');
-    if (!panel || panel.getBoundingClientRect().width === 0) return null;
+    // Its place is found a frame after it is there. Until then it is invisible, and what an invisible thing says reads as nothing.
+    if (!panel || panel.getBoundingClientRect().width === 0 || getComputedStyle(panel).visibility !== 'visible') return null;
     const on = (r) => { const b = r.querySelector('[role="checkbox"]'), i = r.querySelector('input[type="checkbox"]'); return b ? b.getAttribute('aria-checked') === 'true' || b.getAttribute('data-state') === 'checked' : i?.checked === true; };
     return {
         text: panel.innerText, button: document.querySelector('[data-action="agent-mail"]')?.textContent ?? null, busy: panel.querySelector('[data-busy="true"]') !== null,
