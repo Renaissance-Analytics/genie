@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -89,8 +89,10 @@ export async function keysAtCommit(folder: string, url: string, commit: string, 
 
 export function keyLook(folder: string, run: RunGit = withGit, env: NodeJS.ProcessEnv = {}): KeyLook {
     const file = join(folder, 'keys-let-pass.json');
-    // Genie was ended in the middle of a look: what it had read is removed now.
-    try { for (const name of readdirSync(folder)) if (name.startsWith('look-')) rmSync(join(folder, name), { recursive: true, force: true }); } catch { /* there is no folder yet, or a file is held: the next start tries again */ }
+    // Genie was ended in the middle of a look: what it had read is removed now, beside the work. Which ones is read first, so none of a new look is taken.
+    let left: string[] = [];
+    try { left = readdirSync(folder).filter((name) => name.startsWith('look-')); } catch { /* there is no folder yet */ }
+    for (const name of left) void rm(join(folder, name), { recursive: true, force: true }).catch(() => undefined); // held: the next start tries again
     /** Null: it is there and cannot be read. That lets nothing pass, so the person is only asked again; and it is not written over. */
     const passed = (): Record<string, string[]> | null => {
         let text: string;
