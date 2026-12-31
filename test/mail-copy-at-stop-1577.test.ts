@@ -11,7 +11,7 @@ import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore } from '../src/main/inbox-store.js';
-import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS } from '../src/main/mail-copy.js';
+import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS, type MailCopyStop } from '../src/main/mail-copy.js';
 import { rmHome } from './helpers/mail.js';
 
 let home: string; let said: string[];
@@ -104,6 +104,19 @@ describe('a clean stop', () => {
         expect(ms).toBeLessThan(7_000);
         expect(said.join()).toContain('stood still for 1000 ms');
     }, 30_000);
+
+    it('a stop the system asks for has the longest time from the stop, not from when the copy began', async () => {
+        const slow = `${WAIT} wait0(2_500); ${slowToWrite(300).slice(WAIT.length)}`, stop = async (waits: MailCopyStop): Promise<number> => {
+            const store = await open(slow);
+            for (let i = 0; i < 30; i += 1) await send(store, `${i} `.padEnd(1_100_000, 'x'));
+            said = [];
+            const ms = await took(() => store.close(4_000, 3_000, waits));
+            expect(said.join()).toContain('not ready within 4000 ms');
+            return ms;
+        };
+        expect(await stop({ beginsMs: 20_000, fromTheStop: true })).toBeLessThan(5_500);
+        expect(await stop({ beginsMs: 20_000 }), 'CONTROL: any other stop').toBeGreaterThan(6_000);
+    }, 60_000);
 
     it('CONTROL: a failure that waiting does not mend is not tried again', async () => {
         const store = await open('const fs0 = require("node:fs"); fs0.fsyncSync = () => { throw Object.assign(new Error("ENOSPC: no space left on device, fsync"), { code: "ENOSPC" }); };');

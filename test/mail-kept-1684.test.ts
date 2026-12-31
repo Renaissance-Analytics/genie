@@ -4,7 +4,7 @@
  * start; a stop waits for a worker that has not begun, and says so as it waits; and the person is told what was lost and where it is.
  */
 import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +17,9 @@ import { MAIL_LOST_DECK_ID, isKeptMail, mailLostDeckItem, type MailLost } from '
 import { stopProgress } from '../src/core/stop-progress.js';
 import { answerDeck, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { InboxStore, type InboxStoreOptions } from '../src/main/inbox-store.js';
-import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS, MAIL_COPY_TELL_MS } from '../src/main/mail-copy.js';
+import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS, MAIL_COPY_SYSTEM_STOP, MAIL_COPY_TELL_MS } from '../src/main/mail-copy.js';
+import { MailDb } from '../src/main/mail-db.js';
+import { readMailLost } from '../src/main/mail-lost.js';
 import { closeMail, rmHome } from './helpers/mail.js';
 
 let home: string; let said: string[]; let made: number;
@@ -107,7 +109,8 @@ describe('a stop, while the worker of the copy has not begun', () => {
     it('genie-host tells the launcher; a stop the system asks for (SIGTERM, SIGINT) waits no longer than before', () => {
         const host = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8'), close = host.slice(host.indexOf('await own.inbox.close('), host.indexOf("stopping.step('saves')"));
         expect(close).toContain("stopping.step('mail', left, words)");
-        expect(close).toMatch(/why === 'SIGTERM' \|\| why === 'SIGINT' \? [{] beginsMs: MAIL_COPY_STANDS_MS [}]/);
+        expect(close).toMatch(/why === 'SIGTERM' \|\| why === 'SIGINT' \? MAIL_COPY_SYSTEM_STOP : /);
+        expect(MAIL_COPY_SYSTEM_STOP).toEqual({ beginsMs: 15_000, fromTheStop: true });
         const written: string[] = [];
         const progress = stopProgress('x', { pid: 7, now: () => 1, write: (_f, text) => { written.push(text); } });
         progress.step('mail', 12, 'Saving a copy.'); progress.step('saves');
@@ -222,6 +225,47 @@ describe('a damaged database', () => {
         const back = await open();
         expect(texts(back)).toEqual(['in the copy', 'later']);
         expect(back.lost()?.more).toBe(1);
+    });
+
+    /** One message in the copy, one only in the damaged database, which can still be read. */
+    const oneLater = async (): Promise<string> => {
+        const store = await open(); await send(store, 'in the copy'); await store.copyNow();
+        const then = new Date('2026-12-26T11:30:00.000Z'); utimesSync(at('mail.json'), then, then);
+        await send(store, 'later'); closeMail(home);
+        const d = new DatabaseSync(at('mail.db')); d.exec("INSERT INTO mail VALUES ('broken', 9, 9, '{ not a message')"); d.close();
+        return then.toISOString();
+    };
+    /** As the store opens it, with what writes mail.json and what the time is. */
+    const openDb = async (writeJson: (mail: unknown) => Promise<void>, now = NOW) => MailDb.open({
+        dir: box(), now: () => now, say: (line) => { said.push(line); }, waits: [], writeJson,
+        readJson: async () => (existsSync(at('mail.json')) ? JSON.parse(readFileSync(at('mail.json'), 'utf8')) : { messages: [], cursors: {} }),
+    } as never);
+    const refuse = async (): Promise<void> => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
+    const write = async (mail: unknown): Promise<void> => { writeFileSync(at('mail.json'), JSON.stringify(mail)); };
+
+    it('mail.json that could not be written at first: what the damaged one gave is counted once, however often it is tried', async () => {
+        const then = await oneLater();
+        for (let i = 0; i < 3; i += 1) await expect(openDb(refuse)).rejects.toThrow('EBUSY');
+        const back = await openDb(write);
+        expect(back!.mail.messages.map((m) => m.text)).toEqual(['in the copy', 'later']);
+        expect(readMailLost(box())).toEqual({ at: NOW, kept: kept(), copyAt: then, more: 1 });
+        back!.db.close();
+    });
+
+    it('mail.json was written and the move was cut off, twice: the count and the time of the copy stay', async () => {
+        const then = await oneLater();
+        // Cut off right after mail.json is written: the damaged one is still in its place at the next try.
+        const cutOff = async (mail: unknown): Promise<void> => { await write(mail); throw new Error('cut off'); };
+        await expect(openDb(cutOff)).rejects.toThrow('cut off');
+        // The next one has nothing to write, and cannot set the damaged one aside: there is a folder where it would go.
+        const now = '2026-12-26T12:00:05.000Z', inTheWay = `mail.db.damaged-${now.replace(/[^0-9]/g, '')}`;
+        await mkdir(join(box(), inTheWay, 'x'), { recursive: true });
+        await expect(openDb(write, now)).rejects.toThrow();
+        await rm(join(box(), inTheWay), { recursive: true });
+        const back = await openDb(write, '2026-12-26T12:00:09.000Z');
+        expect(back!.mail.messages.map((m) => m.text)).toEqual(['in the copy', 'later']);
+        expect(readMailLost(box())).toEqual({ at: NOW, kept: kept(), copyAt: then, more: 1 });
+        back!.db.close();
     });
 
     it('is said until the person closes it: after a restart too, and not after that', async () => {
