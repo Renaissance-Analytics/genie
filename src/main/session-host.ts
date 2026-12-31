@@ -2903,16 +2903,16 @@ export class SessionHost {
         this.#cutting.add(agentId);
         session.carryToNextRun();
         this.stop(agentId, { graceful: false, now: true, again: true });
-        const over = this.againTry(agentId);
-        void this.#startAfterCut(agentId, entry, why, inTurn).catch(() => { this.#cutting.delete(agentId); }).finally(over.over);
+        const again = this.againTry(agentId);
+        void this.#startAfterCut(agentId, entry, why, inTurn, again).catch(() => { this.#cutting.delete(agentId); }).finally(again.over);
         return true;
     }
 
-    async #startAfterCut(agentId: AgentId, { session, startRecord, cwd }: Running, why: string, inTurn: boolean): Promise<void> {
+    async #startAfterCut(agentId: AgentId, { session, startRecord, cwd }: Running, why: string, inTurn: boolean, again: AgainTry): Promise<void> {
         const verdict = await this.ended(agentId).catch(() => null), commands = verdict?.verified === false && verdict.commandsOnly === true;
         // Stopped by the person meanwhile, or Genie quits, or the agent is gone.
         const record = this.#currentRecord ? this.#currentRecord(agentId) : startRecord, wanted = this.#cutting.delete(agentId);
-        if (!wanted || !record || cwd === undefined) return;
+        if (!wanted || !again.wanted() || !record || cwd === undefined) return;
         if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
         // What ran in the background the new run is asked to start again, with why it ended (#bringBack).
         const cut = inTurn ? { text: CUT_TURN, by: 'genie', turn: true as const } : undefined;
