@@ -1725,10 +1725,13 @@ export class SessionHost {
         const again = this.#startsAgain.get(agentId);
         if (again) again.cut = false;
         void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
-        // Written down after its message was looked up: one it had not read goes to it again, and nothing was cut.
-        if (cut) void this.#inOrder(agentId, async () => { if (cut.turn && this.#neverBegan.has(agentId)) this.#owedNoMore(agentId, cut); else await this.#keepWords(agentId, cut); }).catch(() => undefined);
+        if (cut) this.#keepCut(agentId, cut);
         this.#emit(agentId);
         return true;
+    }
+    /** Its turn was cut and it does not start again: its next start tells it. Written down after its message was looked up: one it had not read goes to it again, and nothing was cut. */
+    #keepCut(agentId: AgentId, cut: OwedWords): void {
+        void this.#inOrder(agentId, async () => { if (cut.turn && this.#neverBegan.has(agentId)) this.#owedNoMore(agentId, cut); else await this.#keepWords(agentId, cut); }).catch(() => undefined);
     }
     /** Between two runs as the update comes (Tynn #1542): its new run is not started in it, and it comes back after it like the ones that were ready. */
     #againAfterUpdate(agentId: AgentId): void {
@@ -2940,9 +2943,9 @@ export class SessionHost {
         // Stopped by the person meanwhile, or Genie quits, or the agent is gone.
         const record = this.#currentRecord ? this.#currentRecord(agentId) : startRecord, wanted = this.#cutting.delete(agentId);
         if (!wanted || !record || cwd === undefined) return;
-        if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
-        // What ran in the background the new run is asked to start again, with why it ended (#bringBack).
         const cut = inTurn ? { text: CUT_TURN, by: 'genie', turn: true as const } : undefined;
+        if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED, cut); return; }
+        // What ran in the background the new run is asked to start again, with why it ended (#bringBack).
         const did = `${why} ${commands ? MAY_STILL_RUN : verdict?.untracked ? `${WORK_STOPPED} ${OUTSIDE_MAY_RUN}` : WORK_STOPPED}`;
         const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
         if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut, `${did} `); return; }
@@ -2951,16 +2954,17 @@ export class SessionHost {
     }
 
     /** An agent Genie itself ended to start it again, and did not start: why, on the agent and in its chat. What waits is kept for the person's Start. */
-    async #staysStopped(agentId: AgentId, reason: string, words: string): Promise<void> {
+    async #staysStopped(agentId: AgentId, reason: string, words: string, cut?: ToldThen): Promise<void> {
+        if (cut) this.#keepCut(agentId, this.#owe(agentId, cut.text, cut.by, cut.turn));
         this.refusals.set(agentId, reason);
         this.#emit(agentId);
         await this.tell(agentId, words);
     }
 
     /** Its new start was refused. One that only waits comes by itself (`launchUnblocked`): that is said as what it is, and it gets what waited then. */
-    async #didNotStart(agentId: AgentId, reason: string, then?: { text: string; by: string; turn?: true }, before = ''): Promise<void> {
+    async #didNotStart(agentId: AgentId, reason: string, then?: ToldThen, before = ''): Promise<void> {
         const waits = this.#blockedStarts.has(agentId);
-        await this.#staysStopped(agentId, reason, `${before}${waits ? startsLater(reason) : notStartedAgain(reason)}`);
+        await this.#staysStopped(agentId, reason, `${before}${waits ? startsLater(reason) : notStartedAgain(reason)}`, waits ? undefined : then);
         if (waits) await this.deliverOwed(agentId, then);
     }
 
@@ -3164,14 +3168,15 @@ export class SessionHost {
             const verdict = await this.ended(agentId).catch(() => null);
             // The person stopped it meanwhile, or an update began: it comes back after that.
             if (between.taken) return;
-            if (!hasEnded(verdict)) { this.#betweenStarts.delete(agentId); await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
+            if (!hasEnded(verdict)) { this.#betweenStarts.delete(agentId); await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED, cut); return; }
             const says: StartHow['says'] = !wasEnded ? undefined : again === undefined ? { words: SETTING_RESTARTED } : { words: again.without === null ? SYNCED_AGAIN : syncedWithoutWords(again.without), level: 'info' };
             const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings', ...(says ? { says } : {}) });
             if (!started.ok) {
-                if (!this.#blockedStarts.has(agentId)) this.#betweenStarts.delete(agentId);
+                const waits = this.#blockedStarts.has(agentId);
+                if (!waits) this.#betweenStarts.delete(agentId);
                 // Owed from here on: whoever takes its place while this is said finds it.
                 else if (cut) between.owed = this.#owe(agentId, cut.text, cut.by, cut.turn);
-                await this.#didNotStart(agentId, started.reason);
+                await this.#didNotStart(agentId, started.reason, waits ? undefined : cut);
                 return;
             }
             // Up, or it waits for an update that came in between and comes back after it (`#againAfterUpdate`).

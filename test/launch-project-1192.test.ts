@@ -564,6 +564,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(host.start(record, ws)).toEqual({ ok: true });
                 await second(); await host.deliverOwed(record.id);
                 await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+                await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
             }, 40_000);
 
             it('no sentence says that nothing is left, and the agent is told that what it did is not undone and to look first', () => {
