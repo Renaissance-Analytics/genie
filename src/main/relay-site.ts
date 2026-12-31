@@ -199,6 +199,28 @@ export interface HostSites {
     onAccess?(listener: () => void): () => void;
 }
 
+/**
+ * Who may open them is RemoteHost's word, and it stands only after a while at a start (Tynn #1732). Asked before `open`, the answer
+ * is that Genie still starts; who wanted to hear of changes hears them from then on.
+ */
+export function hostSitesDoor(sites: Pick<HostSites, 'dial' | 'ca'>): HostSites & { open(remote: { siteRefusal(connection: ServerConnection, host: string): string | null; onSiteAccess(listener: () => void): () => void }): void } {
+    let remote: Parameters<ReturnType<typeof hostSitesDoor>['open']>[0] | null = null;
+    /** Everybody who listens, and how that ends once it is really heard. */
+    const listeners = new Map<() => void, (() => void) | null>();
+    return {
+        ...sites,
+        refusal: (connection, host) => (remote ? remote.siteRefusal(connection, host) : 'Genie is still starting on this machine. Try again in a moment.'),
+        onAccess: (listener) => {
+            listeners.set(listener, remote?.onSiteAccess(listener) ?? null);
+            return () => { listeners.get(listener)?.(); listeners.delete(listener); };
+        },
+        open: (opened) => {
+            remote = opened;
+            for (const listener of listeners.keys()) listeners.set(listener, opened.onSiteAccess(listener));
+        },
+    };
+}
+
 /** What one stream may hold before it is piped: the far end sends nothing before `open`. */
 const MAX_EARLY_FRAMES = 64;
 

@@ -230,7 +230,7 @@ describe('a site opens only when this host says it may (Tynn #1261)', () => {
 
 describe('asked for a site while this host still starts (Tynn #1732)', () => {
     it('says so, and never throws; who asked to hear of a change hears it from then on', async () => {
-        const door = (await relaySite()).sitesDoor({ dial: async () => { throw new Error('not dialled'); } });
+        const door = (await relaySite()).hostSitesDoor({ dial: async () => { throw new Error('not dialled'); } });
         const heard: string[] = [], tell = new Set<() => void>();
         const off = door.onAccess!(() => { heard.push('early'); });
         door.onAccess!(() => { heard.push('gone'); })();
