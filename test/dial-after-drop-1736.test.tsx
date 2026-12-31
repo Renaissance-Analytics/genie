@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NOT_ALLOWED } from '../src/core/relay-connect.js';
 import { App } from '../src/renderer/App.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -12,6 +12,8 @@ import { registerAppIcons } from '../src/renderer/icons.js';
  * it stood at "Open studio's Genie" and did not dial again.
  */
 registerAppIcons();
+// The channels of the page's own Genie go over its local protocol (bridge.ts); here the stand-in below is that bridge.
+vi.mock('../src/renderer/bridge.js', async (actual) => ({ ...(await actual<typeof import('../src/renderer/bridge.js')>()), pageBridge: (own: unknown) => own }));
 const quiet = <T extends object>(also: object = {}): T => new Proxy(also, {
     get: (had, name) => name in had ? (had as Record<string | symbol, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
 }) as T;
@@ -26,7 +28,7 @@ beforeEach(() => {
     at('http://desk.example/?remote=relay%3Aws_studio&name=studio#genie://dashboard');
     const heard = <F,>(set: Set<F>) => (l: F) => { set.add(l); return () => { set.delete(l); }; };
     (window as unknown as { genie: unknown }).genie = {
-        // The rest of the preload is optional to the page (bridge.ts).
+        // The rest of the bridge is optional to the page.
         tynnNetwork: quiet({
             open: async () => ({ ok: true, channel: `c${++dials}` }), onMessage: heard(messages), onClosed: heard(ends), close: () => {},
             send: (channel: string, text: string) => {
