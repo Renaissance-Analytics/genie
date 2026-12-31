@@ -7,7 +7,7 @@ import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/c
 import type { DeckItem } from '../src/core/deck.js';
 import { deckActionForWire } from '../src/core/deck-answer-wire.js';
 import { planPriceWords, stepPriceWords, type StepPrice } from '../src/core/deploy-estimate.js';
-import { ASK_ALWAYS, USUAL, type DeployRules } from '../src/core/deploy-rules.js';
+import { ASK_ALWAYS, rulesFrom, USUAL, type DeployRules } from '../src/core/deploy-rules.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { deployDeck } from '../src/main/deploy-deck.js';
 import { deployHost, endedMail } from '../src/main/deploy-host.js';
@@ -74,7 +74,7 @@ describe('what looks like a key (Tynn #876)', () => {
 describe('a service that was there already (Tynn #875)', () => {
     const COMMIT = '4f2a91c0'.repeat(5), again = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))], want = { kind: 'deploy', commit: COMMIT } as const, there = { adopted: true, managed: false };
     it('the card says both: what is done now, and that Genie manages it from now on with what that allows', () => {
-        const item = deck(again, { want }, true, there).item(), text = markupText(renderToStaticMarkup(view(item)));
+        const item = deck(again, { want }, true, { ...there, rules: rulesFrom([{ deeds: { again: 'alone', back: 'alone' } }]) }).item(), text = markupText(renderToStaticMarkup(view(item)));
         for (const words of ['Deploy 4f2a91c to web', 'From now on Genie manages web', 'Agents may then, without asking you: deploy it again, put an older version live.']) { expect(text).toContain(words); expect(item.lines?.map((l) => l.text).join('\n')).toContain(words); }
         expect(markupText(renderToStaticMarkup(view(deck(again, { want }, true, { ...there, rules: ASK_ALWAYS }).item())))).toContain('agents do nothing there without you');
     });

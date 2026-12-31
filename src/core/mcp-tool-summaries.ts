@@ -38,7 +38,7 @@ export const BUILTIN_TOOL_SUMMARIES: Readonly<Record<string, { readonly family: 
     createAgent: { family: 'messaging', summary: 'Start a new agent in a workspace.' },
     knowledge: { family: 'workspace', summary: 'Read and record notes that outlast a session.' },
     compliance: { family: 'workspace', summary: 'Look up laws, standards and controls, and what reviews of the repo found.' },
-    deploy: { family: 'workspace', summary: 'Deploy the workspace’s repositories to the person’s cloud accounts, and see how it goes.' },
+    deploy: { family: 'workspace', summary: 'Deploy the workspace’s repositories, and see how it goes.' },
     lists: { family: 'workspace', summary: 'Keep lists the person can see and tick off.' },
     pin: { family: 'attention', summary: 'Pin a text or a to-do for the person on the Dashboard.' },
     checkIssues: { family: 'workspace', summary: 'Check the workspace’s open issues.' },
