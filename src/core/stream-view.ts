@@ -5,6 +5,7 @@ import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
 import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
 import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
+import { joinThoughts } from './whole-replies.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
@@ -669,7 +670,7 @@ export function findRows(rows: readonly TimedEvent[], query: string): readonly T
 export function activityRows(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
     const deliveries = new Map<string, { status: PromptDelivery; at: number }>();
-    for (const r of joinCompactions(rows)) {
+    for (const r of joinThoughts(joinCompactions(rows))) {
         if (repeatsCompaction(out[out.length - 1]?.event, r.event)) continue;
         const e = r.event;
         if (e.kind === 'message') continue;

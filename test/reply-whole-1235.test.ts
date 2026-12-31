@@ -5,14 +5,19 @@ import { join } from 'node:path';
 import { ClaudeToAcp, META_PARENT_TOOL_CALL } from '@particle-academy/prism-acp';
 import { afterAll, describe, expect, it } from 'vitest';
 import { activityFeed } from '../src/core/activity-feed.js';
+import { agentShells } from '../src/core/agent-shells.js';
+import { BackgroundCount } from '../src/core/background-count.js';
 import { buildCarryOver } from '../src/core/carry-over.js';
 import { chatFollowKey, chatThreadFrom, type ChatDetail, type MailLike } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId } from '../src/core/identity.js';
 import { WindowReceiver, nextWindow, openWindow, type WindowState } from '../src/core/mobile-wire.js';
+import { Helpers } from '../src/core/helpers.js';
+import { HoldReading } from '../src/core/move-hold.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { LiveSession } from '../src/core/roster.js';
 import { AgentSession, GENIE_ROWS, type DriverEvents, type SessionDriver, type SessionDriverFactory } from '../src/core/session.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
+import { prepareStream, StreamPrep } from '../src/core/stream-prep.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 import { openAgentThread, openDurableStore, readHistory } from '../src/core/thread-store.js';
 import { wholeReplies } from '../src/core/whole-replies.js';
@@ -97,6 +102,7 @@ function open() {
         claude: (frame: unknown) => { for (const u of map.frame(frame)) events.onUpdate?.(u as Record<string, unknown>); },
         ask: () => events.onRequestPermission?.({ toolCall: { title: 'npm test' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }),
         end: () => events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null }),
+        endWith: (outcome: Record<string, unknown>) => events.onTurnEnd?.({ stopReason: null, isError: true, raw: null, ...outcome } as never),
         exit: () => events.onExit?.(0, null),
         /** Mail delivered into the running turn, as main's inbox push does it: the prompt, and the card in the chat. */
         mail: (text = 'The build is ready.') => {
@@ -315,6 +321,173 @@ describe('the person’s own message sent mid-reply', () => {
         waits.session.prompt('Also this', 'you');
         waits.emit(chunk(B));
         expect(waits.bubbles()).toEqual([WHOLE]);
+    });
+});
+
+describe('what an agent has in the background is known at once, also in the middle of its reply (Tynn #1542)', () => {
+    const helper = (payload: Record<string, unknown>) => ({ ...notice('task'), _meta: { 'particle.academy/task': { taskId: 'h1', toolUseId: 'toolu_h1', taskType: 'local_agent', description: 'Fix the links', ambient: false, ...payload } } });
+    const ROWS: Record<string, Record<string, unknown>> = {
+        'a helper that starts': helper({ event: 'started' }),
+        'one that is done': helper({ event: 'ended', status: 'completed' }),
+        'the list of what runs': { ...notice('background tasks'), _meta: { 'particle.academy/background_tasks': [{ taskId: 'h1', taskType: 'local_agent', description: 'Fix the links' }] } },
+    };
+    it.each(Object.entries(ROWS))('%s: there before the reply goes on, which stays one, live, on the phone and after a restart', async (_name, row) => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        const before = s.live.length;
+        s.emit(row);
+        expect(s.live.slice(before).map((r) => r.event.kind)).toEqual(['notice']);
+        s.emit(chunk(B, 'm1'));
+        expect(s.bubbles()).toEqual([WHOLE]);
+        expect(s.phone().filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
+    });
+
+    it.each(Object.entries(ROWS))('%s, in the middle of a thought: the same, and the thought reads as one, with no break in its words', async (_name, row) => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('Weighing the opt'));
+        const before = s.live.length;
+        s.emit(row);
+        expect(s.live.slice(before).map((r) => r.event.kind)).toEqual(['notice']);
+        s.emit(thought('ions, then the '));
+        s.emit(row);
+        s.emit(thought('next step.'));
+        const whole = ['thinking: Weighing the options, then the next step.'];
+        expect(s.chat().filter((l) => l.startsWith('thinking'))).toEqual(whole);
+        expect(s.phone().filter((l) => l.startsWith('thinking'))).toEqual(whole);
+        s.emit(chunk('Done.', 'm1'));
+        s.emit(thought('Another one.'));
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('thinking'))).toEqual([...whole, 'thinking: Another one.']);
+    });
+
+    it('a thought with the call of another helper beside it too, or an approval asked for and given: still one, also after a restart', async () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('Weighing the opt'));
+        s.emit(theirs('t1')); // held beside it until now
+        s.emit(ROWS['a helper that starts']!);
+        void s.ask();
+        s.session.answerApproval('allow');
+        s.emit(thought('ions.'));
+        const whole = ['thinking: Weighing the options.'];
+        expect(s.chat().filter((l) => l.startsWith('thinking'))).toEqual(whole);
+        s.emit(chunk('Done.', 'm1'));
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('thinking'))).toEqual(whole);
+    });
+
+    it('the Agent view’s Stream has that thought once and whole, at every step, and no row for the notice', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        const prep = new StreamPrep();
+        const thoughts = () => {
+            const steps = prep.update([...s.live]).rows;
+            expect(steps).toEqual(prepareStream(s.live).rows);
+            expect(steps.filter((r) => r.event.kind === 'notice')).toEqual([]);
+            return steps.flatMap((r) => (r.event.kind === 'think' ? [r.event.text] : []));
+        };
+        s.emit(thought('Weighing the opt'));
+        expect(thoughts()).toEqual(['Weighing the opt']);
+        s.emit(ROWS['a helper that starts']!);
+        expect(thoughts()).toEqual(['Weighing the opt']);
+        s.emit(thought('ions, '));
+        expect(thoughts()).toEqual(['Weighing the options, ']);
+        s.emit(thought('then on.'));
+        expect(thoughts()).toEqual(['Weighing the options, then on.']);
+    });
+
+    it('a thought whose words the provider keeps to itself is one step too, and is never read as more of the thought before it', async () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('One.'));
+        s.emit(mine('t1'));
+        s.emit(thought(''));
+        s.emit(ROWS['a helper that starts']!);
+        s.emit(thought(''));
+        expect(prepareStream(s.live).rows.filter((r) => r.event.kind === 'think')).toHaveLength(2);
+        s.emit(thought('Two.'));
+        s.end();
+        // The one without words is not written down.
+        const rows = (await s.stored()).map((r, i) => ({ id: `h${i}`, event: r.event, at: T + i * 1000 }));
+        expect(prepareStream(rows).rows.flatMap((r) => (r.event.kind === 'think' ? [r.event.text] : []))).toEqual(['One.', 'Two.']);
+    });
+
+    it('an approval asked for in the middle of a reply, after a helper started: it waits for its answer, and the reply stays one', async () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        s.emit(ROWS['a helper that starts']!);
+        void s.ask();
+        expect(s.session.pendingApproval).not.toBeNull();
+        s.emit(ROWS['one that is done']!);
+        expect(s.session.pendingApproval, 'still asked').not.toBeNull();
+        s.emit(chunk('et. ', 'm1'));
+        s.session.answerApproval('allow');
+        s.emit(chunk('The tests are still running.', 'm1'));
+        expect(s.session.pendingApproval).toBeNull();
+        expect(s.bubbles()).toEqual([WHOLE]);
+        expect(s.kinds().filter((k) => k === 'approval')).toHaveLength(1);
+        s.end();
+        expect((await s.reloaded()).filter((l) => l.startsWith('agent'))).toEqual([`agent: ${WHOLE}`]);
+    });
+
+    // However its turn ends, what the agent waited for ends with it; what was moved to the background meanwhile goes on.
+    const ENDS: Record<string, Record<string, unknown>> = {
+        'is done': { stopReason: 'end_turn', isError: false },
+        'the person stops': { stopReason: 'cancelled', isError: false },
+        'an error ends': { raw: 'error_during_execution' },
+        'the limit ends': { failure: { kind: 'rate_limit', reason: 'rate_limit' } },
+        'the login ends': { failure: { kind: 'auth', reason: 'authentication_failed' } },
+        'the account ends': { failure: { kind: 'billing', reason: 'billing_error' } },
+        'an overload ends': { failure: { kind: 'overloaded', reason: 'overloaded' } },
+        'the provider refuses to go on with': { stopReason: 'refusal', isError: false },
+    };
+    it.each(Object.entries(ENDS))('a turn that %s: the helper it waited for is over in every list and holds no move; one moved to the background is not', (_name, outcome) => {
+        for (const moved of [false, true]) {
+            const s = open();
+            const readings = { count: new BackgroundCount(), hold: new HoldReading(), helpers: new Helpers() };
+            let read = 0;
+            const now = () => {
+                for (; read < s.live.length; read += 1) { const { event, at } = s.live[read]!; readings.count.changed(event); readings.hold.changed(event); readings.helpers.take(event, at!); }
+                return {
+                    shells: agentShells(s.live).running.map((x) => x.key), count: readings.count.count(s.live), kinds: readings.count.kinds(s.live),
+                    hold: readings.hold.at(s.live, T + 500_000, T + 500_001).hold?.helpers ?? 0, helpers: readings.helpers.view().map((h) => h.state),
+                };
+            };
+            const works = { shells: ['h1'], count: 1, kinds: ['subagent'], hold: 1, helpers: ['working'] };
+            s.session.prompt('Go', 'you');
+            s.emit({ sessionUpdate: 'tool_call', toolCallId: 'toolu_h1', name: 'Agent', title: 'Agent', status: 'pending' });
+            s.emit({ ...notice('background tasks'), _meta: { 'particle.academy/background_tasks': [] } });
+            s.emit(helper({ event: 'started', isBackgrounded: false }));
+            expect(now()).toEqual(works);
+            if (moved) { s.emit(helper({ event: 'updated', patch: { isBackgrounded: true } })); s.emit(ROWS['the list of what runs']!); }
+            s.endWith(outcome);
+            expect(now()).toEqual(moved ? works : { shells: [], count: 0, kinds: [], hold: 0, helpers: ['stopped'] });
+        }
+    });
+
+    it('two thoughts with only such a row between them, the first of them over, stay two', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(thought('One.'));
+        s.emit(mine('t1'));
+        s.emit(ROWS['a helper that starts']!);
+        s.emit(thought('Two.'));
+        expect(s.chat().filter((l) => l.startsWith('thinking')).join('|')).not.toContain('One.Two.');
+    });
+
+    it('that it works on, and a helper’s own calls, still wait for the reply: they come all the time and change nothing', () => {
+        const s = open();
+        s.session.prompt('Go', 'you');
+        s.emit(chunk(A, 'm1'));
+        const before = s.live.length;
+        s.emit(helper({ event: 'progress' }));
+        s.emit(theirs('t1'));
+        expect(s.live).toHaveLength(before);
     });
 });
 
