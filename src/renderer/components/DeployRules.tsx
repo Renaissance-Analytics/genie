@@ -139,7 +139,7 @@ export function DeployRules({ page, start, act, touch = false }: { page: DeployP
             <Part title="Agents may"><ul className={LIST}>{KINDS.map(([rule, icon, what, means]) => row(rule, icon, what, what, means))}</ul></Part>
             <Part title="Whatever it is">
                 <p data-rules-stricter="" className={MUTED}>The stricter rule holds. {price === null ? null : <>So “{KINDS.find(([rule]) => rule === price.deed)?.[2]}” {price.leave === 'ask' ? 'still waits for you' : 'is not allowed'} <span className="font-medium text-[var(--fg-2)]">while its price is not known</span>.</>}</p>
-                <ul className={LIST}>{row('over', 'gauge', overWhat, 'Over the amount', null)}{row('notKnown', 'circle-help', 'When the price is not known', 'When the price is not known', null)}</ul>
+                <ul className={LIST}>{row('over', 'gauge', overWhat, 'Over the amount', null)}{row('notKnown', 'circle-help', 'When the price is not known', 'When the price is not known', 'Also when it may be stale.')}</ul>
             </Part>
             <Part title="Genie may"><ul className={LIST}>{row('tidy', 'brush-cleaning', 'Clean up after a failed deploy', 'Clean up after a failed deploy', 'Only what that deploy had made, nothing older', SAY.filter(({ value }) => value !== 'never'))}</ul></Part>
             <Fact icon="lock">Only you can change these rules, no agent can. Genie writes down everything that is done.</Fact>
