@@ -27,7 +27,7 @@ if (process.env.GENIE_TEST_MACHINE !== '1') {
     console.error('refusing: this starts Electron; test machines only (GENIE_TEST_MACHINE=1)');
     process.exit(2);
 }
-const PORT = Number(process.env.CHAT_MAIL_CDP_PORT ?? 9583), WIN = process.platform === 'win32', BEGAN = Date.now(), ONLY_PICTURES = process.env.CHAT_MAIL_PICTURES === '1';
+const PORT = Number(process.env.CHAT_MAIL_CDP_PORT ?? 9617), WIN = process.platform === 'win32', BEGAN = Date.now(), ONLY_PICTURES = process.env.CHAT_MAIL_PICTURES === '1';
 const OUT = resolve(process.argv[2] ?? 'ci-out/chat-mail');
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
