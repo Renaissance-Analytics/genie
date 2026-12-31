@@ -12,13 +12,14 @@ export interface Money { readonly amount: string; readonly currency: string }
 /**
  * WHAT A STEP CHANGES ON THE BILL (less is "-5.00"). `not-known` is an answer of its own: never 0, and a plan with one always waits for the
  * person, with the link to the provider's prices. `rounded`: the provider itself gives whole dollars only. `estimate`: worked out from its
- * price list. `usage`: it also costs by use, which is said and never added up. `asOf`: the ISO date the price is from.
+ * price list. `usage`: it also costs by use, which is said and never added up. `asOf`: the ISO date the price is from. `pricesUrl` is with every
+ * price: one that is stale, or whose amount cannot be read, is not known either.
  */
 export type StepPrice =
-    | { readonly known: true; readonly monthly: Money | null; readonly once: Money | null; readonly usage: boolean; readonly how: 'exact' | 'rounded' | 'estimate'; readonly source: string; readonly asOf: string }
+    | { readonly known: true; readonly monthly: Money | null; readonly once: Money | null; readonly usage: boolean; readonly how: 'exact' | 'rounded' | 'estimate'; readonly source: string; readonly asOf: string; readonly pricesUrl: string }
     | { readonly known: false; readonly why: string; readonly pricesUrl: string };
 
-export interface PriceSource { readonly source: string; readonly asOf: string; /** Older than `STALE_AFTER_DAYS`, or of no date that can be read. */ readonly stale: boolean }
+export interface PriceSource { readonly source: string; readonly asOf: string; /** See `isStale`. */ readonly stale: boolean }
 export interface Estimate {
     /** One sum for each currency, in the order they came. */
     readonly monthly: readonly Money[];
@@ -26,6 +27,7 @@ export interface Estimate {
     readonly usage: boolean;
     /** Steps whose price is not known. More than 0: the sums are only a part. */
     readonly notKnown: number;
+    /** Of what is not known, and of what may have changed since. */
     readonly pricesUrls: readonly string[];
     readonly sources: readonly PriceSource[];
 }
@@ -62,9 +64,10 @@ function sums(amounts: readonly (Money | null)[]): Money[] {
     return [...by].map(([currency, amount]) => ({ amount, currency }));
 }
 
+/** Older than `STALE_AFTER_DAYS`, of no date that can be read, or of one still to come: more than a day ahead is no other time zone. */
 export function isStale(asOf: string, now: number): boolean {
     const at = Date.parse(asOf);
-    return Number.isNaN(at) || now - at > STALE_AFTER_DAYS * DAY;
+    return Number.isNaN(at) || now - at > STALE_AFTER_DAYS * DAY || at - now > DAY;
 }
 
 export function estimateOf(prices: readonly StepPrice[], now: number): Estimate {
@@ -75,23 +78,24 @@ export function estimateOf(prices: readonly StepPrice[], now: number): Estimate 
         once: sums(known.map((p) => p.once)),
         usage: known.some((p) => p.usage),
         notKnown: prices.length - known.length,
-        pricesUrls: [...new Set(prices.flatMap((p) => (p.known ? [] : [p.pricesUrl])))],
+        pricesUrls: [...new Set(prices.flatMap((p) => (isPrice(p) && !isStale(p.asOf, now) ? [] : [p.pricesUrl])))],
         sources: [...sources.values()],
     };
 }
 
 /**
  * WHAT A PLAN DOES TO THE BILL, for the rules (core/deploy-rules.ts). More and less are added up without their sign: what makes 0 together
- * changes the bill all the same. `notKnown`: a price nobody knows, what costs by use, or a 0 that is rounded or worked out and may be cents.
+ * changes the bill all the same. `notKnown`: a price nobody knows, one that is stale, what costs by use, or a 0 that is
+ * rounded or worked out and may be cents. What a stale one was still counts for the amount that asks.
  */
 export interface BillChange { readonly notKnown: boolean; readonly monthly: readonly Money[]; readonly once: readonly Money[] }
 
 const size = (money: Money | null): Money | null => (money === null || isZero(money) ? null : { ...money, amount: money.amount.replace('-', '') });
 
-export function billChange(prices: readonly StepPrice[]): BillChange {
+export function billChange(prices: readonly StepPrice[], now: number): BillChange {
     const known = prices.filter(isPrice);
     return {
-        notKnown: known.length < prices.length || known.some((p) => p.usage || (p.how !== 'exact' && isZero(p.monthly) && isZero(p.once))),
+        notKnown: known.length < prices.length || known.some((p) => p.usage || isStale(p.asOf, now) || (p.how !== 'exact' && isZero(p.monthly) && isZero(p.once))),
         monthly: sums(known.map((p) => size(p.monthly))),
         once: sums(known.map((p) => size(p.once))),
     };
