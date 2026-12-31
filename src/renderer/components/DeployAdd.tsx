@@ -7,7 +7,7 @@ import { useKeptForm } from '../kept-forms.js';
 import { usePressing, type Deployment } from '../use-deployment.js';
 import { CloudMark } from './CloudMark.js';
 import { Env, Pick, useAnswer } from './deploy-parts.js';
-import { DeployBeside, type Picked } from './DeployBeside.js';
+import { DeployBeside, usePicked } from './DeployBeside.js';
 import { DeployVariables, type Setting } from './DeployVariables.js';
 
 /**
@@ -17,12 +17,12 @@ import { DeployVariables, type Setting } from './DeployVariables.js';
  * WHAT CAN BE PICKED COMES FROM THE PROVIDER: its services, its fields and their choices. What it has no list of is typed. What is typed
  * stays when the form is left (kept-forms.tsx), but for the settings of the service, which hold passwords.
  */
-const MUTED = 'text-xs text-[var(--fg-3)]', NEW = 'new', OTHER = 'other', NOTHING: Readonly<Record<string, string>> = {}, NOTHING_PICKED: Picked = {};
+const MUTED = 'text-xs text-[var(--fg-3)]', NEW = 'new', OTHER = 'other', NOTHING: Readonly<Record<string, string>> = {};
 const KINDS: readonly { readonly kind: ServiceKind; readonly icon: string; readonly says: string }[] = [{ kind: 'web', icon: 'globe', says: 'Site or API' }, { kind: 'worker', icon: 'cog', says: 'Background worker' }, { kind: 'static', icon: 'file-text', says: 'Files only' }];
 const Part = ({ title, wide = false, children }: { title: string; /** Its parts are questions of their own. */ wide?: boolean; children: ReactNode }) => <section className={`flex flex-col ${wide ? 'gap-4' : 'gap-2'}`}><h3 className="text-sm font-medium">{title}</h3>{children}</section>;
 export interface DeployAddProps { /** The workspace's agent, for what only an agent can prepare. */ ask?: { readonly name: string; run(text: string, label: string): void } | undefined; /** One that is there, to change what it is set to. Absent: a repository is deployed. */ change?: PagePlace | undefined; page: DeployPage; bridge: DeployBridge; workspaceId: string; act: Deployment['act']; touch: boolean; onConnect: () => void; onClose: () => void }
 export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, onConnect, onClose }: DeployAddProps) {
-    const form = useKeptForm(formKey(workspaceId, change ? 'deploy-change' : 'deploy-add', change?.id ?? '')), press = usePressing(act), size = touch ? 'md' : 'sm';
+    const kept = formKey(workspaceId, change ? 'deploy-change' : 'deploy-add', change?.id ?? ''), form = useKeptForm(kept), press = usePressing(act), size = touch ? 'md' : 'sm';
     const reachable = page.repos.filter((r) => r.url !== null), accounts = page.accounts.filter((a) => a.status === 'ok');
     const [repoName, setRepo] = form.field('repo', reachable[0]?.name ?? ''), repo = reachable.find((r) => r.name === repoName) ?? reachable[0];
     const [folder, setFolder] = form.field('folder', ''), [branch, setBranch] = form.field('branch', repo?.branch ?? '');
@@ -31,7 +31,7 @@ export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, 
     const [name, setName] = form.field('name', folderWords(folder).split('/').at(-1) || repo?.name || ''), [environment, setEnvironment] = form.field('environment', 'production');
     const [kind, setKind] = form.field<ServiceKind>('kind', change?.kind ?? 'web'), [fields, setFields] = form.field('fields', NOTHING), [build, setBuild] = form.field('build', ''), [start, setStart] = form.field('start', '');
     // Never kept: they hold passwords.
-    const [settings, setSettings] = useState<readonly Setting[]>([]), [more, setMore] = useState(change !== undefined), [picked, setPicked] = form.field<Picked>('beside', NOTHING_PICKED), [besideAsks, setBesideAsks] = useState<readonly string[]>([]);
+    const [settings, setSettings] = useState<readonly Setting[]>([]), [more, setMore] = useState(change !== undefined), [picked, setPicked] = usePicked(kept), [besideAsks, setBesideAsks] = useState<readonly string[]>([]);
     const services = useAnswer(bridge, workspaceId, account && !change ? { ask: 'services', accountId: account.id } : null, (a) => ('services' in a ? a.services : undefined));
     const found = services.state === 'is' ? services.is : [], here = repo ? found.filter((s) => runsHere(s, repo.url!, folder)) : [], others = found.filter((s) => !here.includes(s));
     const service: FoundService | null = as === NEW ? null : (as === OTHER ? others.find((s) => s.id === other) : here.find((s) => s.id === as)) ?? null, isNew = !change && (as === NEW || (as !== OTHER && service === null)), at = account ? CLOUD_NAMES[account.provider] : '', first = isNew || change?.made === false;
@@ -76,7 +76,7 @@ export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, 
                 {reachable.length === page.repos.length ? null : <p className={MUTED}>{page.repos.filter((r) => r.url === null).map((r) => r.name).join(', ')}: no address a provider could reach.</p>}
             </Part>
             <Part title="Where"><div className="flex flex-wrap gap-2">
-                {accounts.map((a) => <Pick key={a.id} on={a === account} touch={touch} data-account={a.id} onPick={() => { setAccount(a.id); setAs(NEW); setFields(NOTHING); setPicked(NOTHING_PICKED); }}><CloudMark of={a.provider} /><span className="flex min-w-0 flex-col"><span className="text-[13px] font-medium">{CLOUD_NAMES[a.provider]}</span><span className={`[overflow-wrap:anywhere] ${MUTED}`}>{a.label}</span></span></Pick>)}
+                {accounts.map((a) => <Pick key={a.id} on={a === account} touch={touch} data-account={a.id} onPick={() => { setAccount(a.id); setAs(NEW); setFields(NOTHING); setPicked({}); }}><CloudMark of={a.provider} /><span className="flex min-w-0 flex-col"><span className="text-[13px] font-medium">{CLOUD_NAMES[a.provider]}</span><span className={`[overflow-wrap:anywhere] ${MUTED}`}>{a.label}</span></span></Pick>)}
                 <Button type="button" size="sm" variant="ghost" icon="plus" className={touch ? 'min-h-12' : 'min-h-10'} data-action="connect" onClick={onConnect}>{accounts.length === 0 ? 'Connect an account' : 'Connect another'}</Button>
             </div></Part></>}
             {change && !account ? <p role="alert" className="text-[13px]">Sign in to its account again first.</p> : null}
@@ -98,7 +98,7 @@ export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, 
                     {change && change.kind !== null ? null : <div role="group" aria-label="What it is" className="flex flex-wrap gap-2">{KINDS.map((k) => <Pick key={k.kind} on={kind === k.kind} touch={touch} data-kind={k.kind} onPick={() => setKind(k.kind)}><Icon name={k.icon} size="sm" /><span className="text-[13px]">{k.says}</span></Pick>)}</div>}
                     {asked.state === 'no' ? <p role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--danger)]"><span className="min-w-40 flex-1 [overflow-wrap:anywhere]">{asked.reason}</span><Button type="button" size={size} variant="ghost" icon="refresh-cw" onClick={asked.again}>Ask again</Button></p> : null}
                     <div aria-busy={asked.state === 'asking'} className="grid grid-cols-2 gap-3 @max-[680px]:grid-cols-1">{needed.map(input)}{startNeeded ? <Input size={size} label="Start command" value={start} onValueChange={setStart} /> : null}</div>
-                    <DeployBeside key={account.id} bridge={bridge} workspaceId={workspaceId} accountId={account.id} at={at} files={kind === 'static'} picked={picked} onPicked={setPicked} onAsks={setBesideAsks} touch={touch}
+                    <DeployBeside key={account.id} bridge={bridge} workspaceId={workspaceId} accountId={account.id} at={at} files={kind === 'static'} form={kept} onAsks={setBesideAsks} touch={touch}
                         ask={ask ? { name: ask.name, run: (what) => ask.run(askForBeside(what, {
                             name: change?.name ?? (service?.name ?? name.trim()), environment: change ? change.environment : service ? service.environment : environment.trim() || null, at, accountId: account.id, account: account.label, placeId: change?.id ?? null,
                             repo: change ? change.repo : repo ? { url: repo.url!, branch: branch.trim(), folder: folderWords(folder) || null } : null,

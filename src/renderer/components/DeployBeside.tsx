@@ -1,6 +1,7 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
 import { useEffect } from 'react';
 import { BESIDE_NEW, type BesideKind, type DeployBridge, type PageBeside } from '../../core/deploy-page.js';
+import { useKeptForm } from '../kept-forms.js';
 import { Pick, useAnswer } from './deploy-parts.js';
 
 /**
@@ -10,17 +11,21 @@ import { Pick, useAnswer } from './deploy-parts.js';
 const MUTED = 'text-xs text-[var(--fg-3)]', ICONS: Readonly<Record<string, string>> = { database: 'database', cache: 'gauge', domain: 'globe' };
 /** The picked ones by id, each with what it asks for. */
 export type Picked = Readonly<Record<string, Readonly<Record<string, string>>>>;
+const NOTHING_PICKED: Picked = {};
+export const usePicked = (form: string) => useKeptForm(form).field<Picked>('beside', NOTHING_PICKED);
 
 interface Props {
     bridge: DeployBridge; workspaceId: string; accountId: string; at: string;
     /** Files only: nothing runs there that could use a database. */
     files: boolean;
-    picked: Picked; onPicked: (picked: Picked) => void;
+    /** The form it stands in, by its key: what is picked is kept with it. */
+    form: string;
     /** What the picked ones still need, by its label. */
     onAsks: (missing: readonly string[]) => void;
     ask: { readonly name: string; run(what: BesideKind): void } | undefined; touch: boolean;
 }
-export function DeployBeside({ bridge, workspaceId, accountId, at, files, picked, onPicked, onAsks, ask, touch }: Props) {
+export function DeployBeside({ bridge, workspaceId, accountId, at, files, form, onAsks, ask, touch }: Props) {
+    const [picked, onPicked] = usePicked(form);
     const size = touch ? 'md' : 'sm', read = useAnswer(bridge, workspaceId, { ask: 'beside', accountId }, (a) => ('makes' in a ? a : undefined));
     const there: readonly PageBeside[] = read.state === 'is' && !files ? read.is.there : [], makes = read.state === 'is' ? read.is.makes.filter((k) => !files || k === 'domain') : [];
     const on = there.filter((b) => picked[b.id] !== undefined), missing = on.flatMap((b) => b.asks.filter((a) => a.needed && (picked[b.id]![a.field] ?? '').trim() === '').map((a) => `${a.label} (${b.name})`)).join('\n');

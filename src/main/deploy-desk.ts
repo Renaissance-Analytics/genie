@@ -87,9 +87,10 @@ export class DeployDesk {
         if (asked === null) return no(NO_ADDRESS);
         const repo = other === undefined ? now : { url: asked!, branch: other.branch, folder: other.folder };
         const asItWas = repo === now || (repo !== null && now !== null && repositoryKey(repo.url) === repositoryKey(now.url) && repo.branch === now.branch && folderOf(repo.folder) === folderOf(now.folder));
-        return { asItWas, ...this.#put({
+        const put = this.#put({
             id: randomUUID(), workspaceId, accountId, provider: at.account.provider, name: service.ref.name, environment: service.environment, service: service.ref, deployedBefore: service.lastDeploy !== null, adopted: true, managed: false, repo,
-        }) };
+        });
+        return put.ok ? { ...put, asItWas } : put;
     }
 
     /** A new one: it is made at the provider by its first plan. */
