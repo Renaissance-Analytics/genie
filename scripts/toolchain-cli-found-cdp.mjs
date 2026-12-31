@@ -376,8 +376,9 @@ try {
     check(await pressStart(), '1f-start-pressed-without-the-cli');
     const without = await agentUntil((s) => s.card !== null, 60_000);
     check(!without.running && /^Claude Code is not installed on this computer/.test(without.card ?? ''), '1g-the-agent-says-it-is-not-installed', JSON.stringify(without));
-    // The notice stays 8 s, so it is there now if it is said at all.
-    check(without.toasts.length === 1 && without.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', JSON.stringify(without.toasts));
+    // The page draws the card and the notice one after the other, so a look between the two finds the card alone.
+    const cardAt = Date.now(), noticed = await agentUntil((s) => s.toasts.length > 0, 5_000);
+    check(noticed.toasts.length === 1 && noticed.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', `${Date.now() - cardAt} ms after the card ${JSON.stringify(noticed.toasts)}`);
     check(without.fix === 'Install Claude Code', '1h-and-offers-to-install-it', without.fix ?? 'no button');
     await shot('3-agent-without-the-cli');
 
