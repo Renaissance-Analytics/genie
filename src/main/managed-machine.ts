@@ -4,6 +4,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import { tynnTooOld } from '../core/tynn-too-old.js';
+import type { SuddenEnds } from '../core/safe-mode.js';
 import { isOwnerOnlyFile } from './private-credentials.js';
 import type { IdentityStore, StoredIdentity } from './workstation-identity.js';
 
@@ -129,6 +130,15 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
                 return res.ok || not(`HTTP ${res.status}`);
             } catch (error) { return not(said(error)); }
         },
+        /** When this machine was cut off, and whether it is in safe mode, for its owner (Tynn #1650); `took` = Tynn has it. `false`: not taken. A Tynn that does not answer to it (404: one from before it, or this machine was removed) is asked again at the next start or change, not before. */
+        async suddenEnds(ends: SuddenEnds, took: () => void = () => {}): Promise<boolean> {
+            const not = (why: string): false => { input.log?.(`Tynn was not told of this machine’s sudden ends: ${why}; it is told again`); return false; };
+            try {
+                const res = await input.fetch(url('sudden-ends'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ order: ends.order, safe_mode: ends.safeMode, ends: ends.ends }) });
+                if (res.ok) took();
+                return res.ok || res.status === 404 || not(`HTTP ${res.status}`);
+            } catch (error) { return not(said(error)); }
+        },
     };
 }
 
@@ -209,9 +219,11 @@ export class MachineSignIn {
 
 const REPORT_RETRY_MS = [15_000, 60_000, 300_000, 3_600_000] as const;
 
-/** Tynn is told whether remote access is on here, once and at each change (Tynn #1574): every machine with a key, a person's too. What was not taken is said again later; a change meanwhile does not wait for that. */
-export class RemoteAccessReport {
-    readonly #p: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule };
+interface ReportPorts<T> { readonly workstationId: () => string | null; readonly what: () => T; readonly say: (workstationId: string, what: T) => Promise<boolean>; readonly schedule: Schedule }
+
+/** What Tynn is told of a machine, once and at each change. What was not taken is said again later; a change meanwhile does not wait for that. */
+export class MachineReport<T> {
+    readonly #p: ReportPorts<T>;
     #said: string | null = null;
     /** What Tynn did not take, while it waits to be said again. */
     #refused: string | null = null;
@@ -219,20 +231,20 @@ export class RemoteAccessReport {
     #busy = false;
     #cancel: (() => void) | null = null;
     #stopped = false;
-    constructor(ports: { readonly workstationId: () => string | null; readonly on: () => boolean; readonly say: (workstationId: string, on: boolean) => Promise<boolean>; readonly schedule: Schedule }) { this.#p = ports; }
+    constructor(ports: ReportPorts<T>) { this.#p = ports; }
 
     stop(): void { this.#stopped = true; this.#cancel?.(); this.#cancel = null; }
     check(): void {
         const id = this.#p.workstationId();
         if (this.#stopped || this.#busy || id === null) return;
-        const on = this.#p.on(), what = `${id} ${on}`;
+        const now = this.#p.what(), what = `${id} ${JSON.stringify(now)}`;
         if (this.#cancel) {
             if (what === this.#refused) return;
             this.#cancel(); this.#cancel = null; this.#tries = 0;
         }
         if (what === this.#said) return;
         this.#busy = true;
-        void this.#p.say(id, on).catch(() => false).then((taken) => {
+        void this.#p.say(id, now).catch(() => false).then((taken) => {
             this.#busy = false;
             if (this.#stopped) return;
             if (taken) { this.#said = what; this.#tries = 0; this.check(); return; }
@@ -244,4 +256,9 @@ export class RemoteAccessReport {
             this.check();
         });
     }
+}
+
+/** Whether remote access is on here (Tynn #1574): every machine with a key, a person's too. */
+export class RemoteAccessReport extends MachineReport<boolean> {
+    constructor({ on, ...ports }: Omit<ReportPorts<boolean>, 'what'> & { readonly on: () => boolean }) { super({ ...ports, what: on }); }
 }
