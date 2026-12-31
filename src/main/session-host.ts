@@ -1633,6 +1633,15 @@ export class SessionHost {
         return [...this.#running.keys()];
     }
 
+    /**
+     * WHO GOES ON AFTER A SUDDEN END (Tynn #1745): those that run, and those ended in order to be started again whose new run is not up yet.
+     * `midTurn`: of them, those with a turn in flight, or cut by that restart and not told so yet.
+     */
+    goesOn(): { readonly ids: AgentId[]; readonly midTurn: AgentId[] } {
+        const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys()])];
+        return { ids, midTurn: ids.filter((id) => this.#running.has(id) ? this.inTurn(id) : this.#startsAgain.get(id)?.cut === true) };
+    }
+
     /** Whether this agent has a run: one that is up, ending, or that left processes (Tynn #1526). */
     isOpen(agentId: AgentId): boolean { return this.#running.has(agentId) || this.#ending.has(agentId) || this.#leftovers.has(agentId); }
 
