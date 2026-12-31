@@ -79,6 +79,9 @@ const SECTIONS: readonly SectionId[] = NAV_GROUPS.flatMap((g) => g.items.map((i)
 /** The menu as this window has it: Who has access only with this machine's own answers (Tynn #1292), never while it shows another one. */
 export const navGroupsFor = (own: boolean): readonly NavGroup[] => (own ? NAV_GROUPS : NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.id !== 'access') })));
 
+/** Settings that did nothing (Tynn #1635): on no page any more. Still in the registry, so what is stored of them is left alone. */
+export const RETIRED: readonly string[] = ['approval_gates', 'sidebar_width'];
+
 /** Kept, never drawn: bookkeeping and one workspace's own layout. (GitHub is no setting: its card reads GitHub itself.) */
 export const NOT_DRAWN: readonly string[] = [
     'whats_new_seen_version', 'tray_notice_shown',
@@ -87,6 +90,7 @@ export const NOT_DRAWN: readonly string[] = [
     'remote_access',
     // What the person put away in the Accounts popover (Tynn #1182): bookkeeping.
     'account_settings_left_seen',
+    ...RETIRED,
 ];
 
 /** General's settings drawn in its "Defaults for new projects" block (beside Primary workspace), not among its other rows. */
@@ -103,9 +107,9 @@ const PLACE: Readonly<Record<string, SectionId>> = {
     primary_workspace: 'general',
     // Drawn beside Primary workspace in "Defaults for new projects" (NEW_PROJECT_DEFAULTS), still found by search.
     default_env_file: 'general',
-    theme: 'appearance', sidebar_width: 'appearance',
+    theme: 'appearance',
 
-    default_agent: 'workspace-defaults', approval_gates: 'workspace-defaults', agent_cap: 'workspace-defaults',
+    default_agent: 'workspace-defaults', agent_cap: 'workspace-defaults',
     app_inbox: 'workspace-defaults', playwright_server: 'workspace-defaults',
     limit_terminals: 'workspace-defaults', limit_processes: 'workspace-defaults',
     saved_prompts: 'prompts',
@@ -126,6 +130,18 @@ export function sectionOf(key: string): SectionId | null {
     if (isAlertSoundKey(key) || /^sound_.+_custom$/.test(key)) return 'notifications';
     return PLACE[key] ?? null;
 }
+
+/**
+ * NO EFFECT ON A CLOUD WORKSTATION (Tynn #1635), so not shown for one, each with why. The sounds, the theme and the keys are the
+ * window's own; the rest is read by its genie-host as on a desktop. That something reads each at all: test/settings-are-read-1635.
+ */
+export const NO_EFFECT_ON_CLOUD: Readonly<Record<string, string>> = {
+    update_channel: 'Its Genie comes with the workstation and is updated on Tynn, so no channel is followed there.',
+    start_minimized: 'It has no window and no tray: Genie there is started by what keeps the workstation.',
+    launch_at_login: 'Nobody signs in to it as to a computer; Genie there runs as long as the workstation does.',
+};
+/** Whether a setting does anything on the machine a window shows. */
+export const hasEffect = (key: string, cloud: boolean): boolean => !cloud || !(key in NO_EFFECT_ON_CLOUD);
 
 /** Where an older link lands: the four tab groups and the sub-routes lines and signals point at. */
 const ALIASES: Readonly<Record<string, SectionId>> = {

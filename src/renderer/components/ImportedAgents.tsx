@@ -9,6 +9,9 @@ import { HostButton } from './HostButton.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
 
+/** The order agents stand in on a workspace's Settings. */
+export const byAgentName = (a: { readonly name: string }, b: { readonly name: string }): number => a.name.localeCompare(b.name);
+
 /**
  * A WORKSPACE'S AGENTS, AND ONE BUTTON FOR EACH (Tynn #1016): Mount puts one on this computer, Unmount takes it off. The
  * agents mounted here, those whose files came with the workspace, and those of its Tynn project whose files are not here yet,
@@ -186,12 +189,12 @@ export function AgentRosterView({ workspaceId, registered, onDisk, inTynn = [], 
         ) })),
     ];
     const shown = new Set(rows.map((r) => r.name.toLowerCase()));
-    const put = onRestore ? archived.filter((a) => !shown.has(a.name.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)) : [];
+    const put = onRestore ? archived.filter((a) => !shown.has(a.name.toLowerCase())).sort(byAgentName) : [];
     return (
         <div data-agent-roster="" className="flex flex-col gap-2">
             {onAddAgent ? <div><Button type="button" size="xs" icon="plus" data-action="add-agent" onClick={onAddAgent}>Add agent</Button></div> : null}
             {error ? <p role="alert" data-imported-agents-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
-            {rows.length > 0 ? <ul className="flex flex-col gap-1.5">{[...rows].sort((a, b) => a.name.localeCompare(b.name)).map((r) => r.row)}</ul> : null}
+            {rows.length > 0 ? <ul className="flex flex-col gap-1.5">{[...rows].sort(byAgentName).map((r) => r.row)}</ul> : null}
             {onDisk === null ? <span data-roster-loading="" className={muted}>Reading .agents/…</span>
                 : rows.length === 0 ? <span data-roster-empty="" className={muted}>No agents yet.</span> : null}
             {put.length > 0 ? (

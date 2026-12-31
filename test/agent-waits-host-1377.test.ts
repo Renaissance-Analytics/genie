@@ -10,7 +10,7 @@ afterEach(() => { vi.useRealTimers(); });
 function host() {
     const record = (name: string) => ({ ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name }), mode: 'automated' as const });
     const driver = record('driver'), crank = record('crank');
-    const turn = new Set<string>(), sent: Array<[number, string]> = [], heard = new Set<(id: AgentId) => void>(), mailHeard = new Set<() => void>(), shown: string[] = [], began = Date.now();
+    const turn = new Set<string>(), sent: Array<[number, string]> = [], heard = new Set<(id: AgentId) => void>(), mailHeard = new Set<() => void>(), shown: string[] = [], asides: unknown[] = [], began = Date.now();
     let mail: object[] = [], n = 0;
     const plan = { step: 1, of: 3, doing: 'Merge the work' };
     const emit = (id: AgentId) => { for (const l of heard) l(id); };
@@ -18,7 +18,7 @@ function host() {
         host: {
             probe: (id: AgentId) => ({ running: true, plan: id === driver.id ? plan : null, planSteps: null, pendingApproval: null, background: 0, call: null }), lastTurnEnd: () => 'replied', stoppedByYou: () => false,
             promptable: (id: AgentId) => (turn.has(id) ? null : 1), inTurn: (id: AgentId) => turn.has(id), subscribe: (l: (id: AgentId) => void) => { heard.add(l); return () => heard.delete(l); },
-            prompt: (id: AgentId, text: string) => { if (id === driver.id) sent.push([Date.now() - began, text]); turn.add(id); emit(id); return true; }, notice: () => {},
+            prompt: (id: AgentId, text: string, _by: string, context: { aside?: boolean } = {}) => { if (id === driver.id) { sent.push([Date.now() - began, text]); asides.push(context.aside === true); } turn.add(id); emit(id); return true; }, notice: () => {},
         } as never,
         registry: { find: (id: string) => [driver, crank].find((a) => a.id === id) ?? null, listAgents: () => [driver, crank] } as never,
         inbox: { get stored() { return mail; }, unread: () => [], onMessagesChanged: (l: () => void) => { mailHeard.add(l); return () => mailHeard.delete(l); }, markWaitTold: async (id: string) => { mail = mail.map((m) => ((m as { id: string }).id === id ? { ...m, waitTold: true } : m)); } } as never,
@@ -26,7 +26,7 @@ function host() {
         asked: () => false, settings: { snapshot: () => ({}) } as never, log: () => {},
     });
     const w = {
-        driver, crank, sent, shown, keepalive,
+        driver, crank, sent, asides, shown, keepalive,
         write: (from: AgentId, to: AgentId) => { const at = new Date().toISOString(); mail = [...mail, { id: `m${++n}`, seq: n, from, to, text: 'x', sentAt: at, readAt: at }]; for (const l of mailHeard) l(); },
         begins: (id: AgentId) => { turn.add(id); emit(id); },
         ends: (id: AgentId) => { turn.delete(id); emit(id); keepalive.turnEnded(id, 'replied'); },
@@ -64,5 +64,15 @@ it('one that waits for nobody is nudged as before the first time, and then never
     const at = h.sent.map(([when]) => when);
     expect(at.slice(1).every((when, i) => when - at[i]! >= MIN)).toBe(true);
     expect(at).toHaveLength(3);
+    h.keepalive.stop();
+});
+
+it('a turn silent for long is asked why, which is a word beside its work and no work; the nudge for its plan is work (Tynn #1537)', async () => {
+    const h = host();
+    h.begins(h.driver.id); await h.pass(3 * 60 * MIN);
+    expect(h.sent.map(([, text]) => text)).toEqual([expect.stringMatching(/^Your turn has been silent for /)]);
+    h.ends(h.driver.id); await h.pass(5 * MIN);
+    expect(h.sent.length).toBeGreaterThan(1);
+    expect(h.asides).toEqual([true, ...h.asides.slice(1).map(() => false)]);
     h.keepalive.stop();
 });

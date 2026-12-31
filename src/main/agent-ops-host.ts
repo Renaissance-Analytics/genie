@@ -62,7 +62,10 @@ export interface AgentOpsPorts {
     };
     host: {
         start(record: AgentRecord, cwd: string, how?: { readonly why?: StartWhy }): ({ ok: true } | StartRefused) | Promise<{ ok: true } | StartRefused>;
-        stop(id: AgentRecord['id']): boolean | Promise<boolean>;
+        /** `again`: whoever stops it starts it again, so an update that comes in between brings it back (Tynn #1542). */
+        stop(id: AgentRecord['id'], how?: { readonly again: true }): boolean | Promise<boolean>;
+        /** Taken right after such a stop; called when that try is over, with a start or without. */
+        againTry?(id: AgentRecord['id']): () => void;
         /**
          * How the last stop ended, once it has (`SessionHost.ended`): a restart starts only after it. REQUIRED: it was
          * optional, main.ts never passed it, and every restart inside Claude's stop grace was refused "still stopping".
@@ -182,7 +185,7 @@ const UNKNOWN: Refusal = { ok: false, reason: 'unknown agent' };
 /** What a restart reads and writes (Tynn #551): genie-host restarts a phone's agent with no window, over these alone. */
 export interface AgentRestartPorts {
     readonly registry: Pick<AgentOpsPorts['registry'], 'find' | 'clearThread'>;
-    readonly host: Pick<AgentOpsPorts['host'], 'start' | 'stop' | 'ended' | 'probe' | 'deliverOwed'>;
+    readonly host: Pick<AgentOpsPorts['host'], 'start' | 'stop' | 'ended' | 'probe' | 'deliverOwed' | 'againTry'>;
     readonly startRefusal: AgentOpsPorts['startRefusal'];
     readonly cwdFor: AgentOpsPorts['cwdFor'];
 }
@@ -208,28 +211,31 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
      * ended (its grace, its kill, a fresh reading); a stop that left processes running refuses the restart, naming them,
      * BEFORE a fresh restart discards the thread.
      */
-    await ports.host.stop(record.id);
-    const verdict = await ports.host.ended(record.id);
-    if (verdict && !verdict.verified && verdict.survivors.length > 0) {
-        return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
-    }
-    if (plan.kind === 'graceful') {
-        const started = await ports.host.start(record, ports.cwdFor(record), { why });
+    await ports.host.stop(record.id, { again: true });
+    const over = ports.host.againTry?.(record.id);
+    try {
+        const verdict = await ports.host.ended(record.id);
+        if (verdict && !verdict.verified && verdict.survivors.length > 0) {
+            return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
+        }
+        if (plan.kind === 'graceful') {
+            const started = await ports.host.start(record, ports.cwdFor(record), { why });
+            if (!started.ok) return started;
+            await ports.host.deliverOwed(record.id, cutsTurn ? { text: RESUME_AFTER_USER_RESTART, by: 'genie', turn: true } : undefined);
+            return { ok: true, kind: 'graceful' };
+        }
+        /*
+         * FRESH: THE CONVERSATION IS DROPPED ONLY BY A START THAT WENT AHEAD. The new run starts on the record with no thread;
+         * the stored thread is cleared only once that start was taken. A refused start (a missing folder, a hold, leftovers)
+         * leaves the conversation exactly as it was — it used to be cleared first, so a refused start lost it and started
+         * nothing. Nothing can record the new run's thread before the clear: `onThreadId` fires from a provider update, never
+         * inside `start()`, and `clearThread` changes the in-memory record before its first await — no await comes between.
+         */
+        const started = await ports.host.start({ ...record, threadId: null }, ports.cwdFor(record), { why });
         if (!started.ok) return started;
-        await ports.host.deliverOwed(record.id, cutsTurn ? { text: RESUME_AFTER_USER_RESTART, by: 'genie', turn: true } : undefined);
-        return { ok: true, kind: 'graceful' };
-    }
-    /*
-     * FRESH: THE CONVERSATION IS DROPPED ONLY BY A START THAT WENT AHEAD. The new run starts on the record with no thread;
-     * the stored thread is cleared only once that start was taken. A refused start (a missing folder, a hold, leftovers)
-     * leaves the conversation exactly as it was — it used to be cleared first, so a refused start lost it and started
-     * nothing. Nothing can record the new run's thread before the clear: `onThreadId` fires from a provider update, never
-     * inside `start()`, and `clearThread` changes the in-memory record before its first await — no await comes between.
-     */
-    const started = await ports.host.start({ ...record, threadId: null }, ports.cwdFor(record), { why });
-    if (!started.ok) return started;
-    const cleared = ports.registry.clearThread(record.id);
-    return (await cleared) ? { ok: true, kind: 'fresh', discarded: plan.discards } : UNKNOWN;
+        const cleared = ports.registry.clearThread(record.id);
+        return (await cleared) ? { ok: true, kind: 'fresh', discarded: plan.discards } : UNKNOWN;
+    } finally { over?.(); }
 }
 
 /**

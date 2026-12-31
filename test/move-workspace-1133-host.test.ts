@@ -98,6 +98,24 @@ describe('the preview', () => {
     });
 });
 
+describe('however a move ends', () => {
+    it.each([{}, { failCopy: true }, { failVerify: true }, { failFixups: true }, { failSwitch: true }, { failTrash: true }, { refuseStop: 'a2' }] as const)('%j: each agent it wanted to stop is let go of once, after the starts (Tynn #1542)', async (how) => {
+        const f = fake(how), over: string[] = [];
+        const ports: WorkspaceMovePorts = { ...f.ports, agents: { ...f.ports.agents, over: (id) => { over.push(id); f.events.push(`over ${id}`); } } };
+        await new WorkspaceMoves(ports).run('orbit', '/mnt/big');
+        expect(over).toEqual(['a1', 'a2']);
+        expect(f.events.lastIndexOf('start a1 resume')).toBeLessThan(f.events.indexOf('over a1'));
+    });
+
+    it('also one that broke off with an error nobody expected', async () => {
+        const f = fake(), over: string[] = [];
+        const exists = (path: string): Promise<boolean> => { if (f.events.includes('stop a2')) throw new Error('gone'); return f.ports.disk.exists(path); };
+        const ports: WorkspaceMovePorts = { ...f.ports, disk: { ...f.ports.disk, exists }, agents: { ...f.ports.agents, over: (id) => { over.push(id); } } };
+        await expect(new WorkspaceMoves(ports).run('orbit', '/mnt/big')).rejects.toThrow('gone');
+        expect(over).toEqual(['a1', 'a2']);
+    });
+});
+
 describe('a move that works', () => {
     it('drains, stops, copies, verifies, fixes, switches, wakes, resumes, and only then trashes the original', async () => {
         const f = fake();
