@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { KeysRead } from '../core/deploy-keys.js';
 import { costsMore, moneyWords, type BillChange, type StepPrice } from '../core/deploy-estimate.js';
 import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
 
@@ -56,6 +57,8 @@ export interface PlanInput<S extends PlanStep = PlanStep> {
     readonly live: unknown;
     /** What it does to the bill (core/deploy-estimate.ts `billChange`). */
     readonly bill: BillChange;
+    /** What looks like a key in the commit, or that Genie could not look. Absent: it looked and found none, or nothing is built. */
+    readonly keys?: KeysRead | undefined;
 }
 
 export interface Plan<S extends PlanStep = PlanStep> extends PlanInput<S> {
@@ -93,13 +96,13 @@ function undated(step: PlanStep & { readonly price?: object }): unknown {
 
 /** The hash of exactly what the plan would do, to which account, against which live state. */
 export function planHash(input: PlanInput): string {
-    const { target, steps, live, bill } = input;
-    return sha256Hex(canonicalJson({ v: 2, target, steps: steps.map(undated), live, bill }));
+    const { target, steps, live, bill, keys } = input;
+    return sha256Hex(canonicalJson({ v: 2, target, steps: steps.map(undated), live, bill, keys }));
 }
 
 export function makePlan<S extends PlanStep>(input: PlanInput<S>): Plan<S> {
-    const { target, steps, live, bill } = input;
-    return { target, steps, live, bill, hash: planHash(input) };
+    const { target, steps, live, bill, keys } = input;
+    return { target, steps, live, bill, ...(keys === undefined ? {} : { keys }), hash: planHash(input) };
 }
 
 function deedOf(step: PlanStep, target: DeployTarget): Deed {
@@ -127,6 +130,8 @@ export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'ag
         return ownOnly && plan.steps.every((step) => step.kind === 'destroy') ? { cls: 'alone', why: 'The rules let this go without asking.' } : { cls: 'approval', why: 'Not all of this is known to be made by the deploy that failed.' };
     }
     const { leave, by: rule } = leaveFor(rules, plan.steps.map((step) => deedOf(step, plan.target)), plan.bill);
+    // No rule lets a key go out alone: what was read by others cannot be taken back.
+    if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: !plan.keys.looked ? 'Genie could not look for keys in it.' : plan.keys.found.length > 0 ? 'It holds what looks like a key.' : 'Genie could not look through all of it.' };
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
     const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];
     return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.` } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };
