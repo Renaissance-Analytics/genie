@@ -2,11 +2,11 @@ import { Avatar, Badge, Button, Card, Checkbox, Icon, Input, Modal, RadioGroup, 
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge, type ContactsTrouble, type ContactsView, type InvitedAs, type Offer, type OpenInvitation, type OwnAgentHere } from '../../core/contacts-page.js';
 import { ENDED_BY_GAP, overWith, type Contact, type ContactKnock } from '../../core/contacts.js';
-import { dayWords } from '../../core/who-has-access.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { HostButton, hostSays } from './HostButton.js';
 import { HostChoice } from './HostChoice.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
+import { momentDay } from '../day.js';
 import { useShownComputer } from '../shown-computer.js';
 
 /**
@@ -194,7 +194,7 @@ function Waiting({ state, invitations }: { state: ContactsState; invitations: re
             <h2 className="pb-1 text-sm font-semibold">Invitations nobody has answered yet</h2>
             <ul>
                 {invitations.map((i) => {
-                    const day = dayWords(i.expiresAt, Date.now());
+                    const day = momentDay(i.expiresAt);
                     return (
                         <li key={i.id} data-invitation={i.id} className={`flex items-center gap-3 py-2 ${RULE} last:border-b-0`}>
                             <div className="min-w-0 flex-1">

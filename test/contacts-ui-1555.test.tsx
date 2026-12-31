@@ -207,7 +207,7 @@ describe('the tab', () => {
     ])('%o is said', async (trouble, said) => { await page(view({ trouble })); await open(); expect(words()).toContain(said); });
     it('an invitation that waits is listed, and taken back', async () => {
         const { api } = await page(view({ invitations: [{ id: 'rel_9', role: 'team', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], expiresAt: '2027-01-05T10:00:00Z' }] })); await open();
-        expect(words(q('[data-invitation="rel_9"]'))).toMatch(/Team Member.*Shop front/);
+        expect(words(q('[data-invitation="rel_9"]'))).toMatch(/Team Member.*Shop front.*, until .*5/);
         await press('[data-action="contacts-withdraw"]');
         expect(api.withdraw).toHaveBeenCalledWith('rel_9');
         expect(words()).toContain('The invitation is taken back');
