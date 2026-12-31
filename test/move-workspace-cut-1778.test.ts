@@ -18,7 +18,7 @@ type At = 'drain' | 'runtime.stop' | 'copy' | 'verify' | 'rename-before' | 'rena
 const MANIFEST = { files: 3, dirs: 1, links: 0, bytes: 30, skipped: [], gitMarkers: ['.git'], entries: new Map(), linkTargets: new Map() } as unknown as TreeManifest;
 
 function world(sameDisk: boolean) {
-    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null };
+    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null, partOnly: false };
     /** A host on it, that dies at `cut`: from then on it answers nothing and does nothing. */
     const host = (cut: At | null = null) => {
         let dead = false;
@@ -50,7 +50,7 @@ function world(sameDisk: boolean) {
                 rebase: (_id, from, to) => step('rebase', () => { said(`rebase ${from} -> ${to}`); }),
             },
             disk: {
-                size: async (p) => { const n = w.disk.get(p); return n === undefined ? null : { bytes: n * 10, files: n, truncated: false }; },
+                size: async (p) => { const n = w.disk.get(p); return n === undefined ? null : { bytes: n * 10, files: n, truncated: w.partOnly }; },
                 free: async () => 10_000_000_000,
                 exists: async (p) => p === '/srv/other' || w.disk.has(p),
                 isEmptyDir: async (p) => !w.disk.get(p),
@@ -180,6 +180,14 @@ describe('what the person can say to a half copy', () => {
             { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' },
             { id: 'leave', label: 'Leave it there', tone: 'neutral' },
         ] });
+    });
+
+    it('a copy too large to be counted in time: the notice says at least how much, not less than there is as if it were all', async () => {
+        const { w, host } = await cutAt('copy', false);
+        w.partOnly = true;
+        const again = host();
+        await again.moves.takeUp();
+        expect(cutMoveItem(again.moves.cut()[0]!, 'orbit').detail).toContain(`An unfinished copy is at ${NEW}: at least 1 file, 10 B.`);
     });
 
     it('Remove takes away that copy and nothing else', async () => {
