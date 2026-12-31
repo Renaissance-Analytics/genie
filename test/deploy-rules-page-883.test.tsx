@@ -223,6 +223,14 @@ describe('the page', () => {
         expect(from('back')).toBe('From the workspace');
     });
 
+    it('the place goes away while a looser rule waits for a yes: the workspace, shown then, is not asked the same', async () => {
+        const w = world(pageOf(), PLACE);
+        await click(option('destroy', 'Alone'));
+        expect(button('rule-allow')).not.toBeNull();
+        w.show(pageOf({ places: [placeOf({ id: 'p-2', name: 'mail', repo: null })] }));
+        expect([host.querySelectorAll('select')[0]!.selectedOptions[0]!.textContent, button('rule-allow'), shown('destroy'), w.sent()]).toEqual(['The whole workspace', null, 'Ask me', []]);
+    });
+
     it('a repository without an address has no rules of its own to set', () => {
         world(pageOf(), WORKSPACE);
         expect([...host.querySelectorAll('select')[0]!.querySelectorAll('option')].map((one) => one.textContent)).toEqual(['The whole workspace', 'engines', 'shop', 'mail, Production']);
