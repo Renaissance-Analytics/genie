@@ -361,6 +361,31 @@ describe('a card that is higher than its room', () => {
         for (const to of [-611, -300, 0]) byPerson(to);
         expect([top(), button('appr_1', 'allow').disabled]).toEqual([-611, false]);
     });
+    it('the keyboard reaches the answers from the title in one step: where the focus goes counts as seen', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        act(() => { button('appr_1', 'allow').focus(); column().scrollTop = 0; column().dispatchEvent(new Event('scroll')); });
+        expect([top(), button('appr_1', 'allow').disabled, document.activeElement === button('appr_1', 'allow')]).toEqual([-611, false, true]);
+        act(() => { button('appr_1', 'allow').click(); });
+        expect(answered).toEqual([['appr_1', 'allow']]);
+    });
+    it('a focus that a mouse set does not: what it jumped over still holds the answers', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        act(() => { const to = button('appr_1', 'allow'); to.dispatchEvent(new Event('pointerdown', { bubbles: true })); to.focus(); column().scrollTop = 0; column().dispatchEvent(new Event('scroll')); });
+        expect(button('appr_1', 'allow').disabled).toBe(true);
+    });
+    it('the focus on the card itself, which Genie sets when a line is pressed, says nothing of what was seen', () => {
+        room.card = 1000;
+        show([approval(1), approval(2)]); later();
+        openLine('appr_2'); later(); byPerson(0);
+        expect(button('appr_2', 'allow').disabled).toBe(true);
+    });
+    it('one that fits is never held, wherever the column stands', () => {
+        room.card = 380;
+        show([approval(1)]); later();
+        for (const to of [-300, 0, 120, -20]) { byPerson(to); expect([to, button('appr_1', 'allow').disabled]).toEqual([to, false]); }
+    });
     it('a line of something more urgent stays at the top edge, and the card opens below it', () => {
         show([approval(1)]); later(); byPerson(0);
         room.line = 28;
