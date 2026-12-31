@@ -621,6 +621,59 @@ describe.each(Object.entries(WAYS))('a Stop while an update waits, before the ol
     });
 });
 
+/** An update of a CLI and a workspace that moves stop several agents, and say of all of them at the end that their tries are over. */
+describe('one that the person started again while a restart of several agents is still under way', { timeout: 60_000 }, () => {
+    const startedAgain = async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        const old = stopToStartAgain(g.host, async (id) => g.host.start(g.find(id)!, dir, { why: 'cli-update' }));
+        const ended = old.stop(atlas.id);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        g.letItEnd();
+        expect(await ended).toEqual({ ok: true });
+        // Stopped, and not started by anybody but the person.
+        expect(await old.start(atlas.id, true)).toEqual({ ok: false, reason: 'it was stopped' });
+        expect(g.host.start(g.find(atlas.id)!, dir, { why: 'keepalive' })).toEqual({ ok: false, reason: 'atlas was stopped before it started.' });
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.start(g.find(atlas.id)!, dir, { why: 'start' })).toEqual({ ok: true });
+        expect(g.of(atlas.id)).toHaveLength(2);
+        return { g, old };
+    };
+
+    it.each(['a move to another account', 'a new tool setting that ended its session', 'a restart for its workspace’s trust', 'its Tynn connection, repaired', 'a new version of its CLI'])('%s: it comes back, once', async (name) => {
+        const { g, old } = await startedAgain();
+        void Promise.resolve(WAYS[name]!.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 10_000 }).toBe(3);
+        old.over(atlas.id);
+        await wait(500);
+        expect([g.of(atlas.id).length, g.host.probe(atlas.id)?.running, g.host.refusals.get(atlas.id) ?? null]).toEqual([3, true, null]);
+    });
+
+    it('the first restart still starts nothing, also when the person stops it again', async () => {
+        const { g, old } = await startedAgain();
+        expect(await old.start(atlas.id, true)).toEqual({ ok: false, reason: 'it was stopped' });
+        expect(g.host.stop(atlas.id)).toBe(true);
+        await g.host.ended(atlas.id);
+        expect(await old.start(atlas.id, true)).toEqual({ ok: false, reason: 'it was stopped' });
+        old.over(atlas.id);
+        await wait(300);
+        expect([g.of(atlas.id).length, g.host.startedIds().includes(atlas.id)]).toEqual([2, false]);
+    });
+
+    it('a Stop in its next restart holds, and the end of the first one does not undo it', async () => {
+        const { g, old } = await startedAgain();
+        g.host.stop(atlas.id, { again: true });
+        const next = g.host.againTry(atlas.id);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        old.over(atlas.id);
+        await g.host.ended(atlas.id);
+        expect(next.wanted()).toBe(false);
+        expect(g.host.start(g.find(atlas.id)!, dir, { why: 'keepalive' })).toEqual({ ok: false, reason: 'atlas was stopped before it started.' });
+        next.over();
+        expect(g.of(atlas.id)).toHaveLength(2);
+    });
+});
+
 /** A way that is added later and does not ask `wanted`: its start names why it came, and a Stop since then refuses it. */
 describe('a restart that does not ask whether it is still wanted', { timeout: 60_000 }, () => {
     const careless = async (g: Genie, why: 'keepalive' | 'mcp-recovery') => {
