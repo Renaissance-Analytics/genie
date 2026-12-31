@@ -1,11 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { app, ipcMain, utilityProcess, type MessagePortMain, type WebContents } from 'electron';
 import { OwnEnds } from './own-ends.js';
-import { WorkbookReads } from './workbook-reads.js';
+import { READER_OPTIONS, WorkbookReads } from './workbook-reads.js';
 
-const READER = 'Genie workbook reader';
 /** What `app` says of a reader that was ended here. */
-export const readerEnds = new OwnEnds(READER);
+export const readerEnds = new OwnEnds(READER_OPTIONS.serviceName);
 /** A reader that has answered ends by itself; one that has not after this long is ended. */
 const LEAVES_WITHIN_MS = 3_000;
 
@@ -14,7 +13,7 @@ export function serveWorkbookReads(): void {
     const reads = new WorkbookReads<MessagePortMain>({
         start: () => {
             // It is given nothing but this number and its channel: no environment of this process, no pipe.
-            const child = utilityProcess.fork(fileURLToPath(new URL('./workbook-process.js', import.meta.url)), [String(process.pid)], { serviceName: READER, stdio: 'ignore', env: {} });
+            const child = utilityProcess.fork(fileURLToPath(new URL('./workbook-process.js', import.meta.url)), [String(process.pid)], READER_OPTIONS);
             let pid: number | undefined, over = false, ended: (() => void) | null = null, begun = false;
             const kill = (): void => {
                 if (over) return;

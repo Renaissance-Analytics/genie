@@ -24,6 +24,7 @@ vi.mock('electron', () => ({
     ipcMain: { handle: (name: string, heard: unknown) => { at.on.set(name, heard); }, on: (name: string, heard: unknown) => { at.on.set(name, heard); } },
     utilityProcess: { fork: (_path: string, args: string[], options: Record<string, unknown>) => { const child = at.make(); at.forked.push({ child, args, options }); return child; } },
 }));
+const { READER_OPTIONS } = await import('../src/main/workbook-reads.js');
 const { readerEnds, serveWorkbookReads } = await import('../src/main/workbook-reads-electron.js');
 
 const window = Object.assign(new EventEmitter(), { id: 1 });
@@ -63,9 +64,9 @@ describe('what the page hears', () => {
 });
 
 describe('how it is started and ended', () => {
-    it('it gets nothing of Genie’s environment, and the number of the process it ends with', async () => {
+    it('it gets its options, and the number of the process it ends with', async () => {
         const one = begun();
-        expect(at.forked.at(-1)).toMatchObject({ args: [String(process.pid)], options: { env: {}, stdio: 'ignore' } });
+        expect(at.forked.at(-1)).toMatchObject({ args: [String(process.pid)], options: READER_OPTIONS });
         await one.exits(0);
     });
 

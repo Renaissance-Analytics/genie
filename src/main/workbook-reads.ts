@@ -16,6 +16,9 @@ export interface ReaderProcess<Port> {
     leave(): void;
 }
 
+/** How the process is started, beside its program and the number of the process it ends with: no pipe. */
+export const READER_OPTIONS = { serviceName: 'Genie workbook reader', stdio: 'ignore', env: {} } as const;
+
 export interface WorkbookReadsPorts<Port> {
     readonly start: () => ReaderProcess<Port>;
     /** To the page, over the channel of its workbook. */

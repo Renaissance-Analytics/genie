@@ -119,7 +119,7 @@ it('a workbook that waits for its turn says so, and says "Opening" once it is re
     at.beside = (turn) => { tell = turn; return new Promise((resolve) => { go = () => { resolve(null); }; }); };
     const o = await opened();
     const words = () => o.box.querySelector('[data-plugin-opening]')?.textContent;
-    await vi.waitFor(async () => { await act(async () => { tell('waiting'); }); expect(words()).toBe('berths.xlsx is waiting for its turn: Genie reads 2 workbooks at a time.'); });
+    await vi.waitFor(async () => { await act(async () => { tell('waiting'); }); expect(words()).toBe('Waiting: Genie reads 2 workbooks at a time.'); });
     await act(async () => { tell('reading'); });
     expect(words()).toBe('Opening berths.xlsx…');
     await act(async () => { go(); });
