@@ -57,7 +57,7 @@ $Rows = @(
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
-    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -264,6 +264,21 @@ function Need-TestMachine {
 $script:App = $null
 $script:AppHome = ''
 $script:AppState = ''
+# WHAT THAT APP AND THE ROWS THAT DRIVE IT ARE TOLD, for one command and taken back after it, as linux.sh tells it. Left set, it
+# reached every later row: feature-actions looks for Codex on PATH, and was red after smoke with nothing of it in its log.
+$script:AppTold = @{}
+function With-AppTold([scriptblock]$cmd) {
+    $was = @{}
+    foreach ($k in $script:AppTold.Keys) { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        foreach ($k in $script:AppTold.Keys) { Set-Item -Path "env:$k" -Value $script:AppTold[$k] }
+        & $cmd
+    } finally {
+        foreach ($k in $was.Keys) {
+            if ($null -eq $was[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item -Path "env:$k" -Value $was[$k] }
+        }
+    }
+}
 function Need-App {
     if ($script:AppState -eq 'ok') { return }
     if ($script:AppState) { Block $script:AppState }
@@ -275,8 +290,9 @@ function Need-App {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 'http://127.0.0.1:9222/json/version' | Out-Null; Block $script:AppState } catch { if ($script:Blocked) { throw } }
     $script:AppHome = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-ci-app-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     # The person's own programs, empty: the smoke puts one there while the app runs (its check 40).
-    $env:SMOKE_PROGRAMS = "$($script:AppHome)\programs"
-    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $env:SMOKE_PROGRAMS)) { New-Item -ItemType Directory -Force $d | Out-Null }
+    $programs = "$($script:AppHome)\programs"
+    $script:AppTold = @{ GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"; GENIE_PAGE_PROBE = '1'; SMOKE_PROGRAMS = $programs }
+    foreach ($d in @("$($script:AppHome)\AppData\Roaming", "$($script:AppHome)\AppData\Local", $programs)) { New-Item -ItemType Directory -Force $d | Out-Null }
     Write-Output "--- the app's own home: $($script:AppHome)"
     $saved = @{ PATH = $env:PATH; USERPROFILE = $env:USERPROFILE; HOME = $env:HOME; APPDATA = $env:APPDATA; LOCALAPPDATA = $env:LOCALAPPDATA }
     try {
@@ -285,13 +301,13 @@ function Need-App {
         $script:AppState = 'the seed could not be written'
         node scripts/smoke-seed.mjs *> (Join-Path $Setup 'seed.out')
         if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $Setup 'seed.out') -Tail 20; Block $script:AppState }
-        $env:GENIE2_CODEX_BINARY = "$Repo\scripts\stub-codex.mjs"
-        $env:GENIE_PAGE_PROBE = '1'
-        $env:PATH = "$($env:SMOKE_PROGRAMS);$($env:PATH)"
+        $env:PATH = "$programs;$($env:PATH)"
         # Electron by its own path, not through npx: npm would look for its cache and config under the moved APPDATA.
         # node itself is C:\tools\node on the machine PATH and reads nothing from APPDATA to run the seed.
-        $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        With-AppTold {
+            $script:App = Start-Process -FilePath $script:ElectronExe -ArgumentList '.', '--remote-debugging-port=9222' -PassThru -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $Out 'electron-out.log') -RedirectStandardError (Join-Path $Out 'electron-err.log')
+        }
     } finally {
         foreach ($k in $saved.Keys) { Set-Item -Path "env:$k" -Value $saved[$k] }
     }
@@ -405,9 +421,9 @@ function Row-unit {
 
 function Row-build { Need-Build }
 function Row-seed { Need-App }
-function Row-no-pty { Need-App; Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } }
-function Row-smoke { Need-App; Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } }
-function Row-layout { Need-App; Run 'layout-sweep' { node scripts/layout-sweep.mjs } }
+function Row-no-pty { Need-App; With-AppTold { Run 'agents-hold-no-pty-cdp' { node scripts/agents-hold-no-pty-cdp.mjs } } }
+function Row-smoke { Need-App; With-AppTold { Run 'smoke-cdp' { node scripts/smoke-cdp.mjs } } }
+function Row-layout { Need-App; With-AppTold { Run 'layout-sweep' { node scripts/layout-sweep.mjs } } }
 function Row-app-stopped {
     if (-not $script:App) { Block 'the app was not opened in this run (no row before this one opened it)' }
     Stop-App
@@ -518,6 +534,7 @@ function Row-question-maximize { Need-Build; Need-TestMachine; Run 'question-max
 function Row-question-window-fills { Need-Build; Need-TestMachine; Run 'question-window-fills-cdp' { node scripts/question-window-fills-cdp.mjs } }
 function Row-file-at-line { Need-Build; Need-TestMachine; Run 'file-at-line-cdp' { node scripts/file-at-line-cdp.mjs } }
 function Row-kept-files { Need-Build; Need-TestMachine; Run 'kept-files-cdp' { node scripts/kept-files-cdp.mjs } }
+function Row-lived-in-pages { Need-Build; Need-TestMachine; Run 'lived-in-pages' { node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs (Join-Path $Out 'lived-in-pages') } }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 function Row-question-note-images { Need-Build; Need-TestMachine; Run 'question-note-images-cdp' { node scripts/question-note-images-cdp.mjs } }
 # Tynn #1250: an agent updates or withdraws its question while the person types in it, in its window and on the Dashboard.
@@ -527,6 +544,10 @@ function Row-esc-unsend { Need-Build; Need-TestMachine; Run 'esc-unsend-cdp' { n
 function Row-usage-on-switch { Need-Build; Need-TestMachine; Run 'usage-on-switch-cdp' { node scripts/usage-on-switch-cdp.mjs } }
 function Row-limit-hold { Need-Build; Need-TestMachine; Run 'limit-hold-cdp' { node scripts/limit-hold-cdp.mjs } }
 function Row-account-switch-truth { Need-Build; Need-TestMachine; Run 'account-switch-truth-cdp' { node scripts/account-switch-truth-cdp.mjs } }
+# Tynn #1643: what only informs of an account is not in the title bar; the Accounts panel says it, with its button.
+function Row-title-bar-calm { Need-Build; Need-TestMachine; Run 'title-bar-calm-cdp' { node scripts/title-bar-calm-cdp.mjs } }
+# A notice in the accounts panel gets longer by itself, in a wide and a narrow window (Tynn #1591, #1643)
+function Row-panel-notices { Need-Build; Need-TestMachine; Run 'panel-notices-cdp 1440' { node scripts/panel-notices-cdp.mjs 1440 }; Run 'panel-notices-cdp 480' { node scripts/panel-notices-cdp.mjs 480 } }
 # The app opened for no-pty..layout wrote this log: the spawn host started, and never fell back.
 function Row-spawn-host {
     if (-not $script:AppHome) { Block 'the app was not opened in this run (the seed row opens it)' }
@@ -877,6 +898,7 @@ function Ceiling([string]$name) {
         'accounts-popover' { return 540 }
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'file-at-line', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'kept-files' { return 600 }
+        'lived-in-pages' { return 1680 }
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'pinned' { return 840 }
@@ -903,6 +925,8 @@ function Ceiling([string]$name) {
         'usage-on-switch' { return 540 }
         'limit-hold' { return 540 }
         'account-switch-truth' { return 540 }
+        'title-bar-calm' { return 660 }
+        'panel-notices' { return 660 }
         'files-watch' { return 240 }
         { $_ -in 'chat-drafts', 'artboard' } { return 420 }
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }

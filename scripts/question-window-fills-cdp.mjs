@@ -16,7 +16,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -60,7 +60,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
     id: AGENT.id, workspaceId: WS.id, provider: 'codex', name: AGENT.key, instructions: null, threadId: null,
     createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none',
 }], null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 // THE VISUALS, in the workspace as an agent leaves them: screenshot-sized PNGs (a flat mockup with a photo-like panel of
 // noise, so each is about 490 KB and does not compress away) and one HTML mockup.

@@ -10,7 +10,7 @@ import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { CANCEL_STATE_UNCERTAIN, type DriverEvents, type SessionDriver } from '../src/core/session.js';
 import type { StartRefused } from '../src/core/start-refused.js';
-import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
+import { restartAgent, switchDriver, type AgentOpsPorts, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
 import { sessionHostPort } from '../src/main/agent-ops-host-port.js';
 import { ComesBack } from '../src/main/comes-back.js';
 import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
@@ -116,8 +116,8 @@ const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => u
         go: (g) => {
             g.first().events.onTurnEnd?.(END);
             return hostTynnRecovery({
-                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id) },
+                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, cwdFor: () => dir,
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id), onlyTry: (id) => g.host.onlyTry(id) },
             }).recover();
         },
     },
@@ -275,8 +275,8 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
             let done: () => void = () => undefined;
             const refused = new Promise<void>((resolve) => { done = resolve; });
             void hostTynnRecovery({
-                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
-                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id) },
+                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, cwdFor: () => dir,
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id), onlyTry: (id) => g.host.onlyTry(id) },
             }).recover();
             await refused;
         },
@@ -329,5 +329,76 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect(g.host.endedForShutdown(atlas.id)).toBe(true);
         go();
         await long;
+    });
+});
+
+/**
+ * WHAT THE PERSON DOES WHILE TYNN'S RESTART WAITS FOR THE OLD RUN TO END (Tynn #1685), over the real host. Start fresh and Switch provider
+ * change the record only after that same end, behind the restart that waited first: it would start the old conversation again.
+ */
+describe('Tynn’s own restart gives way to the person', () => {
+    const began = async () => {
+        const g = genie({ slow: true }), starts: AgentRecord[] = [];
+        const agent = { now: { ...atlas, threadId: 'the-old-chat' } as AgentRecord };
+        g.host.start(agent.now, dir);
+        const start = (r: AgentRecord, cwd: string, how?: Parameters<SessionHost['start']>[2]) => { starts.push(r); return g.host.start(r, cwd, how); };
+        void hostTynnRecovery({
+            names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: () => agent.now, cwdFor: () => dir,
+            host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start, deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id), onlyTry: (id) => g.host.onlyTry(id) },
+        }).recover();
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        const ops = {
+            registry: {
+                find: () => agent.now,
+                clearThread: async () => (agent.now = { ...agent.now, threadId: null }),
+                setProvider: async () => ({ ok: true, record: (agent.now = { ...agent.now, provider: 'codex', threadId: null }) }),
+            },
+            host: { ...sessionHostPort(() => g.host as never), start },
+            startRefusal: () => null, cwdFor: () => dir, providerInstalled: () => true, signedIn: () => true, history: async () => [],
+        };
+        return { host: g.host, agent, starts, ops, over: async () => { g.letItEnd(); await g.host.ended(atlas.id); await wait(100); } };
+    };
+
+    it('CONTROL: left alone, it starts the agent on its conversation', async () => {
+        const g = await began();
+        await g.over();
+        expect(g.starts.map((r) => r.threadId)).toEqual(['the-old-chat']);
+        expect(g.host.startedIds()).toContain(atlas.id);
+    });
+
+    it('Start fresh: one start, on a new conversation', async () => {
+        const g = await began();
+        const fresh = restartAgent(g.ops as unknown as AgentRestartPorts, atlas.id, 'fresh', 'fresh');
+        await g.over();
+        expect(await fresh).toMatchObject({ ok: true, kind: 'fresh', discarded: 'the-old-chat' });
+        expect(g.starts.map((r) => r.threadId)).toEqual([null]);
+        expect(g.host.startedIds()).toContain(atlas.id);
+    });
+
+    it('Switch provider: nothing is started on the provider it leaves', async () => {
+        const g = await began();
+        const switched = switchDriver(g.ops as unknown as AgentOpsPorts, atlas.id, 'codex');
+        // Past its own look at the provider, so its stop is in.
+        await wait(20);
+        await g.over();
+        expect(await switched).toMatchObject({ ok: true });
+        expect(g.starts).toEqual([]);
+        expect(g.agent.now.provider).toBe('codex');
+    });
+
+    it('Restart: one start, by the person’s own', async () => {
+        const g = await began();
+        const again = restartAgent(g.ops as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart');
+        await g.over();
+        expect(await again).toMatchObject({ ok: true });
+        expect(g.starts.map((r) => r.threadId)).toEqual(['the-old-chat']);
+    });
+
+    it('Stop, and Remove, which stops it first: it stays stopped', async () => {
+        const g = await began();
+        g.host.stop(atlas.id);
+        await g.over();
+        expect(g.starts).toEqual([]);
+        expect(g.host.startedIds()).not.toContain(atlas.id);
     });
 });
