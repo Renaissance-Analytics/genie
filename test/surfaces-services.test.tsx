@@ -51,7 +51,12 @@ describe('the Services tab', () => {
         const stopping = row({ status: 'reading', before: 'running', note: 'Genie is reading this service’s state.' });
         expect(stopping).toContain('reading state');
         expect(stopping).not.toContain('state unknown');
-        expect(/<p data-service-reading[^>]*>/.exec(stopping)?.[0]).toContain('text-[var(--fg-3)]');
+        // Its sentence is on the badge, for the pointer and a screen reader: a line of its own made the row taller while it was
+        // read, and the next service's Stop moved away under the pointer.
+        expect(stopping.match(/title="Genie is reading this service’s state\."/g)).toHaveLength(1);
+        expect(stopping).toMatch(/<span class="sr-only">[^<]*Genie is reading this service’s state\.<\/span>/);
+        const lines = (html: string) => (html.match(/<(?:p|div|li|ul|pre)[ >]/g) ?? []).length;
+        expect(lines(stopping)).toBe(lines(row({ status: 'running' })));
         expect(stop(stopping)).toMatch(/ disabled|aria-busy="true"/);
         expect(stopping).not.toContain('aria-label="Start"');
         // CONTROL: the same row read as running has a Stop that can be pressed.
