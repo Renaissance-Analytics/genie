@@ -10,6 +10,9 @@ const WIN = process.platform === 'win32';
 
 export async function systemMouse(page) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: the mouse is moved only on CI or a test machine');
+    // A window that is still finding its size would have the mouse beside what it is to take: the same twice, half a second apart.
+    const sizes = () => page.evaluate(() => [window.innerWidth, window.innerHeight, window.outerWidth, window.outerHeight, window.screenX, window.screenY].join());
+    for (let was = '', end = Date.now() + 15_000; ;) { const now = await sizes(); if (now === was) break; if (Date.now() > end) throw new Error(`the window goes on changing its size: ${was}, ${now}`); was = now; await new Promise((r) => setTimeout(r, 500)); }
     const [iw, ih, ow, oh, sx, sy, dpr] = await page.evaluate(() => [window.innerWidth, window.innerHeight, window.outerWidth, window.outerHeight, window.screenX, window.screenY, window.devicePixelRatio]);
     if (WIN) {
         const hand = (...args) => { execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts/system-mouse.ps1'), ...args.map(String)], { encoding: 'utf8', timeout: 60_000 }); };
@@ -24,18 +27,11 @@ export async function systemMouse(page) {
     const there = () => /ydotool/i.test(spawnSync('hyprctl', ['-i', '0', '-j', 'devices'], { encoding: 'utf8' }).stdout ?? '');
     for (const end = Date.now() + 15_000; !there();) { if (Date.now() > end) throw new Error('the mouse device did not appear'); await new Promise((r) => setTimeout(r, 100)); }
     const button = (code) => { const r = ydotool(['click', code]); if (r.status !== 0) throw new Error(`the mouse button: exit ${r.status} ${r.stderr ?? ''}`); };
-    // The first move after a press is heard where the press was, wherever it goes: so that one is a little one. Every other goes all at once, onto
-    // what lies beside: many small steps would let an edge follow the pointer without ever leaving it.
+    // Each goes all at once, onto what lies beside: many small steps would let an edge follow the pointer without ever leaving it.
     const rest = () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120); };
-    let last = null, pressed = false;
     const move = (x, y) => {
-        const from = last ?? [x, y];
-        for (const part of pressed ? [0.1, 1] : [1]) {
-            const at = [from[0] + (x - from[0]) * part, from[1] + (y - from[1]) * part];
-            if (!moveCursor(Math.round(w.at[0] + (at[0] * w.size[0]) / iw), Math.round(w.at[1] + (at[1] * w.size[1]) / ih))) throw new Error('the pointer did not move');
-            rest();
-        }
-        last = [x, y]; pressed = false;
+        if (!moveCursor(Math.round(w.at[0] + (x * w.size[0]) / iw), Math.round(w.at[1] + (y * w.size[1]) / ih))) throw new Error('the pointer did not move');
+        rest();
     };
-    return { move, down: () => { button('0x40'); pressed = true; }, up: () => button('0x80') };
+    return { move, down: () => button('0x40'), up: () => button('0x80') };
 }
