@@ -93,12 +93,11 @@ try {
     const p = g.host.page;
     await uncover(g.host, p);
     await closeWhatsNew((e) => p.evaluate(e));
-    const genie = '(window.genieTest ?? window.genie)';
-    const listed = () => p.evaluate(`${genie}.features.snapshot().then((d) => (d.hosting?.sites ?? []).map((x) => ({ id: x.id, host: x.host, state: x.state })))`);
+    const listed = () => p.evaluate(() => (window.genieTest ?? window.genie).features.snapshot().then((d) => (d.hosting?.sites ?? []).map((x) => ({ id: x.id, host: x.host, state: x.state }))));
     const up = await until(async () => {
         const all = (await listed()).filter((s) => [SITE, DOCS].includes(s.host)), down = all.filter((s) => !['running', 'external'].includes(s.state));
         if (all.length === 2 && down.length === 0) return all;
-        for (const s of down) if (s.state !== 'starting') await p.evaluate(`${genie}.features.act(${words({ kind: 'hosting.startSite', siteId: s.id })}).then(() => true, () => false)`);
+        for (const s of down) if (s.state !== 'starting') await p.evaluate((siteId) => (window.genieTest ?? window.genie).features.act({ kind: 'hosting.startSite', siteId }).then(() => true, () => false), s.id);
         return null;
     }, 90_000, 1_000);
     await p.evaluate((workspace, value) => (window.genieTest ?? window.genie).workspaces.setSetting(workspace, 'workspace_tabs', value), WORKSPACE, words({ tabs: TABS }));
