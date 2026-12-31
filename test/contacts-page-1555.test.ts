@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OwnAgent } from '../src/core/contacts.js';
 import { invitationTokenOf } from '../src/core/contacts-page.js';
 import { CONTACTS_METHODS, capabilityOf, RESTRICTED_CALL_CONTEXT, type CallContext } from '../src/core/remote-protocol.js';
+import { TynnUnreached } from '../src/main/tynn-unreached.js';
 import { TynnVersionMismatch } from '../src/core/tynn-api-version.js';
 import { TynnTooOldError } from '../src/core/tynn-too-old.js';
 import type { ContactBook, ContactResult } from '../src/main/contact-book.js';
@@ -22,8 +23,8 @@ const relationship = (over: object = {}) => ({
 const invitation = (over: object = {}) => ({ id: 'rel_9', role: 'team', agents: [], rights: { on: 'yours', capability: 'readonly', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], asked_each_visit: false }, expires_at: '2027-01-05T10:00:00Z', created_at: '2026-12-29T10:00:00Z', ...over });
 
 type Said = { status: number; body?: unknown } | 'no-answer' | Error;
-function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean; unsaved?: readonly string[] } = {}) {
-    const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
+function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; unreached?: { readonly proxy: string | null }; known?: boolean; unsaved?: readonly string[] } = {}) {
+    const logged: string[] = [], asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
     const list = parseContacts({ relationships: [relationship()] })!;
     const book = { known: () => over.known ?? true, listed: () => (over.known === false ? [] : list), unsaved: () => over.unsaved ?? [], refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
     const show = vi.fn(async (): Promise<ContactResult> => ({ ok: true }));
@@ -36,13 +37,14 @@ function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signed
             if (said instanceof Error) throw said;
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
-        workstation: () => ((over.registered ?? true) ? { registered: true, workstationId: 'ws_1' } : { registered: false, reason: 'its key could not be read' }),
+        workstation: () => ((over.registered ?? true) ? { registered: true, workstationId: 'ws_1' } : { registered: false, reason: 'its key could not be read', ...(over.unreached ? { unreached: over.unreached } : {}) }),
         machine: () => 'Studio PC',
         contacts: () => ({ book: book as unknown as ContactBook, show }),
         agents: () => (over.own === undefined ? [DESK, WRITER] : over.own),
         onChange: changed,
+        log: (line) => logged.push(line),
     });
-    return { api, asked, refreshed, changed, book, show };
+    return { api, logged, asked, refreshed, changed, book, show };
 }
 const INDEX = `GET ${AT}`;
 const list = (...invitations: object[]): Said => ({ status: 200, body: { relationships: [relationship()], invitations } });
@@ -64,7 +66,7 @@ describe('an answer that was lost', () => {
         await api.read(true);
         const [before, read] = [asked.filter(([a]) => a === INDEX).length, refreshed.mock.calls.length];
         const said = await does(api) as { ok: boolean; reason: string };
-        expect(said).toEqual({ ok: false, reason: 'No answer came from Tynn (the network is not there). It may have been done all the same: look at your contacts, they are read again.' });
+        expect(said).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
         expect([refreshed.mock.calls.length, changed.mock.calls.length > 0]).toEqual([read + 1, true]);
         await api.read(false);
         await vi.waitFor(() => expect(asked.filter(([a]) => a === INDEX).length).toBe(before + 1));
@@ -72,7 +74,7 @@ describe('an answer that was lost', () => {
     it('inviting: an invitation may stand without its link, and is taken back in the list', async () => {
         const { api, asked, changed } = lost(`POST ${AT}`);
         await api.read(true);
-        expect(await api.invite({ role: 'team', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'No answer came from Tynn (the network is not there), so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.' });
+        expect(await api.invite({ role: 'team', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'No answer came from Tynn, so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.' });
         expect(changed).toHaveBeenCalled();
         await api.read(false);
         await vi.waitFor(() => expect(asked.filter(([a]) => a === INDEX)).toHaveLength(2));
@@ -86,7 +88,42 @@ describe('an answer that was lost', () => {
     });
     it('CONTROL: looking at an invitation changes nothing, and is not said to', async () => {
         const said = await lost(`POST ${AT}/open`).api.open(TOKEN);
-        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached (the network is not there). Nothing was changed.' });
+        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached. Nothing was changed.' });
+    });
+    // What broke is for whoever looks into it. A person reads what they can do, and an address and a code are not that.
+    const DROPPED = 'tynn.example could not be reached through the proxy 127.0.0.1:58971 (ECONNRESET).';
+    const TECHNICAL = /\d+\.\d+\.\d+\.\d+|:\d{2,}|E[A-Z]{4,}|HTTP|proxy/;
+    it.each<[string, string, (api: ReturnType<typeof page>['api']) => Promise<unknown>]>([
+        ['accepting', `POST ${AT}/accept`, (api) => api.accept(input)], ['looking at an invitation', `POST ${AT}/open`, (api) => api.open(TOKEN)],
+        ['inviting', `POST ${AT}`, (api) => api.invite({ role: 'team', whole: true, workspaces: [], askEachVisit: false, agents: [] })],
+        ['reading the list', INDEX, async (api) => ({ ok: false, reason: JSON.stringify((await api.read(true)).trouble) })],
+    ])('%s: no address and no code is said; the log has them', async (_, what, does) => {
+        const { api, logged } = page({ [INDEX]: list(), [what]: new TynnUnreached(DROPPED, null) });
+        const said = await does(api) as { ok: boolean; reason: string };
+        expect(said.ok).toBe(false);
+        expect(said.reason).not.toMatch(TECHNICAL);
+        expect(logged.filter((line) => line.includes('127.0.0.1:58971 (ECONNRESET)'))).toHaveLength(1);
+        expect(logged.join()).not.toContain(TOKEN);
+    });
+    const WRONG = 'This computer’s settings name the proxy old.example:3128, and Genie cannot get through it. Check the proxy settings.';
+    it('a proxy that is set up wrong is something the person can put right: it is named', async () => {
+        const wrong = new TynnUnreached('tynn.example could not be reached: the proxy old.example:3128 asks for a sign-in (407).', 'old.example:3128');
+        const { api, logged } = page({ [INDEX]: wrong, [`POST ${AT}/accept`]: wrong, [`POST ${AT}/open`]: wrong });
+        expect((await api.read(true)).trouble).toEqual({ kind: 'offline', why: WRONG });
+        expect(await api.accept(input)).toEqual({ ok: false, reason: `No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again. ${WRONG}` });
+        expect(await api.open(TOKEN)).toEqual({ ok: false, reason: `Tynn could not be reached. Nothing was changed. ${WRONG}` });
+        expect(logged[0]).toContain('407');
+    });
+    it('an error of Tynn’s own without words is said in words; its number is in the log', async () => {
+        const { api, logged } = page({ [INDEX]: list(), [`POST ${AT}/accept`]: { status: 502 } });
+        expect(await api.accept(input)).toEqual({ ok: false, reason: 'Tynn could not answer this just now. Look at your contacts, then try again in a moment.' });
+        expect(logged.join()).toContain('502');
+    });
+    it('a computer that is not on Tynn yet because Tynn was not reached: the same', async () => {
+        const at = async (unreached?: { readonly proxy: string | null }) => (await page({}, { registered: false, ...(unreached ? { unreached } : {}) }).api.read(true)).trouble;
+        expect(await at({ proxy: null })).toEqual({ kind: 'not-registered', why: 'Tynn could not be reached. Genie tries again by itself' });
+        expect(await at({ proxy: 'old.example:3128' })).toEqual({ kind: 'not-registered', why: WRONG });
+        expect(await at(), 'CONTROL: any other reason stays as it is').toEqual({ kind: 'not-registered', why: 'its key could not be read' });
     });
 });
 

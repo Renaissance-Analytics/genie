@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { genieCatalog, RELAY_HOST_ELEMENT } from '../src/main/genie-catalog.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
+import { TynnUnreached } from '../src/main/tynn-unreached.js';
 import type { RelayHostStatus } from '../src/main/tynn-network.js';
 
 /*
@@ -77,6 +78,10 @@ describe('the relay host, in genie-host, with no window', () => {
         await refused.service.register();
         expect(refused.service.status().workstation).toMatchObject({ registered: false, reason: 'Tynn said no' });
         expect(refused.calls).toEqual([]);
+        expect(refused.service.status().workstation).not.toHaveProperty('unreached');
+        const unreached = rig({ workstation: { identity: async () => null, legacyDone: async () => null, ensure: async () => { throw new TynnUnreached('through the proxy old.example:3128 (WHY)', 'old.example:3128'); } } });
+        await unreached.service.register();
+        expect(unreached.service.status().workstation, 'said apart from a refusal, so that a page can word it').toMatchObject({ registered: false, unreached: { proxy: 'old.example:3128' } });
     });
 
     it('Genie 1\'s record, handed over by a window: settled once, even when it arrives during the boot\'s own registration', async () => {

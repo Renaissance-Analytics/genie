@@ -250,7 +250,7 @@ describe.runIf(routed)('the host goes where the answer says', () => {
             await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
             const dead = await deadPort();
             const asked = hostHttpsFetch({ machineRoots: trusted, env: {}, proxyRoutes: answering(`PROXY 127.0.0.1:${dead}`) })(`https://localhost:${(server.address() as AddressInfo).port}/`, GET);
-            await expect(asked).rejects.toMatchObject({ proxy: `127.0.0.1:${dead}`, message: expect.stringContaining(`127.0.0.1:${dead}`) });
+            await expect(asked).rejects.toMatchObject({ proxy: `127.0.0.1:${dead}`, wrong: true, message: expect.stringContaining(`127.0.0.1:${dead}`) });
             expect(reached).toBe(0);
         });
 
@@ -277,7 +277,18 @@ describe.runIf(routed)('the host goes where the answer says', () => {
             const p = await proxy(407);
             const url = await tls();
             await expect(hostHttpsFetch({ machineRoots: trusted, env: {}, proxyRoutes: answering(`PROXY 127.0.0.1:${p.port}`) })(url, GET))
-                .rejects.toMatchObject({ proxy: `127.0.0.1:${p.port}`, message: expect.stringMatching(/sign-in|407/i) });
+                .rejects.toMatchObject({ proxy: `127.0.0.1:${p.port}`, wrong: true, message: expect.stringMatching(/sign-in|407/i) });
+        });
+
+        it('CONTROL: a proxy that carried the call and lost the connection is not one that is set up wrong', async () => {
+            const p = await proxy();
+            const leaf = issueLeaf(CA, ['localhost'], new Date(NOW - DAY), new Date(NOW + 30 * DAY));
+            const server = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, (req) => { req.socket.destroy(); });
+            open.push(server);
+            await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+            await expect(hostHttpsFetch({ machineRoots: trusted, env: {}, proxyRoutes: answering(`PROXY 127.0.0.1:${p.port}`) })(`https://localhost:${(server.address() as AddressInfo).port}/`, GET))
+                .rejects.toMatchObject({ proxy: `127.0.0.1:${p.port}`, wrong: false });
+            expect(p.tunnels).toHaveLength(1);
         });
     });
 });
@@ -286,7 +297,7 @@ describe('a SOCKS answer', () => {
     it('is refused by name, not sent direct', async () => {
         const url = await tls();
         await expect(hostHttpsFetch({ machineRoots: trusted, env: {}, proxyRoutes: answering('SOCKS5 s.example:1080') })(url, GET))
-            .rejects.toMatchObject({ proxy: 's.example:1080', message: expect.stringMatching(/SOCKS/i) });
+            .rejects.toMatchObject({ proxy: 's.example:1080', wrong: true, message: expect.stringMatching(/SOCKS/i) });
     });
 
     it('with DIRECT after it, direct is tried, and it is said', async () => {

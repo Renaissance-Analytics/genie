@@ -138,7 +138,7 @@ describe('the contact store', () => {
         if (file === undefined) { const home = await mkdtemp(join(tmpdir(), 'contacts-')); homes.push(home); file = join(home, 'contacts.json'); }
         const asked: string[] = [];
         const answers = opts.answers ?? {};
-        const cuts: string[] = [];
+        const cuts: string[] = [], logged: string[] = [];
         let changed = 0;
         const ports: ContactBookPorts = {
             file,
@@ -149,10 +149,11 @@ describe('the contact store', () => {
                 return typeof a === 'function' ? a() : a;
             },
             onChange: () => { changed += 1; },
+            log: (line) => logged.push(line),
         };
         const store = new ContactBook(ports);
         await store.load();
-        return { store, asked, cuts, file, answers, changed: () => changed };
+        return { store, logged, asked, cuts, file, answers, changed: () => changed };
     }
 
     it('knows nobody before Tynn has answered, and says that it does not know', async () => {
@@ -221,8 +222,12 @@ describe('the contact store', () => {
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'They are offline. Knock when they are back.' });
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
+        expect(b.logged.join()).toContain('no route');
+        b.answers['POST /r1/knocks'] = { status: 502, body: null };
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not answer this just now. Look at your contacts, then try again in a moment.' });
+        expect(b.logged.join()).toContain('502');
         // Whatever became of it, the list shown is asked for anew.
-        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(3);
+        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(4);
     });
 
     it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {
