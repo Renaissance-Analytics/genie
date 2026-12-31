@@ -1,9 +1,11 @@
 import { Agent as SlideAgent } from '@particle-academy/dark-slide';
-import { Agent as SheetAgent, ArchiveRefused, ReadLimitExceeded, UnsupportedFormatException, type ReadLimitName } from '@particle-academy/holy-sheet';
+import { Agent as SheetAgent, ArchiveRefused, MissingPartException, ReadLimitExceeded, UnsupportedFormatException, type ReadLimitName } from '@particle-academy/holy-sheet';
 import { Agent as DocAgent } from '@particle-academy/last-word';
 import { csvToWorkbook, workbookFromRead, workbookToCSV, type CellData, type WorkbookData } from '@particle-academy/fancy-sheets';
 import type { Deck } from '@particle-academy/fancy-slides';
+import { WORKBOOK_LIMITS, archiveLimitWords, count, lettersIn, mib, tooBigToOpen } from '../core/workbook-limits.js';
 import { pluginFileExtension, type VettedFancyEditor } from '../core/plugin-editors.js';
+import { formatsInFile, shownFormat } from './sheet-formats.js';
 
 /**
  * THE BYTES ⇄ EDITOR MODEL SEAM of the official plugins (beta.33 item 14; Genie 1 renderer/lib/plugin-editor-models.ts and
@@ -79,12 +81,20 @@ export function workbookFromBytes(path: string, bytes: Uint8Array): OpenedWorkbo
     if (ext === '.csv') return { workbook: csvToWorkbook(utf8(bytes), sheetNameOf(path)), source: { kind: 'csv' }, readOnly: null };
     let schema: Record<string, unknown>;
     try {
-        schema = SheetAgent.read(bytes);
+        schema = SheetAgent.read(bytes, { limits: READ_LIMITS });
     } catch (error) {
         throw workbookRefusal(error, bytes) ?? error;
     }
-    return { workbook: workbookFromRead(schema), source: { kind: 'read', schema }, readOnly: ext === '.ods' ? ODS_READ_ONLY : null };
+    const workbook = workbookFromRead(schema);
+    const { letters } = WORKBOOK_LIMITS;
+    if (lettersIn(schema, letters) > letters) throw new Error(`${TOO_BIG}it has more than ${count(letters)} letters, and the limit is ${count(letters)} letters.`);
+    for (const sheet of workbook.sheets) {
+        for (const [address, cell] of Object.entries(sheet.cells)) if (cell.format) sheet.cells[address] = { ...cell, format: shownFormat(cell.format) };
+    }
+    return { workbook, source: { kind: 'read', schema }, readOnly: ext === '.ods' ? ODS_READ_ONLY : null };
 }
+
+const READ_LIMITS = { maxCells: WORKBOOK_LIMITS.cells, maxRepeatedCells: WORKBOOK_LIMITS.repeatedCells, maxSheets: WORKBOOK_LIMITS.sheets, maxMergedRegions: WORKBOOK_LIMITS.mergedRanges };
 
 /*
  * A WORKBOOK HOLY-SHEET REFUSES, IN WORDS (Tynn #399). The editor shows what the read throws as its error line, so a
@@ -92,13 +102,19 @@ export function workbookFromBytes(path: string, bytes: Uint8Array): OpenedWorkbo
  * never a library's own tag or a stack trace. Anything else is left as it was thrown (`null`).
  */
 const TOO_BIG = 'This workbook is too big to open here: ';
-const count = (n: number): string => Math.round(n).toLocaleString('en-US');
-const mib = (n: number): string => `${(n / (1024 * 1024)).toFixed(1)} MiB`;
 const READ_LIMIT_WORDS: Record<ReadLimitName, (actual: number, max: number) => string> = {
     maxRows: (a, m) => `a sheet has ${count(a)} rows, and the limit is ${count(m)} rows.`,
     maxColumns: (a, m) => `a sheet has ${count(a)} columns, and the limit is ${count(m)} columns.`,
     maxCells: (a, m) => `it has at least ${count(a)} cells, and the limit is ${count(m)} cells.`,
     maxSharedStrings: (a, m) => `it has ${count(a)} shared strings, and the limit is ${count(m)}.`,
+    maxDataValidations: (a, m) => `it has ${count(a)} rules for what a cell may hold, and the limit is ${count(m)}.`,
+    maxRepeatedCells: (a, m) => `its cells repeat over at least ${count(a)} cells, and the limit is ${count(m)} repeated cells.`,
+    maxRepeatedTextBytes: (a, m) => `the text in its cells comes to at least ${mib(a)}, and the limit is ${mib(m)}.`,
+    maxMergedRegions: (a, m) => `it has at least ${count(a)} merged ranges, and the limit is ${count(m)} merged ranges.`,
+    maxColumnDefinitions: (a, m) => `a sheet describes its columns ${count(a)} times, and the limit is ${count(m)}.`,
+    maxSheets: (a, m) => `it has ${count(a)} sheets, and the limit is ${count(m)} sheets.`,
+    maxElements: (a, m) => `one of its parts holds at least ${count(a)} entries, and the limit is ${count(m)}.`,
+    maxAttributes: (a, m) => `one of its entries has ${count(a)} settings, and the limit is ${count(m)}.`,
 };
 
 export function workbookRefusal(error: unknown, bytes: Uint8Array): Error | null {
@@ -107,54 +123,15 @@ export function workbookRefusal(error: unknown, bytes: Uint8Array): Error | null
         return new Error('This workbook can’t be opened: one of its parts carries a DOCTYPE, which no spreadsheet has.');
     }
     if (error instanceof ArchiveRefused && error.reason === 'archive_limit') return new Error(TOO_BIG + archiveLimitWords(bytes));
+    if (error instanceof MissingPartException) return new Error('This workbook can’t be opened: one of its sheets is named in the file but is not in it. The file may be damaged.');
+    // Memory only where it is said: any other error of this kind is one of the reading itself.
+    if (error instanceof RangeError) return new Error(/allocation failed/i.test(error.message) ? `${TOO_BIG}it takes too much memory to read.` : 'Genie could not read this workbook to its end. The file is as it was.');
     return null;
 }
 
-/** holy-sheet's archive limits (DEFAULT_ARCHIVE_LIMITS, not exported): one reason for all five, so which one is read here. */
-const ARCHIVE = { maxArchiveBytes: 64 * 1024 * 1024, maxEntries: 16_384, maxPartBytes: 64 * 1024 * 1024, maxExpandedBytes: 256 * 1024 * 1024, maxCompressionRatio: 1_000 };
-
-function archiveLimitWords(bytes: Uint8Array): string {
-    if (bytes.length > ARCHIVE.maxArchiveBytes) return `the file is ${mib(bytes.length)}, and the limit is 64 MiB.`;
-    const entries = zipEntries(bytes);
-    if (entries === null) return 'it is over one of the size limits for a spreadsheet file.';
-    if (entries.length > ARCHIVE.maxEntries) return `it has ${count(entries.length)} parts, and the limit is ${count(ARCHIVE.maxEntries)}.`;
-    const big = entries.find((e) => e.size > ARCHIVE.maxPartBytes);
-    if (big) return `${big.name} unpacks to ${mib(big.size)}, and the limit for one part is 64 MiB.`;
-    const total = entries.reduce((sum, e) => sum + e.size, 0);
-    if (total > ARCHIVE.maxExpandedBytes) return `its parts unpack to ${mib(total)} in all, and the limit is 256 MiB.`;
-    const packed = entries.find((e) => e.size > Math.max(1, e.packed) * ARCHIVE.maxCompressionRatio);
-    if (packed) return `${packed.name} unpacks to ${count(packed.size / Math.max(1, packed.packed))} times its packed size, and the limit is ${count(ARCHIVE.maxCompressionRatio)} times.`;
-    return 'it is over one of the size limits for a spreadsheet file.';
-}
-
-/**
- * The zip's central directory: each part's name and sizes, as recorded (nothing is unpacked). Bounded: the end record is
- * looked for in the last 64 KiB + 22 bytes, and at most 65,535 entries are read. `null` when it can't be read (or is zip64).
- */
-function zipEntries(bytes: Uint8Array): { name: string; size: number; packed: number }[] | null {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let end = -1;
-    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65_535); i -= 1) {
-        if (view.getUint32(i, true) === 0x06054b50) { end = i; break; }
-    }
-    if (end < 0) return null;
-    const total = view.getUint16(end + 10, true);
-    let at = view.getUint32(end + 16, true);
-    if (at === 0xffffffff) return null;
-    const names = new TextDecoder();
-    const out: { name: string; size: number; packed: number }[] = [];
-    for (let n = 0; n < total; n += 1) {
-        if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) return null;
-        const packed = view.getUint32(at + 20, true);
-        const size = view.getUint32(at + 24, true);
-        const nameLength = view.getUint16(at + 28, true);
-        const extra = view.getUint16(at + 30, true);
-        const comment = view.getUint16(at + 32, true);
-        if (packed === 0xffffffff || size === 0xffffffff || at + 46 + nameLength > bytes.length) return null;
-        out.push({ name: names.decode(bytes.subarray(at + 46, at + 46 + nameLength)), size, packed });
-        at += 46 + nameLength + extra + comment;
-    }
-    return out;
+/** Why Genie could not open the file again once `bytes`, made of `workbook`, are in it; `null` when it can. */
+export function notOpenedAgain(path: string, bytes: Uint8Array, workbook: WorkbookData): string | null {
+    return tooBigToOpen(bytes, pluginFileExtension(path) === '.csv' ? null : workbook);
 }
 
 export function bytesFromWorkbook(path: string, workbook: WorkbookData, source: WorkbookSource): Uint8Array {
@@ -166,22 +143,39 @@ export function bytesFromWorkbook(path: string, workbook: WorkbookData, source: 
         // The sheet as it was read, matched by name (a sheet can be renamed: then by position) — its extras survive the save.
         const was = original.find((o) => o.name === s.name) ?? original[i] ?? {};
         const { columns: _c, rows: _r, cells: _x, ...extras } = was;
+        const inFile = formatsInFile(was.cells);
         return {
             ...extras,
             name: s.name || `Sheet${i + 1}`,
-            cells: holyCells(s.cells),
+            cells: holyCells(s.cells, inFile),
             ...(s.mergedRegions.length > 0 ? { mergedRegions: s.mergedRegions } : {}),
             ...(Object.keys(s.columnWidths).length > 0 ? { columnWidths: s.columnWidths } : {}),
             ...(s.frozenRows ? { frozenRows: s.frozenRows } : {}),
             ...(s.frozenCols ? { frozenCols: s.frozenCols } : {}),
         };
     });
-    const { sheets: _s, ...workbookExtras } = source.schema;
-    return SheetAgent.toBytes({ ...workbookExtras, sheets: sheets.length > 0 ? sheets : [{ name: 'Sheet1', cells: {} }] });
+    const { sheets: _s, activeSheet, ...workbookExtras } = source.schema;
+    const first = typeof activeSheet === 'object' && activeSheet !== null && 'name' in activeSheet ? activeSheet.name : null;
+    return SheetAgent.toBytes(withoutLooseRules({
+        ...workbookExtras,
+        // The sheet the file opens on, while there is one of that name.
+        ...(sheets.some((s) => s.name === first) ? { activeSheet: first } : {}),
+        sheets: sheets.length > 0 ? sheets : [{ name: 'Sheet1', cells: {} }],
+    }));
+}
+
+/**
+ * A rule for what a cell may hold can take its choices from another sheet. When that sheet has been renamed or removed
+ * here, the rule cannot be written, and nothing else may be lost over it: it is left out.
+ */
+function withoutLooseRules(schema: { sheets: Record<string, unknown>[] }): { sheets: Record<string, unknown>[] } {
+    if (!schema.sheets.some((sheet) => Array.isArray(sheet.dataValidations))) return schema;
+    const loose = new Set(SheetAgent.validate(schema).map((e) => /sheets\[(\d+)\]\.dataValidations\[(\d+)\]/.exec(e.path)).map((m) => (m ? `${m[1]}/${m[2]}` : '')));
+    return { ...schema, sheets: schema.sheets.map((sheet, i) => (Array.isArray(sheet.dataValidations) ? { ...sheet, dataValidations: sheet.dataValidations.filter((_rule, k) => !loose.has(`${i}/${k}`)) } : sheet)) };
 }
 
 /** fancy-sheets cells → holy-sheet cells. The two share one cell model (value, formula, format, comment); `meta` is ours. */
-function holyCells(cells: Record<string, CellData>): Record<string, Record<string, unknown>> {
+function holyCells(cells: Record<string, CellData>, inFile: (format: object) => Record<string, unknown>): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     for (const [address, c] of Object.entries(cells)) {
         const hasValue = c.value !== null && c.value !== undefined && c.value !== '';
@@ -190,7 +184,7 @@ function holyCells(cells: Record<string, CellData>): Record<string, Record<strin
             ...(hasValue ? { value: c.value } : {}),
             ...(c.formula ? { formula: c.formula } : {}),
             ...(c.computedValue !== undefined && c.computedValue !== null ? { computedValue: c.computedValue } : {}),
-            ...(c.format ? { format: c.format } : {}),
+            ...(c.format ? { format: inFile(c.format) } : {}),
             ...(c.comment ? { comment: c.comment } : {}),
         };
     }

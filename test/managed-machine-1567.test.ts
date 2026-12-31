@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AttachHost } from '../src/main/attach-host.js';
-import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
+import { MACHINE_SCOPE, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, MachineReport, RemoteAccessReport, type ManagedMachine, type SignInAnswer } from '../src/main/managed-machine.js';
 import { relayFetchOver } from '../src/main/host-relay-fetch.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
 import { TynnAccount, type TynnAccountPorts } from '../src/main/tynn-account.js';
@@ -348,6 +348,13 @@ describe('what the machine asks Tynn with its key', () => {
         expect(t.sent[0]).toMatchObject({ url: `${TYNN}/api/v1/workstations/${ID}/remote-access`, method: 'PUT', body: { on: true } });
         expect(await tynn(404).calls.remoteAccess(true)).toBe(false);
         expect(await tynn(0).calls.remoteAccess(true)).toBe(false);
+    });
+    it('says when it was cut off (Tynn #1650); a Tynn that does not answer to it is not asked again and again', async () => {
+        const t = tynn(204), ends = { order: 9, safeMode: true, ends: [5, 8] };
+        expect(await t.calls.suddenEnds(ends)).toBe(true);
+        expect(t.sent[0]).toMatchObject({ url: `${TYNN}/api/v1/workstations/${ID}/sudden-ends`, method: 'PUT', body: { order: 9, safe_mode: true, ends: [5, 8] } });
+        expect(await tynn(404).calls.suddenEnds(ends)).toBe(true);
+        for (const status of [0, 422, 429, 503]) expect(await tynn(status).calls.suddenEnds(ends)).toBe(false);
     });
     it('and it gets there over the fetch genie-host gives it', async () => {
         const sent: string[] = [];

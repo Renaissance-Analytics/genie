@@ -15,7 +15,7 @@ import { BEAT_MS, UNKNOWN_HEADER, toMb, type CrashHeader, type CrashRecord, type
  *  - `uncaughtException`, `unhandledRejection` — once each per run. core/main-errors.ts keeps the process running past
  *    them (no dialog, no exit), so this is the evidence written before an end they may lead to;
  *  - `render-process-gone`, `child-process-gone` (the GPU, a renderer) — once per type and reason; a child's
- *    `clean-exit` is not a crash;
+ *    `clean-exit` is not a crash, nor is the end of one that Genie ended itself;
  *  - `before-quit` — written as the shutdown begins, and TAKEN BACK when the quit runs to its end (`cleanQuit`): a quit
  *    that dies on the way leaves it.
  */
@@ -41,6 +41,8 @@ export interface WindowCrashRecorderOptions {
     readonly header: () => CrashHeader;
     /** The page's last known working set, in MB (sampled with the beat): what a page that ended had grown to. */
     readonly rendererMb?: () => number | null;
+    /** A child process that Genie ended itself (own-ends.ts): no crash. */
+    readonly ownEnd?: (details: object) => boolean;
 }
 
 export class WindowCrashRecorder {
@@ -65,6 +67,7 @@ export class WindowCrashRecorder {
             this.#gone('render-process-gone', 'renderer', details);
         });
         app.on('child-process-gone', (_event: unknown, details: { type?: unknown; reason?: unknown; exitCode?: unknown }) => {
+            if (details && this.#o.ownEnd?.(details)) return;
             this.#gone('child-process-gone', typeof details?.type === 'string' ? details.type : 'unknown', details);
         });
     }

@@ -65,6 +65,35 @@ describe('createDeck and createWorkbook', () => {
         expect(JSON.stringify(SheetAgent.read(await readFile(join(ws, 'people.xlsx'))))).toContain('Ada');
     });
 
+    it('createWorkbook keeps the fields of a CSV as they are written: leading zeros, long numbers, a plus, and text that starts with =', async () => {
+        const csv = 'id,phone,sum,price\n007,+15550100,=A1+1,3.00\n12345678901234567890,1e5,x,4.50\n';
+        const r = await runOfficialTool({ pluginId: 'ai.genie.spreadsheet', tool: 'createWorkbook', args: { title: 'Codes', csv }, caller: caller(), manifest: manifestOf('ai.genie.spreadsheet') });
+        expect(r).toMatchObject({ ok: true });
+        const [sheet] = SheetAgent.read(await readFile(join(ws, 'codes.xlsx'))).sheets as { cells: Record<string, { value?: unknown; formula?: string }> }[];
+        const values = Object.fromEntries(Object.entries(sheet?.cells ?? {}).map(([at, c]) => [at, c.formula ?? c.value]));
+        expect(values).toMatchObject({ A2: '007', B2: '+15550100', C2: '=A1+1', D2: 3, A3: '12345678901234567890', B3: '1e5', D3: 4.5 });
+        expect(sheet?.cells.C2?.formula).toBeUndefined();
+    });
+
+    it.each([
+        ['rows', { headers: ['n', 'sum'], rows: [[1, '=A2+1'], [2, { formula: 'A3+1' }]] }],
+        ['sheets', { sheets: [{ name: 'S', columns: [{ header: 'n' }, { header: 'sum' }], rows: [[1, '=A2+1'], [2, { formula: 'A3+1' }]] }] }],
+    ])('createWorkbook writes a formula that %s give on purpose', async (_name, given) => {
+        expect(await runOfficialTool({ pluginId: 'ai.genie.spreadsheet', tool: 'createWorkbook', args: { title: 'Sums', ...given }, caller: caller(), manifest: manifestOf('ai.genie.spreadsheet') })).toMatchObject({ ok: true });
+        const [sheet] = SheetAgent.read(await readFile(join(ws, 'sums.xlsx'))).sheets as { cells: Record<string, { formula?: string }> }[];
+        expect([sheet?.cells.B2?.formula, sheet?.cells.B3?.formula]).toEqual(['A2+1', 'A3+1']);
+    });
+
+    it.each<[string, () => Record<string, unknown>, RegExp]>([
+        ['sheets', () => ({ sheets: Array.from({ length: 1_001 }, (_, i) => ({ name: `S${i}`, rows: [[i]] })) }), /it has 1,001 sheets, and the limit is 1,000 sheets\./],
+        ['its size', () => ({ rows: Array.from({ length: 9 }, () => ['x'.repeat(1_000_000)]) }), /the file would be 8\.6 MiB, and Genie opens files under 8\.0 MiB\./],
+    ])('createWorkbook over the limit of %s: the agent is told which, and nothing is written', async (_name, given, limit) => {
+        const r = await runOfficialTool({ pluginId: 'ai.genie.spreadsheet', tool: 'createWorkbook', args: { title: 'Much', ...given() }, caller: caller(), manifest: manifestOf('ai.genie.spreadsheet') });
+        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/^The workbook was not written, because Genie could not open it: .* Put less into it, or make several workbooks\.$/) });
+        expect(r).toMatchObject({ reason: expect.stringMatching(limit) });
+        await expect(readFile(join(ws, 'much.xlsx'))).rejects.toThrow();
+    }, 90_000);
+
     it('a path outside the workspace, or a type the plugin did not declare, is refused and nothing is written', async () => {
         const deck = { slides: [{ title: 'x' }] };
         expect(await runOfficialTool({ pluginId: 'ai.genie.presentation', tool: 'createDeck', args: { ...deck, path: '../escape.pptx' }, caller: caller(), manifest: manifestOf('ai.genie.presentation') })).toMatchObject({ ok: false, reason: expect.stringMatching(/inside the workspace/) });
