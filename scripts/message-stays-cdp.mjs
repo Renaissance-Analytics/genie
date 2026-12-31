@@ -6,8 +6,8 @@
  *   node scripts/message-stays-cdp.mjs [out-dir]
  *
  * atlas has fifty mails of 3 KB and a long chat, and gets another mail every second and a half for as long as this runs. Each page looks at
- * every frame it draws, from before the press on: is the message there, once, and can it be seen? Sent to atlas at work, to bolt at rest,
- * with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with every window
+ * every frame it draws, from before the press on: is the message there, once, and can it be seen, or does a line say where it is? Sent to atlas at work, to bolt at rest,
+ * for more than a minute of one turn, with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with every window
  * off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
  *
  * One picture of each state, light and dark. `### message-stays <check>=PASS|FAIL`, then `### message-stays=`.
@@ -96,7 +96,8 @@ function look(mark, at) {
         const chat = document.querySelector(at.chat), box = document.querySelector(at.field), view = document.querySelector(at.scroll)?.getBoundingClientRect();
         const its = [...(chat?.querySelectorAll('[data-chat-message][data-who="you"]') ?? [])].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(mark));
         const r = its[0]?.getBoundingClientRect(), seen = Boolean(r && view && r.height > 0 && r.bottom > view.top + 4 && r.top < Math.min(view.bottom, window.innerHeight) - 4);
-        const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? ' seen' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
+        const line = chat?.parentElement?.querySelector('[data-sent-place]'), named = Boolean(line?.textContent.includes(mark.slice(0, 20)) || document.querySelector('[data-chat-jump]')?.textContent.includes('Your message is below'));
+        const state = !chat ? 'no chat' : [(box?.value ?? box?.textContent ?? '').includes(mark) ? 'box' : '', its.length > 0 ? `${its.length}${seen ? ' seen' : named ? ' named' : ' off'}${its[0].hasAttribute('data-chat-held') ? ` ${its[0].querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? 'copy'}` : ' row'}` : ''].filter(Boolean).join('+') || 'NOWHERE';
         if (log.at(-1)?.[1] !== state) log.push([Math.round(performance.now() - from), state]);
         requestAnimationFrame(frame);
     };
@@ -118,11 +119,14 @@ async function send(page, mark, at) {
 async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false } = {}) {
     const row = Boolean(await until(async () => / row$/.test(await last(page)), ms, 100));
     await sleep(watch);
-    const log = await logOf(page), there = log.slice(Math.max(0, log.findIndex(([, s]) => /\d (seen|off)/.test(s)))), states = there.map(([, s]) => s);
+    const log = await logOf(page), there = log.slice(Math.max(0, log.findIndex(([, s]) => /\d (seen|off|named)/.test(s)))), states = there.map(([, s]) => s);
     check(row, `${name}-the-hosts-own-row-comes`, log);
     check(!log.some(([, s]) => s.includes('NOWHERE')), `${name}-never-off-the-screen`, log);
     check(!states.some((s) => /(^|\+)([2-9]|\d\d)/.test(s)), `${name}-never-twice`, states);
     if (!off) check(states[0]?.includes('seen') && states.find((s) => / row$/.test(s))?.includes('seen'), `${name}-in-view-from-the-press-to-the-row`, states);
+    // Out of view and not said where it is, for longer than a person would see.
+    const lost = there.filter(([at, s], i) => s.includes(' off') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
+    check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
     check(received().filter((r) => r.text.includes(mark)).length === 1, `${name}-CONTROL-it-reached-the-agent-once`);
     return log;
 }
@@ -167,8 +171,15 @@ try {
     await send(p, held, atlas);
     check(Boolean(await until(async () => (await last(p)).includes('held'), 3_000, 100)), '1-to-one-at-work-it-can-be-taken-back');
     await picture('1-at-work-can-be-taken-back');
-    await judge(p, '1-to-one-at-work', held);
-    await picture('1-at-work-the-hosts-row');
+    // For more than a minute, in one turn of the agent, while the mail goes on.
+    const minute = await judge(p, '1-to-one-at-work', held, { watch: 65_000 });
+    check(minute.some(([, s]) => s.includes('named')) && (await last(p)).includes('named'), '1-CONTROL-the-mail-had-pushed-it-out-of-view', await last(p));
+    check(await p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat), '1-CONTROL-the-agent-is-in-the-same-turn');
+    await picture('1-at-work-after-a-minute-of-mail');
+    await p.evaluate(() => { document.querySelector('[data-sent-place]')?.click(); return true; });
+    check(Boolean(await until(async () => (await last(p)).includes('seen'), 5_000, 100)), '1-one-press-brings-it-in-view');
+    await picture('1-brought-in-view');
+    await p.evaluate(() => { document.querySelector('[data-chat-jump]')?.click(); return true; }); await sleep(800);
 
     // 2. THE READER FURTHER UP: nothing moves under the eyes, also when one of their own is sent.
     const place = () => p.evaluate((s) => { const box = document.querySelector(s), all = [...box.querySelectorAll('[data-chat-message]')], top = box.getBoundingClientRect().top, m = all.find((x) => x.getBoundingClientRect().top >= top); return m ? { id: m.dataset.chatMessage, y: Math.round(m.getBoundingClientRect().top - top) } : null; }, atlas.scroll);

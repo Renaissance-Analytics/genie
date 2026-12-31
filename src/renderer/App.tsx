@@ -50,7 +50,7 @@ import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../cor
 import { SendGrace, keepRefused } from '../core/send-grace.js';
 import { seenNow } from '../core/sent-rows.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
-import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
+import { answerLost, deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
 import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
 import { useTakeOvers } from './use-take-overs.js';
 import { sendAll, type SendAllItem, type SendAllState, type SendOutcome } from '../core/send-all.js';
@@ -1191,8 +1191,8 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                             // A hold is no refusal: the page says it as progress, and what to do about the message.
                             if (r.held && r.reason) return { kind: 'failed', reason: r.reason, held: true };
                             // Said on the message itself, which stays in the chat (Tynn #1718).
-                            return { kind: 'failed', reason: r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent` };
-                        }, (error: unknown): ChatSendOutcome => ({ kind: 'failed', reason: (error as Error).message }))
+                            return { kind: 'failed', reason: r.reason ?? `${detail?.agent.name ?? 'The agent'} is not running; nothing was sent`, ...(r.lost ? { unknown: true as const } : {}) };
+                        }, (error: unknown): ChatSendOutcome => ({ kind: 'failed', reason: (error as Error).message, ...(answerLost(error) ? { unknown: true as const } : {}) }))
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).

@@ -42,6 +42,13 @@ afterEach(() => { act(() => root.unmount()); box.remove(); vi.restoreAllMocks();
 
 const show = (messages: Row[]) => act(() => root.render(<ChatFlyout thread={{ agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true }} onSend={async (): Promise<ChatSendOutcome> => ({ kind: 'sent' })} onClose={() => {}} {...over} />));
 const line = () => box.querySelector<HTMLElement>('[data-sent-place]');
+/** The reader goes to the top of the thread. */
+const up = () => {
+    const el = box.querySelector('[data-chat-scroll]')!;
+    Object.defineProperties(el, { scrollHeight: { configurable: true, value: rowsOf().length * HIGH }, clientHeight: { configurable: true, value: VIEW }, scrollTop: { configurable: true, writable: true, value: 1 } });
+    top = 1;
+    act(() => { el.dispatchEvent(new Event('scroll', { bubbles: true })); });
+};
 const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => mail(from + i));
 
 describe('the line that says where it is', () => {
@@ -82,15 +89,13 @@ describe('the line that says where it is', () => {
     });
     it('further up in the chat, with the message below: the way down names it', () => {
         show([...many(1, 9), yours(20)]);
-        top = 0;
-        act(() => { box.querySelector('[data-chat-scroll]')!.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        up();
         expect(line()).toBeNull();
         expect(box.querySelector('[data-chat-jump]')?.textContent).toContain('Your message is below');
     });
     it('CONTROL: further up with nothing of theirs below: the way down is as it was', () => {
         show(many(1, 9));
-        top = 0;
-        act(() => { box.querySelector('[data-chat-scroll]')!.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        up();
         expect(box.querySelector('[data-chat-jump]')?.textContent).toBe('Jump to latest');
     });
 });

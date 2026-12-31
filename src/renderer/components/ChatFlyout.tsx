@@ -47,6 +47,7 @@ import { seenLate, seenNow, sentRows, withSends } from '../../core/sent-rows.js'
 import { SendGrace, holdsSend, putBackUndone, unsendOnEscape, type HeldFile, type HeldSend } from '../../core/send-grace.js';
 import { takeBackQueued, type QueuedAction, type QueuedResolve } from '../../core/queued-withdraw.js';
 import { ChatSendLine, useStartedSince, type SendActions } from './ChatHeldSend.js';
+import { SentPlaceLine, useSentPlace } from './SentPlace.js';
 import { draftFileCount, namePastedImages, PASTE_PILL_CHARS, type ComposerMeter } from '../../core/composer.js';
 import { isEmptyDraft, keepChat, type ChatDraft, type ChatDraftFile } from '../../core/chat-drafts.js';
 import type { ChatDraftKeeper } from '../../core/chat-draft-keeper.js';
@@ -472,7 +473,7 @@ async function readAttachments(picked: readonly { name: string; file?: File; typ
  * the agent runs (`started`) that it can go now, until the next send or until the draft is emptied. A hold that ended in a
  * real refusal (`startRefusal`) is red, with that reason.
  */
-export function ComposerSendError({ chat, name = 'The agent', error: sendError, held = false, started = false, startRefusal = null, onChooseProviderProgram }: { chat: string; name?: string | undefined; error: string | null; held?: boolean | undefined; started?: boolean | undefined; startRefusal?: string | null | undefined; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
+export function ComposerSendError({ chat, name = 'The agent', error: sendError, held = false, unknown = false, started = false, startRefusal = null, onChooseProviderProgram }: { chat: string; name?: string | undefined; error: string | null; held?: boolean | undefined; /** It may have arrived: its answer was lost (Tynn #1718). */ unknown?: boolean | undefined; started?: boolean | undefined; startRefusal?: string | null | undefined; onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined }) {
     if (!sendError) return null;
     if (held && started) return <StartHeld words={`${name} has started. Your message was not sent; send it now.`} spin={false} className="px-1 pt-1.5" />;
     if (held && !startRefusal) return <StartHeld words={`Not sent. ${sendError} Send it again then.`} className="px-1 pt-1.5" />;
@@ -482,7 +483,7 @@ export function ComposerSendError({ chat, name = 'The agent', error: sendError, 
     return (
         <div data-chat-send-error={chat} className="flex items-center gap-1.5 px-1 pt-1.5 text-[12px] text-[var(--danger)]">
             <Icon name="circle-alert" size="xs" />
-            <span>Not sent: {error}</span>
+            <span>{unknown ? 'Genie cannot tell whether it arrived' : 'Not sent'}: {error}</span>
             {provider !== null ? <ProviderProgramChoice provider={provider} reason={error} onChoose={() => onChooseProviderProgram!(provider)} /> : null}
         </div>
     );
@@ -713,6 +714,8 @@ function ChatFlyoutBody({
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
         keepPlace(el);
     }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
+    /** Their message, when what came after it has pushed it out of view, or it is below what is read (Tynn #1718). */
+    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown);
     /**
      * An OBSERVED agent gets a different SHAPE of chat, not a disabled one.
      *
@@ -969,6 +972,7 @@ function ChatFlyoutBody({
                     const el = e.currentTarget;
                     setAtEnd(scrolled(el));
                     keepPlace(el);
+                    lookForSent();
                     // Back at the end: Following Live again, so only the live 500 lines stay in the DOM.
                     if (followRef.current && lines > CHAT_LIVE_LINES) setLines(CHAT_LIVE_LINES);
                     // At the top with history behind: the next page comes in.
@@ -1084,6 +1088,11 @@ function ChatFlyoutBody({
              * It never takes focus (genie#1235: nothing here moves it): a press is cancelled before the browser focuses
              * it, and it is not a tab stop, so the caret stays in the composer. From the keyboard, End scrolls the thread.
              */}
+            {sentPlace?.where === 'above' ? (
+                <div data-sent-place-layer="" className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
+                    <SentPlaceLine place={sentPlace} onShow={() => { followRef.current = false; showSent(); }} />
+                </div>
+            ) : null}
             {atEnd ? null : (
                 <div data-chat-jump-layer="" className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center">
                     <Button
@@ -1097,7 +1106,7 @@ function ChatFlyoutBody({
                         onClick={jumpToLatest}
                         className="pointer-events-auto rounded-full border border-[var(--border-2)] bg-[var(--surface)] px-3 py-1 text-[11px] text-[var(--fg-2)] shadow-md hover:bg-[var(--bg-2)]"
                     >
-                        Jump to latest
+                        {sentPlace?.where === 'below' ? 'Your message is below' : 'Jump to latest'}
                     </Button>
                 </div>
             )}
@@ -1467,7 +1476,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         ) : null}
                         {m.send && sendActions ? (
                             <ChatSendLine send={m.send} now={now} touch={touch} {...sendActions}
-                                refused={<ComposerSendError chat={thread?.agentId ?? ''} name={thread?.name} error={m.send.reason || 'Genie did not say why.'} held={m.send.startHeld === true} started={startedSince} startRefusal={startRefusal} onChooseProviderProgram={onChooseProviderProgram} />} />
+                                refused={<ComposerSendError chat={thread?.agentId ?? ''} name={thread?.name} error={m.send.reason || 'Genie did not say why.'} held={m.send.startHeld === true} unknown={m.send.unknown === true} started={startedSince} startRefusal={startRefusal} onChooseProviderProgram={onChooseProviderProgram} />} />
                         ) : null}
                         {m.send || m.delivered || m.queued || m.withdrawn || m.unsure ? null : (
                             <div data-chat-undelivered={m.id} className="flex flex-col items-end gap-1.5">

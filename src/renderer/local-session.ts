@@ -1,3 +1,4 @@
+import { answerLost } from '../core/chat-send.js';
 import type { OlderReply } from '../core/older-chat.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
@@ -201,8 +202,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         return () => { alive = false; off(); };
     });
     // P4 family 9b (Tynn #563): a command's caller shows a refusal, so a connection that went is one, never a throw.
-    const answered = async <T>(call: (bridge: GenieBridge) => Promise<T>): Promise<T | { ok: false; reason: string }> => {
-        try { return await read(call); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
+    const answered = async <T>(call: (bridge: GenieBridge) => Promise<T>): Promise<T | { ok: false; reason: string; lost?: true }> => {
+        try { return await read(call); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error), ...(answerLost(error) ? { lost: true as const } : {}) }; }
     };
     const agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount'> = {
         openAgent: (id) => { void read(async (b) => { b.openAgent(id); }).catch(() => {}); },

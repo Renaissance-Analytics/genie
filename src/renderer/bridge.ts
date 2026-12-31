@@ -386,7 +386,7 @@ export interface GenieBridge {
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
      */
     /** `sendId`: the window's id for it, which its row then carries (Tynn #1718). */
-    prompt(agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true }>;
+    prompt(agentId: string, text: string, attachments?: readonly Attachment[], sendId?: string): Promise<{ ok: boolean; reason?: string; held?: true; /** Its answer never came: it may have arrived (Tynn #1718). */ lost?: true }>;
     resolvePrompt(agentId: string, promptId: string, action: import('../core/prompt-delivery.js').PromptAction): Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * Answer a parked approval, with the PROVIDER'S own option id.

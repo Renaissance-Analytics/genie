@@ -14,14 +14,14 @@ import type { Attachment } from './prompt-content.js';
  *
  * PURE: the host is reached through the ports.
  */
-export type ChatSendOutcome = { kind: 'sent' } | { kind: 'waiting'; reason: string } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true };
+export type ChatSendOutcome = { kind: 'sent' } | { kind: 'waiting'; reason: string } | { kind: 'kept' } | { kind: 'failed'; reason: string; /** Its agent is held and starts by itself (core/start-refused.ts). */ held?: true; /** Its answer was lost: it may have arrived. */ unknown?: true };
 
 /** Where the composer sends (core/chat-view.ts `chatSendFor`). */
 export type ChatRoute = { kind: 'prompt' } | { kind: 'inbox'; to: string };
 
 export interface ChatDeliveryPorts {
     /** Prompt the agent's session; `null` = this window is not connected to Genie. */
-    prompt: ((text: string, attachments: readonly Attachment[]) => Promise<{ ok: boolean; reason?: string | null; held?: true }>) | null;
+    prompt: ((text: string, attachments: readonly Attachment[]) => Promise<{ ok: boolean; reason?: string | null; held?: true; lost?: true }>) | null;
     /** Mail a Take Over window's inbox. Rejects when it was not sent. */
     mail: (to: string, text: string) => Promise<unknown>;
     /** Keep the message in the thread as not delivered: the agent is not running (genie#1238). */
@@ -33,6 +33,9 @@ export function errorWords(error: unknown): string {
     return (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
 }
 
+/** Whether this error is a call that went out and whose answer never came (renderer/remote-bridge.ts). */
+export const answerLost = (error: unknown): boolean => error instanceof Error && (error as { lost?: unknown }).lost === true;
+
 /** One message, delivered by its route. Never rejects: every failure is an outcome with its reason. */
 export async function deliverChat(route: ChatRoute, text: string, attachments: readonly Attachment[], ports: ChatDeliveryPorts): Promise<ChatSendOutcome> {
     if (route.kind === 'inbox') {
@@ -41,7 +44,7 @@ export async function deliverChat(route: ChatRoute, text: string, attachments: r
             await ports.mail(route.to, text);
             return { kind: 'sent' };
         } catch (error) {
-            return { kind: 'failed', reason: errorWords(error) };
+            return { kind: 'failed', reason: errorWords(error), ...(answerLost(error) ? { unknown: true as const } : {}) };
         }
     }
     if (!ports.prompt) return { kind: 'failed', reason: 'Genie is not connected.' };
@@ -53,9 +56,10 @@ export async function deliverChat(route: ChatRoute, text: string, attachments: r
             ports.keepUndelivered();
             return { kind: 'kept' };
         }
-        return { kind: 'failed', reason: r.reason, ...(r.held ? { held: true as const } : {}) };
+        return { kind: 'failed', reason: r.reason, ...(r.held ? { held: true as const } : {}), ...(r.lost ? { unknown: true as const } : {}) };
     } catch (error) {
-        return { kind: 'failed', reason: errorWords(error) };
+        // An error is no answer of the host's: whether it has the message is not known.
+        return { kind: 'failed', reason: errorWords(error), unknown: true };
     }
 }
 

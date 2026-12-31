@@ -41,6 +41,8 @@ export interface HeldSend {
     readonly reason?: string | undefined;
     /** Not sent because its agent is held, and starts by itself (core/start-refused.ts). */
     readonly startHeld?: true | undefined;
+    /** Refused, and it may have arrived all the same: its answer was lost. */
+    readonly unknown?: true | undefined;
     /** What the chat showed as it went (core/sent-rows.ts). */
     readonly seen?: SendSeen | undefined;
     /** When it was pressed (epoch ms). */
@@ -196,13 +198,13 @@ export class SendGrace {
         const h = this.#items.find((x) => x.id === id && !x.sending);
         if (!h) return;
         this.#stopTimer(id);
-        const { stage: _stage, reason: _reason, startHeld: _held, ...plain } = h;
+        const { stage: _stage, reason: _reason, startHeld: _held, unknown: _unknown, ...plain } = h;
         const going: HeldSend = { ...plain, sending: true };
         this.#items = this.#items.map((x) => (x.id === id ? going : x));
         this.#changed();
         const done = (outcome?: unknown): void => {
-            const o = (outcome ?? {}) as Partial<{ kind: ChatSendOutcome['kind']; reason: string; held: true }>;
-            if (o.kind === 'failed') { this.#set(id, { sending: false, stage: 'refused', reason: o.reason ?? '', ...(o.held ? { startHeld: true } : {}) }); return; }
+            const o = (outcome ?? {}) as Partial<{ kind: ChatSendOutcome['kind']; reason: string; held: true; unknown: true }>;
+            if (o.kind === 'failed') { this.#set(id, { sending: false, stage: 'refused', reason: o.reason ?? '', ...(o.held ? { startHeld: true } : {}), ...(o.unknown ? { unknown: true } : {}) }); return; }
             if (o.kind === 'waiting') { this.#set(id, { sending: false, stage: 'waiting', reason: o.reason ?? '' }); return; }
             // `kept`: the thread has it as not delivered. No outcome: nothing more will be heard of it.
             if (o.kind !== 'sent') { this.#drop([id]); return; }

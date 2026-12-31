@@ -919,6 +919,9 @@ interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly 
 /** `keep`: not a word of Genie's about the run, but a message for the next one that could not be written down yet (Tynn #1535). */
 interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; keep?: true }
 
+/** So many ids of messages taken are kept, for one that is sent again because its answer was lost. */
+const TAKEN_KEPT = 500;
+
 /** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
 const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
 
@@ -970,6 +973,8 @@ export class SessionHost {
     /** What a move cut, until its new run is up: said again to the run it goes back to when it is not (Tynn #1248). */
     readonly #cutByMove = new Map<AgentId, CutBefore & { readonly of: MoveCut }>();
     /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
+    /** What was taken under a window's id, the newest of them, with its answer (Tynn #1718). */
+    readonly #taken = new Map<string, Sent | Promise<Sent>>();
     readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null; readonly sendId?: string | undefined }>();
     /** Messages an ended run left that are a provider's command (Claude's `/compact`): the next run sends each alone, so it is run and not read. */
     readonly #commandsLeft = new Set<string>();
@@ -3855,6 +3860,20 @@ export class SessionHost {
      * naming the file — when the provider cannot take one. Never sent without the files it was written about.
      */
     promptWith(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null = 'you', sendId?: string): Sent | Promise<Sent> {
+        if (sendId === undefined) return this.#promptOnce(agentId, text, attachments, by);
+        // ONCE FOR EACH ID (Tynn #1718): one whose answer was lost with the connection is sent again under the same id, and is here already.
+        const key = `${agentId} ${sendId}`, has = this.#taken.get(key);
+        if (has !== undefined) return has;
+        const answer = this.#promptOnce(agentId, text, attachments, by, sendId);
+        if (answer instanceof Promise) {
+            this.#taken.set(key, answer);
+            answer.then((r) => { if (!r.ok) this.#taken.delete(key); }, () => { this.#taken.delete(key); });
+        } else if (answer.ok) this.#taken.set(key, answer);
+        for (const old of this.#taken.keys()) { if (this.#taken.size <= TAKEN_KEPT) break; this.#taken.delete(old); }
+        return answer;
+    }
+
+    #promptOnce(agentId: AgentId, text: string, attachments: readonly Attachment[], by: string | null, sendId?: string): Sent | Promise<Sent> {
         const entry = this.#running.get(agentId);
         // Answered once it is written down: refused, it stays where it was typed.
         if (this.#endedReady.has(agentId) || ((!entry || !entry.session.running) && by === 'you' && this.#moving.has(agentId))) return this.#keepCarried(agentId, text, attachments, by, sendId, entry?.accepts);

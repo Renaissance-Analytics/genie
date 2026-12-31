@@ -34,6 +34,7 @@ import { usePinned } from '../use-pins.js';
 import { pinsFresh, pinsShown } from '../../core/pins.js';
 import { ChatEarlier, ChatMessages, type ChatThreadMessage } from './ChatFlyout.js';
 import { useStartedSince, type SendActions } from './ChatHeldSend.js';
+import { SentPlaceLine, useSentPlace } from './SentPlace.js';
 import { SendGrace, type HeldSend } from '../../core/send-grace.js';
 import { seenNow, sentRows, withSends } from '../../core/sent-rows.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
@@ -591,6 +592,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
         place.current = messagesInView(el);
     }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
+    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(chatScroll, messages);
     if (!detail) {
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>
@@ -714,6 +716,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     onScroll={(e) => {
                         const el = e.currentTarget;
                         place.current = scrolled(el) ? [] : messagesInView(el);
+                        lookForSent();
                         // At the top (or pulled past it, where a phone bounces): the page before comes in.
                         if (!following.current && el.scrollTop <= 0) older?.showEarlier();
                     }}
@@ -724,6 +727,12 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     // downward, into the scroll; a short chat still sits at the bottom.
                     className={`${SCROLL} relative`}
                 >
+                    {sentPlace ? (
+                        // Of no height, at the scroller's top wherever it stands: the messages do not move for it.
+                        <div data-sent-place-layer="" className="pointer-events-none sticky top-2 z-20 flex h-0 items-start justify-center">
+                            <SentPlaceLine place={sentPlace} touch onShow={() => { following.current = false; showSent(); }} />
+                        </div>
+                    ) : null}
                     {!thread?.loaded && readProblem ? <AgentReadState name={thread?.name ?? 'This agent'} problem={readProblem} what="chat" /> : !thread?.loaded && messages.length === 0 ? (
                         // Its history is still on its way (Tynn #659 `rowsPending`): loading, never "Nothing yet.", which
                         // says the agent has no conversation.

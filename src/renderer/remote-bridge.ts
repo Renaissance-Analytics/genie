@@ -138,7 +138,9 @@ export interface RemoteClient {
     close(): void;
 }
 
-type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?: ResultCode };
+type Result = { ok: true; value: unknown } | { ok: false; reason: string; code?: ResultCode; /** It went out and its answer never came: what became of it is not known (Tynn #1718). */ lost?: true };
+/** A refusal as an error, which still says when the answer was lost. */
+const failure = (r: { readonly reason: string; readonly lost?: true }): Error => Object.assign(new Error(r.reason), r.lost ? { lost: true as const } : {});
 
 /** What the browser says of the machine whose sites it shows (Tynn #1261): its name, and why it opens none. */
 export interface BrowseAbout {
@@ -352,7 +354,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // A refused handshake arrives as a close with no welcome and no refused frame: say so, once.
         if (!state.connected) resolveReady({ ok: false, reason: 'the connection closed before the host answered — wrong address, or the host is not listening' });
         setState({ connected: false, driving: false });
-        for (const waiter of pending.values()) waiter({ ok: false, reason: 'the connection closed' });
+        for (const waiter of pending.values()) waiter({ ok: false, reason: 'the connection closed', lost: true });
         pending.clear();
         pendingMethods.clear();
     });
@@ -375,7 +377,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 pendingMethods.delete(id);
                 // Delivery is uncertain: refuse this request, never replay it. Reads still reject in read() below.
                 try { console.error(`[remote] Could not send ${method}.`, error); } catch { /* Reporting must not reject the call. */ }
-                resolve({ ok: false, reason: 'the connection closed' });
+                resolve({ ok: false, reason: 'the connection closed', lost: true });
             }
         });
     /** An answer larger than a frame comes as its parts (Tynn #1260), read here: whoever called has the answer. */
@@ -400,7 +402,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** A read: the host's value, or a rejection with its reason. */
     const read = async <T>(method: RemoteMethod | ControlMethod, ...args: unknown[]): Promise<T> => {
         const r = await call(method, ...args);
-        if (!r.ok) throw new Error(r.reason);
+        if (!r.ok) throw failure(r);
         return r.value as T;
     };
     /** A void write: a refusal has nowhere to go but the state. */
@@ -408,9 +410,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         void call(method, ...args).then((r) => { if (!r.ok) refused(r.reason); });
     };
     /** A write whose answer is itself an ok/reason shape: the host's refusal takes that shape. */
-    const answer = async <T extends { ok: boolean }>(method: RemoteMethod, ...args: unknown[]): Promise<T | { ok: false; reason: string }> => {
+    const answer = async <T extends { ok: boolean }>(method: RemoteMethod, ...args: unknown[]): Promise<T | { ok: false; reason: string; lost?: true }> => {
         const r = await call(method, ...args);
-        return r.ok ? (r.value as T) : { ok: false, reason: r.reason };
+        return r.ok ? (r.value as T) : { ok: false, reason: r.reason, ...(r.lost ? { lost: true as const } : {}) };
     };
 
     /** The sites the link shares (Tynn #1261); a machine whose Genie does not know the question is named as the one to update. */
@@ -791,7 +793,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             ? promptWithFiles(agentId, text, attachments, sendId)
             : call('prompt', agentId, text, ...named(sendId)).then((r) => {
             // With why, or a phone says that the agent is not running (Tynn #1351).
-            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
+            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason, ...(r.lost ? { lost: true as const } : {}) }; }
             return promptAnswer(r.value);
         }),
         resolvePrompt: (agentId, promptId, action) => answer<{ ok: true }>('resolvePrompt', agentId, promptId, action),
