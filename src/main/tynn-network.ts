@@ -1,3 +1,4 @@
+import { clockOff } from '../core/tynn-clock.js';
 import { DEVICE_REMOVED, GRANT_UNANSWERED, NOT_ALLOWED } from '../core/relay-connect.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import type { ServerTransport } from '../core/remote-protocol.js';
@@ -166,7 +167,7 @@ export interface RelayHostPorts {
 }
 
 /** The host's own calls to Tynn: its proof header, no session, no cookies. */
-export function relayHostPorts(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response> }): RelayHostPorts {
+export function relayHostPorts(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response>; /** Nobody sits at this machine, so nobody is asked to set its clock. */ cloud?: boolean; now?: () => number }): RelayHostPorts {
     const base = input.tynnHost.replace(/\/+$/, '');
     return {
         async ticket() {
@@ -180,6 +181,9 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) throw new TynnTooOldError(tooOld);
             if (saysRemoved(res.status, body)) throw new WorkstationRemovedError(REMOVED_FROM_TYNN);
+            // Tynn tells a proof from a wrong clock no more than it tells a stranger; the person who can set it right is told here (Tynn #1574).
+            const clock = clockOff(res.status, res.headers.get('date'), (input.now ?? Date.now)());
+            if (clock) throw new Error(`This ${input.cloud ? 'workstation' : 'computer'}'s clock is ${clock.by} ${clock.ahead ? 'ahead' : 'behind'}, so Tynn does not accept its sign-in.${input.cloud ? '' : ' Set the clock right.'}`);
             if (!res.ok || typeof body.ticket !== 'string' || typeof body.relay_endpoint !== 'string') {
                 throw new Error(typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused a relay ticket (${res.status})`);
             }
