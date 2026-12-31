@@ -3117,8 +3117,8 @@ async function main(): Promise<void> {
     });
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
-    sessionRecord.ready(phoneRegistry);
     await phoneRegistry.assignMissingDefaults();
+    sessionRecord.ready(phoneRegistry);
     // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1005): after each registry write, at start, and when the account signs in again.
     let putOnAgent: ((agentId: string, settings: SyncedHere) => Promise<SyncAnswer>) | null = null;
     const settingsQueue = agentSettingsNow = agentSyncQueue({
