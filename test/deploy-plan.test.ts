@@ -110,7 +110,7 @@ describe('what an agent may do as the person set it', () => {
     });
     it('never: the agent is refused in words; the person who asks for the same decides', () => {
         const none = rules({ again: 'never' });
-        expect(agent(doing('deploy'), none)).toEqual({ cls: 'refused', why: 'The rules here do not let an agent do this: deploying again.' });
+        expect(agent(doing('deploy'), none)).toEqual({ cls: 'refused', why: 'The rules here do not let an agent do this: deploying again.', rule: 'again' });
         expect(approvalClass(doing('deploy'), none, 'person').cls).toBe('approval');
     });
     describe('cleaning up after a failed deploy is a rule of its own', () => {

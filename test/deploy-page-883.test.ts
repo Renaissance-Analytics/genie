@@ -65,10 +65,10 @@ describe('what is typed', () => {
 
 describe('the repositories of a workspace', () => {
     const member = (path: string, url: string) => ({ path, url }) as never;
-    it('are those in it, by the address a provider can reach; its own folder is one only when there are none', async () => {
+    it('are those in it, by the address the person reaches them at; its own folder is one only when there are none', async () => {
         const git = async (_cwd: string, args: readonly string[]) => (args.includes('origin/HEAD') ? 'origin/trunk\n' : args.includes('--show-prefix') ? '' : 'git@git.example:team/all.git');
-        expect(await workspaceRepos('/w/all', git, async () => [member('repos/shop', 'git@git.example:team/shop.git')])).toEqual([{ name: 'shop', url: SHOP_REPO, branch: 'trunk' }]);
-        expect(await workspaceRepos('/w/all', git, async () => [])).toEqual([{ name: 'all', url: 'https://git.example/team/all.git', branch: 'trunk' }]);
+        expect(await workspaceRepos('/w/all', git, async () => [member('repos/shop', 'git@git.example:team/shop.git')])).toEqual([{ name: 'shop', url: 'git@git.example:team/shop.git', branch: 'trunk' }]);
+        expect(await workspaceRepos('/w/all', git, async () => [])).toEqual([{ name: 'all', url: 'git@git.example:team/all.git', branch: 'trunk' }]);
     });
     it('one that is not checked out does not give the branch of the folder around it', async () => {
         const git = async (_cwd: string, args: readonly string[]) => (args.includes('--show-prefix') ? 'repos/shop/' : 'origin/of-the-envelope');
@@ -83,7 +83,7 @@ describe('the repositories of a workspace', () => {
 
 describe('the host', () => {
     it('a key goes in and never out: not in an answer, a log, the record, or a file', async () => {
-        const w = pageWorld({ log: `starting with ${KEY}` }), accountId = await w.connect(), done = await w.act({ do: 'add', place: { ...w.place, accountId, variables: { DB_PASSWORD: `${KEY}-of-the-shop` } } });
+        const w = pageWorld({ log: `starting with ${KEY}` }), accountId = await w.connect(), done = await w.act({ do: 'add', place: { ...w.place, accountId, repo: SHOP_REPO, folder: null, serviceId: 'app-1', name: 'shop', fields: {}, variables: { DB_PASSWORD: `${KEY}-of-the-shop` } } });
         expect(done).toMatchObject({ ok: true, planId: expect.any(String) as string });
         const page = await w.page(), log = await w.host.logs('ws-1', page.places[0]!.id, null, null), record = await w.host.record('ws-1');
         expect([...w.held.values()].join()).toContain(KEY);

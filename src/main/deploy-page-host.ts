@@ -257,7 +257,7 @@ export class DeployPageHost {
         const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, beside: picked, variables } = place;
         const beside = await this.#beside(workspaceId, accountId, picked);
         if (!beside.ok) return beside;
-        const made: Said<{ readonly target: KeptTarget; readonly asItWas?: boolean }> = serviceId === null ? desk.add(workspaceId, { accountId, name, environment, repo, branch, folder }) : await desk.adopt(workspaceId, accountId, serviceId, { repo, branch, folder });
+        const made: Said<{ readonly target: KeptTarget; readonly asItWas?: boolean }> = serviceId === null ? desk.add(workspaceId, { accountId, name, environment, repo, branch, folder }) : await desk.adopt(workspaceId, accountId, serviceId, { url: repo, branch, folder });
         if (!made.ok) return made;
         // One that runs this repository already is only deployed; anything else has to become it.
         const want = serviceId !== null && made.asItWas === true && Object.keys(variables).length === 0 && picked.length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)

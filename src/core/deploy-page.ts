@@ -11,7 +11,7 @@ import type { DeployPlanView } from './deploy-view.js';
  */
 export type Said<T> = ({ readonly ok: true } & T) | { readonly ok: false; readonly reason: string };
 
-/** One repository of the workspace. `url` null: it has no address that a provider could reach. */
+/** One repository of the workspace. `url` null: it has no address that Genie can read. */
 export interface PageRepo { readonly name: string; readonly url: string | null; readonly branch: string | null }
 export interface PageAccount {
     readonly id: string;
@@ -116,7 +116,8 @@ export type ServiceKind = 'web' | 'worker' | 'static';
 export type BesideKind = 'database' | 'cache' | 'domain';
 export interface PageBeside { readonly id: string; readonly kind: string; readonly name: string; readonly says: string | null; readonly asks: readonly PageField[] }
 export type DeployQuestion =
-    | { readonly ask: 'services' | 'beside'; readonly accountId: string }
+    | { readonly ask: 'services'; readonly accountId: string }
+    | { readonly ask: 'beside'; readonly accountId: string }
     | { readonly ask: 'fields'; readonly accountId: string; readonly kind: ServiceKind; readonly picked: Readonly<Record<string, string>> }
     | { readonly ask: 'choices'; readonly accountId: string; readonly field: string; readonly picked: Readonly<Record<string, string>> };
 export interface PageField { readonly field: string; readonly label: string; readonly kind: 'choice' | 'number' | 'text' | 'yes-no'; readonly needed: boolean }
