@@ -492,10 +492,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
 
     // THE TERMINALS (§4.6): the workspace's terminal manager — the Terminals view, and a designed tab's terminal panel (Tynn #282).
     const terminalsBody = (<>
-            {/* Tab strip, 32px. One tab per terminal; the add button last. */}
-            <div data-terminal-tabs="" className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+            {/* Tab strip, 32px. One tab per terminal; the add button last. What has no room goes to a second row, whole (Tynn #1676). */}
+            <div data-terminal-tabs="" className="flex min-h-8 shrink-0 flex-wrap items-stretch whitespace-nowrap border-b border-[var(--border-1)] bg-[var(--bg-1)]">
                 {ops?.settings && !looking ? (
-                    <div data-layout-control className="flex items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
+                    <div data-layout-control className="flex min-h-8 shrink-0 items-center gap-0.5 border-r border-[var(--border-1)] px-1.5" title="Terminal layout — remembered for this workspace">
                         {/* A choice of one, so a react-fancy MultiSwitch (a radio group, the mode in use checked), not four Buttons (Tynn #1115). */}
                         <HostChoice {...saving('panel_layout')} value={layout} run={(m) => ops.settings!.onSet('panel_layout', m)}>{({ change, busy }) => <MultiSwitch size="xs" aria-label="Terminal layout" value={layout} disabled={busy} list={LAYOUT_MODES.map((m) => ({ value: m, label: m }))}
                             onValueChange={change} className="[&_[role=radio]]:px-1.5 [&_[role=radio]]:py-0 [&_[role=radio]]:text-[10px] [&_[role=radio]]:uppercase [&_[role=radio]]:tracking-wide" />}</HostChoice>
@@ -509,7 +509,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                             data-terminal-tab={t.id}
                             data-active={isActive ? 'true' : 'false'}
                             {...(t.exited === null ? {} : { 'data-exited': String(t.exited) })}
-                            className={`flex items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
+                            className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${
                                 isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'
                             }`}
                         >
@@ -572,7 +572,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     );
                 })}
                 {(state.hidden ?? []).length > 0 ? (
-                    <div data-terminal-hidden-list className="flex items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
+                    <div data-terminal-hidden-list className="flex min-h-8 items-center gap-1 border-r border-[var(--border-1)] px-2 text-[12px] text-[var(--fg-3)]">
                         <Icon name="eye-off" className="h-3 w-3" />
                         <span>{(state.hidden ?? []).length} hidden</span>
                         {(state.hidden ?? []).map((h) => (
@@ -586,7 +586,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                 {(state.codes ?? []).map((c) => {
                     const isActive = c.id === state.active;
                     return (
-                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                        <div key={c.id} data-code-tab={c.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, c.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="file-code" className="h-3.5 w-3.5" />
                                 <span className="font-mono">{c.path.split('/').pop()}</span>
@@ -600,7 +600,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     const isActive = p.id === state.active;
                     const panel = pluginPanels.find((x) => x.pluginId === p.pluginId && x.id === p.panelId);
                     return (
-                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
+                        <div key={p.id} data-plugin-tab={p.id} data-active={isActive ? 'true' : 'false'} className={`flex min-h-8 items-center gap-2 border-r border-[var(--border-1)] px-3 text-[12px] ${isActive ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`}>
                             <Button variant="ghost" size="xs" labelClassName="contents" type="button" onClick={() => setState((s) => activate(s, p.id))} className="flex h-auto items-center gap-2 rounded-none p-0 text-[12px] font-normal text-inherit hover:bg-transparent">
                                 <Icon name="layout-grid" className="h-3.5 w-3.5" />
                                 <span>{panel?.title ?? p.panelId}</span>
@@ -617,14 +617,14 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     type="button"
                     data-terminal-add=""
                     onClick={() => { void openTerminal().catch(() => {}); }}
-                    className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"
+                    className="h-auto min-h-8 gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"
                 >
                     <Icon name="plus" className="h-3.5 w-3.5" />
                     terminal
                 </Button>
                 )}
                 {files ? (
-                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-code" title="Open a file as its own pane: pick it in the file panel, then ⧉ on its tab" onClick={() => { if (panel !== 'files') onTogglePanel?.(); }} className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
+                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-code" title="Open a file as its own pane: pick it in the file panel, then ⧉ on its tab" onClick={() => { if (panel !== 'files') onTogglePanel?.(); }} className="h-auto min-h-8 gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]">
                         <Icon name="plus" className="h-3.5 w-3.5" />
                         code
                     </Button>
@@ -633,7 +633,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     // A menu, so react-fancy's Dropdown (Tynn #1115); Dropdown.Item takes no data-*, so each hook rides on its content.
                     <Dropdown placement="bottom-end">
                         <Dropdown.Trigger>
-                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-plugin-pane" className="h-auto gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"><Icon name="plus" className="h-3.5 w-3.5" />plugin</Button>
+                            <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="add-plugin-pane" className="h-auto min-h-8 gap-1.5 rounded-none px-3 py-0 text-[12px] font-normal text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]"><Icon name="plus" className="h-3.5 w-3.5" />plugin</Button>
                         </Dropdown.Trigger>
                         <Dropdown.Items className="min-w-48">
                             {pluginPanels.map((p) => (

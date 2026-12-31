@@ -1260,8 +1260,10 @@ function AgentViewBody({
                         const touch = (c: SettingsControl) => setTouched({ control: c, before: ops?.lastOutcome ?? null });
                         const rowClass = 'flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)] py-2 last:border-b-0';
                         const labelClass = 'w-44 shrink-0 text-[var(--fg-2)]';
-                        // ONE short line of help; the whole of it on hover when the row is too narrow to show it.
-                        const help = (text: string) => <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--fg-4)]" title={text}>{text}</span>;
+                        // Help is there whole (Tynn #1676): what a setting lets an agent do is read before it is pressed, never cut to a few letters.
+                        // With little room it takes a line of its own. `room` is the longest it can become, kept free: no row under it moves.
+                        const help = (text: string, room?: string) => <span data-explains="" {...(room ? { 'data-room': room } : {})} className={`min-w-[min(15rem,100%)] flex-1 text-[11px] leading-snug text-[var(--fg-4)] [overflow-wrap:anywhere] ${room ? 'grid after:invisible after:[grid-area:1/1] after:content-[attr(data-room)]' : ''}`}>{room ? <span className="[grid-area:1/1]">{text}</span> : text}</span>;
+                        const stricter = `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.`, waiting = 'A shell command already waiting on you is answered by the new setting.';
                         const selectClass = 'rounded-md border border-[var(--border-1)] bg-transparent px-1 py-0.5';
                         const showStrip = budget || budgetLimit !== null || headroom || policy || session?.mcpServers || note;
                         return (
@@ -1359,7 +1361,7 @@ function AgentViewBody({
                                                         // knows only the provider's default, which is not a reading of this agent.
                                                         const inUseId = listed?.inUse ?? (listed?.source === 'session' ? listed.current : null);
                                                         const inUse = inUseId === null ? null : listed?.models.find((m) => m.modelId === inUseId) ?? null;
-                                                        const reading = inUse ? modelLabel(inUse) : inUseId ?? session?.model ?? null;
+                                                        const reading = inUse ? inUse.resolvedModel ?? inUse.name : inUseId ?? session?.model ?? null;
                                                         const defaultEntry = listed?.models.find((m) => m.isDefault === true) ?? null;
                                                         const selected = ops.model ?? defaultEntry?.modelId ?? '';
                                                         const selectedEntry = listed?.models.find((m) => m.modelId === selected) ?? null;
@@ -1376,8 +1378,8 @@ function AgentViewBody({
                                                             : `A change applies at once — ${agent.name}’s running session switches models on the same conversation.`;
                                                         return (
                                                             <section data-rail-model={session?.model ?? ''} className="text-[11px] text-[var(--fg-3)]">
-                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. */}
-                                                                <p data-model-reported={reading ? 'yes' : 'no'} className="mb-1 truncate text-[11px]">
+                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. What it resolved to alone: the select says its name too (Tynn #1676). */}
+                                                                <p data-model-reported={reading ? 'yes' : 'no'} title={inUse ? modelLabel(inUse) : reading ?? undefined} className="mb-1 truncate text-[11px]">
                                                                     Model{' '}
                                                                     {reading ? (
                                                                         <span className="font-mono text-[var(--fg-2)]">{reading}</span>
@@ -1511,7 +1513,7 @@ function AgentViewBody({
                                                         <option value="ask">ask me before shell commands</option>
                                                         <option value="edits">edits only — shell refused</option>
                                                     </select>}</HostChoice>
-                                                    {help(`${session?.running === true && session.asksNothing === true ? `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.` : 'A change applies at once.'} A shell command already waiting on you is answered by the new setting.`)}
+                                                    {help(`${session?.running === true && session.asksNothing === true ? stricter : 'A change applies at once.'} ${waiting}`, `${stricter} ${waiting}`)}
                                                     {outcomeFor('tools')}
                                                 </label>
                                             ) : null}

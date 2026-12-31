@@ -1,5 +1,5 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { AtWork } from '../../core/at-work.js';
 import { clearCell, LAYOUTS, PANEL_KINDS, placePanel, removeTab, renameTab, setLayout, type LayoutId, type Panel, type PanelKind, type TabsState, type WorkspaceTab } from '../../core/workspace-tabs.js';
 import { HostChoice, isNo } from './HostChoice.js';
@@ -64,10 +64,10 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
             ask(renameTab(tabs, tab.id, name), (saved) => { refused.current = saved ? null : name; if (saved) setNaming(null); });
         };
         return (
-        <div data-designed-tab={tab.id} className="flex min-h-0 flex-1 flex-col">
+        <div data-designed-tab={tab.id} className="@container flex min-h-0 flex-1 flex-col">
             <div data-designer-bar="" className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-1 text-[12px]">
                 {looking ? <span title={tab.name} className="min-w-0 truncate font-medium">{tab.name}</span> : naming === null ? (
-                    <Button variant="ghost" size="xs" iconTrailing="pencil" type="button" data-action="rename-tab" title="Rename this tab" disabled={busy} onClick={() => { refused.current = null; setNaming(tab.name); }} labelClassName="min-w-0 truncate" className="min-w-0 max-w-full font-medium">{tab.name}</Button>
+                    <Button variant="ghost" size="xs" iconTrailing="pencil" type="button" data-action="rename-tab" title={`${tab.name}. Click to rename this tab`} disabled={busy} onClick={() => { refused.current = null; setNaming(tab.name); }} labelClassName="min-w-0 truncate" className="min-w-0 max-w-full font-medium">{tab.name}</Button>
                 ) : (
                     <input
                         autoFocus
@@ -111,13 +111,14 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
             </div>
             <div
                 data-layout={tab.layout}
-                className="grid min-h-0 flex-1 gap-px bg-[var(--border-1)]"
-                style={{ gridTemplateColumns: layout.columns, gridTemplateRows: layout.rows, ...(layout.areas ? { gridTemplateAreas: layout.areas } : {}) }}
+                // Where two panels have no room beside each other they stand one below the other, each as tall as is of use, and the tab scrolls (Tynn #1676).
+                className="grid min-h-0 flex-1 gap-px bg-[var(--border-1)] [grid-template-areas:var(--tab-areas)] [grid-template-columns:var(--tab-columns)] [grid-template-rows:var(--tab-rows)] @max-[560px]:auto-rows-[minmax(20rem,1fr)] @max-[560px]:overflow-y-auto @max-[560px]:[grid-template-areas:none] @max-[560px]:[grid-template-columns:minmax(0,1fr)] @max-[560px]:[grid-template-rows:none]"
+                style={{ '--tab-columns': layout.columns, '--tab-rows': layout.rows, '--tab-areas': layout.areas ?? 'none' } as CSSProperties}
             >
                 {tab.cells.map((cell, i) => {
                     const area = areas[i];
                     return (
-                        <div key={i} data-cell={i} className="flex min-h-0 min-w-0 flex-col bg-[var(--bg-0)]" style={area ? { gridArea: area } : undefined}>
+                        <div key={i} data-cell={i} className="flex min-h-0 min-w-0 flex-col bg-[var(--bg-0)] [grid-area:var(--cell-area,auto)] @max-[560px]:[grid-area:auto]" style={area ? { '--cell-area': area } as CSSProperties : undefined}>
                             {cell === null ? (
                                 <div data-empty-cell="" className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-[12px] text-[var(--fg-3)]">
                                     {looking ? <span>Empty</span> : <><span>Add a panel</span>
