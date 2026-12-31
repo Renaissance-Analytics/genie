@@ -14,7 +14,7 @@ import { LostEdits } from '../src/main/lost-edits.js';
 import { openUnsavedFiles } from '../src/main/unsaved-file-store.js';
 import { registerUnsavedFiles } from '../src/main/unsaved-files-ipc.js';
 import { EMPTY_SNAPSHOT, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
-import { keepFilesWith, workspacesIn } from '../src/renderer/kept-files.js';
+import { LIST_WAIT_MS, keepFilesWith, listNow, useListFrom, workspacesIn } from '../src/renderer/kept-files.js';
 import { useSnapshot } from '../src/renderer/use-snapshot.js';
 import { shelfRig } from './helpers/unsaved-shelf.js';
 
@@ -72,7 +72,7 @@ describe('a workspace that is gone', () => {
         now += DAY;
         shelf.workspaces('', ['orbit']);
         expect(due).toEqual(['a.txt']);
-        expect(shelf.leftOver()).toEqual([{ id: expect.any(String), machine: '', workspaceId: 'harbour', path: 'a.txt', at: 1_800_000_000_000 }]);
+        expect(shelf.leftOver()).toEqual([{ id: expect.any(String), machine: '', workspaceId: 'harbour', path: 'a.txt', at: 1_800_000_000_000, known: true }]);
         expect(shelf.removeLeftOver(ids(shelf))).toBe(1);
         expect([due, open().unsaved('')]).toEqual([[], ['b.txt']]);
     });
@@ -208,6 +208,109 @@ describe('a workspace that is gone', () => {
         expect(app).toContain('if (optionId === SHOW_LEFT_OVER_OPTION) navigate(STORAGE_ROUTE);');
     });
 
+    describe('while Genie has no list of the computer as it is now, not known is not gone', () => {
+        const THERE = { ...HERE, machine: 'relay:7' };
+        /** The other computer's list was read without the workspace, and 30 days are over. */
+        const gone = () => { const shelf = typed(THERE); shelf.workspaces('relay:7', []); now += 30 * DAY; shelf.workspaces('relay:7', []); return shelf; };
+
+        it('ADDED THERE WHILE THE CONNECTION IS DOWN: its edits are listed as not known, and a removal that was not told so takes none of them', () => {
+            const shelf = gone(), shown = ids(shelf);
+            expect(shelf.leftOver()).toMatchObject([{ path: 'a.txt', known: true }]);
+            shelf.workspaces('relay:7', null);
+            expect(shelf.leftOver()).toMatchObject([{ path: 'a.txt', known: false }]);
+            expect([shelf.removeLeftOver(shown), shelf.unsaved('relay:7')]).toEqual([0, ['a.txt']]);
+            // Connected again: it is there.
+            shelf.workspaces('relay:7', ['harbour']);
+            expect([shelf.leftOver(), shelf.removeLeftOver(shown), shelf.removeLeftOver(shown, 'unchecked'), shelf.unsaved('relay:7')]).toEqual([[], 0, 0, ['a.txt']]);
+        });
+
+        it('never read since the start: the 30 days alone start no notice, and it is listed as not known', () => {
+            gone();
+            due = [];
+            now += 400 * DAY;
+            const again = open();
+            again.workspaces('', ['orbit']);
+            expect(due).toEqual([]);
+            expect(again.leftOver()).toMatchObject([{ machine: 'relay:7', path: 'a.txt', known: false }]);
+            expect([again.removeLeftOver(ids(again)), again.unsaved('relay:7')]).toEqual([0, ['a.txt']]);
+        });
+
+        it('a computer that never comes back: also what was typed for a workspace that was there last is listed once it is 30 days old, and goes as a choice of its own', () => {
+            const shelf = typed(THERE);
+            shelf.workspaces('relay:7', ['harbour']);
+            shelf.workspaces('relay:7', null);
+            now += 30 * DAY - 1;
+            expect(shelf.leftOver()).toEqual([]);
+            now += 1;
+            expect(shelf.leftOver()).toMatchObject([{ path: 'a.txt', known: false }]);
+            expect([shelf.removeLeftOver(ids(shelf), 'unchecked'), shelf.unsaved('relay:7'), names()]).toEqual([1, [], []]);
+        });
+
+        it('the two choices never mix: each takes only its own of what it is given', () => {
+            const shelf = gone();
+            shelf.leave(HERE, 'p1', [file('b.txt', 'typed')]);
+            now += 30 * DAY;
+            const all = ids(shelf);
+            expect(shelf.leftOver().map((e) => [e.path, e.known])).toEqual([['a.txt', true], ['b.txt', false]]);
+            expect([shelf.removeLeftOver(all), shelf.unsaved(''), shelf.unsaved('relay:7')]).toEqual([1, ['b.txt'], []]);
+            expect([shelf.removeLeftOver(all, 'unchecked'), shelf.unsaved('')]).toEqual([1, []]);
+        });
+
+        it('a panel shows it: it is in no list', () => {
+            const shelf = open();
+            shelf.put(THERE, 'p1', [file('a.txt', 'typed')], []);
+            now += 40 * DAY;
+            expect([shelf.leftOver(), shelf.removeLeftOver(names().map((n) => n.replace('.json', '')), 'unchecked'), shelf.unsaved('relay:7')]).toEqual([[], 0, ['a.txt']]);
+        });
+
+        it('two windows show it: it is known for as long as one of them has its list', () => {
+            const shelf = gone();
+            shelf.workspaces('relay:7', [], 'two');
+            shelf.workspaces('relay:7', null);
+            expect(shelf.leftOver()).toMatchObject([{ known: true }]);
+            shelf.noList('two');
+            expect(shelf.leftOver()).toMatchObject([{ known: false }]);
+        });
+
+        it('a window that turns to another computer has the list of that one only', () => {
+            const shelf = gone();
+            shelf.workspaces('', []);
+            expect(shelf.leftOver()).toMatchObject([{ machine: 'relay:7', known: false }]);
+        });
+
+        it('who shows the list is told each time that changes', () => {
+            let told = 0;
+            const shelf = openUnsavedFiles(home, { log: () => {}, now: () => now, due: () => { told += 1; } });
+            shelf.leave(THERE, 'p1', [file('a.txt', 'typed')]);
+            shelf.workspaces('relay:7', []); now += 30 * DAY; shelf.workspaces('relay:7', []);
+            const before = told;
+            shelf.workspaces('relay:7', null);
+            expect(told).toBe(before + 1);
+            shelf.letGo('relay:7');
+            expect(told).toBe(before + 2);
+        });
+
+        it('a window that crashes, closes or loads its page again has no list any more, and only the right word removes what is not known', () => {
+            const on = new Map<string, (event: never, ...args: unknown[]) => unknown>(), shelf = typed(THERE), goes: (() => void)[] = [];
+            const ipc = { on: (c: string, l: never) => { on.set(c, l); }, handle: (c: string, l: never) => { on.set(c, l); } };
+            registerUnsavedFiles(ipc as never, shelf, () => {});
+            const sender = { id: 1, on: (_: string, l: () => void) => { goes.push(l); }, once: () => {}, send: () => {} };
+            const call = (channel: string, ...args: unknown[]) => on.get(channel)!({ sender } as never, ...args);
+            const known = () => (call('genie:unsaved-files-left-over-list') as { known: boolean }[]).map((e) => e.known);
+            const list = () => call('genie:unsaved-files-workspaces', 'relay:7', []);
+            list(); now += 31 * DAY; list();
+            expect(known()).toEqual([true]);
+            call('genie:unsaved-files-here');
+            expect(known()).toEqual([false]);
+            list(); goes[0]!();
+            expect(known()).toEqual([false]);
+            list(); call('genie:unsaved-files-workspaces', 'relay:7', null);
+            expect(known()).toEqual([false]);
+            for (const bad of [undefined, true, 'checked', {}]) expect(call('genie:unsaved-files-left-over-remove', ids(shelf), bad)).toBe(0);
+            expect(call('genie:unsaved-files-left-over-remove', ids(shelf), 'unchecked')).toBe(1);
+        });
+    });
+
     it('one that exists has no limit', () => {
         const shelf = typed();
         for (let year = 0; year < 3; year += 1) { shelf.workspaces('', ['harbour', 'orbit']); now += 365 * DAY; }
@@ -308,10 +411,91 @@ describe('a file of the shelf that could not be read', () => {
     });
 });
 
+describe('whether the list a window has stands', () => {
+    type Lists = Pick<GenieSnapshot, 'workspaces' | 'hibernatedWorkspaces'>;
+    const lists = (...ids: string[]): Lists => ({ workspaces: ids.map((id) => ({ id })), hibernatedWorkspaces: [] }) as unknown as Lists;
+    let said: [string, readonly string[] | null][], host: HTMLDivElement, root: Root, read: () => Promise<Lists>;
+    beforeEach(() => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        said = []; keepFilesWith({ ...shelfRig().kept, workspaces: (machine, ids) => { said.push([machine, ids]); } });
+        read = async () => lists('a');
+        host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
+    });
+    afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+    const Window = ({ at, stands }: { at: string; stands: boolean }) => { useListFrom(at, stands, () => read()); return null; };
+    const show = (at: string, stands: boolean) => act(async () => { root.render(<Window at={at} stands={stands} />); });
+
+    it('the connection goes: it has none; it comes back: it is read again', async () => {
+        await show('relay:7', true);
+        workspacesIn('relay:7', lists('a'));
+        await show('relay:7', false);
+        expect(said).toEqual([['relay:7', ['a']], ['relay:7', null]]);
+        read = async () => lists('a', 'harbour');
+        await show('relay:7', true);
+        expect(said.at(-1)).toEqual(['relay:7', ['a', 'harbour']]);
+    });
+
+    it('it turns to another computer, or goes: it has none of the first any more', async () => {
+        await show('relay:7', true);
+        workspacesIn('relay:7', lists('a'));
+        await show('', true);
+        expect(said).toEqual([['relay:7', ['a']], ['relay:7', null]]);
+        workspacesIn('', lists('b'));
+        await act(async () => { root.render(null); });
+        expect(said.at(-1)).toEqual(['', null]);
+    });
+
+    it('asked now, it is read now, also when it is the same list', async () => {
+        await show('', true);
+        workspacesIn('', lists('a'));
+        expect(await listNow('')).toBe(true);
+        expect(said).toEqual([['', ['a']], ['', ['a']]]);
+    });
+
+    it('it cannot be read now: it says so, and has no list', async () => {
+        await show('', true);
+        workspacesIn('', lists('a'));
+        expect(await listNow('relay:7')).toBe(false);
+        for (const bad of [async () => { throw new Error('the connection closed'); }, async () => ({ workspaces: null, hibernatedWorkspaces: null }) as unknown as Lists]) {
+            workspacesIn('', lists('a'));
+            read = bad;
+            expect([await listNow(''), said.at(-1)]).toEqual([false, ['', null]]);
+        }
+        await show('', false);
+        read = async () => lists('a');
+        expect(await listNow('')).toBe(false);
+    });
+
+    it('the line stands still: it does not wait for ever, and an answer that comes late counts for nothing', async () => {
+        await show('', true);
+        vi.useFakeTimers();
+        let answer: (l: Lists) => void = () => {};
+        read = () => new Promise((r) => { answer = r; });
+        const asked = listNow('');
+        await vi.advanceTimersByTimeAsync(LIST_WAIT_MS);
+        expect(await asked).toBe(false);
+        const before = said.length;
+        answer(lists('a'));
+        await vi.advanceTimersByTimeAsync(1);
+        expect(said).toHaveLength(before);
+    });
+
+    it('the connection goes while it is read: the answer counts for nothing', async () => {
+        await show('relay:7', true);
+        let answer: (l: Lists) => void = () => {};
+        read = () => new Promise((r) => { answer = r; });
+        const asked = listNow('relay:7');
+        await show('relay:7', false);
+        answer(lists());
+        expect(await asked).toBe(false);
+        expect(said.filter(([, ids]) => ids !== null)).toEqual([]);
+    });
+});
+
 describe('the list a window reads', () => {
     const snapshot = (over: object): GenieSnapshot => ({ ...EMPTY_SNAPSHOT, ...over });
     const listed = (ids: readonly string[] | null, asleep: readonly string[] = []) => snapshot({ workspaces: ids === null ? null : ids.map((id) => ({ id, path: id, name: id, agentsKnown: true, asleep: false })), hibernatedWorkspaces: asleep.map((id) => ({ id, path: id, name: id, asleep: true, place: 0 })) });
-    let said: [string, readonly string[]][], host: HTMLDivElement, root: Root;
+    let said: [string, readonly string[] | null][], host: HTMLDivElement, root: Root;
     beforeEach(() => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
         said = []; keepFilesWith({ ...shelfRig().kept, workspaces: (machine, ids) => { said.push([machine, ids]); } });
@@ -354,6 +538,7 @@ describe('the list a window reads', () => {
 
     it('the window tells it of its own machine, and of another one only where it sees all of it', () => {
         const app = readFileSync(join(__dirname, '../src/renderer/App.tsx'), 'utf8');
+        expect(app).toContain("useListFrom(shownAt, shownAt === '' ? localState === null || localState.phase === 'ready' : seesAll(remote.state), resolvedBridge?.snapshot);");
         expect(app).toMatch(/useSnapshot\(resolvedBridge, setListProblem, \(s\) => \{ if \(shownAt === '' \|\| seesAll\(remote[.]client\?[.]state\(\)\)\) workspacesIn\(shownAt, s\); \}\)/);
     });
 });
