@@ -576,10 +576,11 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
-                    transport.onClose(() => { endedBecause.current = transport.closedBecause(); setEnds((n) => n + 1); });
+                    transport.onClose(() => { endedBecause.current = transport.closedBecause(); });
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
                     const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     next.onState((s) => { if (s.connected) wasConnected.current = true; });
+                    transport.onClose(() => setEnds((n) => n + 1));
                     setClient(next);
                     setClientAt(url.url);
                     setState(next.state());
