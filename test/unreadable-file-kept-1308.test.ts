@@ -328,7 +328,20 @@ describe('a file saved in the Files panel', () => {
         const opened = await files.open('shop', 'notes.md');
         const saved = await files.write('shop', 'notes.md', 'mine\n', opened.ok ? opened.sha : null);
         await files.close();
-        expect(reasonOf(saved)).toMatch(/UTF-8/);
+        // The same press ends the same while the file is what it is, so nobody is told to try again (Tynn #1285).
+        expect(reasonOf(saved)).toBe('notes.md is not UTF-8 text. Genie left it as it is. Nothing was saved.');
+        same();
+    });
+
+    it('where a folder has its name, trying again is not offered either, for text nor for bytes; it is where another try can help', async () => {
+        mkdirSync(join(ws, 'notes.md'));
+        const files = host(), raw = Buffer.from('mine\n').toString('base64');
+        const folder = [await files.write('shop', 'notes.md', 'mine\n', null), await files.writeBytes('shop', 'notes.md', raw, null)];
+        const same = spoil(join(ws, 'held.md'), 'theirs\n', 'EACCES');
+        const barred = [await files.write('shop', 'held.md', 'mine\n', null), await files.writeBytes('shop', 'held.md', raw, null)];
+        await files.close();
+        for (const r of folder) expect(reasonOf(r)).toBe('notes.md is not a file. Genie left it as it is. Nothing was saved.');
+        for (const r of barred) expect(reasonOf(r)).toMatch(/^held[.]md could not be read .*Genie left it as it is[.] Nothing was saved; you can try again[.]$/);
         same();
     });
 });
