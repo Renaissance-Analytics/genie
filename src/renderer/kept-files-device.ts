@@ -37,7 +37,7 @@ export function browserFiles(storage: Storage): UnsavedFilesPort {
         workspaces: (machine, there) => { shelf.workspaces(machine, there); },
         leftOver: async () => shelf.leftOver(),
         onLeftOver: (listener) => { leftOver.add(listener); return () => { leftOver.delete(listener); }; },
-        removeLeftOver: async (ids) => shelf.removeLeftOver(ids),
+        removeLeftOver: async (ids, how) => shelf.removeLeftOver(ids, how),
         // A browser has no files window.
         onFree: () => () => {},
     };

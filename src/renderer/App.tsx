@@ -153,7 +153,7 @@ import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './k
 import { deviceAnswers } from './kept-answers-device.js';
 import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
 import { deviceForms } from './kept-forms-device.js';
-import { filesOf, keepFilesWith, letFilesGo, unsavedIn, workspacesIn } from './kept-files.js';
+import { filesOf, keepFilesWith, letFilesGo, unsavedIn, useListFrom, workspacesIn } from './kept-files.js';
 import { deviceFiles } from './kept-files-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
@@ -1409,6 +1409,8 @@ function DesktopApp({ bridge }: AppProps) {
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
     const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
     const hostSnapshot = useSnapshot(resolvedBridge, setListProblem, (s) => { if (shownAt === '' || seesAll(remote.client?.state())) workspacesIn(shownAt, s); });
+    // Not connected, that list is no longer the one of now (Tynn #1360).
+    useListFrom(shownAt, shownAt === '' ? localState === null || localState.phase === 'ready' : seesAll(remote.state), resolvedBridge?.snapshot);
     const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot, shownAt);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.

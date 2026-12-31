@@ -103,7 +103,7 @@ const bridge: PreloadBridge = {
             ipcRenderer.on('genie:unsaved-files-left-over', handler);
             return () => { ipcRenderer.removeListener('genie:unsaved-files-left-over', handler); };
         },
-        removeLeftOver: (ids) => ipcRenderer.invoke('genie:unsaved-files-left-over-remove', ids) as Promise<number>,
+        removeLeftOver: (ids, how) => ipcRenderer.invoke('genie:unsaved-files-left-over-remove', ids, how) as Promise<number>,
         onFree: (listener) => {
             const handler = (_e: unknown, at: UnsavedPlace) => listener(at);
             ipcRenderer.on('genie:unsaved-files-free', handler);

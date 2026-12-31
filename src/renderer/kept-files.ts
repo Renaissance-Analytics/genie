@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { LeftOver, NotHanded, ShelfAnswer, ShelfTaken, TakeWhich, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { AskedOfWindow, SavedInWindow, UnsavedFile } from '../core/unsaved-files.js';
 import type { GenieBridge, GenieSnapshot } from './bridge.js';
@@ -16,13 +16,13 @@ export interface UnsavedFilesPort {
     /** The files with unsaved edits on a machine, or in one workspace of it. */
     unsaved(machine: string, workspaceId?: string): Promise<readonly string[]>;
     letGo(machine: string, workspaceId?: string): Promise<void>;
-    /** All the workspaces of a machine (core/unsaved-shelf.ts `workspaces`). */
-    workspaces?(machine: string, there: readonly string[]): void;
+    /** All the workspaces of a machine (core/unsaved-shelf.ts `workspaces`); `null` once this window has no such list. */
+    workspaces?(machine: string, there: readonly string[] | null): void;
     /** The edits of workspaces that have been gone too long, on every machine (core/unsaved-shelf.ts `leftOver`); told each time they are others. */
     leftOver?(): Promise<readonly LeftOver[]>;
     onLeftOver?(listener: () => void): () => void;
-    /** Removes these for good, by id, but none whose workspace is there again. How many went. */
-    removeLeftOver?(ids: readonly string[]): Promise<number>;
+    /** Removes these for good, by id; `how`: what the person was told of them (core/unsaved-shelf.ts `removeLeftOver`). How many went. */
+    removeLeftOver?(ids: readonly string[], how: 'checked' | 'unchecked'): Promise<number>;
     /** A panel elsewhere let go of something the panel in this window is to show. */
     onFree(listener: (at: UnsavedPlace) => void): () => void;
     /** What a panel has that it has not handed over, each time that changes. These three are Genie's own windows': a browser has nobody to ask before it closes. */
@@ -52,6 +52,7 @@ const panels = new Set<PanelOnScreen>();
 export function keepFilesWith(device: UnsavedFilesPort | null): void {
     offAsked?.();
     listed = '';
+    lost = null;
     port = device;
     offAsked = device?.onAsked?.(answerAsked);
 }
@@ -64,6 +65,44 @@ export function workspacesIn(which: string, { workspaces, hibernatedWorkspaces }
     if (now === listed) return;
     listed = now;
     port?.workspaces?.(which, there);
+}
+
+type Lists = Pick<GenieSnapshot, 'workspaces' | 'hibernatedWorkspaces'>;
+/** How long the list is waited for when it is asked for now. */
+export const LIST_WAIT_MS = 15_000;
+let source: { readonly which: string; readonly stands: boolean; readonly read: (() => Promise<Lists>) | undefined } | null = null;
+/** The machine whose list this window had and has no more. */
+let lost: string | null = null;
+function noList(which: string): void {
+    if (listed === '') return;
+    listed = '';
+    lost = which;
+    port?.workspaces?.(which, null);
+}
+/** Reads that machine's list now and says it. False = this window cannot, and has none then: what was read before may be another by now. */
+export async function listNow(which: string): Promise<boolean> {
+    const from = source;
+    if (from === null || from.which !== which || !from.stands || from.read === undefined) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LIST_WAIT_MS); });
+    const lists = await Promise.race([from.read().catch(() => null), waited]).finally(() => clearTimeout(timer));
+    const now = source;
+    if (now === null || now.which !== which || !now.stands) return false;
+    if (lists === null || lists.workspaces === null) { noList(which); return false; }
+    listed = '';
+    lost = null;
+    workspacesIn(which, lists);
+    return true;
+}
+/** Where this window's list comes from. `stands`: it is connected to that machine and sees all of it, so the last list is the one of now. */
+export function useListFrom(which: string, stands: boolean, read: (() => Promise<Lists>) | undefined): void {
+    useLayoutEffect(() => { source = { which, stands, read }; });
+    useLayoutEffect(() => {
+        if (!stands) return undefined;
+        // What changed while it had none was told to nobody.
+        if (lost === which) void listNow(which);
+        return () => { source = null; noList(which); };
+    }, [which, stands]);
 }
 export const keptFiles = (): UnsavedFilesPort | null => port;
 

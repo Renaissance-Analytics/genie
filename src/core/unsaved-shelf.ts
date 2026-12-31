@@ -25,8 +25,11 @@ export interface UnsavedPlace { readonly machine: string; readonly workspaceId: 
 /** `goneSince`: its workspace was not in the machine's list then, nor since. `told`: the person has closed the notice that named it. */
 export interface UnsavedEdit extends UnsavedFile, UnsavedPlace { readonly id: string; readonly at: number; readonly goneSince?: number; readonly told?: true }
 
-/** One edit of a workspace that has been gone for LEFT_OVER_MS, without its text. */
-export interface LeftOver extends UnsavedPlace { readonly id: string; readonly path: string; readonly at: number }
+/**
+ * One edit that is left over, without its text. `known`: its machine's list of workspaces is read, and the workspace has not been in it for
+ * LEFT_OVER_MS. Otherwise there is no such list now (not connected, not read since the start, or it could not be read), and the edit is that old.
+ */
+export interface LeftOver extends UnsavedPlace { readonly id: string; readonly path: string; readonly at: number; readonly known: boolean }
 
 /** How it stands with a panel's files: which are not on disk and why, and which have another unsaved version waiting. */
 export interface ShelfAnswer {
@@ -110,6 +113,8 @@ export class UnsavedShelf {
     readonly #due = new Set<Held>();
     /** Those the person was told of, also where the disk refused to note it. */
     readonly #told = new Set<Held>();
+    /** Which machine's list each window has as it is now. */
+    readonly #lists = new Map<string, string>();
     #dueSaid = '[[],[]]';
     readonly #disk: UnsavedDisk;
     readonly #options: ShelfOptions;
@@ -221,14 +226,18 @@ export class UnsavedShelf {
             }
             this.#remove(held);
         }
+        this.#sayDue();
         this.#options.changed?.();
     }
 
     /**
      * All the workspaces a machine has, from a list that was read whole. Once one is not among them for LEFT_OVER_MS, its edits are named to
      * the person (`due`), and stay until `removeLeftOver`; those of one that is there have no limit.
+     * `null`: window `from` has no such list any more. Not known is not gone.
      */
-    workspaces(machine: string, there: readonly string[]): void {
+    workspaces(machine: string, there: readonly string[] | null, from = 'page'): void {
+        if (there === null) { if (this.#lists.get(from) === machine) this.noList(from); return; }
+        this.#lists.set(from, machine);
         const now = this.#now();
         for (const held of this.#of(machine)) {
             this.#due.delete(held);
@@ -242,9 +251,15 @@ export class UnsavedShelf {
         this.#sayDue();
     }
 
-    /** The edits of workspaces that have been gone for LEFT_OVER_MS, on every machine. */
+    /** That window has no machine's list any more. */
+    noList(from: string): void {
+        this.#lists.delete(from);
+        this.#sayDue();
+    }
+
+    /** What is left over, on every machine. */
     leftOver(): LeftOver[] {
-        return [...this.#due].map(({ edit: { id, machine, workspaceId, path, at } }) => ({ id, machine, workspaceId, path, at }))
+        return this.#left().map(({ held: { edit: { id, machine, workspaceId, path, at } }, known }) => ({ id, machine, workspaceId, path, at, known }))
             .sort((a, b) => a.workspaceId.localeCompare(b.workspaceId) || a.path.localeCompare(b.path));
     }
 
@@ -254,10 +269,13 @@ export class UnsavedShelf {
         this.#sayDue();
     }
 
-    /** The person gives up these, by the ids of `leftOver`. One whose workspace is there again by now, or that a panel shows, stays. How many went. */
-    removeLeftOver(ids: readonly string[]): number {
-        const going = [...this.#due].filter((h) => ids.includes(h.edit.id));
-        for (const held of going) this.#remove(held);
+    /**
+     * The person gives up these, by the ids of `leftOver`, and `how` says what they were told: that the workspace is gone, or that it could not
+     * be checked. What is not so any more stays, as does one whose workspace is there again or that a panel shows. How many went.
+     */
+    removeLeftOver(ids: readonly string[], how: 'checked' | 'unchecked' = 'checked'): number {
+        const wanted = new Set(ids), going = this.#left().filter(({ held, known }) => known === (how === 'checked') && wanted.has(held.edit.id));
+        for (const { held } of going) this.#remove(held);
         this.#sayDue();
         if (going.length > 0) this.#options.changed?.();
         return going.length;
@@ -341,9 +359,18 @@ export class UnsavedShelf {
         this.#held.set(edit.id, held);
     }
 
+    #left(): { readonly held: Held; readonly known: boolean }[] {
+        const read = new Set(this.#lists.values()), now = this.#now();
+        return [...this.#held.values()].flatMap((held) => {
+            const known = read.has(held.edit.machine);
+            if (held.panel !== null || held.writing !== null || (known ? !this.#due.has(held) : now - (held.edit.goneSince ?? held.edit.at) < LEFT_OVER_MS)) return [];
+            return [{ held, known }];
+        });
+    }
+
     #sayDue(): void {
         const news = [...this.#due].filter((h) => h.edit.told !== true && !this.#told.has(h));
-        const paths = [...new Set(news.map((h) => h.edit.path))].sort(), said = JSON.stringify([paths, [...this.#due].map((h) => h.edit.id).sort()]);
+        const paths = [...new Set(news.map((h) => h.edit.path))].sort(), said = JSON.stringify([paths, this.#left().map(({ held, known }) => `${held.edit.id} ${known}`).sort()]);
         if (said === this.#dueSaid) return;
         this.#dueSaid = said;
         this.#options.due?.(paths);

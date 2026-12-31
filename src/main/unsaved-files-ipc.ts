@@ -29,7 +29,7 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         live.set(sender.id, sender);
         if (known.has(sender.id)) return;
         known.add(sender.id);
-        const gone = () => { live.delete(sender.id); shelf.release((p) => p.startsWith(`${sender.id}:`)); };
+        const gone = () => { live.delete(sender.id); shelf.noList(String(sender.id)); shelf.release((p) => p.startsWith(`${sender.id}:`)); };
         sender.on('render-process-gone', gone);
         sender.once('destroyed', () => { known.delete(sender.id); gone(); });
     };
@@ -39,7 +39,8 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         knows(sender);
         return `${sender.id}:${panel}`;
     };
-    ipcMain.on('genie:unsaved-files-here', (event) => { knows(event.sender); });
+    // A page that loads has read no list of workspaces yet, whatever the one before it had.
+    ipcMain.on('genie:unsaved-files-here', (event) => { knows(event.sender); shelf.noList(String(event.sender.id)); });
     ipcMain.on('genie:unsaved-files-answer', (event, id, value) => { answered(event.sender.id, id, value); });
     // The window waits for these two, and Electron sends the FIRST `returnValue` that is set: it is set once, at the end, whatever was sent.
     const answers = (none: unknown, answer: (sender: Sender, ...args: unknown[]) => unknown) => (event: { readonly sender: Sender; returnValue: unknown }, ...args: unknown[]): void => {
@@ -69,9 +70,11 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         if (at === null || panel === null || typeof raw !== 'object' || raw === null) return;
         shelf.notHanded(at, panel, Object.fromEntries(Object.entries(raw).filter((one): one is [string, NotHanded] => one[0] !== '' && (one[1] === 'late' || one[1] === 'document'))));
     });
-    ipcMain.on('genie:unsaved-files-workspaces', (_event, machine, there) => {
-        // Taken whole or not at all: one that is missing here counts as gone.
-        if (isText(machine) && Array.isArray(there) && there.every(isText)) shelf.workspaces(machine, there);
+    ipcMain.on('genie:unsaved-files-workspaces', (event, machine, there) => {
+        // Taken whole or not at all: one that is missing here counts as gone. `null`: that window has no list now.
+        if (!isText(machine) || (there !== null && !(Array.isArray(there) && there.every(isText)))) return;
+        knows(event.sender);
+        shelf.workspaces(machine, there, String(event.sender.id));
     });
     ipcMain.handle('genie:unsaved-files-list', (_event, machine, workspaceId) => (isText(machine) ? shelf.unsaved(machine, isText(workspaceId) ? workspaceId : undefined) : []));
     ipcMain.handle('genie:unsaved-files-let-go', (_event, machine, workspaceId) => {
@@ -81,6 +84,6 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         shelf.letGo(machine, named);
     });
     ipcMain.handle('genie:unsaved-files-left-over-list', () => shelf.leftOver());
-    ipcMain.handle('genie:unsaved-files-left-over-remove', (_event, ids) => shelf.removeLeftOver(texts(ids)));
+    ipcMain.handle('genie:unsaved-files-left-over-remove', (_event, ids, how) => shelf.removeLeftOver(texts(ids), how === 'unchecked' ? 'unchecked' : 'checked'));
     return () => [...live.values()];
 }
