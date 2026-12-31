@@ -9,6 +9,7 @@ import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
+import type { LocalProtocolState } from '../src/renderer/local-session.js';
 
 /**
  * WHAT CAME DURING DO NOT DISTURB IS THERE WHEN IT GOES OFF (Tynn #1768; the owner, 2026-12-31: "approval requests need to appear
@@ -33,7 +34,11 @@ function hostWith(first: DeckItem[]) {
     const estate = (deckItems: DeckItem[]): GenieSnapshot => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }] as never, agents: [row], deckItems });
     let push: (s: GenieSnapshot) => void = () => {}, tell: (d: FeatureData) => void = () => {};
     let yes: (d: FeatureData) => void = () => {}, no: (e: Error) => void = () => {};
+    let link: LocalProtocolState = { phase: 'ready', reason: null, revision: 0 };
+    const heard = new Set<() => void>();
+    const is = (next: Partial<LocalProtocolState>) => { link = { ...link, ...next }; for (const l of [...heard]) l(); };
     const bridge = {
+        localProtocol: { state: () => link, onState: (l: () => void) => { heard.add(l); return () => { heard.delete(l); }; }, retry: () => {} },
         snapshot: async () => estate(first), subscribe: (l: typeof push) => { push = l; return () => {}; },
         agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
         features: { ...NO_FEATURES, snapshot: () => new Promise<FeatureData>((a, b) => { yes = a; no = b; }), subscribe: (l: typeof tell) => { tell = l; return () => {}; }, act: () => new Promise(() => {}) },
@@ -43,6 +48,9 @@ function hostWith(first: DeckItem[]) {
         items: (next: DeckItem[]) => act(async () => { push(estate(next)); }),
         settings: (d: FeatureData) => act(async () => { yes(d); }),
         refuse: () => act(async () => { no(new Error('the settings cannot be read')); }),
+        /** The line drops with every call still open on it, and is made again. */
+        drops: () => act(async () => { is({ phase: 'starting' }); no(new Error('the line closed')); }),
+        back: () => act(async () => { is({ phase: 'ready', revision: link.revision + 1 }); }),
         turned: (on: boolean) => act(async () => { tell(dnd(on)); }),
     };
 }
@@ -93,6 +101,19 @@ describe('a window that is loaded while Do Not Disturb is on', () => {
         expect(column().approvals).toBe(2);
         await host.turned(false);
         expect(column().approvals).toBe(3);
+    });
+
+    it('the line drops before the settings came: they are waited for, and asked for again', async () => {
+        const host = hostWith([asks(1), HOSTS]);
+        await open(host);
+        await host.drops();
+        expect(column()).toEqual(NOTHING);
+        await host.back();
+        expect(column()).toEqual(NOTHING);
+        await host.settings(dnd(true));
+        expect(column()).toEqual(NOTHING);
+        await host.turned(false);
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
     });
 
     it('the window goes to another computer: nothing pops before that one’s settings are there', async () => {

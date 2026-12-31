@@ -21,8 +21,9 @@ import { deckBand, type DeckItem } from './deck.js';
  * - THEY NEVER EXPIRE. A toast leaves when its request leaves the snapshot: answered here, in the chat, on another device,
  *   cancelled, or swept by the queue's own timeout. Nothing here puts one off.
  * - DO NOT DISTURB (Settings → General, `do_not_disturb`): nothing pops; a request that arrives meanwhile waits on its
- *   agent's row, and turning DND off does not throw that backlog at the person — the question window's rule
- *   (main/question-window.ts), and Genie 1's.
+ *   agent's row, and is a toast like any other when it goes off, by hand or on its schedule (Tynn #1768; the owner, 2026-12-31:
+ *   "approval requests need to appear after coming out of DND just like FTQ does"). The question window does the same
+ *   (main/question-window.ts). What stood before it went on stays.
  */
 
 /** How many of Genie's own notices, and of its alerts, are drawn before "+N more". */
@@ -73,7 +74,7 @@ export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TO
 export interface ToastState {
     /** Every approval id seen so far, so an arrival is told from a request that was already there. */
     readonly seen: readonly string[];
-    /** Arrived while Do Not Disturb was on: never toasted, waiting on its agent's row. */
+    /** Arrived while Do Not Disturb is on: waiting on its agent's row, and a toast when it goes off (Tynn #1768). */
     readonly held: readonly string[];
     /** "+N more" opened: every toast drawn. */
     readonly expanded: boolean;
@@ -93,7 +94,7 @@ export function toastReducer(state: ToastState, event: ToastEvent): ToastState {
             const ids = toastable(event.items).map((i) => i.id);
             const present = new Set(ids);
             const arrivals = ids.filter((id) => !state.seen.includes(id));
-            const held = [...state.held.filter((id) => present.has(id)), ...(event.dnd ? arrivals : [])];
+            const held = event.dnd ? [...state.held.filter((id) => present.has(id)), ...arrivals] : [];
             const shownCount = ids.filter((id) => !held.includes(id)).length;
             // An expansion over a stack that fits is nothing: it folds away, so a later arrival starts collapsed.
             const expanded = state.expanded && shownCount > APPROVAL_LIMIT;

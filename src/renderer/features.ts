@@ -409,7 +409,8 @@ export interface FeatureData {
     readonly services: { instances: readonly ServiceView[]; /** Docker being started, or why it is down (Tynn #1156, core/docker-keeper.ts); absent = it answers, or nothing has needed it. */ docker?: DockerView | null; adding: ServiceAdding | null; logs?: ServiceLogs | null; updating?: { serviceId: string; image: string; note: string; dependents: readonly string[] } | null } | null;
     readonly toolchain: ToolchainSection | null;
     readonly inbox: InboxSection | null;
-    readonly settings: { values: Readonly<Record<string, boolean | string>> | null };
+    /** `values` null = this window has none; with `waiting` the host has not answered yet, without it they cannot be read (Tynn #1715). */
+    readonly settings: { values: Readonly<Record<string, boolean | string>> | null; waiting?: true };
     /** The Genie Browser: the page it shows (each .gen site at its own https origin), this machine's sites, and its history. */
     readonly browser: { url: string | null; routes: readonly GenRoute[]; canGoBack: boolean; canGoForward: boolean; /** The host the last address off the dev sites opened in the person's browser for (Tynn #741). */ handedOff?: string | null };
     readonly remote: RemoteSection | null;
@@ -470,7 +471,20 @@ export function forgetNumber(current: FeatureData): FeatureData {
  */
 export function forgetHost(current: FeatureData): FeatureData {
     const { atWork: _itsWork, ...rest } = forgetNumber(current);
-    return { ...rest, settings: { values: null } };
+    return { ...rest, settings: { values: null, waiting: true } };
+}
+
+/** The host was asked and has no answer to give: what waited for its settings waits no longer (Tynn #1715). */
+export function settingsUnread(current: FeatureData): FeatureData {
+    return current.settings.waiting ? { ...current, settings: { values: null } } : current;
+}
+
+/**
+ * WHETHER A CARD THAT COMES NOW WAITS (Tynn #1715): Do Not Disturb is on, or this window cannot know yet, as just after a reload, where
+ * the items can be there before the settings. Settings that cannot be read hold nothing: an approval is not hidden on a guess.
+ */
+export function cardsWait(settings: FeatureData['settings']): boolean {
+    return settings.waiting === true || settings.values?.do_not_disturb === true;
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
