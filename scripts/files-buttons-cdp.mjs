@@ -198,7 +198,8 @@ try {
         };
     }, PANEL);
     check(await click(p, '[data-action="show-changed"]') && await has(p, '[data-changed-groups]'), '9a-CONTROL-the-foot-opens-the-changed-files');
-    const counts = await atBoth(p, '9-one-number-of-changed-files', counted);
+    // In a narrow panel the list folds away: the foot brings it back, as a person would.
+    const counts = await atBoth(p, '9-one-number-of-changed-files', async () => { if (!(await has(p, '[data-changed-groups]', 500))) await click(p, '[data-action="show-changed"]') && await has(p, '[data-changed-groups]'); return counted(); });
     check(counts.every((c) => c.groups.includes('you') && c.groups.includes('?')), '9b-CONTROL-yours-and-some-nobody-reported', words(counts));
     check(counts.every((c) => c.files > 1 && c.top === c.files && c.foot === c.files), '9-one-number-at-the-top-and-at-the-foot', words(counts));
 } catch (error) {
