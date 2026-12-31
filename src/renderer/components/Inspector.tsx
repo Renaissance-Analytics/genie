@@ -1,5 +1,6 @@
 import { Button, CodeView, Icon, JsonEditor } from '@particle-academy/react-fancy';
 import type { InspectorContent } from '../../core/inspector.js';
+import { HostButton } from './HostButton.js';
 import type { DiffHeader } from '../../core/agent-view.js';
 import { Comparison } from './Comparison.js';
 
@@ -31,15 +32,17 @@ export interface InspectorProps {
     filesRoute?: string | null | undefined;
     onNavigate?: ((route: string) => void) | undefined;
     /** The footer door `Revert this edit` — puts the call's own before-text back; absent = no door. */
-    onRevert?: (() => void) | undefined;
-    /** What the last revert did (`reverted src/a.ts`) or why not; `null` = nothing attempted. */
+    onRevert?: (() => unknown) | undefined;
+    /** Which edit that is. */
+    revertOf?: string | undefined;
+    /** What the last revert did (`reverted src/a.ts`); `null` = nothing done. Why not is said at its button. */
     revertOutcome?: string | null | undefined;
 }
 
 /** `14:08:31`, in the viewer's own locale. */
 const clock = (at: number | null): string | null => (at === null ? null : new Date(at).toLocaleTimeString(undefined, { hour12: false }));
 
-export function Inspector({ content, onClose, embedded = false, header = null, filesRoute = null, onNavigate, onRevert, revertOutcome = null }: InspectorProps) {
+export function Inspector({ content, onClose, embedded = false, header = null, filesRoute = null, onNavigate, onRevert, revertOf, revertOutcome = null }: InspectorProps) {
     return (
         <aside
             data-inspector={content.kind}
@@ -109,7 +112,7 @@ export function Inspector({ content, onClose, embedded = false, header = null, f
             {(content.kind === 'diff' || content.kind === 'unified') && (filesRoute || onRevert) ? (
                 <div className="flex h-8 shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-3">
                     {filesRoute ? <Button size="xs" type="button" data-action="open-in-files" data-nav={filesRoute} onClick={() => onNavigate?.(filesRoute)} className="text-[11px] text-[var(--fg-2)]">Open in workspace files</Button> : null}
-                    {onRevert ? <Button size="xs" type="button" data-action="revert-edit" onClick={onRevert} className="text-[11px] text-[var(--fg-2)]">Revert this edit</Button> : null}
+                    {onRevert ? <HostButton action="files.revert" of={revertOf} size="xs" type="button" data-action="revert-edit" busyWords="Reverting…" run={onRevert} className="text-[11px] text-[var(--fg-2)]">Revert this edit</HostButton> : null}
                     {revertOutcome ? <span data-revert-outcome="" className="min-w-0 truncate font-mono text-[10px] text-[var(--fg-4)]">{revertOutcome}</span> : null}
                 </div>
             ) : null}
