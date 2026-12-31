@@ -2,7 +2,7 @@ import { HostButton, NO_ANSWER_MS, type HostAsk } from './HostButton.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
-import { accountLine } from '../../core/account-move.js';
+import { accountLine, MOVE_NOW_TITLE } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
 import { outputViewObserver } from '../terminal-output-view.js';
@@ -584,7 +584,7 @@ function AgentViewBody({
     // arrives after the touch is shown beside that control (`controlOutcome`), not only in the line under the header.
     const [ownSettingsSection, setOwnSettingsSection] = useState<SettingsSection | null>(null);
     const [touched, setTouched] = useState<{ control: SettingsControl; before: string | null } | null>(null);
-    useEffect(() => { setOwnSettingsSection(null); setTouched(null); }, [agent.id]);
+    useEffect(() => { setOwnSettingsSection(null); setTouched(null); }, [agent.id, settingsSectionProp]);
     const budgetLimit = ops?.budgetUsd ?? null;
     const plan = planFor(session);
     // The plan's steps (the board): from the latest plan update in the rows; null keeps the step/of line alone.
@@ -648,10 +648,13 @@ function AgentViewBody({
     // THE TERMINAL BLOCK (the board's blind state): an observed agent's column carries its Take Over window's facts.
     const termBlock = agent.fidelity === 'observed' && takeOver ? takeOver : null;
 
-    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
-    // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, restarting: session.account.restarting }) : null;
-    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
+    // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell: also that it moves once
+    // it is quiet, with its next work, or when its helpers are done (Tynn #1643, #1542), for which nothing in the bar moves: `Move now` is in
+    // that menu then. A move under way, a restart or an account it stays on asks for the person's attention, and stays in the bar.
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, holds: session.account.movesTo?.holds, restarting: session.account.restarting }) : null;
+    /** Its helpers or its commands hold the move (Tynn #1542), and this window can have it moved now. */
+    const moveHeld = agent.fidelity === 'declared' && onMoveNow && session?.account?.movesTo?.holds && !session.account.stays && !session.account.restarting ? () => onMoveNow(agent.id) : null;
+    const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && (!session.account.movesTo || session.account.movesTo.whenQuiet || session.account.movesTo.withWork || session.account.movesTo.holds) && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
     // body under a tab strip that does not contain the selected tab.
@@ -905,8 +908,8 @@ function AgentViewBody({
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
-                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen.
-                        <span data-account-line="" className="flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
+                        // truncate (every word in their tooltip); the buttons never shrink, so they wrap whole and stay on screen. Drawn, it stands apart from the icons.
+                        <span data-account-line="" className={`flex min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 ${accountInMenu ? '' : 'px-1.5'}`}>
                         {session?.account ? (
                             // THE ACCOUNT IT IS REALLY ON (Tynn #1084), each step of a move to another (Tynn #1248), or that it STAYS and why.
                             <span data-agent-runs-on={session.account.id} data-moves-to={session.account.movesTo?.id} data-restarting={session.account.restarting ? 'true' : undefined} data-stays={session.account.stays ? 'true' : undefined}
@@ -918,6 +921,9 @@ function AgentViewBody({
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
                                     : accountSaid!.words}
                             </span>
+                        ) : null}
+                        {moveHeld && !accountInMenu ? (
+                            <HostButton action="accounts.move-now" of={agent.id} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={moveHeld}>Move now</HostButton>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
                             // It does not move by itself: Restart starts it FRESH there, asked first (MoveFreshConfirm).
@@ -985,7 +991,7 @@ function AgentViewBody({
                                     className={actions.openTerminal ? `${BAR_ACTION} bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] hover:text-white` : BAR_ACTION}
                                 />
                             ) : null}
-                            <HostMenu asks={menu.map((item) => askOf(item.id, agent.id, session?.startedAt))}>{({ busy }) => <Dropdown placement="bottom-end">
+                            <HostMenu asks={[...menu.map((item) => askOf(item.id, agent.id, session?.startedAt)), ...(moveHeld && accountInMenu ? [{ action: 'accounts.move-now' as const, of: agent.id }] : [])]}>{({ busy }) => <Dropdown placement="bottom-end">
                                 <Dropdown.Trigger>
                                     <Button size="xs" labelClassName="contents" type="button" data-action="agent-more" aria-label="More operations" aria-busy={busy ? true : undefined} title="More" className={BAR_ACTION}>
                                         <Icon name={busy ? 'loader' : 'ellipsis'} size="xs" className={busy ? 'animate-spin' : ''} />
@@ -993,6 +999,11 @@ function AgentViewBody({
                                 </Dropdown.Trigger>
                                 <Dropdown.Items>
                                     {accountInMenu ? <p data-menu-account="" title={accountInMenu.title} className="border-b border-[var(--border-1)] px-3 py-1.5 text-[11px] text-[var(--fg-3)]">{accountInMenu.words}</p> : null}
+                                    {moveHeld && accountInMenu ? (
+                                        <HostItem action="accounts.move-now" of={agent.id} run={moveHeld}>
+                                            <span data-menu-move-held="" className="flex flex-col"><span>Move now</span><span className="text-[11px] text-[var(--fg-4)]">What it runs is stopped, and it starts that again</span></span>
+                                        </HostItem>
+                                    ) : null}
                                     {menu.map((item) => (
                                         <HostItem key={item.id} {...askOf(item.id, agent.id, session?.startedAt)} danger={item.danger} run={() => act(item.id)}>
                                             <span className="flex flex-col"><span>{item.label}</span><span className="text-[11px] text-[var(--fg-4)]">{item.hint}</span></span>
@@ -1242,7 +1253,7 @@ function AgentViewBody({
                             tui: onTakeOver !== undefined,
                             appWakeCap: ops?.onSetAppWakeCap !== undefined,
                         });
-                        const shown = settingsSectionShown(sections, settingsSectionProp ?? ownSettingsSection);
+                        const shown = settingsSectionShown(sections, ownSettingsSection ?? settingsSectionProp);
                         const has = new Set(sections.find((s) => s.id === shown)?.controls ?? []);
                         const beside = controlOutcome(touched, ops?.lastOutcome ?? null);
                         const outcomeFor = (c: SettingsControl) => (beside?.control === c ? <span data-control-outcome={c} className="ml-2 text-[var(--fg-2)]">{beside.text}</span> : null);
