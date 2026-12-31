@@ -8,7 +8,11 @@ import { PinMessage } from './PinMessage.js';
 
 const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 type OpenMail = ((messageId: string) => void) | undefined;
-const receiptOf = (m: MailRow) => <span data-mail-receipt={m.delivered ? 'delivered' : 'waiting'} className="shrink-0 text-[var(--fg-4)]">{m.delivered ? 'Delivered' : 'Waiting'}</span>;
+/** Whether it arrived, in the words of the line that counts them. */
+const receiptOf = (m: MailRow) => {
+    const refused = !m.delivered && m.reason !== undefined && m.reason !== '';
+    return <span data-mail-receipt={m.delivered ? 'delivered' : refused ? 'refused' : 'waiting'} className={`shrink-0 ${refused ? 'text-[var(--warning)]' : 'text-[var(--fg-4)]'}`}>{m.delivered ? 'Delivered' : refused ? 'Not delivered' : 'Waiting'}</span>;
+};
 const refusalOf = (m: MailRow) => (!m.delivered && m.reason ? <p data-mail-refusal={m.mailId ?? m.id} className="m-0 text-[12px] text-[var(--warning)] [overflow-wrap:anywhere]">{personLine(m.reason)}</p> : null);
 
 /**
@@ -46,10 +50,10 @@ function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: st
         </span>
     );
     return (
-        <li data-mail-entry={mailId} className="min-w-0">
+        <li data-mail-entry={mailId} {...(m.delivered ? { title: 'Delivered' } : {})} className="min-w-0">
             <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
                 {onOpenMail ? (
-                    <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)}
+                    <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} title={`${m.delivered ? 'Delivered. ' : ''}Open this message in the AgentInbox`} onClick={() => onOpenMail(mailId)}
                         className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : 'h-6'}`}>{says}</Button>
                 ) : <div className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap">{says}</div>}
                 {m.delivered ? null : receiptOf(m)}
