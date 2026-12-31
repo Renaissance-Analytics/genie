@@ -44,7 +44,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -103,7 +103,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({
     id: a.id, workspaceId: a.ws, provider: 'codex', name: a.name, instructions: null, threadId: null,
     createdAt: nowIso, lastUsedAt: null, mode: 'manual', accessScope: 'none',
 })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', whats_new_seen_version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 // The notices, as genie-host keeps them. The titles are as a tree WITHOUT the fix wrote them (an address first), so the
 // before-shots show the owner's screen; with the fix a kept title still carries one, and check 3 proves what is drawn.
@@ -132,7 +132,7 @@ const secAlert = (n, kind, title, severity, at, over = {}) => ({ projects: ['pro
 const SEVERAL = [
     { alert: secAlert(21, 'secret-scanning', 'Cloud access key in a deploy script', 'critical', RUN_BEGAN - 2 * 60_000), why: 'A secret was leaked. Revoke it where it was issued.' },
     { alert: secAlert(22, 'code-scanning', 'Uncontrolled data used in path expression in the upload handler', 'high', RUN_BEGAN - 3 * 3_600_000, { hands: HAD, handled: { by: 'tynn', verb: 'needs-person', note: 'the fix changes the public API, choose which version ships it', at: RUN_BEGAN - 3_600_000 } }), why: 'tynn needs you: the fix changes the public API, choose which version ships it' },
-    { alert: secAlert(23, 'dependabot', 'Regular expression denial of service in url-parse', 'medium', RUN_BEGAN - 25 * 3_600_000, { hands: HAD }), why: 'Still open on GitHub a day after it arrived.' },
+    { alert: secAlert(23, 'dependabot', 'Regular expression denial of service in url-parse', 'medium', RUN_BEGAN - 25 * 3_600_000, { hands: HAD }), why: 'Still open on GitHub. It arrived' },
 ];
 const SEC_UNOFFERED = secAlert(24, 'dependabot', 'Prototype pollution in deep-merge', 'high', RUN_BEGAN - 2 * 3_600_000);
 const SEC_GROUP = `${SEC}asking`;

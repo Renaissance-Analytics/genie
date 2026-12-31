@@ -13,7 +13,7 @@ import { PlanHover } from './PlanHover.js';
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
-import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
+import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedSaid, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import type { MailSignal } from '../../core/mail-signals.js';
 import { MailSignalLayer } from './MailSignalLayer.js';
@@ -1092,7 +1092,7 @@ export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount,
     const providers = [...new Set([...Object.keys(limits), ...(accounts?.providers.map((v) => v.provider) ?? [])])].sort();
     if (providers.length === 0) return null;
     return (
-        <div data-rate-limits="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
+        <div data-rate-limits="" className="flex min-w-0 items-center gap-x-1.5">
             {providers.map((p) => {
                 const view = viewOf(p);
                 if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;
@@ -1122,7 +1122,7 @@ function RateLimitPill({ provider, limit, now }: { provider: string; limit: Head
                     data-level={level}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label={refreshed ? `${name} rate limits: refreshed` : `${name} rate limits: ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}`}
+                    aria-label={refreshed ? `${name} rate limits: refreshed` : `${name} rate limits: ${usedSaid(tight)} ${windowWords(tight.window)}`}
                     // Enter and Space toggle here and cancel the click the browser would add, so one key press is one toggle.
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
                     className={`gap-1 hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''}`}

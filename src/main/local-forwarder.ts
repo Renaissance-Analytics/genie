@@ -22,8 +22,8 @@ export interface Forwarder {
     close(): Promise<void>;
 }
 
-/** A conversation with pictures in it is large; more than this is none. */
-const MAX_BYTES = 256 * 1_048_576;
+/** In bytes. A conversation with pictures in it is large; more than this is none. A line holds a whole answer at the most. */
+const LIMITS = { request: 256 * 1_048_576, line: 32 * 1_048_576 };
 const digest = (text: string): Buffer => createHash('sha256').update(text).digest();
 
 function say(res: ServerResponse, status: number, message: string): void {
@@ -33,35 +33,45 @@ function say(res: ServerResponse, status: number, message: string): void {
 }
 
 /** The whole of a request. `null`: too large, or not text. */
-async function whole(req: IncomingMessage): Promise<string | null> {
+async function whole(req: IncomingMessage, most: number): Promise<string | null> {
     const parts: Buffer[] = [];
     let size = 0;
-    for await (const part of req as AsyncIterable<Buffer>) { size += part.length; if (size > MAX_BYTES) return null; parts.push(part); }
+    for await (const part of req as AsyncIterable<Buffer>) { size += part.length; if (size <= most) parts.push(part); }
+    // Read to its end, though not kept: broken off, Codex would see no answer but a broken connection.
+    if (size > most) return null;
     try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(parts)); } catch { return null; }
 }
 
 /** The answer, on as it comes. With groups of tools taken apart, a line is held until it is whole. */
-function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<string, ToolGroup>): void {
+function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<string, ToolGroup>, longest: number): void {
     // Broken off there is broken off here: Codex must not take half an answer for a whole one.
     answer.on('error', () => { res.destroy(); });
-    answer.on('aborted', () => { res.destroy(); });
+    answer.on('close', () => { if (!answer.complete) res.destroy(); });
     if (groups.size === 0 || !/^text[/]event-stream/i.test(answer.headers['content-type'] ?? '')) { answer.pipe(res); return; }
-    let rest: Buffer = Buffer.alloc(0);
+    let held: Buffer[] = [], size = 0;
+    // What the server sends can make this throw (nested without measure), and here nobody else catches it.
+    const guarded = (run: () => void): void => { try { run(); } catch { res.destroy(); answer.destroy(); } };
+    // Whole lines are whole characters. One without a call goes on as its own bytes.
+    const done = (lines: Buffer): Buffer => (lines.includes('"function_call"') ? Buffer.from(lines.toString('utf8').split('\n').map((line) => giveBack(line, groups)).join('\n')) : lines);
     answer.on('data', (part: Buffer) => {
-        rest = rest.length === 0 ? part : Buffer.concat([rest, part]);
-        const end = rest.lastIndexOf(10) + 1;
-        if (end === 0) return;
-        const lines = rest.subarray(0, end);
-        rest = rest.subarray(end);
-        // Whole lines are whole characters. One without a call goes on as its own bytes.
-        const out = lines.includes('"function_call"') ? Buffer.from(lines.toString('utf8').split('\n').map((line) => giveBack(line, groups)).join('\n')) : lines;
-        if (!res.write(out)) { answer.pause(); res.once('drain', () => { answer.resume(); }); }
+        guarded(() => {
+            const end = part.lastIndexOf(10) + 1, rest = part.subarray(end);
+            if (end > 0) {
+                const lines = done(Buffer.concat([...held, part.subarray(0, end)]));
+                held = []; size = 0;
+                if (!res.write(lines)) { answer.pause(); res.once('drain', () => { answer.resume(); }); }
+            }
+            size += rest.length;
+            if (size > longest) throw new Error('a line without an end');
+            if (rest.length > 0) held.push(rest);
+        });
     });
-    answer.on('end', () => { if (answer.complete) res.end(rest); else res.destroy(); });
+    answer.on('end', () => { guarded(() => { if (answer.complete) res.end(done(Buffer.concat(held))); else res.destroy(); }); });
 }
 
-export async function startForwarder({ to, server, roots }: { readonly to: string; readonly server: LocalServer; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }): Promise<Forwarder> {
-    const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`);
+export async function startForwarder({ to, server, serverKey, roots, limits, system = process.platform, log }: { readonly to: string; readonly server: LocalServer; /** The key a person saved for THIS address (main/model-servers.ts). */ readonly serverKey?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[]; readonly limits?: Partial<typeof LIMITS>; /** Where the agent's commands run. */ readonly system?: NodeJS.Platform; readonly log?: (line: string) => void }): Promise<Forwarder> {
+    const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`), most = { ...LIMITS, ...limits };
+    const noted = new Set<string>();
 
     const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         if (!timingSafeEqual(digest(req.headers.authorization ?? ''), right)) { say(res, 401, 'This address is for one agent of Genie only.'); return; }
@@ -69,22 +79,25 @@ export async function startForwarder({ to, server, roots }: { readonly to: strin
         if (path === null) { say(res, 404, 'Genie carries nothing else to this server.'); return; }
         let body: Buffer | null = null, groups: ReadonlyMap<string, ToolGroup> = new Map();
         if (path === '/v1/responses') {
-            const text = req.headers['content-encoding'] === undefined ? await whole(req) : null;
+            const text = req.headers['content-encoding'] === undefined ? await whole(req, most.request) : null;
             if (text === null) { say(res, 413, 'Genie could not read this request.'); return; }
-            const carried = carryRequest(text, server);
+            const carried = carryRequest(text, server, system);
             if (!carried.ok) { say(res, 422, carried.reason); return; }
             body = Buffer.from(carried.body, 'utf8');
             groups = carried.groups;
+            for (const line of [carried.note, carried.late]) if (line !== undefined && !noted.has(line)) { noted.add(line); log?.(line); }
         }
-        const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
+        const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(serverKey === undefined ? {} : { authorization: `Bearer ${serverKey}` }), ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
         const up = openLocal(target + path, { method: req.method ?? 'POST', headers, ...(roots === undefined ? {} : { roots }) }, (answer) => {
             const status = answer.statusCode ?? 502;
             // Codex would follow it, with the whole conversation.
             if (status >= 300 && status < 400) { answer.resume(); say(res, 502, 'The server sends on to another address. Genie does not follow.'); return; }
             const { 'content-type': type } = answer.headers;
+            // Codex may be told only what is a status: anything else would throw, and here nobody else catches it.
+            if (!(status >= 200 && status <= 599)) { answer.destroy(); say(res, 502, 'The server gave no answer that can be read.'); return; }
             res.writeHead(status, type === undefined ? {} : { 'content-type': type });
             res.flushHeaders();
-            back(answer, res, groups);
+            back(answer, res, groups, most.line);
         });
         up.on('error', () => { say(res, 502, 'The server does not answer.'); });
         // A Stop, or Codex gone: the server need not go on.

@@ -1,6 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { accountLine, MOVE_NOW_TITLE, type MoveAfter } from '../../core/account-move.js';
+import { accountLine, type MoveAfter } from '../../core/account-move.js';
 import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
 import { countRender } from '../render-count.js';
@@ -9,6 +9,7 @@ import { providerOfProgramProblem } from '../../core/provider-program-words.js';
 import { ProviderProgramChoice, type ProviderProgramChosen } from './ProviderProgramChoice.js';
 import { ChatQueueBar } from './ChatQueueBar.js';
 import { ChatPlanLine } from './ChatPlanLine.js';
+import { ChatSwitchNow } from './ChatSwitchNow.js';
 import { ChatHelperEnd, ChatHelpers } from './ChatHelpers.js';
 import type { HelperView } from '../../core/helpers.js';
 import { Button, Icon, PromptInput, Toast, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
@@ -50,7 +51,7 @@ import { isEmptyDraft, keepChat, type ChatDraft, type ChatDraftFile } from '../.
 import type { ChatDraftKeeper } from '../../core/chat-draft-keeper.js';
 import { draftChange, typingTail } from '../../core/typing-mirror.js';
 import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/plan-pill.js';
-import { TurnStop } from './TurnStop.js';
+import { TurnStop, TurnStopPlace } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { FailureLine } from './FailureLine.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
@@ -96,7 +97,7 @@ export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
     account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
-    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
+    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
     agentId: string;
     name: string;
     fidelity: Fidelity;
@@ -723,6 +724,13 @@ function ChatFlyoutBody({
     const elsewhere = scope?.kind === 'elsewhere' ? scope.workspace : null;
     const elsewhereId = scope?.kind === 'elsewhere' ? scope.workspaceId : null;
     const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
+    /** Said in the status line, once (Tynn #1643): a line of its own is for what asks something, or says that the agent waits for room. */
+    /** Its helpers or its commands hold the move (Tynn #1542). */
+    const held = thread?.account?.holds !== undefined && thread.account.stays === undefined && thread.account.restarting !== true;
+    const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : held ? `${accountLine(thread!.account!).words}.` : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
+    const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
+    /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
+    const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
     const blocked = scope?.kind === 'blocked' ? scope.reason : null;
     const sendKey = useSendKey();
     // Resolved after mount, as the title bar's hint is: reading `navigator` while rendering is a hydration mismatch.
@@ -818,8 +826,9 @@ function ChatFlyoutBody({
             // is left alone, and Esc keeps its meaning (the Agent view's blur / Inspector / Dashboard).
             onKeyDown={(e) => { unsendOnEscape(e, grace, activeChat, (h) => putBack(h, true)); }}
             style={{ width }}
+            // A layer of its own, over the page and a hosted site (10) and under the open inbox (20): its edge to drag lay over the inbox and took presses there (Tynn #1646).
             // Folded it is not seen but keeps its size, so nothing in it is laid out or scrolled anew when it opens.
-            className={`${place === 'docked' ? 'relative' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
+            className={`${place === 'docked' ? 'relative z-15' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
         >
             {/* The left edge (Tynn #798): drag it, or arrow it, to size the dock — remembered. */}
             <div
@@ -880,20 +889,22 @@ function ChatFlyoutBody({
 
             {/* THE CONTEXT LINE: what the agent is doing, in the board's words. Absent until read — never "Idle" as a guess.
                 While a turn runs that can be stopped, `Stop this turn` sits at its end: with the turn, not under Send. */}
-            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onReplaceKey || onAccountRetry ? (
-                <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
+            {thread?.context || thread?.account || switchNow || onStopTurn || onResumeLimit || onProviderLogin || onReplaceKey || onAccountRetry ? (
+                <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex min-h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.account ? (
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
-                        <span className="flex min-w-0 items-baseline gap-2">
-                            {contextWords}
-                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
-                                title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
-                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account.holds ? { label: thread.account.label } : thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
+                        <span className={`flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
+                            {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}
+                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). Beside words that may take a second line its
+                                name gives way first, whole in the tooltip: a long one left them a column one word wide (Tynn #1643). */}
+                            <span data-chat-account="" {...(oneLine || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                                title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
+                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
                         </span>
                     ) : contextWords}
-                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className="ml-auto" /> : null}
+                    {switchNow ? <span {...(held ? { 'data-chat-account-holds': '' } : {})} className="ml-auto flex shrink-0 items-center"><ChatSwitchNow of={thread?.agentId ?? ''} held={held} words={switchNow.words} chatWidth={width} run={switchNow.run} /></span> : null}
+                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className={switchNow ? '' : 'ml-auto'} /> : switchNow ? <TurnStopPlace /> : null}
                     {onProviderLogin ? (
                         <HostButton action="agent.sign-in" of={thread?.agentId ?? ''} size="xs" labelClassName="contents"
                             type="button"
@@ -931,38 +942,22 @@ function ChatFlyoutBody({
                     ) : null}
                 </div>
             ) : null}
-            {thread?.account?.holds && !thread.account.stays && !thread.account.restarting ? (
-                // The switch was taken, and what holds it (Tynn #1542): a row of its own, the words whole.
-                <div data-chat-account-holds="" role="status" title={accountLine(thread.account).title} className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-2)] px-4 py-1.5 text-[12px] text-[var(--fg-2)]">
-                    <span className="min-w-0 flex-1">{`${accountLine(thread.account).words}.`}</span>
-                    {onSwitchNow ? <HostButton action="accounts.move-now" of={thread.agentId} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={onSwitchNow}>Move now</HostButton> : null}
-                </div>
-            ) : null}
-            {thread?.activeOut ? (
+            {thread && asks ? (
                 // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): a row of its own under the context line, the words whole (squeezed into
-                // that line it read "Spent is out…"), and under Ask me the one click to switch.
-                <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${(thread.activeOut.back && !thread.activeOut.failed) || thread.activeOut.moveNow ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
-                    <span className="min-w-0 flex-1">{thread.activeOut.words}</span>
-                    {thread.activeOut.switchTo && onSwitchAccount ? (
-                        <HostButton action="accounts.switch" of={thread.activeOut.switchTo.id} size="xs"
+                // that line it read "Spent is out…"), and under Ask me the one click to switch. The button is short, as in the title bar: the words beside it name
+                // the account, and a long name on the button left them no room (Tynn #1643).
+                <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${asks.back && !asks.failed ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
+                    <span className="min-w-0 flex-1">{asks.words}</span>
+                    {asks.switchTo && onSwitchAccount ? (
+                        <HostButton action="accounts.switch" of={asks.switchTo.id} size="xs"
                             type="button"
                             data-action="switch-account"
-                            title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                            run={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
-                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back && !thread.activeOut.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
+                            aria-label={asks.back ? 'Switch back' : `Switch to ${asks.switchTo.label}`}
+                            title={`Make ${asks.switchTo.label} the active account: every agent continues on it, on its own conversation`}
+                            run={() => onSwitchAccount(asks.switchTo!.id, ...(asks.back ? ['back' as const] : []))}
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${asks.back && !asks.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
-                            {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}
-                        </HostButton>
-                    ) : null}
-                    {thread.activeOut.moveNow && onSwitchNow ? (
-                        <HostButton action="accounts.move-now" of={thread.agentId} size="xs"
-                            type="button"
-                            data-action="switch-now"
-                            title="Restart it on the active account now: what it runs is stopped, and it is told what was cut"
-                            run={onSwitchNow}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
-                        >
-                            Switch now
+                            {asks.back ? 'Switch back' : 'Switch'}
                         </HostButton>
                     ) : null}
                 </div>
