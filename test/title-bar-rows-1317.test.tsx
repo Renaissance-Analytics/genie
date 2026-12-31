@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountsView } from '../src/core/accounts-view.js';
 import { TITLE_BAR_HEIGHT } from '../src/core/window.js';
 import { previewFullClass } from '../src/core/preview-full.js';
+import { LESS } from '../src/renderer/components/title-less.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 
 /**
@@ -110,6 +112,11 @@ describe('one row or two', () => {
         expect(tight()).toBe('names words small');
         ends = () => 180; draw({ route: 'genie://settings/4' });
         expect(tight()).toBe('');
+    });
+
+    it('what is left of the offer is its button, which does not shrink: the account’s name beside it is cut, not taken away', () => {
+        expect(readFileSync('src/renderer/components/AccountsChip.tsx', 'utf8')).toMatch(/data-accounts-active-out=""[^>]*[$][{]LESS[.]kept[}]/);
+        expect(LESS.kept).toBe('[[data-tight~=words]_&]:shrink-0');
     });
 
     it.each([[700, 'end'], [480, 'place']])('at %i the second row begins under the window’s own buttons: the first is as tall as they are', (width, second) => {
