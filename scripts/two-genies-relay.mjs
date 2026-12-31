@@ -58,7 +58,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 /** Which Codex is chosen for a Genie of a pair. `null`: none, also when this script was itself started with one chosen (an earlier row of the same run left it). */
 export function withCodex(env, codex, stub) {
-    const rest = { ...env };
+    const { GENIE2_CODEX_BINARY: _left, ...rest } = env;
     return codex === null ? rest : { ...rest, GENIE2_CODEX_BINARY: codex ?? stub };
 }
 
