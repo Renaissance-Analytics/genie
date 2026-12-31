@@ -1,3 +1,5 @@
+import { timeOrDate } from './clock-words.js';
+
 /**
  * RUNNING FLOWS AS PILLS IN THE HEADER (Tynn #707). The host says which flows are running and which just ended failed or
  * held (core/deck.ts SignalState); this decides what the header draws: a pill per running flow, a failed or held end for
@@ -33,11 +35,10 @@ export interface FlowPill {
 }
 
 /**
- * WHAT A LIMIT-PAUSED RUN SAYS (Tynn #749): never Failed or Broken. `clock` formats a time of day (HH:MM) the way the
- * surface shows times.
+ * WHAT A LIMIT-PAUSED RUN SAYS (Tynn #749): never Failed or Broken, and the day it resumes where that is not today.
  */
-export function pausedWords(resumesAtMs: number | null | undefined, clock: (ms: number) => string): string {
-    return resumesAtMs === null || resumesAtMs === undefined ? 'Paused · limit, resume time not stated' : `Paused · limit, resumes ${clock(resumesAtMs)}`;
+export function pausedWords(resumesAtMs: number | null | undefined, nowMs: number = Date.now()): string {
+    return resumesAtMs === null || resumesAtMs === undefined ? 'Paused · limit, resume time not stated' : `Paused · limit, resumes ${timeOrDate(resumesAtMs, nowMs)}`;
 }
 
 /** The words for a flow with no name of its own, or one whose name is only its id. */

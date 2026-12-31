@@ -1293,7 +1293,7 @@ function AgentViewBody({
                                             </span>
                                         ) : null}
                                         {headroom ? (
-                                            <span data-rail-headroom title={headroomTitle(headroom)} className={`font-mono ${headroom.over || headroom.leftPct < 10 ? 'text-[var(--warning)]' : ''}`}>{headroomLine(headroom, session?.account?.label ?? null)}</span>
+                                            <span data-rail-headroom title={headroomTitle(headroom)} className={`font-mono ${headroom.over || headroom.leftPct < 10 ? 'text-[var(--warning)]' : ''}`}>{headroomLine(headroom, session?.account?.label ?? null, clock())}</span>
                                         ) : null}
                                         {/* Whether this session was STARTED with Genie's MCP — the servers the host handed the driver. */}
                                         {session?.mcpServers ? (

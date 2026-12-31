@@ -40,6 +40,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/CouncilMembers.tsx': { '`weight-${c.members.indexOf(m)}`': 'open' },
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },
     'components/CouncilsPage.tsx': { 'Your reason': 'open', 'council-name': 'open', 'council-domain': 'open', 'council-subjects': 'open', 'council-kind': 'open' },
+    'components/DeployPlanCard.tsx': { '`Type ${name}`': 'confirm' },
     'components/DesignedTab.tsx': { 'data-tab-name': 'open' },
     'components/DocumentEditor.tsx': { 'Editor': 'file' },
     'components/ElevationPrompt.tsx': { 'password': 'secret' },

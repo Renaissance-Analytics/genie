@@ -793,7 +793,7 @@ function ShellBody({
     const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
     const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
     // "+N more" and "Show fewer" are lines as well.
-    const toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
+    const counted = scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length, toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + counted - 1;
     const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
     const [foot, setFoot] = useState<HTMLElement | null>(null);
     const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
@@ -1617,7 +1617,7 @@ function ShellBody({
                 </KeptTabs>
                 </OnPageContext.Provider>
                 </PageFootContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines} counted={counted}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}

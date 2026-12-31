@@ -13,6 +13,7 @@ import type { SessionHost } from './session-host.js';
 import type { SettingsStore } from './settings-store.js';
 import { startForWork } from './start-on-demand.js';
 import { startRefusal } from './workspace-ops-host.js';
+import type { HeldWakes } from './update-hold.js';
 
 /**
  * THE MAIL WAKE, IN GENIE-HOST (the host split, P3.2; the owner, 2026-10-31: "the person must never have to type for an
@@ -86,17 +87,23 @@ export function wireHostMailWake(p: {
     readonly issueWatch?: IssueWatchQueue;
     /** SAFE MODE (Tynn #386): while on, no stopped agent is started for its mail or IssueWatch's push; the notice waits. */
     readonly safeMode?: () => boolean;
+    /** An update waits: nothing is started for mail, and who it came for is started after it (Tynn #1535). */
+    readonly held?: HeldWakes;
 }): () => void {
     const reminders = new ReminderBook();
     // The host's one wake (hostAgentWake): a refusal is said in the log, and the notice waits.
     const start = p.startSession;
     const hostWake = hostAgentWake(start ? { ...p, host: { probe: (id) => p.host.probe(id), start: (record, cwd) => start(record, cwd) } } : p);
     const wake = async (agentId: string): Promise<boolean> => {
+        // One that was stopped because it was ready comes back by itself, and is told then.
+        if (p.held && !p.host.endedForShutdown(agentId as AgentId) && p.held.keep(agentId)) return false;
         const woke = await hostWake(agentId);
         if (woke.ok) return true;
         if (woke.reason !== 'no such agent' && woke.reason !== 'it has a session that is not running') p.log(woke.name ? `a notice for ${woke.name} waits: ${woke.reason}` : `a notice waits: ${woke.reason}`);
         return false;
     };
+    // Read meanwhile: nothing is left to start it for.
+    p.held?.onWake((agentId) => { if (p.inbox.unread(agentId as AgentId).length > 0 || p.issueWatch?.waits?.(agentId) === true) void wake(agentId); });
     const offMail = wireInboxPush({
         inbox: p.inbox,
         host: p.host,
