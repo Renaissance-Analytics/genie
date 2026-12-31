@@ -1117,7 +1117,7 @@ function ShellBody({
             {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
 
             {/* TYNN ENDED THIS SIGN-IN (Tynn #1587): until they sign in again or close it. */}
-            {tynnEnded.shown ? <TynnEndedBar onGo={() => onNavigate('genie://settings/tynn')} onAction={onFeature} onClose={tynnEnded.close} /> : null}
+            {tynnEnded.shown ? <TynnEndedBar waiting={tynnEnded.waiting} onGo={() => onNavigate('genie://settings/tynn')} onAction={onFeature} onClose={tynnEnded.close} /> : null}
 
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}

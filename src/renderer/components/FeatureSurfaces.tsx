@@ -23,7 +23,7 @@ import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
-import { TynnSignInByHand } from './TynnSignInByHand.js';
+import { TynnSignInByHand, WAITS_FOR_BROWSER } from './TynnSignInByHand.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
 import { Avatar, Badge, Button, Card, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
@@ -3189,6 +3189,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
 function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
     const tooOldView = useContext(TynnTooOldContext);
     const tooOld = tynn.tooOld ?? tooOldView.tooOld;
+    const waits = tynn.signInUrl !== null;
     return (
         <div data-tynn-sign-in="" className="flex flex-col gap-2 text-sm">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -3205,7 +3206,8 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
             ) : (
                 <>
                     <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
-                    <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
+                    {waits ? <span data-tynn-waiting="" role="status">{WAITS_FOR_BROWSER}</span> : null}
+                    <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>{waits ? 'Open Tynn again' : 'Open Tynn in your browser'}</ActButton></div>
                     <TynnSignInByHand url={tynn.signInUrl} onAction={onAction} />
                 </>
             )}

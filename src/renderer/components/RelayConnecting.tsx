@@ -2,7 +2,7 @@ import { Button, Icon } from '@particle-academy/react-fancy';
 import { asksSignIn, relayConnectView, type RelayConnect } from '../../core/relay-connect.js';
 import type { OwnTynnSignIn } from '../own-tynn-sign-in.js';
 import { ActButton } from './ActButton.js';
-import { TynnSignInByHand } from './TynnSignInByHand.js';
+import { TynnSignInByHand, WAITS_FOR_BROWSER } from './TynnSignInByHand.js';
 
 const STEP_ICON = { done: 'check', working: 'loader', failed: 'circle-alert', waiting: 'circle' } as const;
 const STEP_TONE = { done: 'text-[var(--fg-2)]', working: 'text-[var(--fg-1)]', failed: 'text-[var(--danger)]', waiting: 'text-[var(--fg-4)]' } as const;
@@ -34,7 +34,7 @@ export function RelayConnecting({ name, state, onRetry, onMachines, signIn = nul
                 <div data-problem="connect" className="flex w-full flex-col items-center gap-3 rounded-xl bg-[var(--bg-2)] px-4 py-3 text-center">
                     <p className="max-w-full text-sm [overflow-wrap:anywhere] text-[var(--fg-1)]">{view.problem}</p>
                     <div className="flex flex-wrap items-center justify-center gap-2">
-                        {signs !== null ? <ActButton type="button" size="xs" color="blue" data-action="relay-sign-in" className="rounded-lg px-3.5 py-1.5 text-sm font-medium" ask={{ kind: 'integrations.tynnSignIn' }} onAction={signs.onAction}>Sign in</ActButton> : null}
+                        {signs !== null ? <ActButton type="button" size="xs" color="blue" data-action="relay-sign-in" className="rounded-lg px-3.5 py-1.5 text-sm font-medium" ask={{ kind: 'integrations.tynnSignIn' }} onAction={signs.onAction}>{signs.url === null ? 'Sign in' : 'Open Tynn again'}</ActButton> : null}
                         <Button size="xs" {...(signs !== null ? { variant: 'ghost' as const } : { color: 'blue' as const })} labelClassName="contents"
                             type="button"
                             data-action={away ? 'your-machines' : 'retry-connect'}
@@ -46,7 +46,7 @@ export function RelayConnecting({ name, state, onRetry, onMachines, signIn = nul
                     </div>
                     {signs !== null && signs.url !== null ? (
                         <div data-relay-signing-in="" className="flex w-full min-w-0 flex-col gap-2 text-left">
-                            <p role="status" className="text-center text-sm text-[var(--fg-2)]">Sign in in your browser. This window connects by itself after that.</p>
+                            <p role="status" className="text-center text-sm text-[var(--fg-2)]">{WAITS_FOR_BROWSER}. This window connects by itself after that.</p>
                             <TynnSignInByHand url={signs.url} onAction={signs.onAction} />
                             {signs.message !== null ? <span data-tynn-message="" className="text-xs text-[var(--danger)]">{signs.message}</span> : null}
                         </div>
