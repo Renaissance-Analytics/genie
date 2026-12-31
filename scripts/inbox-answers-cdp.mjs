@@ -63,7 +63,8 @@ setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).
 const PANE = () => ({
     messages: document.querySelectorAll('[data-inbox-messages] [data-inbox-message]').length,
     text: (document.querySelector('[data-inbox-messages]')?.textContent ?? '').slice(0, 160),
-    error: document.querySelector('[data-inbox-error]')?.textContent ?? null,
+    // Why a file is not saved is said at its own button.
+    error: document.querySelector('[data-inbox-error], [data-action-refused="feature.act"]')?.textContent ?? null,
     hits: Number(document.querySelector('[data-inbox-search-count]')?.getAttribute('data-inbox-search-count') ?? -1),
     none: document.querySelector('[data-inbox-no-matches]') !== null,
     question: document.querySelector('[data-question-panel]')?.textContent ?? null,
