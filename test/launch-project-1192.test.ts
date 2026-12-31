@@ -433,6 +433,23 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(notices()).toEqual([`${CUT_BY_UNTRUST} ${ENDED} ${STARTING_AGAIN}`]);
             }, 40_000);
 
+            it('an update begins before its next session is there: none starts in it, and called off it starts with its questions and is told once that its turn was cut (Tynn #1542)', async () => {
+                const back: [string, boolean | undefined][] = [];
+                host.setReturns((id, comes, cut) => { if (comes) back.push([id, cut]); });
+                await working();
+                set('ask');
+                host.holdForShutdown();
+                await tick(400);
+                expect([runs.length, back]).toEqual([1, [[record.id, true]]]);
+                expect(host.endedForShutdown(record.id)).toBe(true);
+                host.releaseAfterShutdown();
+                expect(host.start(record, ws, { why: 'called-off' })).toEqual({ ok: true });
+                await host.deliverKept(record.id);
+                await second();
+                expect(runs[1]).toMatchObject({ unasked: false, launched: 'block', resumed: THREAD });
+                await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
+            }, 40_000);
+
             it('a run that asks is never ended this way', async () => {
                 questions(); await start('all'); order = [];
                 record = { ...record, permissions: 'ask' };
