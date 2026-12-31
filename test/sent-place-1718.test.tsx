@@ -143,7 +143,12 @@ describe('whether it was answered: the turn in which the agent wrote after it is
     it('yes once it is over, and in every turn after it', () => {
         const over = [...start, said(4, 'agent', 'the answer'), at(5, { kind: 'finished', n: 1 })];
         expect(answered(over)).toBe('r3');
-        expect(answered([...over, at(6, { kind: 'turn', n: 2, by: 'you' }), said(7, 'agent', 'about a mail')])).toBe('r3');
+        expect(answered([...over, at(6, { kind: 'turn', n: 2, by: 'genie' }), said(7, 'agent', 'about a mail')])).toBe('r3');
+    });
+    it('not by the end of a turn about mail that was still going when it was sent: it starts a turn of its own, and that one answers it', () => {
+        const before = [at(1, { kind: 'turn', n: 1, by: 'genie' }), said(2, 'you', 'my message'), said(3, 'agent', 'about the mail'), at(4, { kind: 'finished', n: 1 }), at(5, { kind: 'turn', n: 2, by: 'you' }), said(6, 'agent', 'a step')];
+        expect(answered(before)).toBeUndefined();
+        expect(answered([...before, at(7, { kind: 'finished', n: 2 })])).toBe('r2');
     });
     it('not by a turn that ended with no word after it', () => {
         expect(answered([...start, at(4, { kind: 'finished', n: 1 }), at(5, { kind: 'turn', n: 2, by: 'you' })])).toBeUndefined();
