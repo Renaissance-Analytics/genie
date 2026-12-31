@@ -23,8 +23,9 @@ import type { IwItem } from './issue-watch.js';
  *
  * ONLY FOR A WORKSPACE THAT IS AWAKE HERE (Tynn #1662; the owner, 2026-12-30). Tynn sends every project of the person, also those
  * whose workspace sleeps here or is not here at all. An alert of such a project alone is kept `away`: not listed, not asking, given
- * to no agent, and nothing is said of it on GitHub or Tynn. When one of its projects has an awake workspace it is back, and its day
- * begins then: the agents come first, as for a new one ({@link SecurityNoticeBook.here}).
+ * to no agent, and nothing is said of it on GitHub or Tynn. When one of its projects has an awake workspace it is back: the agents
+ * come first, as for a new one ({@link SecurityNoticeBook.here}). ITS DAY IS THE TIME IT WAS HERE (Tynn #1693): a night asleep is not
+ * counted, and waking does not start the day anew, so an alert an agent has and leaves open reaches the person.
  *
  * Kept by genie-host while it runs (IssueWatch says an alert once, as it arrives). No React, no Electron.
  */
@@ -85,7 +86,9 @@ export interface SecurityAlert {
     readonly projects?: readonly string[];
     /** None of its projects has an awake workspace here. */
     readonly away?: true;
-    /** When it came back from `away`: its day begins then. */
+    /** When it went `away`. Absent on one that is away = it was never here. */
+    readonly awayAt?: number;
+    /** Its day counts from here: when it arrived, later by all the time it was `away`. Absent = never away. */
     readonly since?: number;
 }
 
@@ -312,7 +315,7 @@ function readAlert(raw: unknown): SecurityAlert | null {
     const github: GithubAlertState | null = g && (g.state === 'open' || g.state === 'closed') ? { state: g.state, reason: str(g.reason, 100) } : null;
     const hands = readHands(r.hands);
     const projects = (Array.isArray(r.projects) ? r.projects : []).slice(0, 50).flatMap((p: unknown) => str(p, 200) ?? []);
-    const where = { ...(projects.length > 0 ? { projects } : {}), ...(r.away === true ? { away: true as const } : {}), ...(typeof r.since === 'number' ? { since: r.since } : {}) };
+    const where = { ...(projects.length > 0 ? { projects } : {}), ...(r.away === true ? { away: true as const, ...(typeof r.awayAt === 'number' ? { awayAt: r.awayAt } : {}) } : {}), ...(typeof r.since === 'number' ? { since: r.since } : {}) };
     return { ...where, key, kind, number: Number.isInteger(n) && n > 0 ? n : null, ref, title, repo: str(r.repo, 200), severity: str(r.severity, 40), url: r.url, at: r.at, handled: readMark(r.handled), github, ...(hands.length > 0 ? { hands } : {}) };
 }
 
@@ -399,12 +402,20 @@ export class SecurityNoticeBook {
         return (alert.projects ?? []).length === 0 ? null : alert.projects!.some((p) => this.#here!.has(p));
     }
 
-    #settle(id: string, alert: SecurityAlert): 'same' | 'changed' | 'back' {
-        const here = this.#isHere(alert), { away, since, ...rest } = alert;
+    /** `counted`: how long it was here before is known. One of an earlier Genie's whose project is told only now is as one never here. */
+    #settle(id: string, alert: SecurityAlert, counted = true): 'same' | 'changed' | 'back' {
+        const here = this.#isHere(alert), { away, awayAt, ...rest } = alert, now = this.#now();
         if (here === null || here === (away !== true)) return 'same';
-        if (here) this.#offered.delete(id);
-        this.#alerts.set(id, here ? { ...rest, since: this.#now() } : { ...rest, away: true });
-        return here ? 'back' : 'changed';
+        if (!here) {
+            this.#alerts.set(id, { ...rest, away: true, ...(counted ? { awayAt: now } : {}) });
+            return 'changed';
+        }
+        this.#offered.delete(id);
+        // The time away is taken out of its day, and out of the hour an agent it waits for has.
+        const from = Math.max(rest.at, rest.since ?? 0), slept = Math.max(0, now - Math.max(from, awayAt ?? 0));
+        const hands = rest.hands?.map((h) => (h.stage === 'has' ? h : { ...h, at: h.at + slept }));
+        this.#alerts.set(id, { ...rest, since: from + slept, ...(hands ? { hands } : {}) });
+        return 'back';
     }
 
     #belongs(id: string, projects: readonly string[]): 'same' | 'changed' | 'back' {
@@ -412,7 +423,7 @@ export class SecurityNoticeBook {
         if (more.length === 0) return 'same';
         const alert = { ...was, projects: [...(was.projects ?? []), ...more] };
         this.#alerts.set(id, alert);
-        const settled = this.#settle(id, alert);
+        const settled = this.#settle(id, alert, was.projects !== undefined);
         // One of an earlier Genie's whose project is told only now is read from GitHub as one that is back.
         return settled === 'same' ? (was.projects === undefined && this.#isHere(alert) === true ? 'back' : 'changed') : settled;
     }
