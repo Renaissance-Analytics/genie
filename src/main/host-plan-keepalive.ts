@@ -70,6 +70,13 @@ export function helperAt(p: {
     return end === 'stopped' && p.host.stoppedByYou(id) ? 'stopped' : 'rests';
 }
 
+/**
+ * How long looks at who waits for whom leave the host alone (Tynn #1629). Every event of every agent asks for one, a piece of
+ * text too: the event names the agent and not what changed, and such a look also finds what sends no event of its own (a mode, a workspace
+ * put to sleep, a question on the Deck). So none is left out; one that took long is followed by a pause that keeps them to a twentieth of the time.
+ */
+const LOOK_MS = 1_000, PAUSE_FOR_EACH_MS = 20, LONGEST_PAUSE_MS = 10_000;
+
 export interface HostPlanKeepalive {
     /** What the agent waits for, in words, while it does (Tynn #1377). */
     waiting(agentId: AgentId): string | null;
@@ -123,9 +130,14 @@ export function wireHostPlanKeepalive(p: {
         const oldest = p.inbox?.unread(id)[0];
         return keepalive.pending(id) || (oldest !== undefined && Date.parse(oldest.sentAt) + UNREAD_MS > Date.now());
     };
+    let last = { to: 0, pause: 0 };
+    const timed = (look: () => void) => (): void => { const from = Date.now(); try { look(); } finally { const to = Date.now(); last = { to, pause: Math.min(LONGEST_PAUSE_MS, PAUSE_FOR_EACH_MS * (to - from)) }; } };
+    /** A clock that was set back ends the pause. */
+    const pauseLeft = (): number => { const since = Date.now() - last.to; return since < 0 ? 0 : Math.max(0, last.pause - since); };
     const waits = new AgentWaits({
         now: Date.now,
-        schedule,
+        // A look whose time has come keeps its own clock.
+        schedule: (ms, look) => schedule(ms, timed(look)),
         waiters: () => p.registry.listAgents().filter((a) => { if (a.mode !== 'automated') return false; const s = plain(a.id); return s !== null && s.promptable && skipReason(s, 'replied') === null; }).map((a) => a.id),
         waits: waitsNow,
         helper: (id) => helperAt({ host: p.host, known, asked: p.asked, toCome }, id as AgentId),
@@ -143,6 +155,7 @@ export function wireHostPlanKeepalive(p: {
         },
         resume: (id) => { keepalive.turnEnded(id); },
         changed: (id) => { p.waitingChanged?.(id as AgentId); },
+        log: p.log,
     });
     const read = (id: string): KeepGoingState | null => {
         const s = plain(id);
@@ -150,9 +163,18 @@ export function wireHostPlanKeepalive(p: {
         const w: Reading = waits.read(id);
         return w.state !== 'none' ? { ...s, waiting: true } : w.outside === null ? s : { ...s, outside: w.outside };
     };
-    // Many events, one look.
+    // Many events, one look; asked for in the pause, it comes at its end.
     let look: (() => void) | null = null;
-    const lookSoon = (): void => { look ??= schedule(1_000, () => { look = null; try { waits.check(); } catch (error) { p.log(`the waits could not be looked at: ${error instanceof Error ? error.message : String(error)}`); } }); };
+    const lookIn = (ms: number): void => {
+        look ??= schedule(ms, () => {
+            look = null;
+            // Another look came first, and it took long.
+            const left = pauseLeft();
+            if (left > 0) { lookIn(left); return; }
+            timed(() => { try { waits.check(); } catch (error) { p.log(`the waits could not be looked at: ${error instanceof Error ? error.message : String(error)}`); } })();
+        });
+    };
+    const lookSoon = (): void => { lookIn(Math.max(LOOK_MS, pauseLeft())); };
     const offMail = p.inbox?.onMessagesChanged(lookSoon);
     const keepalive = new PlanKeepalive({
         graceMs: 5_000,
