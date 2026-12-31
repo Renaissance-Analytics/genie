@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
-const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/approval-request-1332'), PORT = 9561, INSPECT = 9562, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/approval-request-1332'), PORT = 9651, INSPECT = 9652, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
