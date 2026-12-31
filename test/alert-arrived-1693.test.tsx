@@ -7,6 +7,7 @@ import { SECURITY_OVERDUE_MS, SecurityNoticeBook, securityAlertOf, type Security
 import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { agoDay } from '../src/renderer/day.js';
 import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
+import { here, zoneBack } from './helpers/time-zone.js';
 
 /**
  * WHEN AN ALERT THAT IS STILL OPEN ARRIVED (Tynn #1693). Its day counts only time its workspace was awake, so it can be four days
@@ -14,7 +15,6 @@ import { DeckOnDashboard } from './helpers/deck-on-dashboard.js';
  * open. The host sends the time; the window makes the words. Fixture names only.
  */
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-const ZONE = process.env.TZ;
 let root: Root | null = null, box: HTMLElement;
 beforeEach(() => {
     vi.useFakeTimers();
@@ -23,10 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => {
     act(() => root?.unmount()); root = null; box.remove(); vi.useRealTimers();
-    if (ZONE === undefined) delete process.env.TZ; else process.env.TZ = ZONE;
+    zoneBack();
 });
-/** Node reads TZ again when it is assigned; noon in UTC says that it took. */
-const here = (zone: string, noon: number): void => { process.env.TZ = zone; expect(new Date('2026-11-28T12:00:00Z').getHours()).toBe(noon); };
 const draw = (view: React.ReactNode): void => { act(() => { root ??= createRoot(box); root.render(view); }); };
 const text = (): string => (box.textContent ?? '').replace(/\s+/g, ' ');
 
