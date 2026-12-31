@@ -724,7 +724,12 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
                 </div>
             );
         }
-        return <p data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">{frontDoor.reason}</p>;
+        return (
+            <div data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">
+                {frontDoor.reason}
+                {frontDoor.detail ? <details className="text-xs"><summary className="cursor-pointer">Details</summary><p className="break-all font-mono">{frontDoor.detail}</p></details> : null}
+            </div>
+        );
     }
     const hosts = frontDoor.hosts;
     // ONE notice for opening sites in the person's own browser (Tynn #1103): Set up (runReachSetup) trusts the certificate
@@ -1087,13 +1092,15 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 <Empty>No service engines yet.<Acts> Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Acts></Empty>
             ) : (
                 <ul className="divide-y divide-[var(--border-1)]">
-                    {services.instances.map(({ instance: i, status, note }) => {
+                    {services.instances.map(({ instance: i, status, note, before }) => {
                         const activeSibling = services.instances.find((o) => o.instance.engine === i.engine && o.instance.active && sameScope(o.instance, i))?.instance;
                         const warning = !i.active && activeSibling ? activeWarning(i, activeSibling) : null;
                         const scope = i.scope;
                         const inbox = inboxUrlOf(i);
                         const myLog = logs?.serviceId === i.id ? logs : null;
-                        const acts = serviceActions(i, status, { warning: warning !== null, logsOpen: myLog !== null });
+                        const reading = status === 'reading';
+                        // Its button stays the one it was, working, until Docker has said what it is now (Tynn #1629).
+                        const acts = serviceActions(i, reading ? before ?? status : status, { warning: warning !== null, logsOpen: myLog !== null });
                         // Navigate first (Open inbox shows Genie's browser), then send; "delete data" opens ITS OWN confirmation on the row.
                         const run = (a: RowAction) => {
                             if (a.confirm === 'inline') { setConfirming(confirming === i.id ? null : i.id); return undefined; }
@@ -1102,16 +1109,20 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                         };
                         return (
                             <li key={i.id} data-service={i.id} data-service-status={status} data-active={i.active ? 'true' : 'false'} className="flex flex-col gap-1 px-5 py-2">
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2.5">
                                     <span className="text-sm font-medium">{engineName(i)}</span>
                                     <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
-                                    <Badge variant="soft" size="sm">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>
+                                    {/* Said on the badge, not on a line of its own, and in one word, no wider than what stood there: the rows below must
+                                        not move while it is read (Tynn #1629). */}
+                                    {reading
+                                        ? <Badge variant="soft" size="sm" className="relative min-w-16 justify-center" title={note}>checking{note ? <span className="sr-only">. {note}</span> : null}</Badge>
+                                        : <Badge variant="soft" size="sm" className="min-w-16 justify-center">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>}
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
-                                    <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
+                                    <HeldLine className="-ml-2.5 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
-                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
+                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} loading={reading && (a.id === 'start' || a.id === 'stop')} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
                                         <RowMenu items={acts.menu} onRun={run} />
                                     </span></Acts>
                                 </div>

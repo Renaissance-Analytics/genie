@@ -34,6 +34,8 @@ import {
     COMPLIANCE_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
+    MODEL_SERVERS_EVENT,
+    MODEL_SERVERS_METHODS,
     PINS_EVENT,
     PINS_METHODS,
     COUNCILS_METHODS,
@@ -191,7 +193,9 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
  * The host's OWNER alone, whatever a guest was given: who else its links let in. The lock is the other one (host.lock,
  * and the same two asked through the settings). And an API key for an account (Tynn #1452): it says who pays for the agents here.
  */
-const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey'];
+const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey',
+    // What agents on such a server read and write goes to its address (Tynn #1610).
+    'modelServers.save', 'modelServers.try', 'modelServers.act'];
 const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
@@ -204,6 +208,7 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'councils.act',
     // What is pinned for this host's person (Tynn #1611).
     'pins.act',
+    'modelServers.list',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
     // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -1822,7 +1827,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT || channel === COMPLIANCE_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -1876,6 +1881,7 @@ export class RemoteHost {
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
         if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
+        if ((MODEL_SERVERS_METHODS as readonly string[]).includes(method)) return `the model servers are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -2109,7 +2115,7 @@ export class RemoteHost {
         if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === MODEL_SERVERS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
         if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;

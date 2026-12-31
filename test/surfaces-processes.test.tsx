@@ -15,7 +15,7 @@ import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
  * - the row shows the command it runs, and a held-back row says why.
  */
 
-const frontDoor = { running: false as const, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' };
+const frontDoor = { running: false as const, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' };
 const row = (over: Record<string, unknown>) => ({ id: 'p1', workspaceId: 'tynn', name: 'queue', state: 'running', pid: 4001, exitCode: null, restarts: 0, since: 1, ...over });
 const data = (processes: unknown[]): FeatureData => ({ ...EMPTY_FEATURES, hosting: { sites: [], processes: processes as never, adding: null, frontDoor } });
 const render = (d: FeatureData) => renderToStaticMarkup(<HostingSurface data={d} onAction={() => {}} onNavigate={() => {}} tab="processes" workspaces={[{ id: 'tynn', path: '/w/tynn' }]} />);

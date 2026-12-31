@@ -77,12 +77,14 @@ export type FrontDoorStatus =
      * Off: no bundled Caddy or no CA (`reason` alone), or — `blocked` — a port the front door needs is held by another
      * process (or refused by the OS): Caddy is not started and not restarted until the person tries again.
      */
-    | { running: false; reason: string; blocked?: { port: FrontDoorPort; holder: string | null } };
+    | { running: false; reason: string; /** More about it, for who mends it: where Genie looked. */ detail?: string; blocked?: { port: FrontDoorPort; holder: string | null } };
 
 /** What the hosting is built with, beyond the supervisor and the settings: the same options compose has always taken. */
 export interface HostingOptions {
     /** Why there is no bundled Caddy, when the caller knows (genie-host: the launch input it lacks); the generic reason otherwise. */
     readonly noCaddyReason?: string;
+    /** More about it: where it looked. */
+    readonly noCaddyDetail?: string;
     /** What this hosting was started without, each with what goes without it — shown in Hosting (genie-host's launch inputs). */
     readonly problems?: readonly string[];
     /**
@@ -256,7 +258,8 @@ const REOPENED_MS = 2_000;
 const FRONT_DOOR_ID = 'genie-front-door';
 const TRUST_STEP_ID = 'trust';
 
-const NO_CADDY = 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works';
+/** No front door, for the person: what does not work, and what still does (Tynn #1648). */
+export const NO_CADDY = 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -276,6 +279,7 @@ function openGenCa(input: { caDir: string; keyFolder: string | null; v1CaDirs: r
 function startExternalFrontDoor(input: {
     caddyBin: string | null;
     noCaddyReason?: string | undefined;
+    noCaddyDetail?: string | undefined;
     caddyDir: string;
     /** Opens the shared CA on first call (main: once, for both doors). */
     genCa: () => { ca: GenCa; error: null } | { ca: null; error: string };
@@ -300,8 +304,8 @@ function startExternalFrontDoor(input: {
     const onChange = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
     const notify = () => { for (const l of listeners) l(); };
     const { caddyBin, caddyDir, sites, supervisor } = input;
-    const off = (reason: string): FrontDoorController => ({
-        status: () => ({ running: false, reason }),
+    const off = (reason: string, detail?: string): FrontDoorController => ({
+        status: () => ({ running: false, reason, ...(detail === undefined ? {} : { detail }) }),
         onChange,
         settled: async () => {},
         syncHosts: async () => { throw new Error(reason); },
@@ -313,7 +317,7 @@ function startExternalFrontDoor(input: {
         deckItems: () => [],
         close: () => {},
     });
-    if (caddyBin === null) return off(input.noCaddyReason ?? NO_CADDY);
+    if (caddyBin === null) return off(input.noCaddyReason ?? NO_CADDY, input.noCaddyDetail);
     // Without a CA there is no certificate to serve: say so, and start nothing that would serve a broken one.
     const opened = input.genCa();
     if (opened.ca === null) return off(`Genie’s certificate authority could not be set up (${opened.error}); https://<name>.gen is off in external browsers and in the in-app browser`);
@@ -782,6 +786,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     const frontDoorCtl = startExternalFrontDoor({
         caddyBin: input.caddyBin,
         noCaddyReason: input.noCaddyReason,
+        noCaddyDetail: input.noCaddyDetail,
         caddyDir: join(runtimeDir(input.userData), 'caddy'),
         genCa,
         // Read-only: one PowerShell Test-Path per Root store on Windows, the System keychain on macOS, the bundles on Linux.
@@ -908,6 +913,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
         }),
         hostingProblems: () => [...(input.problems ?? []), ...(input.liveStatusLink && !input.liveStatusLink.up() ? [LIVE_STATUS_PAUSED] : [])],
         startDocker: (by = 'person') => keeper.ensure(by),
+        dockerStartedBy: (start) => keeper.startedBy(start),
         dockerView: () => keeper.view(),
         onDockerChange: (listener) => keeper.onChange(listener),
         processEnded: () => { keeper.ended(); },

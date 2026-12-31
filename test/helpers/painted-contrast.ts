@@ -5,7 +5,7 @@ import { contrastRatio, type Theme } from '../../src/core/workspace-color.js';
  * HOW WELL A TEXT READS WHERE IT STANDS (Tynn #1379), worked out from its classes and from tokens.css: every tint under it is
  * laid over what is below, and the text is compared with the colour that comes out.
  */
-const css = readFileSync(new URL('../../src/renderer/tokens.css', import.meta.url), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+const css = readFileSync('src/renderer/tokens.css', 'utf8').replace(/\/\*[^]*?\*\//g, '');
 function block(selector: string): Map<string, string> {
     const at = css.indexOf(`${selector} {`);
     if (at < 0) throw new Error(`tokens.css has no ${selector}`);

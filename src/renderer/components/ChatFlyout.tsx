@@ -93,7 +93,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'sendId' | 'send' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'sendId' | 'send' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -827,8 +827,9 @@ function ChatFlyoutBody({
             // is left alone, and Esc keeps its meaning (the Agent view's blur / Inspector / Dashboard).
             onKeyDown={(e) => { unsendOnEscape(e, grace, activeChat, (h) => putBack(h, true)); }}
             style={{ width }}
+            // A layer of its own, over the page and a hosted site (10) and under the open inbox (20): its edge to drag lay over the inbox and took presses there (Tynn #1646).
             // Folded it is not seen but keeps its size, so nothing in it is laid out or scrolled anew when it opens.
-            className={`${place === 'docked' ? 'relative' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
+            className={`${place === 'docked' ? 'relative z-15' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
         >
             {/* The left edge (Tynn #798): drag it, or arrow it, to size the dock — remembered. */}
             <div
@@ -895,8 +896,9 @@ function ChatFlyoutBody({
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
                         <span className={`flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
                             {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}
-                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`${oneLine ? 'min-w-0' : 'shrink-0'} truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). Beside words that may take a second line its
+                                name gives way first, whole in the tooltip: a long one left them a column one word wide (Tynn #1643). */}
+                            <span data-chat-account="" {...(oneLine || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
@@ -943,18 +945,20 @@ function ChatFlyoutBody({
             ) : null}
             {thread && asks ? (
                 // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): a row of its own under the context line, the words whole (squeezed into
-                // that line it read "Spent is out…"), and under Ask me the one click to switch.
+                // that line it read "Spent is out…"), and under Ask me the one click to switch. The button is short, as in the title bar: the words beside it name
+                // the account, and a long name on the button left them no room (Tynn #1643).
                 <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${asks.back && !asks.failed ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
                     <span className="min-w-0 flex-1">{asks.words}</span>
                     {asks.switchTo && onSwitchAccount ? (
                         <HostButton action="accounts.switch" of={asks.switchTo.id} size="xs"
                             type="button"
                             data-action="switch-account"
+                            aria-label={asks.back ? 'Switch back' : `Switch to ${asks.switchTo.label}`}
                             title={`Make ${asks.switchTo.label} the active account: every agent continues on it, on its own conversation`}
                             run={() => onSwitchAccount(asks.switchTo!.id, ...(asks.back ? ['back' as const] : []))}
                             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${asks.back && !asks.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
-                            {asks.back ? 'Switch back' : `Switch to ${asks.switchTo.label}`}
+                            {asks.back ? 'Switch back' : 'Switch'}
                         </HostButton>
                     ) : null}
                 </div>
@@ -1459,7 +1463,9 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                         {mailOnly && m.read !== undefined ? (
                             <span data-chat-read={m.id} className="font-mono text-[11px] text-[var(--fg-4)]">{m.read === null ? 'not read yet' : `read ${clock(m.read)}`}</span>
                         ) : null}
-                        {m.queued ? (m.switchNamed || m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForUpdate || m.queuedForBackground || m.queuedForProvider
+                        {/* Its next start gives it to the agent by itself (Tynn #1541): nothing to send, only to take out. */}
+                        {m.keptForStart ? <span data-chat-kept={m.id} className="flex items-center justify-end gap-1.5 text-[12px] text-[var(--fg-3)]"><span>{`Kept. ${thread?.name ?? 'The agent'} gets it when you start it.`}</span>{onDiscardDraft ? <RemoveMessage id={m.id} onRemove={onDiscardDraft} /> : null}{m.draftProblem ? <span role="alert" className="text-[var(--danger)]">{m.draftProblem}</span> : null}</span> : null}
+                        {m.queued && !m.keptForStart ? (m.switchNamed || m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForUpdate || m.queuedForBackground || m.queuedForProvider
                             ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.switchNamed ? 'Waiting' : m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForUpdate ? 'Waiting · sent when Genie is back' : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : m.queuedForBackground ? 'Waiting · its background work is started again first, then this is sent' : m.queuedForReading ? 'Sent · waits a moment for Genie to finish reading the account’s usage' : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
                             : <ChatQueuedNoteLive id={m.id} agentName={thread?.name ?? 'the agent'} silentSince={m.silentSince ?? null} actions={onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null} />) : null}
                         {/* A Withdraw / Edit that lost to the turn's end (Tynn #843): the host's words, on the message. */}
