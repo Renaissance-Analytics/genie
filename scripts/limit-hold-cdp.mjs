@@ -155,7 +155,7 @@ try {
     }
     const outLine = await maybe('the active-out line', () => text(`${CHAT} [data-chat-active-out]`), 90_000);
     check('L1a', /^Spent is out until .+ · Roomy has room\./.test(outLine ?? ''), 'held: the chat line says Spent is out until its reset and Roomy has room', outLine);
-    check('L1b', /Switch to Roomy/.test(outLine ?? ''), 'with one click, Switch to Roomy', outLine);
+    check('L1b', /has room[.]Switch$/.test(outLine ?? '') && await call((sel) => document.querySelector(sel)?.getAttribute('aria-label'), `${CHAT} [data-chat-active-out] [data-action="switch-account"]`) === 'Switch to Roomy', 'with one click, Switch, named Switch to Roomy on hover and aloud', outLine);
     const chipLine = await maybe('the chip line', () => text('[data-accounts-active-out]'), 15_000);
     check('L1c', /Spent is out until .+ · Roomy has room\./.test(chipLine ?? '') && /Switch to Roomy/.test(chipLine ?? ''), 'the Accounts chip says the same, with Switch to Roomy', chipLine);
     check('L1d', /weekly limit/.test((await chatText()) ?? ''), 'the provider\'s own words are in the chat');
@@ -203,12 +203,17 @@ try {
     // "Not delivered. Kept for you to send again." (the owner's screen). Roomy gets room back; Send all now sends both, with
     // progress and a result each.
     const status = JSON.parse(readFileSync(join(stubDir, 'status.json'), 'utf8'));
+    const pillIs = () => page.evaluate(`(() => { const el = document.querySelector('[data-title-bar] [data-account-chip="claude"]'), r = el.getBoundingClientRect(); return { left: Math.round(r.left), width: Math.round(r.width), text: el.querySelector('[data-account-chip-used]')?.textContent, window: el.querySelector('[data-account-chip-window]')?.textContent }; })()`);
+    const pillWas = await pillIs();
     status[roomyDir] = { ...status[roomyDir], spent: true };
     writeFileSync(join(stubDir, 'status.json'), JSON.stringify(status));
     await type('L1089 hold again');
     const noRoom = await maybe('the no-room line', async () => { const t = await text(`${CHAT} [data-chat-active-out]`); return t && /^No Claude account has room: Roomy is out until .+\. What you send waits and goes then\.$/.test(t) ? t : null; }, 60_000);
     check('L4a', Boolean(noRoom), 'no account with room: said plainly, with the reset, and no Switch', noRoom ?? await text(`${CHAT} [data-chat-active-out]`));
     check('L4a2', !(await page.evaluate(`Boolean(document.querySelector(${q(`${CHAT} [data-chat-active-out] [data-action="switch-account"]`)}))`)), 'nothing to switch to');
+    // The pill and the panel name the limit that is out, the reading from before the refusal notwithstanding (Tynn #1643).
+    const pillNow = await maybe('the pill says out', async () => { const now = await pillIs(); return now.text === 'out' ? now : null; }, 10_000) ?? await pillIs();
+    check('L4m', pillWas.text === '35% used' && pillNow.text === 'out' && pillNow.window === '7d' && pillNow.left === pillWas.left && pillNow.width === pillWas.width, 'the pill says which limit is out, in the room its figure had', { before: pillWas, now: pillNow });
     await type('L1089 first kept');
     await type('L1089 second kept');
     const queued = await maybe('two waiting', () => page.evaluate(`document.querySelectorAll(${q(`${CHAT} [data-chat-queued]`)}).length === 2 || null`), 15_000);
@@ -230,6 +235,8 @@ try {
         for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-title-bar-${width}-${look}`); }
         await press(PILL); await maybe('its panel', () => there(PANEL), 10_000); await sleep(600);
         const why = await call((sel) => { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth }; }, `${PANEL} [data-accounts-news]`);
+        const row = await call((sel) => { const r = document.querySelector(sel); return r ? { level: r.getAttribute('data-level'), says: r.querySelector('.tabular-nums')?.textContent } : null; }, `${PANEL} [data-account="${ROOMY}"] [data-account-window="7d"]`);
+        check(`L4n-${width}`, pill.text === 'out' && row?.says === 'out' && row.level === 'danger', 'the pill and the panel say the same of it: out', { pill: pill.text, panel: row });
         check(`L4l-${width}`, /^No Claude account has room: Roomy is out until .+[.] What you send waits and goes then[.]/.test(why?.words ?? '') && why.whole, 'one click on it says why, whole', why);
         for (const look of ['light', 'dark']) { await looks(look); await shot(`05b-no-room-panel-${width}-${look}`); }
         await press(PILL); await maybe('its panel closed', async () => !(await there(PANEL)), 10_000);
@@ -245,9 +252,13 @@ try {
     const CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]';
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await press(CHIP);
     await maybe('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
+    const readBefore = calls().filter((c) => c.probe && c.dir === roomyDir).length;
     await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
-    const roomy = await maybe('Roomy has room', async () => { const t = await text(`${POP} [data-account="${ROOMY}"]`); return t && /35% used/.test(t) ? t : null; }, 60_000);
-    check('L4d', Boolean(roomy), 'Roomy read again: it has room', roomy);
+    const probes = () => calls().filter((c) => c.probe && c.dir === roomyDir).length, probed = await maybe('Roomy is read again', async () => probes() > readBefore || null, 60_000);
+    await sleep(1_500);
+    // Its agents wait until the reset the refusal named, so a new reading does not say there is room while they do.
+    const roomy = await text(`${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`);
+    check('L4d', Boolean(probed) && /out/.test(roomy ?? '') && !/% used/.test(roomy ?? ''), 'Roomy read again: refused until its reset, it still says so', roomy);
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await sleep(500);

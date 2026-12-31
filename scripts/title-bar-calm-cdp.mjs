@@ -18,6 +18,7 @@
  *   E  the person switches while atlas has two helpers and a command at work (Tynn #1542): what holds its move is said whole in the Accounts
  *      panel, in the agent's bar or its menu and in the chat's status line or its menu, with Move now a click away in each; no row comes and
  *      nothing moves for it; Move now moves atlas and no other
+ *   D4 the chat's line that offers the switch, and the status line over it, with those names: at most four lines and two
  *   D  both accounts get long names: at 1440, 1000, 760 and 480 the title bar is as high and the page begins where it did, with and without an
  *      account that ran out and its Switch; every icon and button is whole, no part over another, and the window itself has nothing to scroll
  * Pictures of each at 1440 and 480, light and dark.
@@ -30,6 +31,7 @@ import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { screenFor, sizer } from './real-window.mjs';
 import { READ_TITLE_BAR, titleBarWhole } from './title-bar-read.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve('ci-out/title-bar-calm-1643'), PORT = 9601, INSPECT = 9602, sessions = [], checks = [];
@@ -127,7 +129,7 @@ const AT_REST = () => new Promise((ok, no) => {
     requestAnimationFrame(look);
 });
 
-let app, page, root, failure = null, code = 1;
+let app, page, main, root, failure = null, code = 1;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
@@ -169,6 +171,7 @@ try {
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
     app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
     page = await Cdp.connect((await until('the main window', async () => mainWindow(await targets(PORT)), 240_000)).webSocketDebuggerUrl);
+    main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0], 30_000)).webSocketDebuggerUrl);
     await waitForPageProbe(page);
     await until('the page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60_000);
     await page.send('Page.enable');
@@ -191,7 +194,8 @@ try {
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     };
     const away = () => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 400, button: 'none', clickCount: 0 });
-    const size = async (width) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800); await page.evaluate(AT_REST); };
+    const real = screenFor(1920, 1080), made = sizer({ page, main, real });
+    const size = async (width) => { await made(width); await sleep(800); await page.evaluate(AT_REST); };
     const theme = async (look) => { await page.evaluate((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(100); await page.evaluate(AT_REST); };
     /** Both widths, light and dark. `at`: what is looked at in each width. */
     const pictures = async (name, at) => {
@@ -411,6 +415,8 @@ try {
         for (const width of [1440, 1000, 760, 480]) {
             await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
             check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
+            // The window's own buttons: three on Windows, 138 px in a window of that width.
+            if (WIN) check(`${name}-${width}-own-buttons`, b.inset >= 120 && b.inset <= 160, 'the window’s own buttons take the room they have in a window of this width', { inset: b.inset, realWindow: real });
             for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
             await theme('light');
         }
@@ -422,6 +428,24 @@ try {
     demand(await maybe('it ran out', async () => / is out until /.test((await text(LINE)) ?? ''), 60_000), 'the title bar offers the switch');
     const out = await rows('D2-ran-out');
     for (const width of [1440, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
+    // The chat's two lines about it: the words have the room, not the names on the buttons.
+    const LINES = (chat) => {
+        const box = document.querySelector(chat), row = box.querySelector('[data-chat-active-out]'), line = box.querySelector('[data-chat-context]'), button = row.querySelector('[data-action="switch-account"]'), words = row.querySelector('span');
+        const wide = (el) => Math.round(el.getBoundingClientRect().width), high = (el) => Math.round(el.getBoundingClientRect().height);
+        const first = document.createRange(); first.selectNodeContents(line.querySelector('[data-chat-account]').parentElement.firstChild);
+        return { chat: wide(box), status: high(line), doing: Math.round(first.getBoundingClientRect().width), row: high(row), words: wide(words), said: words.textContent, button: button.textContent, aloud: button.getAttribute('aria-label'), title: button.getAttribute('title'),
+            inside: [...row.querySelectorAll('button'), ...line.querySelectorAll('button, [data-chat-account]')].every((el) => el.getBoundingClientRect().right <= box.getBoundingClientRect().right + 1) };
+    };
+    for (const width of [1440, 1000, 480]) {
+        await chatIn(width);
+        const l = await page.evaluate(LINES, CHAT);
+        check(`D4a-${width}`, l.status <= 50, 'the status line has two lines of words at most', l);
+        check(`D4b-${width}`, l.row <= 90 && l.words >= l.chat / 2 && l.inside, 'the words of the row have more than half of its width, on four lines at most', l);
+        check(`D4c-${width}`, l.button === 'Switch' && /^Switch to Riverside Print Works, /.test(l.aloud ?? '') && /Riverside/.test(l.title ?? ''), 'its button is short, and named whole on hover and aloud', l);
+        for (const look of ['light', 'dark']) { await theme(look); await shot(`D4-chat-ran-out-${width}-${look}`); }
+        await theme('light');
+    }
+    await size(1440);
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
