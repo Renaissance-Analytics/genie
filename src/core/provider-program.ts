@@ -1,6 +1,7 @@
 import { posix, win32 } from 'node:path';
 import { genieCopy, inNodeModules, occupiedPlace, otherCopies, type CopyPorts, type CopyUsed, type ProviderCopy } from './provider-copies.js';
 import { findProgram } from './program-lookup.js';
+import { providerLogin } from './provider-login.js';
 import { PROVIDER_PROGRAM_PROBLEM, isProviderProgramProblem, providerOfProgramProblem } from './provider-program-words.js';
 
 export { isProviderProgramProblem, providerOfProgramProblem };
@@ -39,6 +40,13 @@ const WHOLE = /^[A-Za-z]:[\\/]|^\\\\/;
 const NPM_SHIM = /"%_prog%"\s+"%dp0%\\([^"%\r\n]+)"\s+%\*\s*$/m;
 const RUNNABLE = /\.(exe|com|js|mjs|cjs)$/i;
 const PROGRAM = /\.(exe|com)$/i;
+/** What a start knows what to do with; a name with no ending is looked up by Windows itself. */
+const STARTED = /\.(exe|com|js|mjs|cjs|cmd|bat)$|[\\/][^\\/.]+$/i;
+export type ProviderStartPorts = Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>;
+/** `itself`: the program and its first words, to start with no shell at all; `null` where only a shell can (a batch file, a bare name, Linux and macOS). `refused`: why nothing may be started, with no full stop. */
+export type ProviderStart =
+    | { readonly words: readonly string[]; readonly file: string; readonly itself: readonly string[] | null; readonly refused?: undefined }
+    | { readonly refused: string };
 /** What a wrapper starts the real program WITH. Never the answer. */
 const INTERPRETERS = new Set(['node', 'nodejs', 'cmd', 'powershell', 'pwsh', 'bash', 'sh', 'wscript', 'cscript', 'volta', 'npx', 'npm', 'pnpm', 'conhost', 'where']);
 const PACKAGES: Readonly<Record<string, { name: string; entries: readonly string[] }>> = {
@@ -222,19 +230,35 @@ export function npmShimTarget(shimText: string): string | undefined {
  * and Windows hands a batch file's arguments to cmd, which reads `&` and `%` in a folder's name as its own. So the program behind
  * it is started instead, as a session's driver does: the .exe, or the script with the node the shim would take. A wrapper nothing
  * can be read from stays as it is.
+ *
+ * THE ONE PLACE THAT DECIDES HOW A PROVIDER'S FILE IS STARTED (Tynn #1730): Take Over, the sign-in window, the check after it, a held
+ * sign-in and who is signed in all ask here. pnpm's and other wrappers hide a script, and Windows does not run a script by its name:
+ * it asks the person which app opens it, or gives a .js to its own script host. So a script always gets a node; with none, or with
+ * a file nobody knows how to start, it is `refused`, never handed over.
  */
-export function terminalProgram(provider: string, configured: string | undefined, ports: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'readText'>): { readonly words: readonly string[]; readonly file: string } {
+export function terminalProgram(provider: string, configured: string | undefined, ports: ProviderStartPorts): ProviderStart {
     const own = configured ?? provider;
-    if (ports.platform !== 'win32') return { words: [own], file: own };
-    const file = configured ?? providerOnPath(provider, ports) ?? provider, asItIs = { words: [own], file };
+    if (ports.platform !== 'win32') return { words: [own], file: own, itself: null };
+    const file = configured ?? providerOnPath(provider, ports) ?? provider;
+    const asItIs: ProviderStart = { words: [own], file, itself: PROGRAM.test(file) ? [file] : null };
+    if (WHOLE.test(file) && !STARTED.test(file) && ports.isFile(file)) return { refused: `Genie does not know how to start ${file}. Choose ${providerLogin(provider)?.name ?? provider}’s own program` };
     const batch = /\.(cmd|bat)$/i.test(file);
     const behind = batch ? npmShimTarget(ports.readText(file)) : undefined;
     const target = behind === undefined ? file : win32.join(win32.dirname(file), behind);
     if ((batch && behind === undefined) || !RUNNABLE.test(target) || (batch && !ports.isFile(target))) return asItIs;
-    if (PROGRAM.test(target)) return batch ? { words: [target], file: target } : asItIs;
+    if (PROGRAM.test(target)) return batch ? { words: [target], file: target, itself: [target] } : asItIs;
     const beside = win32.join(win32.dirname(file), 'node.exe');
     const node = batch && ports.isFile(beside) ? beside : findProgram('node', { platform: 'win32', env: { ...ports.env }, isFile: ports.isFile });
-    return node === null ? asItIs : { words: [node, target], file: node };
+    // The batch file says for itself what it misses; the script alone would go to Windows.
+    if (node === null) return batch ? asItIs : { refused: `${target} runs with Node.js, and Genie found none on this computer. Install Node.js, then try again` };
+    return { words: [node, target], file: node, itself: [node, target] };
+}
+
+/** One word of a terminal's command line (fancy-term-host `parseCommandLine`), or `null`: it cannot be written as one. */
+export function commandWord(text: string): string | null {
+    // One the person gave in quotes already is a word (GENIE2_CLAUDE_BINARY).
+    if (/^"[^"]+"$/.test(text) || (text !== '' && !/\s/.test(text) && !text.startsWith('"'))) return text;
+    return text.includes('"') ? null : `"${text}"`;
 }
 
 /** What is wrong when a wrapper hides the program, naming the file; `null` when nothing is. Ends without a full stop: callers go on. */

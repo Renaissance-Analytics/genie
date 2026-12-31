@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { CLAUDE_SIGNS_IN_IN_THE_BROWSER } from '../core/claude-accounts.js';
 import type { AccountMethod, ProviderAccountHome } from '../core/accounts.js';
 import { providerLogin } from '../core/provider-login.js';
+import { commandWord, terminalProgram, type ProviderStartPorts } from '../core/provider-program.js';
 import { removeScratch } from './scratch-area.js';
+import { realProgramPorts } from './session-host.js';
 import type { TerminalHost } from './terminal-host.js';
 
 /**
@@ -52,13 +54,15 @@ export function loginRoute(terminalId: string, provider: string, switching = fal
 export interface LoginHostOptions {
     terminals: Pick<TerminalHost, 'open' | 'onExit' | 'close'>;
     openWindow: (route: string) => void;
-    /** Run a status command in `cwd` through the shell, in the provider's normal home; resolves with its exit code. */
-    runStatus: (command: string, cwd: string) => Promise<number>;
+    /** Run a status command in `cwd`, in the provider's normal home; resolves with its exit code. */
+    runStatus: (run: StatusRun, cwd: string) => Promise<number>;
     /** The host book's account, to refuse a provider it does not know; it sets no environment (Tynn #753). */
     accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: AccountMethod; identity?: { readonly email: string | null } }) | null;
     onSignedIn: (provider: string, accountId?: string) => void;
     /** The provider CLI's resolved path, when it is not simply on PATH (`providerBinary`). */
     binaryFor?: ((provider: string) => string | null) | undefined;
+    /** This computer, for how that file is started (provider-program.ts `terminalProgram`). */
+    lookup?: ProviderStartPorts | undefined;
     /** The workspace a login terminal belongs to: Genie's own, not a project's. */
     workspaceId?: string | undefined;
     /** The folder a login's throwaway folder is made in: this process's scratch under Genie's root (scratch-area.ts), never the OS temp. */
@@ -83,18 +87,30 @@ const OS_WORKSPACE = '__genie__';
 /** An unknown provider's name IS the shell line, so it may only be a plain name. A record's provider is checked where it is written (isAcpProvider); this is the last place before a shell. */
 const PLAIN_NAME = /^[A-Za-z0-9._-]+$/;
 /** A resolved path goes inside double quotes in a shell line. These leave them, or are read inside them: a quote, a line break, cmd's %, a POSIX shell's $ and backtick, and a final backslash, which eats the closing quote. */
-const quotable = (path: string): boolean => !/["\r\n%$`]/.test(path) && !path.endsWith('\\');
+const quotable = (path: string, platform: NodeJS.Platform): boolean => !(platform === 'win32' ? /["\r\n%$`]/ : /["\r\n$`]/).test(path) && !path.endsWith('\\');
+
+/** A command to run: `file` with `args`, or with `shell` the whole line in `file`. */
+export interface StatusRun { readonly file: string; readonly args: readonly string[]; readonly shell: boolean }
+type Run = StatusRun & { readonly refused?: undefined };
+
+/** One of a provider's own commands (`rest`, the words after its name), started as `terminalProgram` decides; or why it is not. */
+function runOf(provider: string, binary: string | null, rest: readonly string[], ports: ProviderStartPorts): Run | { readonly refused: string } {
+    const start = terminalProgram(provider, binary ?? undefined, ports);
+    if (start.refused !== undefined) return { refused: `${start.refused}.` };
+    if (start.itself !== null) return { file: start.itself[0]!, args: [...start.itself.slice(1), ...rest], shell: false };
+    if (binary !== null && !quotable(binary, ports.platform)) return { refused: 'the path set for it has a character Genie will not put in a command.' };
+    return { file: [binary === null ? provider : `"${binary}"`, ...rest].join(' '), args: [], shell: true };
+}
 
 /**
- * A provider's status command as a shell line, its first word the resolved CLI when there is one; `null` for a provider
- * Genie has no status for, or a path Genie will not put in a command.
+ * A provider's status command, its program the resolved CLI when there is one; `null` for a provider Genie has no status
+ * for, or a file Genie will not start.
  */
-export function statusCommandFor(provider: string, binary: string | null): string | null {
+export function statusCommandFor(provider: string, binary: string | null, ports: ProviderStartPorts = realProgramPorts(process.env)): StatusRun | null {
     const known = providerLogin(provider);
     if (!known) return null;
-    if (binary === null) return known.status;
-    if (!quotable(binary)) return null;
-    return `"${binary}"${known.status.slice(known.status.indexOf(' '))}`;
+    const run = runOf(provider, binary, known.status.split(' ').slice(1), ports);
+    return run.refused === undefined ? run : null;
 }
 
 export class LoginHost {
@@ -133,11 +149,10 @@ export class LoginHost {
             this.#options.openWindow(this.#route(existing));
             return { ok: true, terminalId: existing.terminalId };
         }
-        const binary = this.#options.binaryFor?.(provider) ?? null;
-        if (binary !== null && !quotable(binary)) return { ok: false, reason: `The ${known?.name ?? provider} login could not start: the path set for it has a character Genie will not put in a command.` };
-        const program = binary === null ? provider : `"${binary}"`;
-        // The provider's documented login, its first word the resolved CLI; with none known, the CLI itself.
-        const command = known ? `${program}${known.login.slice(known.login.indexOf(' '))}` : program;
+        // The provider's documented login, its program the resolved CLI; with none known, the CLI itself.
+        const run = runOf(provider, this.#options.binaryFor?.(provider) ?? null, known?.login.split(' ').slice(1) ?? [], this.#lookup());
+        if (run.refused !== undefined) return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${run.refused}` };
+        const command = run.shell ? run.file : [run.file, ...run.args].map((word) => commandWord(word) ?? word).join(' ');
         let scratch: string;
         try {
             scratch = mkdtempSync(join(this.#options.scratch(), `genie-login-${provider}-`));
@@ -146,7 +161,7 @@ export class LoginHost {
         }
         let opened: { id: string };
         try {
-            opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, shell: true, limited: false });
+            opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, ...(run.shell ? { shell: true } : {}), limited: false });
         } catch (error) {
             this.#remove(provider, scratch);
             return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${(error as Error).message}` };
@@ -184,16 +199,16 @@ export class LoginHost {
         removeScratch(scratch, `sign-in to ${provider}`, (line) => { this.#options.log?.(line); });
     }
 
+    #lookup(): ProviderStartPorts { return this.#options.lookup ?? realProgramPorts(process.env); }
+
     #route(live: Live): string {
         return loginRoute(live.terminalId, live.provider);
     }
 
     async #finish(live: Live): Promise<void> {
         try {
-            const known = providerLogin(live.provider);
-            if (known) {
-                const binary = this.#options.binaryFor?.(live.provider) ?? null;
-                const status = binary === null ? known.status : `"${binary}"${known.status.slice(known.status.indexOf(' '))}`;
+            const status = statusCommandFor(live.provider, this.#options.binaryFor?.(live.provider) ?? null, this.#lookup());
+            if (status !== null) {
                 const code = await this.#options.runStatus(status, live.scratch).catch(() => 1);
                 if (code === 0) this.#options.onSignedIn(live.provider, live.accountId);
             }

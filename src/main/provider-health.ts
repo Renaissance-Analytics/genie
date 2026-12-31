@@ -9,7 +9,7 @@ import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
 import { ownCopies } from '../core/provider-own-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { barredProgram, npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { barredProgram, npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram, terminalProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -111,10 +111,22 @@ async function answer(ports: ProviderHealthPorts, binary: string, args: readonly
     }
 }
 
-/** How to run the located program with `args`: a native program directly; an npm shim through cmd.exe, as a person's would. */
+/**
+ * How to run the located program with `args`: a native program directly; an npm shim through cmd.exe, as a person's would. A script that
+ * Genie found behind another wrapper is not what the name on PATH would start, so it gets its node (Tynn #1730); so does a shim in a
+ * folder whose name cmd would read as its own.
+ */
 export function argvFor(provider: string, program: ProgramFile, args: readonly string[], ports: ProviderHealthPorts): [string, string[]] {
     if (ports.platform !== 'win32') return [program.via ?? program.path, [...args]];
     if (RUNS_DIRECTLY.test(program.path)) return [program.path, [...args]];
+    const shim = program.via !== undefined && /[.](cmd|bat)$/i.test(program.via) ? program.via : null;
+    const behind = shim === null ? undefined : npmShimTarget(ports.readText(shim));
+    const npms = shim !== null && behind !== undefined && win32.join(win32.dirname(shim), behind) === program.path;
+    if (!npms || /[&%^]/.test(shim)) {
+        const start = terminalProgram(provider, npms ? shim : program.path, ports);
+        // Refused, or a batch file: the one on PATH says for itself what is wrong. The script is never given to cmd.
+        if (start.refused === undefined && start.itself !== null) return [start.itself[0]!, [...start.itself.slice(1), ...args]];
+    }
     return platformArgv(provider, args, 'win32' as Platform, { platform: 'win32', env: ports.env as NodeJS.ProcessEnv, isFile: ports.isFile });
 }
 

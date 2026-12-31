@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import type { AgentRecord } from '../core/identity.js';
 import { notFoundWords, startsByName, unsafeBatchArgument } from '../core/program-lookup.js';
-import { terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
+import { commandWord, terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
 import { claudeMcpConfig } from '../core/take-over-env.js';
 import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TakeOverKey } from './agent-tynn-prep.js';
@@ -55,15 +55,9 @@ export interface TakeOverLaunchPorts {
 const FOLDER = /^take-over-(\d+)-/;
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** One word of a terminal's command line (fancy-term-host `parseCommandLine`), or `null`: it cannot be written as one. */
-function commandWord(text: string): string | null {
-    // One the person gave in quotes already is a word (GENIE2_CLAUDE_BINARY).
-    if (/^"[^"]+"$/.test(text) || (text !== '' && !/\s/.test(text) && !text.startsWith('"'))) return text;
-    return text.includes('"') ? null : `"${text}"`;
-}
-
 export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchPorts): Promise<TakeOverLaunch> {
     const program = terminalProgram(record.provider, ports.configured(record.provider), ports.lookup);
+    if (program.refused !== undefined) return { ok: false, reason: `Take Over did not open: ${program.refused}.` };
     // Windows' own start refuses a name nothing is found for. Elsewhere the terminal would open on a program that is not there, and end.
     const name = program.file.replace(/^"([^"]+)"$/, '$1'), { platform, env, isFile, runs = isFile } = ports.lookup;
     if (platform !== 'win32' && !name.includes('/') && !startsByName(name, { env, folder: ports.folder?.(record) ?? '/', runs })) return { ok: false, reason: `Take Over did not open: ${notFoundWords(name)}` };
