@@ -316,7 +316,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(changes).toEqual([false]);
         expect(account.savedUserId(), 'the credential is kept').toBe('7');
         expect(JSON.parse(await readFile(t.ports.file, 'utf8')), 'and kept on disk').toMatchObject({ state: 'signed-in' });
-        expect(s.timers.filter((x) => x.live).map((x) => x.ms), 'the backoff re-check is scheduled').toEqual([30_000]);
+        expect(s.timers.filter((x) => x.live).map((x) => x.ms), 'a second look, and the backoff re-check').toEqual([5_000, 30_000]);
     });
 
     it('then Tynn answers 200 for the same account: signed in again by the re-check, with no new pairing (genie#1234)', async () => {
@@ -345,7 +345,8 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         t.endSession();
         await account.request('/api/v1/projects', { method: 'GET' });
         let fired = 0; while (await s.fire()) { if (++fired > 10) break; }
-        expect(s.timers.map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000]);
+        // The one second look after the first no (Tynn #1587), then the backoff.
+        expect(s.timers.map((x) => x.ms)).toEqual([5_000, 30_000, 120_000, 600_000, 1_800_000]);
         expect(account.savedUserId()).toBe('7');
     });
 
@@ -353,8 +354,7 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
     const ENDED = { reason: 'Signed out of Tynn.', signIn: true, retries: false }, AWAY = { reason: 'Tynn could not be reached.', signIn: false, retries: true };
     it('ended elsewhere: said once Tynn has refused it twice, not for one 404 that may be a deploy; also after a restart; over once signed in', async () => {
         const t = fakeTynn({ authFail: 404 }), s = retries();
-        let clock = 1_000_000;
-        const ports = { ...t.ports, schedule: s.schedule, now: () => clock };
+        const ports = { ...t.ports, schedule: s.schedule };
         const account = await TynnAccount.open(ports);
         expect(account.signInLost(), 'never signed in').toBeNull();
         await account.signIn(CODE);
@@ -365,13 +365,12 @@ describe('TynnAccount.request — every call uses the scoped bearer', () => {
         expect(account.signInLost(), 'twice at once is once').toBeNull();
         const told: unknown[] = [];
         account.onChange(() => told.push(account.signInLost()));
-        clock += 30_000;
         await s.fire();
-        expect(account.signInLost()).toEqual(ENDED);
+        expect(account.signInLost(), 'the second look').toEqual(ENDED);
         expect(told, 'and its listeners hear it').toEqual([ENDED]);
-        const later = await TynnAccount.open(ports);
-        clock += 30_000;
-        await later.recheck();
+        const again = retries(), later = await TynnAccount.open({ ...ports, schedule: again.schedule });
+        expect(later.signInLost(), 'one no is not an end yet').toBeNull();
+        await again.fire();
         expect(later.signInLost()).toEqual(ENDED);
         t.reviveSession();
         await later.recheck();
@@ -629,9 +628,9 @@ describe('TynnAccount — a launch with Tynn unreachable', () => {
         a.say.answer = answers(404, {});
         await a.s.fire();
         expect(a.lines.at(-1)).toContain('Tynn answered');
-        const from = a.s.timers.length - 1;
+        const from = a.s.timers.length - 2;
         for (let i = 0; i < 10 && await a.s.fire(); i++) { /* time passes */ }
-        expect(a.s.timers.slice(from).map((x) => x.ms)).toEqual([30_000, 120_000, 600_000, 1_800_000]);
+        expect(a.s.timers.slice(from).map((x) => x.ms), 'the second look, then the backoff').toEqual([5_000, 30_000, 120_000, 600_000, 1_800_000]);
         expect(a.live()).toEqual([]);
     });
 
@@ -664,7 +663,7 @@ describe('TynnAccount — a launch with Tynn unreachable', () => {
         const a = await away();
         a.say.answer = answers(404, {});
         await a.account.request('/api/v1/projects', { method: 'GET' });
-        expect(a.live()).toEqual([30_000]);
+        expect(a.live(), 'the second look, and the backoff').toEqual([5_000, 30_000]);
     });
 
     it('signing out ends them', async () => {

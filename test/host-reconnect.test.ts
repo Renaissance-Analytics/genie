@@ -268,7 +268,63 @@ describe('an older drone is not asked every 20 s forever', () => {
     });
 });
 
+describe('Tynn took the access back (Tynn #1587)', () => {
+    const asked = (outcome: 'connected' | 'failed' | 'over') => {
+        const clock = manualClock();
+        const holds: HostHold[] = [];
+        let dials = 0;
+        const keep = hostReconnect({ dial: async () => { dials += 1; return outcome; }, schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h) });
+        return { clock, holds, keep, dials: () => dials };
+    };
+    it.each(['failed', 'over'] as const)('one dial at once, and none after it (%s)', async (outcome) => {
+        const c = asked(outcome);
+        c.keep.accessChanged();
+        await c.clock.advance(0);
+        expect([c.dials(), c.holds]).toEqual([1, ['changed', null]]);
+        await c.clock.advance(60 * 60_000);
+        expect([c.dials(), c.clock.pending()]).toEqual([1, 0]);
+    });
+    it('within a minute of the connection that ask gave, not again; later, once more', async () => {
+        const c = asked('connected');
+        c.keep.accessChanged();
+        await c.clock.advance(59_000);
+        c.keep.accessChanged();
+        await c.clock.advance(1_000);
+        expect([c.dials(), c.holds]).toEqual([1, ['changed', null]]);
+        c.keep.accessChanged();
+        await c.clock.advance(0);
+        expect(c.dials()).toBe(2);
+    });
+    it('a restart in between does not start that minute over', async () => {
+        const c = asked('connected');
+        c.keep.accessChanged();
+        await c.clock.advance(20_000);
+        c.keep.dropped();
+        await c.clock.advance(20_000);
+        c.keep.accessChanged();
+        await c.clock.advance(60 * 60_000);
+        expect(c.dials()).toBe(2);
+    });
+    it('the person who disconnects ends it, and a closed window asks nothing', async () => {
+        const left = asked('connected');
+        left.keep.accessChanged();
+        left.keep.cancel();
+        await left.clock.advance(60_000);
+        expect([left.dials(), left.holds]).toEqual([1, ['changed', null]]);
+        const closed = asked('connected');
+        closed.keep.stop();
+        closed.keep.accessChanged();
+        await closed.clock.advance(60_000);
+        expect([closed.dials(), closed.holds]).toEqual([0, []]);
+    });
+});
+
 describe('the connect screen while it reconnects', () => {
+    it('says that the access changed while it asks Tynn again, with the step it is at, and speaks of no restart', () => {
+        const view = relayConnectView('aion', { kind: 'reconnecting', because: 'access', step: 'relay' });
+        expect([view.notice, view.problem]).toEqual(['Your access changed, connecting again…', null]);
+        expect(view.steps.map((s) => s.status)).toEqual(['done', 'working', 'waiting']);
+    });
     it('says the drone is restarting and reconnecting, with no failure and no Retry', () => {
         const view = relayConnectView('aion', { kind: 'reconnecting' });
         expect(view.notice).toBe('aion is restarting, reconnecting…');
@@ -287,7 +343,7 @@ describe('the window wires it', () => {
         expect(app).toMatch(/kind: 'reconnecting'/);
         // Tynn's word that the way in is over (Tynn #1320) is this dial's own: forgotten when the next one starts.
         expect(app).toMatch(/wayInOver\.current = false;\s*setRelayConnect\(\{ kind: 'working', step: 'tynn' \}\);/);
-        expect(app).toMatch(/if \(!opened\.ok\) \{\s*wayInOver\.current = opened\.over === true;/);
-        expect(app).toMatch(/ok [?] 'connected' : wayInOver[.]current [?] 'over' : /);
+        expect(app).toMatch(/if \(!opened\.ok\) \{\s*const reason = [^;]*;\s*tynnSilent\.current = noAnswer\(opened\);\s*wayInOver\.current = opened\.over === true;/);
+        expect(app).toMatch(/ok [?] 'connected' : wayInOver[.]current [?] 'over' : hostHoldNow[.]current === 'skew' [?] 'skew' : tynnSilent[.]current [?] 'unanswered' : 'failed';/);
     });
 });

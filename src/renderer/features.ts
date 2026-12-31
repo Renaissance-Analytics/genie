@@ -268,7 +268,9 @@ export interface IntegrationsSection {
     /** This Genie's Tynn account: where, who (null signed out), the sign-in link kept on screen, and Tynn's last word. */
     readonly tynn: { readonly host: string; readonly user: { readonly name: string; readonly email: string } | null; readonly signInUrl: string | null; readonly message: string | null;
         /** Genie too old for Tynn (Tynn #1106): Tynn answered 426. Absent from an older host. */
-        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null };
+        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null;
+        /** Tynn ended this sign-in, nobody signed out (Tynn #1587): which one, so that it is said until it is closed. Absent: it did not. */
+        readonly ended?: string };
     /** GitHub as this Genie's sign-in read it from GitHub (main/github-account.ts): never the token. */
     readonly github: GithubView;
     readonly gated: readonly AnnotatedRow[];
