@@ -136,6 +136,14 @@ describe('who watches', () => {
     });
 });
 
+describe('a council where everyone votes', () => {
+    it('asks all twelve, also who has none of its subjects and does not use the package, and says why', async () => {
+        const r = await rig({ workflow: { asks: 'everyone' }, member: (n) => ({ subjects: { kit: n === 'button' ? ['buttons'] : ['type'] } }) }), { ref, must_vote } = await r.propose();
+        expect(must_vote).toHaveLength(12);
+        expect(new Set(r.store.askedFor(r.council.id, ref)!.seats.map((s) => JSON.stringify(s.because)))).toEqual(new Set(['[{"kind":"everyone"}]']));
+    });
+});
+
 describe('what else a proposal can touch', () => {
     it('the whole kit asks everybody, and says so', async () => {
         const r = await rig();
@@ -227,6 +235,12 @@ describe('an existing council', () => {
         expect(await ask(strict)).toMatchObject({ ok: false, error: expect.stringContaining('second check') });
         expect(strict.changes.items()).toEqual([]);
         expect(strict.store.workflow(strict.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
+    });
+
+    it('whose charter asks for a second check is not changed by the write itself either', async () => {
+        const r = await rig({ workflow: old, charter: { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'required', member_change: 'not_required' } } });
+        await expect(r.store.changeMembers(r.council.id, { request: 'request-1', by: id('button'), add: [], remove: [], change: [], asks: 'users' }, () => true)).rejects.toThrow('second check');
+        expect(r.store.workflow(r.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
     });
 
     it('that asks so already is told, and nobody is asked', async () => {

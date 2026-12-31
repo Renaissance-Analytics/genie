@@ -136,6 +136,16 @@ describe('a workspace', () => {
         expect(r.unread.map((u) => u.file)).toEqual(['../../etc']);
     });
 
+    // Windows asks for a right of its own to make a link to a file; to a folder it does not (above).
+    it.skipIf(process.platform === 'win32')('a manifest that is a link is not read, and that is said', async () => {
+        const outside = workspace({ 'package.json': { name: 'private-thing', dependencies: { '@kit/secret': '1' } } });
+        const dir = workspace({ 'a/readme.txt': 'x' });
+        symlinkSync(join(outside, 'package.json'), join(dir, 'a/package.json'), 'file');
+        const r = await readUses(dir);
+        expect(JSON.stringify(r)).not.toMatch(/secret|private-thing/);
+        expect(r.unread).toEqual([{ file: 'a/package.json', why: 'is a link, which Genie does not follow' }]);
+    });
+
     it('a limit that is reached is said, and it stops', async () => {
         const dir = workspace({ 'package.json': { name: 'solo', dependencies: { '@kit/button': '1' } }, 'a/package.json': { name: 'a' }, 'b/package.json': { name: 'b' } });
         expect((await readUses(dir, { bytes: 10 })).unread.map((u) => u.why).join()).toMatch(/larger/);
@@ -164,6 +174,15 @@ describe('who a package concerns', () => {
         expect(because.get('shop')).toEqual([{ kind: 'uses', package: '@kit/button', file: 'shop/package.json', through: '@kit/dialog' }]);
         expect(because.get('jobs')).toEqual([]);
         expect(because.get('broken')).toEqual([{ kind: 'unread', file: 'broken/package.json', why: expect.any(String) }]);
+    });
+
+    it('packages that need each other in a circle are gone through once', () => {
+        const readings = kit();
+        readings.set('ring', folder({ 'package.json': { name: '@kit/ring', dependencies: { '@kit/chain': '1' } } }, 'ring'));
+        readings.set('chain', folder({ 'package.json': { name: '@kit/chain', dependencies: { '@kit/ring': '1' } } }, 'chain'));
+        readings.set('lamp', folder({ 'package.json': { name: 'lamp', dependencies: { '@kit/ring': '1' } } }, 'lamp'));
+        expect(whoUses(readings, ['@kit/button']).because.get('lamp')).toEqual([]);
+        expect(whoUses(readings, ['@kit/chain']).because.get('lamp')).toEqual([{ kind: 'uses', package: '@kit/chain', file: 'lamp/package.json', through: '@kit/ring' }]);
     });
 
     it('a name nobody knows is given back, and one kind of package can be meant', () => {

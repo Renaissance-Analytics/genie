@@ -337,6 +337,11 @@ describe('the words', () => {
 });
 
 describe('the page', () => {
+    it('says beside each member why it was asked', async () => {
+        const r = await councilPageRig(), ref = await r.propose();
+        expect((await r.see(ref)).votes.map((v) => [v.member.id, v.because])).toEqual([['agent-a', 'depends on style'], ['agent-b', 'depends on style'], ['agent-c', 'watches style']]);
+    });
+
     it('shows who was not asked yet and why, and after the deadline that they never were', async () => {
         const r = await councilPageRig();
         const ref = await r.propose();
