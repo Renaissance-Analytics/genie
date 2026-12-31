@@ -158,6 +158,17 @@ describe('Stop on the row', () => {
         expect(fitColumns(all, { width: 200, names: ['one'] })).toEqual(['agent', 'status', 'stop']);
     });
 
+    it('one whose turn alone was stopped still runs: it has Stop, no Start, says Stopping, and is over once it does not run', async () => {
+        const h = held(), over = { onStopAgent: h.ask, onStartAgent: () => undefined }, turn = row('turn', { state: 'stopped' });
+        everyRow(); await board([turn], over);
+        expect([stop('turn') !== null, start('turn'), status('turn')]).toEqual([true, null, 'Stopped']);
+        await press(stop('turn')); await h.answer({ ok: true });
+        await board([turn], over);
+        expect([h.asked, status('turn')]).toEqual([['turn'], 'Stopping']);
+        await board([stoppedRow('turn', { stoppedByYou: true })], over);
+        expect([stop('turn'), start('turn') !== null, status('turn')?.startsWith('Stopped by you')]).toEqual([null, true, true]);
+    });
+
     it('the answer is lost: a row that does not run any more ends the press', () => {
         const runs = { rows: [{ id: 'one', state: 'working' }] }, gone = { rows: [{ id: 'one', state: 'stopped' }] };
         expect([pressOver('agent.stop', 'one', runs, gone), pressOver('agent.stop', 'one', runs, runs), pressOver('agent.stop', 'one', gone, gone)]).toEqual([true, false, false]);
