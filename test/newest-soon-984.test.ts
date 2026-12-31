@@ -54,6 +54,23 @@ describe('what is newest, while a page waits (Tynn #984)', () => {
         expect(answers).toHaveLength(2);
     });
 
+    it('asked anew while the first question is still open: only the newer answer counts, whichever comes last (Tynn #1769)', async () => {
+        const { newest, answers, came } = asked();
+        void newest.soon('codex');
+        await vi.advanceTimersByTimeAsync(3_001);
+        expect(newest.drop('codex')).toBe(true);
+        const anew = newest.soon('codex');
+        expect(answers).toHaveLength(2);
+        answers[1]!(NEW);
+        expect(await anew).toEqual(NEW);
+        // The first one comes after it: nobody is told, and nobody gets it.
+        answers[0]!({ version: '1.0.0', source: 'npm' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(came).toEqual([]);
+        expect(newest.late('codex')).toBeNull();
+        expect(newest.drop('codex')).toBe(false);
+    });
+
     it('an answer for one version is not another’s', async () => {
         const { newest, answers } = asked();
         void newest.soon('php', '8.4.1');

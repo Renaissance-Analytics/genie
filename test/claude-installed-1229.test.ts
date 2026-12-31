@@ -347,6 +347,36 @@ describe('Check for updates goes tool by tool', () => {
     }, 60_000);
 });
 
+/** Tynn #1769: a Codex that never answered held the check for up to 161 seconds. */
+describe('a check of many waits a few seconds for each', () => {
+    it('one that takes longer is let go, comes by itself, and an older answer never comes over a newer one', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'genie-1769-')), answers: Array<(h: ProviderHealth) => void> = [], came: string[] = [];
+        try {
+            const tc = nativeFeatureToolchain({
+                home, providerHealth: new ProviderHealthBook((provider) => new Promise((r) => { answers.push((h) => r({ ...h, provider })); })), busy: () => {}, newestCame: (tool) => { came.push(tool); },
+                activity: async () => ({ agents: [], processes: [], services: [] }) as never, download: async () => { throw new Error('offline'); },
+            });
+            const at = Date.now();
+            expect(await tc.checkTool!('codex')).toBeNull();
+            expect(Date.now() - at).toBeLessThan(15_000);
+            expect(answers).toHaveLength(1);
+            // Pressed again meanwhile: it is asked anew, and that answer is the one that counts.
+            const again = tc.checkTool!('codex');
+            await vi.waitFor(() => expect(answers).toHaveLength(2), 5_000);
+            answers[1]!(health({ provider: 'codex', version: '0.180.0' } as never));
+            expect(await again).toMatchObject({ tool: 'codex', installed: '0.180.0' });
+            answers[0]!(silent);
+            await new Promise((r) => setTimeout(r, 300));
+            expect(came).toEqual([]);
+            // One let go and answered later is told once, and its row is that answer.
+            expect(await tc.checkTool!('codex')).toBeNull();
+            answers.at(-1)!(silent);
+            await vi.waitFor(() => expect(came).toEqual(['codex']), 5_000);
+            expect(await tc.probeTool!('codex')).toMatchObject({ tool: 'codex', installed: null, unanswered: true });
+        } finally { rmSync(home, { recursive: true, force: true }); }
+    }, 60_000);
+});
+
 describe('Update and Repair on one that did not answer', () => {
     it('Update does not run over a version nobody read; Repair is allowed', () => {
         expect(planCliUpdate({ provider: 'claude', platform: 'win32', health: silent })).toEqual({ refused: 'Claude Code did not answer in time, so its version is not known. Check it again, then update it' });

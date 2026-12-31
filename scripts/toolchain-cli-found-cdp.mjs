@@ -464,15 +464,24 @@ try {
         check(off, '4d-one-in-npms-folder-and-on-no-path-is-found', JSON.stringify(await says('claude-code')));
     }
 
-    // 5. THERE, AND NO ANSWER (a minute is waited for it)
-    program(broken, 'codex', `setTimeout(() => {}, 600_000);`);
+    // 5. THERE, AND NO ANSWER (more than a minute is waited for it). The check of step 4 has to be over first, or that one meets it.
     await goTo('#genie://settings/toolchain');
     const idle = `Boolean(document.querySelector('[data-action="toolchain-check-updates"]:not([disabled])'))`;
-    check(await waitFor(cdp, idle, 60_000) && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
+    const over4 = await waitFor(cdp, idle, 60_000);
+    program(broken, 'codex', `setTimeout(() => {}, 600_000);`);
+    check(over4 && await click(cdp, '[data-action="toolchain-check-updates"]'), '5a-check-for-updates-clicked');
+    // It holds nobody up (Tynn #1769): the check is over with the others, and its own card goes on alone.
+    const pressed5 = Date.now();
+    const began5 = await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50);
+    const over5 = await waitFor(cdp, idle, 60_000), took5 = Date.now() - pressed5, alone = await says('codex');
+    check(began5 && over5 && /Still checking/.test(alone.card ?? ''), '5g-the-check-is-over-and-its-card-goes-on-alone', JSON.stringify({ took: took5, card: alone.card }));
+    await part(cdp, '[data-tool-card="codex"]', '20-card-still-checking');
+    await cdp.evaluate(() => { window.__stop1769 = 0; new MutationObserver(() => { if (document.querySelector('[data-action="toolchain-check-stop"]')) window.__stop1769 += 1; }).observe(document.body, { subtree: true, childList: true, attributes: true }); return true; });
     const silent = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('did not answer in time') === true`, 180_000, 500);
     const quiet = await says('codex');
     check(silent && quiet.cardButton === 'Check again' && !/Not installed|does not run/i.test(quiet.card ?? ''), '5b-its-card-says-it-did-not-answer', JSON.stringify(quiet));
     check(/Codex did not answer/.test(quiet.list ?? '') && quiet.listButton === 'Check again', '5c-so-does-the-list');
+    check(await cdp.evaluate(() => window.__stop1769) === 0 && await waitFor(cdp, idle, 100), '5h-and-its-answer-brings-no-stop-back');
     await cdp.evaluate(() => { document.querySelector('[data-tool-card="codex"]')?.scrollIntoView({ block: 'center' }); return true; });
     await sleep(400);
     await shot('9-did-not-answer');

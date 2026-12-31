@@ -187,3 +187,20 @@ describe('what came while a look ran', () => {
         expect(answer!.toolchain!.tools.length).toBeGreaterThan(0);
     });
 });
+
+describe('one that did not answer a check in time (Tynn #1769)', () => {
+    it('comes into its own row later, and no check runs again for it', async () => {
+        goOn(); await act({ kind: 'toolchain.check', force: true });
+        Object.assign(f.toolchain, { checkTool: async (name: string) => (name === 'composer' ? null : f.toolchain.probeTool!(name)) });
+        const over = await act({ kind: 'toolchain.checkUpdates' });
+        expect(row(over, 'composer')).toMatchObject({ installed: '2.0.0', checking: true });
+        expect(over.toolchain!.checkRun?.running).toBe(false);
+        f.versions['composer'] = 'Composer version 2.11.4';
+        f.service.toolFound('composer');
+        await f.settle();
+        const seen = await read();
+        expect(row(seen, 'composer')).toMatchObject({ installed: '2.11.4' });
+        expect(row(seen, 'composer')!.checking).toBeUndefined();
+        expect(seen.toolchain!.checkRun?.running ?? false).toBe(false);
+    });
+});
