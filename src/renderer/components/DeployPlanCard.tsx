@@ -108,7 +108,6 @@ export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, 
                     <CloudMark of={plan.provider} />
                     <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
                 </div>
-                {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]">{item.why}</p> : null}
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
                 {bounded ? keys : null}
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
@@ -122,6 +121,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, 
                     {bounded && !doubt ? null : sources}
                     {plan.pricesUrls.map((url) => <Button key={url} size="xs" href={url} target="_blank" rel="noreferrer" iconTrailing="external-link">See its prices</Button>)}
                 </div>
+                {/* Still to be read while the name is typed and Approve becomes usable. */}
+                {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)] [overflow-wrap:anywhere]">{item.why}</p> : null}
                 {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
                 {bounded ? null : <>{keys}{manages}{names}</>}
                 {first}

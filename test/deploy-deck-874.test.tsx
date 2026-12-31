@@ -82,7 +82,7 @@ describe('why the person must look first (Tynn #883)', () => {
         expect(html.split(REASON)).toHaveLength(2);
         expect(at('data-deploy-answer') < at('data-deploy-said') && at('data-deploy-said') < at('data-deploy-destroys') && at('data-deploy-destroys') < at('data-approval-option')).toBe(true);
     });
-    it('CONTROL: without a reason there is no such line', () => { expect(renderToStaticMarkup(view({ ...item, why: null }, { bounded: true }))).not.toContain('data-deploy-said'); });
+    it('CONTROL: without a reason there is no such line', () => { expect(renderToStaticMarkup(view({ ...item, why: undefined }, { bounded: true }))).not.toContain('data-deploy-said'); });
 });
 
 describe('a service that was there already (Tynn #875)', () => {
