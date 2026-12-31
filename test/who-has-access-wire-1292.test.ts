@@ -27,7 +27,7 @@ const argsOf = (m: string): unknown[] => [ARGS[m], ...(MORE[m] ?? [])];
 const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
     lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
 const done = () => vi.fn(async () => ({ ok: true as const }));
-const contacts = { read: vi.fn(async () => ({ machine: 'here', contacts: [], invitations: [], agents: [], trouble: null })), invite: vi.fn(async () => ({ ok: true as const, url: 'a link' })), withdraw: done(), open: vi.fn(async () => ({ ok: false as const, reason: 'x' })),
+const contacts = { read: vi.fn(async () => ({ machine: 'here', contacts: [], unsaved: [], invitations: [], agents: [], trouble: null })), invite: vi.fn(async () => ({ ok: true as const, url: 'a link' })), withdraw: done(), open: vi.fn(async () => ({ ok: false as const, reason: 'x' })),
     accept: done(), decline: done(), change: done(), show: done(), cut: vi.fn(async () => ({ ok: true as const, told: true })) };
 /** What a window's passes have written into a project.json (Tynn #1370): counted with the rest. */
 const written = { color: vi.fn(async () => ({ ok: true as const, color: '#2563eb' })), agentSettings: vi.fn(async () => ({ ok: true as const, moved: [] })) };

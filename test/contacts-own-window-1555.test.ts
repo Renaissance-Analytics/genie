@@ -21,7 +21,7 @@ beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1555-window-'
 afterEach(async () => { await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
 
 it('every call of the page reaches the host as it was made, and its answer comes back', async () => {
-    const TOKEN = 'a1B2'.repeat(16), asked: unknown[][] = [], view = { machine: 'Studio PC', contacts: [], invitations: [], agents: [], trouble: null };
+    const TOKEN = 'a1B2'.repeat(16), asked: unknown[][] = [], view = { machine: 'Studio PC', contacts: [], unsaved: [], invitations: [], agents: [], trouble: null };
     const said = (name: string, answer: unknown) => vi.fn(async (...args: unknown[]) => { asked.push([name, ...args]); return answer; });
     const answers = {
         read: view, invite: { ok: true, url: 'https://tynn.example/contacts/invitation#x' }, withdraw: { ok: false, reason: 'It was used already.' }, open: { ok: false, reason: 'It is over.' },

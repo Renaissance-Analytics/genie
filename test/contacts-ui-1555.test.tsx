@@ -113,6 +113,8 @@ describe('the tab', () => {
         expect(q('[data-ask-every-time] button')!.disabled).toBe(true);
         await press('[data-action="contacts-cut"]');
         expect(words(q('[data-relationship="rel_2"]'))).toContain(NOTE);
+        expect(q('[data-action="contacts-cut-keep"]'), 'it is cut here already: nothing is left to keep').toBeNull();
+        expect(q('[data-action="contacts-cut-confirm"]')).not.toBeNull();
         await press('[data-action="contacts-back"]'); await press('[data-contact="rel_1"] [data-action="contacts-open"]');
         expect(words(q('[data-relationship="rel_1"]')), 'CONTROL').not.toContain(NOTE);
         expect(choice('front-desk').disabled, 'CONTROL').toBe(false);

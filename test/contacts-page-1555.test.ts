@@ -32,7 +32,7 @@ function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signed
         account: () => ({ host: () => HOST, signedIn: () => over.signedIn ?? true, tooOld: () => null, request: async (path, init) => {
             asked.push([`${init.method} ${path}`, init.body]);
             const said = (await answers[`${init.method} ${path}`]) ?? { status: 404 };
-            if (said === 'no-answer') throw new Error('the network is not there');
+            if (said === 'no-answer') throw new Error('the network is not there.'); // A sentence of its own, as the real ones are.
             if (said instanceof Error) throw said;
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
