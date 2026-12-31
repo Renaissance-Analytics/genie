@@ -75,6 +75,14 @@ describe('the list', () => {
         expect(q('[data-deploy-connect="render"] input[type="password"]')).not.toBeNull();
     });
 
+    it('a sign-in that is for another account now says so, and not that it ended', async () => {
+        await open({ page: pageOf({ accounts: [account({ status: 'sign-in-again', how: 'browser', other: 'Another team' })] }) });
+        for (const at of ['[data-deploy-needs-you="a-1"]', '[data-deploy-account="a-1"]']) {
+            expect(q(at)!.textContent).toContain('is for Another team now');
+            expect(q(at)!.textContent).not.toContain('has ended');
+        }
+    });
+
     it('a failed deploy: what is wrong, its log, and what was asked of the agent goes to its chat', async () => {
         const run = vi.fn();
         await open({ now: now({ deploys: [{ id: 'd-3', commit: 'bad00000', state: 'failed', at: NOW, why: 'The build failed.', goBack: false }, ...now().deploys!] }), props: { ask: { name: 'atlas', run } } });

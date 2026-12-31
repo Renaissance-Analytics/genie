@@ -13,11 +13,11 @@ afterEach(() => { clearWorlds(); for (const d of dirs.splice(0)) rmSync(d, { rec
 
 function world() {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-watch-')); dirs.push(dir);
-    const is = { health: 'green', failed: null as string | null, answers: true, running: false, status: 'ok', live: true, back: false, plan: null as object | null }, told = { n: 0 };
+    const is = { health: 'green', failed: null as string | null, answers: true, running: false, status: 'ok', other: null as string | null, live: true, back: false, plan: null as object | null }, told = { n: 0 };
     const target = { id: 'p-1', workspaceId: 'ws-1', accountId: 'a-1', provider: 'render', name: 'shop', environment: 'Production', service: { id: 'app-1' } };
     const no = { ok: false, reason: 'It did not answer.' } as const;
     const deployment = {
-        accounts: { list: () => [{ id: 'a-1', provider: 'render', label: 'Main team', how: 'key', status: is.status, expiresAt: null, tooWide: 'much', workspaces: ['ws-9', 'ws-1'] }] },
+        accounts: { list: () => [{ id: 'a-1', provider: 'render', label: 'Main team', how: 'key', status: is.status, other: is.other, identity: { id: 'team-1', name: 'Main team' }, expiresAt: null, tooWide: 'much', workspaces: ['ws-9', 'ws-1'] }] },
         targets: { get: (id: string) => (id === 'p-1' ? target : null), forWorkspace: () => [target] }, runner: { items: () => (is.running ? [{ targetId: 'p-1', state: 'running' }] : is.plan ? [is.plan] : []) },
         desk: {
             health: async () => (is.answers ? { ok: true, health: { state: is.health, why: 'No answer in 20 seconds.', at: NOW } } : no),
@@ -30,6 +30,13 @@ function world() {
 const titles = (w: { items(): { title: string }[] }) => w.items().map((i) => i.title);
 
 describe('an incident', () => {
+    it('a sign-in that is for another account now is said in those words', async () => {
+        const { is, watch } = world(); is.status = 'sign-in-again'; is.other = 'Another team';
+        await watch.look();
+        expect(titles(watch)).toEqual(['Render, Main team: this key is for Another team now']);
+        expect(JSON.stringify(watch.items())).not.toContain('refused');
+    });
+
     it('a failed deploy is one item, however often it is looked at; the next failed one is another', async () => {
         const { is, told, watch } = world(); is.failed = 'd-2';
         await watch.look(); await watch.look();

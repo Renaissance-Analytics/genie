@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -224,6 +224,19 @@ describe('on the host', () => {
         expect([host.deck.items(), host.accounts.list(), existsSync(join(home, 'deploy'))]).toEqual([[], [], false]);
         expect(await host.runner.propose({ workspaceId: 'ws-1', targetId: 'none', want: { kind: 'deploy', commit: 'c' }, by: { kind: 'person' } })).toMatchObject({ kind: 'refused' });
         host.stop();
+    });
+
+    it('at start the folders of sign-ins that no account has are deleted, and none while the list of accounts cannot be read', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'deploy-host-')), folder = join(home, 'deploy', 'sign-ins', '11111111-1111-4111-8111-111111111111'), file = join(home, 'deploy', 'accounts.json');
+        dirs.push(home);
+        mkdirSync(folder, { recursive: true });
+        const open = async (): Promise<void> => { const host = deployHost({ home, adapters: [], program: async () => null, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } }); await host.swept; host.stop(); };
+        writeFileSync(file, '{"accounts": [');
+        await open();
+        expect(existsSync(folder)).toBe(true);
+        rmSync(file);
+        await open();
+        expect(existsSync(folder)).toBe(false);
     });
 
     it('the asking agent reads how it ended, step by step', () => {

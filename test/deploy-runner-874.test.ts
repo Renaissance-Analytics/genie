@@ -548,7 +548,7 @@ describe('the right account', () => {
         const w = world({ how: 'tool' }), runner = await w.start();
         w.cloud.who = 'team-9';
         expect(await runner.propose(ask(again('c-2')))).toEqual({ kind: 'refused', reason: 'The program of the provider is signed in to another account now.' });
-        expect([w.cloud.sent, w.accounts.list()[0]!.status]).toEqual([[], 'sign-in-again']);
+        expect([w.cloud.sent, w.accounts.list()[0]!.status, w.accounts.list()[0]!.other]).toEqual([[], 'sign-in-again', 'Main team']);
     });
 
     it('it changes between two steps: the second is not sent', async () => {
