@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readdir, readFile, readlink, realpath, copyFile, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, copyFile, rename, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { carryClaudeProjects, claudeProjectKey, isSameOrInside, rebasePath, rewriteGitConfigWorktree, rewriteGitPointer } from '../core/workspace-move.js';
 import { removeTreeNoFollow } from './workspace-move-copy.js';
@@ -246,13 +246,37 @@ export function claudeStores(input: { legacyHome: string; accountDirs: readonly 
 const cleanTarget = (raw: string): string => raw.replace(/^\\\\\?\\/, '');
 const errCode = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? '';
 
-/** Replace the link at `path` with one to `target` (a junction for a Windows folder, as the copy makes them). */
+/** Take a link away, never what it names (a Windows junction is a folder to `unlink`). */
+async function unlinkLink(path: string): Promise<void> {
+    try { await unlink(path); } catch (error) { if (errCode(error) !== 'EPERM' && errCode(error) !== 'EISDIR') throw error; await rmdir(path); }
+}
+
+/**
+ * Replace the link at `path` with one to `target` (a junction for a Windows folder, as the copy makes them). The new one is
+ * made BESIDE it and then takes its place, so a refusal at any step leaves the old one standing (Tynn #1778).
+ */
 async function relink(path: string, target: string): Promise<void> {
     let kind: 'dir' | 'file' | 'missing' = 'missing';
     try { kind = (await stat(target)).isDirectory() ? 'dir' : 'file'; } catch { /* a dangling link stays dangling */ }
-    try { await unlink(path); } catch (error) { if (errCode(error) !== 'EPERM' && errCode(error) !== 'EISDIR') throw error; await rmdir(path); }
-    if (process.platform === 'win32') await symlink(target, path, kind === 'file' ? 'file' : 'junction');
-    else await symlink(target, path);
+    const beside = `${path}.genie-${randomBytes(4).toString('hex')}`;
+    const fresh = `${beside}-new`;
+    const old = `${beside}-old`;
+    if (process.platform === 'win32') await symlink(target, fresh, kind === 'file' ? 'file' : 'junction');
+    else await symlink(target, fresh);
+    try {
+        try {
+            await rename(fresh, path);
+        } catch (error) {
+            // Windows puts nothing in the place of a junction: the old one steps aside, and back again if the new one may not have it.
+            if (!['EPERM', 'EACCES', 'EEXIST', 'EISDIR', 'ENOTEMPTY'].includes(errCode(error))) throw error;
+            await rename(path, old);
+            try { await rename(fresh, path); } catch (again) { await rename(old, path); throw again; }
+            await unlinkLink(old);
+        }
+    } catch (error) {
+        await unlinkLink(fresh).catch(() => undefined);
+        throw error;
+    }
 }
 
 /**
