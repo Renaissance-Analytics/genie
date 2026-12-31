@@ -189,8 +189,9 @@ describe('genie-host as its own process', () => {
         const started = pty.open({ cwd: workspace, command: `"${process.execPath}" ticker.cjs`, tag: { kind: 'process', processId: 'worker:ticks', workspaceId: 'ws' } });
         const pid = await until('the process pid', () => pids[0] ?? null, 30_000);
         expect(pidAlive(pid)).toBe(true); // positive control: the gauge sees it alive while its window is there
-        // It has printed: a busy machine takes longer than the 2 s below to start it, and then the next window has nothing to find.
-        await until('its first line', () => (/tick \d+/.test(printed) ? true : null), 30_000);
+        // Its first line is there before the window goes: on a busy machine a program can need longer than any fixed time
+        // to print one, and what it printed is what the next window is asked for below.
+        await until('the first tick', () => (printed.includes('tick ') ? true : null), 30_000);
 
         first.transport.close(); // the window goes
         await sleep(2_000);

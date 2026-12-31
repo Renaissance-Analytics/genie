@@ -341,9 +341,9 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
      */
     const recovery = async (asked: { readonly secretsMoved?: boolean } = {}): Promise<string[]> => {
         const tynn = options.tynn() ?? null;
-        const signedIn = tynn?.status().signedIn === true;
+        const signedIn = tynn?.status().signedIn === true, account = accountOf(tynn);
         // Beside it: many agents take a while, and nobody's restart waits for that.
-        if (!signedIn) seen = false; else if (!seen) void look();
+        if (account === null) seen = null; else if (seen !== account) void look();
         await owedFromBefore();
         const who = signedIn ? tynn?.userId?.() ?? null : null;
         const named = new Set<string>();
@@ -399,17 +399,23 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         const tynn = options.tynn();
         return tokens.onRecord((tynn?.status().signedIn === true ? tynn.userId?.() : tynn?.savedUserId?.()) ?? null);
     };
-    /** Has every key here been looked at since this sign-in? `away`: Tynn did not answer, so it is asked again. */
-    let seen = false, away = false;
+    /** Who is signed in; null = nobody. One account can follow another with no signed-out moment in between. */
+    const accountOf = (tynn: TynnSessionPort | null): string | null => (tynn?.status().signedIn === true ? tynn.userId?.() ?? '' : null);
+    /** For whom every key here was looked at since they signed in; null = for nobody. `away`: Tynn did not answer, so it is asked again. */
+    let seen: string | null = null, away = false;
     let looking: Promise<void> | null = null;
     /**
      * AFTER A SIGN-IN EVERY KEY HERE IS LOOKED AT (Tynn #1616), also those of agents that were not started: when this computer was
      * taken out of Tynn, all of them ended with it. It only reads. It registers nothing, makes no key, and restarts nobody.
      */
-    const look = (): Promise<void> => (looking ??= (async () => {
-        const tynn = options.tynn() ?? null;
-        if (tynn?.status().signedIn !== true) return;
-        seen = true; away = false;
+    const look = (): Promise<void> => (looking ??= (async () => { while (await lookOnce()); })()
+        .catch((error: unknown) => { seen = null; away = true; options.log?.(`the agents' Tynn keys could not be looked at: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { looking = null; }));
+    /** True: somebody signed in meanwhile, the same one or another, so all of them are looked at again. */
+    const lookOnce = async (): Promise<boolean> => {
+        const tynn = options.tynn() ?? null, account = accountOf(tynn);
+        if (account === null) return false;
+        seen = account; away = false;
+        const changed = (): boolean => seen !== account || accountOf(tynn) !== account;
         for (const { agentId } of await onRecord()) {
             const agent = options.current?.(agentId), path = agent && options.workspaces()?.find((w) => w.id === agent.workspaceId)?.path;
             // One being mounted or prepared is asked about by that.
@@ -418,12 +424,15 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             if (text === null || tynnProjectIdOf(text) === null) continue;
             const result = await tokens.checked(about({ agent, path, text }, tynn));
             // Another sign-in, or no answer: what is not known is not said.
-            if (!tynn.status().signedIn) { seen = false; return; }
-            if (result.status === 'already' ? result.unverified === true : result.status === 'failed' && (result.code === 'offline' || isApart(result.code))) { seen = false; away = true; return; }
+            if (changed()) break;
+            if (result.status === 'already' ? result.unverified === true : result.status === 'failed' && (result.code === 'offline' || isApart(result.code))) { seen = null; away = true; return false; }
             if (result.status === 'failed') { if (result.key) keep(agentId, result.key); }
             else if (!without.has(agentId)) keep(agentId, null);
         }
-    })().catch((error: unknown) => { seen = false; away = true; options.log?.(`the agents' Tynn keys could not be looked at: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { looking = null; }));
+        if (!changed()) return false;
+        seen = null;
+        return accountOf(tynn) !== null;
+    };
     /** The look that is under way, if there is one. */
     const looked = (): Promise<void> => looking ?? Promise.resolve();
 
