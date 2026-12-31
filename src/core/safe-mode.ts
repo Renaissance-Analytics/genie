@@ -61,14 +61,22 @@ export interface SafeModeRecord {
     readonly kept: boolean;
     /** When this record last changed: the order of what Tynn is told (Tynn #1650). Only an unattended host writes it. */
     readonly changedAt?: number;
+    /** The last order Tynn took: the next one is after it whatever this machine's clock says by then, or Tynn drops it as an old one. */
+    readonly toldOrder?: number;
 }
 
 /** What Tynn is told of an unattended machine (Tynn #1650). */
 export interface SuddenEnds { readonly order: number; readonly safeMode: boolean; readonly ends: readonly number[] }
 
-/** The order of a change now: after the one before it, also when the clock was put back a little. One from a clock that was far ahead is not followed: Tynn did not take it. */
+/** How far ahead of its own clock Tynn takes an order. */
 export const CLOCK_AHEAD_MS = 5 * 60 * 1000;
-export const nextOrder = (before: number | undefined, now: number): number => (before !== undefined && before <= now + CLOCK_AHEAD_MS ? Math.max(now, before + 1) : now);
+/** The order of a change now: after the one before it, also when the clock was put back a little, and always after the last one Tynn took. One from a clock that was far ahead is not followed: Tynn did not take it. */
+export function nextOrder({ changedAt: before, toldOrder: told }: Pick<SafeModeRecord, 'changedAt' | 'toldOrder'>, now: number): number {
+    return Math.max(now, told === undefined ? 0 : told + 1, before !== undefined && before <= now + CLOCK_AHEAD_MS ? before + 1 : 0);
+}
+/** Whether Tynn would not take this record's order: it is from a clock that has been put back since, or before what Tynn has. */
+export const orderIsStale = ({ changedAt: at, toldOrder: told }: Pick<SafeModeRecord, 'changedAt' | 'toldOrder'>, now: number): boolean =>
+    at !== undefined && told !== at && (at > now + CLOCK_AHEAD_MS || (told !== undefined && at < told));
 
 export interface SafeModeItem {
     readonly id: string;
@@ -129,7 +137,7 @@ export function parseRecord(raw: string | null): SafeModeRecord | 'absent' | 'un
     const o = objectOf(raw);
     if (!o) return 'unreadable';
     const ends = Array.isArray(o.uncleanEnds) ? o.uncleanEnds.filter(isNumber) : [];
-    return { uncleanEnds: ends, kept: o.kept === true, ...(isNumber(o.changedAt) ? { changedAt: o.changedAt } : {}) };
+    return { uncleanEnds: ends, kept: o.kept === true, ...(isNumber(o.changedAt) ? { changedAt: o.changedAt } : {}), ...(isNumber(o.toldOrder) ? { toldOrder: o.toldOrder } : {}) };
 }
 
 export interface BootDecision {

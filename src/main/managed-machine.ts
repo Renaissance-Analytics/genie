@@ -96,11 +96,12 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
                 return res.ok || not(`HTTP ${res.status}`);
             } catch (error) { return not(said(error)); }
         },
-        /** When this machine was cut off, and whether it is in safe mode, for its owner (Tynn #1650). `false`: not taken. A Tynn that does not answer to it (404: one from before it, or this machine was removed) is asked again at the next start or change, not before. */
-        async suddenEnds(ends: SuddenEnds): Promise<boolean> {
+        /** When this machine was cut off, and whether it is in safe mode, for its owner (Tynn #1650); `took` = Tynn has it. `false`: not taken. A Tynn that does not answer to it (404: one from before it, or this machine was removed) is asked again at the next start or change, not before. */
+        async suddenEnds(ends: SuddenEnds, took: () => void = () => {}): Promise<boolean> {
             const not = (why: string): false => { input.log?.(`Tynn was not told of this machine’s sudden ends: ${why}; it is told again`); return false; };
             try {
                 const res = await input.fetch(url('sudden-ends'), { method: 'PUT', headers: { ...await headers(), 'content-type': 'application/json' }, body: JSON.stringify({ order: ends.order, safe_mode: ends.safeMode, ends: ends.ends }) });
+                if (res.ok) took();
                 return res.ok || res.status === 404 || not(`HTTP ${res.status}`);
             } catch (error) { return not(said(error)); }
         },

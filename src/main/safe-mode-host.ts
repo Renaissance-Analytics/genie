@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { crashCause } from '../core/crash-record.js';
 import {
     ALIVE_FILE, ALIVE_PREV_FILE, CLEAN_EXIT_FILE, NOT_SAFE, SAFE_MODE_FILE, UNKNOWN_CAUSE,
-    bootDecision, nextOrder, parseAlive, parseCleanExit, parseRecord,
+    bootDecision, nextOrder, orderIsStale, parseAlive, parseCleanExit, parseRecord,
     type ComingBack, type SafeModeItem, type SafeModeRecord, type SafeModeView, type SuddenEnds,
 } from '../core/safe-mode.js';
 
@@ -96,11 +96,22 @@ export class SafeMode {
 
     #unattended = false;
     #changed(): void {
-        if (this.#unattended) this.#record = { ...this.#record, changedAt: nextOrder(this.#record.changedAt, this.#now()) };
+        if (this.#unattended) this.#record = { ...this.#record, changedAt: nextOrder(this.#record, this.#now()) };
     }
     /** What Tynn is told of this machine (Tynn #1650); `null` = it is a person's own computer. */
     suddenEnds(): SuddenEnds | null {
-        return this.#unattended ? { order: this.#record.changedAt ?? 0, safeMode: this.#view.active, ends: this.#record.uncleanEnds } : null;
+        if (this.#unattended && orderIsStale(this.#record, this.#now())) { this.#changed(); this.#writeRecord(); }
+        if (!this.#unattended) return null;
+        const order = this.#record.changedAt ?? 0;
+        // An end is never after the change it made: one that is, is from a clock that has been put back since.
+        return { order, safeMode: this.#view.active, ends: this.#record.uncleanEnds.map((at) => Math.min(at, order)) };
+    }
+
+    /** Tynn took the one of this order. */
+    told(order: number): void {
+        if (!this.#unattended || order <= (this.#record.toldOrder ?? 0)) return;
+        this.#record = { ...this.#record, toldOrder: order };
+        this.#writeRecord();
     }
 
     #comingBack: ComingBack | null = null;

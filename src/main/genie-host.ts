@@ -1748,7 +1748,7 @@ async function main(): Promise<void> {
     });
     // Its owner is told that it was cut off, and whether its agents wait, with no window open to it (Tynn #1650).
     if (managed) {
-        const endsReport = new MachineReport({ workstationId: () => managed.workstationId, what: () => safeMode.suddenEnds()!, say: (workstationId, ends) => tynnCallsOf(workstationId).suddenEnds(ends), schedule: inMs });
+        const endsReport = new MachineReport({ workstationId: () => managed.workstationId, what: () => safeMode.suddenEnds()!, say: (workstationId, ends) => tynnCallsOf(workstationId).suddenEnds(ends, () => { safeMode.told(ends.order); }), schedule: inMs });
         safeMode.onChange(() => { endsReport.check(); });
         endsReport.check();
     }
