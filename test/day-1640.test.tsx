@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseReleaseDecision, parseReleases, type ReleasesView } from '../src/core/tynn-pages.js';
 import { TynnReleasesPanel } from '../src/renderer/components/TynnReleasesPanel.js';
 import { momentDay, plainDay } from '../src/renderer/day.js';
+import { here, zoneBack } from './helpers/time-zone.js';
 
 /**
  * A day in words (Tynn #1640). A moment (shipped, signed, made) is the day it was for the person who reads it: its first ten
@@ -12,9 +13,7 @@ import { momentDay, plainDay } from '../src/renderer/day.js';
  * everybody. The window makes the words, not the host: the host may be another computer, in another time zone.
  * The zone is set for each case (Node reads TZ again when it is assigned), with a control that it took.
  */
-const ZONE = process.env.TZ;
-afterEach(() => { if (ZONE === undefined) delete process.env.TZ; else process.env.TZ = ZONE; });
-const here = (zone: string, hourOfNoonUtc: number): void => { process.env.TZ = zone; expect(new Date('2026-11-28T12:00:00Z').getHours()).toBe(hourOfNoonUtc); };
+afterEach(() => zoneBack());
 /** 23:30 on 28 November in New York, 13:30 on the 29th in Tokyo. */
 const SHIPPED = '2026-11-29T04:30:00+00:00';
 const words = (day: number, month = 10): string => new Date(2026, month, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
