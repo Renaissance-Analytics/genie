@@ -76,7 +76,8 @@ const TWELVE = [
     ['Kit maintainer', { 'package.json': { name: MAIL, dependencies: { [BASE]: '^1.0.0' } } }],
     ['Shop front', { 'package.json': { name: 'shop-front', dependencies: { [MAIL]: '^2.0.0' } } }],
     ['Booking desk', { 'package.json': { name: 'booking', dependencies: { '@example/letters': '^1.0.0' } }, 'package-lock.json': locked({ '': { name: 'booking', dependencies: { '@example/letters': '^1.0.0' } }, 'node_modules/@example/letters': { version: '1.0.0', dependencies: { [MAIL]: '^2.0.0' } }, [`node_modules/${MAIL}`]: { version: '2.0.0' } }) }],
-    ['Payments integration', { 'package.json': '{ "name": "payments", "dependencies": {' }],
+    // The longest name there is, and it must vote: who has not voted is read in full at any width.
+    ['Payments refunds and invoices integration', { 'package.json': '{ "name": "payments", "dependencies": {' }],
     ['Database migration writer', { 'composer.json': { name: 'example/storage', require: { 'example/kit-tables': '^1.0' } } }],
     ...['Documentation editor', 'Search and indexing', 'Performance measurements', 'Security reviewer', 'Translations and wording', 'Support answers', 'Accessibility checker'].map((name) => [name, { 'package.json': { name: name.toLowerCase().replaceAll(' ', '-'), dependencies: { [BASE]: '^1.0.0' } } }]),
 ];
@@ -294,6 +295,8 @@ const fill = async (selector, value) => (await seen(selector)) && ev((sel, text)
 const top = (down = false) => ev((end) => { const s = document.querySelector('[data-councils-scroll]'); if (s) s.scrollTop = end ? s.scrollHeight : 0; return true; }, down);
 /** Nothing is wider than the page it is on. */
 const fits = () => ev(() => { const s = document.querySelector('[data-councils-scroll]'); return s ? `${s.scrollWidth <= s.clientWidth && document.documentElement.scrollWidth <= innerWidth}` : 'no page'; });
+/** The members' names on the page, and those that are cut off. */
+const namesCut = () => ev(() => { const all = [...document.querySelectorAll('[data-councils-scroll] [data-council-name]')]; return { seen: all.length, cut: all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent) }; });
 const goTo = (route) => ev((to) => { window.location.hash = `#${to}`; return true; }, route);
 
 // ── THE AGENTS' OWN DOOR: Genie's MCP server, with the key each was started with ──
@@ -408,6 +411,8 @@ async function onlyItsUsers() {
                 await shot(`${name}-${width}-${look}`);
             }
             check((await fits()) === 'true', `${name}-nothing-is-wider-than-${width}`);
+            const cut = await namesCut();
+            check((cut.seen > 0 || name === 'u5-its-setting') && cut.cut.length === 0, `${name}-no-name-is-cut-at-${width}`, `${cut.seen} names; cut: ${cut.cut.join(', ') || 'none'}`);
         }
         await size(WIDTH, HEIGHT);
         await sleep(500);

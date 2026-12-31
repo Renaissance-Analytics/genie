@@ -84,6 +84,40 @@ describe('PyPI', () => {
     });
 });
 
+describe('the other lockfiles of the three', () => {
+    const manifest = { name: 'shop', dependencies: { '@kit/dialog': '^1' } };
+    it('Bun’s, with its commas at the end, and a second version of a package under the one that brought it', () => {
+        const r = folder({ 'package.json': manifest, 'bun.lock': '{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "": { "name": "shop", "dependencies": { "@kit/dialog": "^1", }, },\n  },\n  "packages": {\n    "@kit/dialog": ["@kit/dialog@1.0.0", "", { "dependencies": { "@kit/button": "^2" } }, "sha512-,}"],\n\n    "@kit/dialog/@kit/button": ["@kit/button@2.0.0", "", {}, "sha512-,]"],\n  }\n}\n' });
+        expect(uses(r)).toEqual({ 'npm:@kit/dialog': 'app/package.json', 'npm:@kit/button': 'app/bun.lock through @kit/dialog' });
+        expect(r.unread).toEqual([]);
+    });
+    it('PDM’s, the one every Python tool shares, and a Pipfile', () => {
+        const python = '[project]\nname = "jobs"\ndependencies = ["kit-mail"]\n', want = (file: string) => ({ 'pypi:kit-mail': 'app/pyproject.toml', 'pypi:kit-queue': `app/${file} through kit-mail` });
+        expect(uses(folder({ 'pyproject.toml': python, 'pdm.lock': '[metadata]\ngroups = ["default"]\n[[package]]\nname = "kit-mail"\nversion = "1.0"\ndependencies = ["kit-queue>=1; python_version > \'3.9\'"]\n[[package]]\nname = "kit-queue"\nversion = "1.0"\n' }))).toEqual(want('pdm.lock'));
+        for (const file of ['pylock.toml', 'pylock.dev.toml']) expect(uses(folder({ 'pyproject.toml': python, [file]: 'lock-version = "1.0"\n[[packages]]\nname = "kit-mail"\ndependencies = [{ name = "kit-queue" }]\n[[packages]]\nname = "kit-queue"\n' }))).toEqual(want(file));
+        expect(uses(folder({ Pipfile: '[packages]\nkit-mail = "*"\n[dev-packages]\nKit_Testing = "*"\n[requires]\npython_version = "3.12"\n' }))).toEqual({ 'pypi:kit-mail': 'app/Pipfile', 'pypi:kit-testing': 'app/Pipfile' });
+    });
+    it('a package under another name is the package it is', () => {
+        expect(uses(folder({ 'package.json': { name: 'shop', dependencies: { knob: 'npm:@kit/button@^2', plain: 'npm:tiny-colour' } } }))).toMatchObject({ 'npm:@kit/button': 'app/package.json', 'npm:tiny-colour': 'app/package.json' });
+    });
+    it('lists of requirements in a folder of that name, and no other text there or elsewhere', async () => {
+        const r = await readUses(workspace({ 'requirements/base.txt': 'kit-mail\n', 'requirements/README.md': 'kit-docs\n', 'notes/base.txt': 'kit-notes\n' }));
+        expect(uses(r)).toEqual({ 'pypi:kit-mail': 'requirements/base.txt' });
+    });
+    it.each(['bun.lockb', 'deno.lock', 'pixi.lock', 'conda-lock.yml'])('%s holds what Genie does not read: that is said', async (file) => {
+        const r = await readUses(workspace({ 'package.json': manifest, [file]: 'x' }));
+        expect(r.unread).toEqual([{ file, why: 'is a lockfile Genie does not read' }]);
+    });
+    it('Bun’s older one says nothing more when its newer one is beside it', () => {
+        expect(folder({ 'package.json': manifest, 'bun.lockb': 'x', 'bun.lock': '{ "lockfileVersion": 1, "packages": {} }' }).unread).toEqual([]);
+        expect(folder({ 'package.json': manifest, 'bun.lockb': 'x', 'bun.lock': '{ "lockfileVersion": 1 }' }).unread.map((u) => u.file).sort()).toEqual(['app/bun.lock', 'app/bun.lockb']);
+    });
+    it('a setup.cfg that lists what it needs is said; one with settings only is not', () => {
+        expect(folder({ 'setup.cfg': '[options]\ninstall_requires =\n    kit-mail\n' }).unread.map((u) => u.file)).toEqual(['app/setup.cfg']);
+        expect(folder({ 'setup.cfg': '[flake8]\nmax-line-length = 100\n' }).unread).toEqual([]);
+    });
+});
+
 describe('what cannot be read is said, never taken for "does not use it"', () => {
     it.each([['package.json', '{ "name": '], ['package-lock.json', '[]'], ['composer.lock', 'x'], ['pyproject.toml', '[project'], ['pnpm-lock.yaml', 'a: [']])('%s that is not one', (name, broken) => {
         const r = folder({ [name]: broken });
