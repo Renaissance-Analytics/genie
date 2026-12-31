@@ -204,9 +204,11 @@ describe('over the protocol', () => {
     it('a guest sees how the places of its own workspace are, and no account, plan, rule, cost or log', async () => {
         const w = pageWorld(), accountId = await w.connect();
         await w.act({ do: 'add', place: { ...w.place, accountId } });
+        w.deployment.accounts.markSignInAgain(accountId, w.deployment.accounts.list()[0]!.signIn, 'Another team');
+        expect((await w.page()).accounts).toMatchObject([{ other: 'Another team', warnings: [{ kind: 'another-account' }] }]);
         const answer = await answerDeploy(w.host, 'deploy.page', ['ws-1'], guest) as { guest: boolean; page: unknown };
         expect(answer).toMatchObject({ ok: true, guest: true, page: { places: [{ name: 'pricing' }], plans: [], rules: null, workspaces: [], accounts: [{ label: '', may: [], workspaces: [] }] } });
-        expect(JSON.stringify(answer)).not.toContain('Main team');
+        expect(JSON.stringify(answer)).not.toMatch(/Main team|Another team/);
         expect(await answerDeploy(w.host, 'deploy.page', ['ws-2'], guest)).toMatchObject({ ok: false });
         for (const method of DEPLOY_METHODS.filter((m) => m !== 'deploy.page' && m !== 'deploy.place')) expect(await answerDeploy(w.host, method, ['ws-1', accountId, null, null], guest), method).toMatchObject({ ok: false });
     });

@@ -1,6 +1,7 @@
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CLOUD_NAMES } from '../core/deploy-account.js';
+import type { CloudAccountBook } from './deploy-accounts.js';
 import type { CloudProvider } from './deploy-plan.js';
 import type { Failure, ProgramPlace, Ran, Reply } from './deploy-provider.js';
 import type { RunOptions, RunResult } from './spawn-exec.js';
@@ -53,11 +54,13 @@ export interface ProviderPrograms {
     run(ask: ProgramAsk): Promise<Reply<Ran>>;
     /** Deletes the folder of a sign-in, and with it what the program kept there. False: it is still there. */
     leave(signIn: string): Promise<boolean>;
-    /** At start: the folders that no account has any more. */
-    sweep(used: readonly string[]): Promise<void>;
+    /** At start: the folders that no account has any more. The list of accounts says which are used; when it cannot, nothing is deleted. Nor is one that was used since. */
+    sweep(book: Pick<CloudAccountBook, 'signIns'>): Promise<void>;
 }
 
 export function providerPrograms(ports: ProgramPorts): ProviderPrograms {
+    /** Used since Genie started: a sign-in that is being made has no account yet. */
+    const since = new Set<string>();
     const no = (why: Failure['why'], reason: string): Failure => ({ ok: false, why, reason });
     const leave = async (signIn: string): Promise<boolean> => {
         if (!FOLDER.test(signIn)) return false;
@@ -68,6 +71,7 @@ export function providerPrograms(ports: ProgramPorts): ProviderPrograms {
             const name = CLOUD_NAMES[provider];
             // It becomes a path: nothing but an id that Genie made.
             if (!FOLDER.test(signIn)) return no('refused', `Genie did not start the program of ${name}: this sign-in has no folder. Connect the account again.`);
+            since.add(signIn);
             const missing = no('not-found', `The program of ${name} is not installed. Install it, then connect again.`), program = await ports.program(provider);
             if (!program) return missing;
             const folder = join(ports.root, signIn), homes = homesIn(folder), own = place?.(folder);
@@ -84,8 +88,12 @@ export function providerPrograms(ports: ProgramPorts): ProviderPrograms {
             }
         },
         leave,
-        sweep: async (used) => {
-            for (const name of await readdir(ports.root).catch(() => [])) if (FOLDER.test(name) && !used.includes(name)) await leave(name);
+        sweep: async (book) => {
+            for (const name of await readdir(ports.root).catch(() => [])) {
+                const used = book.signIns();
+                if (used === null) return;
+                if (FOLDER.test(name) && !used.includes(name) && !since.has(name)) await leave(name);
+            }
         },
     };
 }

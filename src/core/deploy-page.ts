@@ -19,6 +19,8 @@ export interface PageAccount {
     readonly label: string;
     readonly how: ConnectHow;
     readonly status: 'ok' | 'sign-in-again';
+    /** Its sign-in is for this other account now. */
+    readonly other: string | null;
     readonly may: readonly CapabilityReading[];
     readonly warnings: readonly AccountWarning[];
     readonly expiresAt: string | null;

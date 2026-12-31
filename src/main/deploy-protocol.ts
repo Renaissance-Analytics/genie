@@ -81,7 +81,7 @@ export function readAct(v: unknown): DeployAct | null {
 
 /** For a guest of the workspace: how its places are. Not whose accounts, not what they may do, no other workspace, no plan with its prices. */
 export const guestsPage = (page: DeployPage): DeployPage => ({
-    ...page, accounts: page.accounts.map((a) => ({ ...a, label: '', may: [], warnings: [], expiresAt: null, workspaces: [], costs: false })),
+    ...page, accounts: page.accounts.map((a) => ({ ...a, label: '', other: null, may: [], warnings: [], expiresAt: null, workspaces: [], costs: false })),
     plans: [], ended: [], providers: [], workspaces: [], connecting: null, rules: null, problem: null,
 });
 

@@ -81,7 +81,7 @@ describe('what a sign-in may do', () => {
 });
 
 describe('what is said about an account', () => {
-    const says = (over: object) => accountWarnings({ provider: 'digitalocean', how: 'key', status: 'ok', expiresAt: null, tooWide: null, ...over }, NOW).map((x) => x.kind);
+    const says = (over: object) => accountWarnings({ provider: 'digitalocean', how: 'key', status: 'ok', other: null, identity: { id: 'team-1', name: 'Main team' }, expiresAt: null, tooWide: null, ...over }, NOW).map((x) => x.kind);
     it.each([[13, ['expires']], [14, ['expires']], [15, []], [0, ['expired']], [-3, ['expired']]])('a key that ends in %i days', (days, kinds) => {
         expect(says({ expiresAt: new Date(NOW + days * DAY).toISOString() })).toEqual(kinds);
     });
@@ -578,7 +578,7 @@ describe('disconnecting', () => {
 
 describe('words that say what to do next', () => {
     it('a key and a sign-in that have ended', () => {
-        const says = (how: 'key' | 'browser') => accountWarnings({ provider: 'vercel', how, status: 'ok', expiresAt: new Date(NOW - DAY).toISOString(), tooWide: null }, NOW).map((x) => x.says);
+        const says = (how: 'key' | 'browser') => accountWarnings({ provider: 'vercel', how, status: 'ok', other: null, identity: { id: 'team-1', name: 'Main team' }, expiresAt: new Date(NOW - DAY).toISOString(), tooWide: null }, NOW).map((x) => x.says);
         expect([says('key'), says('browser')]).toEqual([['This key has expired. Make a new one at Vercel and connect again.'], ['This sign-in has expired. Sign in at Vercel again.']]);
     });
 

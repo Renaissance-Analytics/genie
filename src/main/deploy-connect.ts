@@ -88,10 +88,14 @@ export async function checkAccount(sessions: ProviderSessions, book: CloudAccoun
     const now = book.list().find((a) => a.id === accountId);
     if (!now) return absent(book);
     if (now.signIn !== account.signIn) return { ok: true, account: now };
-    if (!who.ok) { if (who.why === 'sign-in-again') book.markSignInAgain(accountId, account.signIn); return who; }
+    if (!who.ok) { if (who.why === 'sign-in-again') book.markSignInAgain(accountId, account.signIn, who.other); return who; }
     // Another account answers (the provider's own program was signed in anew): it is not the one the services are bound to.
-    if (may === null) { book.markSignInAgain(accountId, account.signIn); sessions.forget(accountId); return { ok: false, why: 'sign-in-again', reason: otherAccountWords(who.identity, account.identity) }; }
-    if (!may.ok) { if (may.why === 'sign-in-again') book.markSignInAgain(accountId, account.signIn); return may; }
+    if (may === null) {
+        const other = who.identity.name;
+        book.markSignInAgain(accountId, account.signIn, other); sessions.forget(accountId);
+        return { ok: false, why: 'sign-in-again', reason: otherAccountWords(other, account.identity.name), other };
+    }
+    if (!may.ok) { if (may.why === 'sign-in-again') book.markSignInAgain(accountId, account.signIn, may.other); return may; }
     const { capabilities, tooWide, tooWideKnown, expiresAt } = may.scopes;
     const next = book.update(accountId, { identity: who.identity, capabilities, tooWide, tooWideKnown, expiresAt: expiresAt !== null && isDate(expiresAt) ? expiresAt : now.expiresAt, status: 'ok' });
     return next ? { ok: true, account: next } : absent(book);

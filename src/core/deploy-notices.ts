@@ -1,4 +1,4 @@
-import type { AccountWarning } from './deploy-account.js';
+import { endedWords, type AccountWarning, type ConnectHow } from './deploy-account.js';
 import type { DeckItem } from './deck.js';
 import type { PlaceState, SeenDeploy } from './deploy-page.js';
 import { CLOUD_NAMES, type CloudName } from './deploy-view.js';
@@ -32,8 +32,8 @@ export const stoppedNotice = (place: NoticedPlace, plan: StoppedPlan, at: number
     const stands = [done === '' ? 'Nothing of the plan is known to be done.' : `Done: ${done}.`, ...(unknown === '' ? [] : [`Not known: ${unknown}.`]), ...(not === '' ? [] : [`Not done: ${not}.`])];
     return item(`place:${place.id}:plan-${plan.id}`, place.workspaceId, plan.state === 'failed' ? `The plan for ${nameOf(place)} stopped` : `Genie does not know how the plan for ${nameOf(place)} ended`, [sentence(plan.why), ...stands, plan.made ? 'Open Deployment to try again.' : 'Open Deployment to set it up again.'].filter((x) => x !== '').join(' '), at);
 };
-export const accountNotice = (account: { readonly id: string; readonly provider: CloudName; readonly label: string; readonly how: string }, workspaceId: string, warning: AccountWarning, at: number): DeckItem =>
-    item(`account:${account.id}:${warning.kind}`, workspaceId, `${[CLOUD_NAMES[account.provider], account.label].filter((x) => x !== '').join(', ')}: ${warning.kind === 'expires' ? `the ${account.how === 'key' ? 'key' : 'sign-in'} ends soon` : `the ${account.how === 'key' ? 'key does not work any more' : 'sign-in has ended'}`}`, warning.says, at);
+export const accountNotice = (account: { readonly id: string; readonly provider: CloudName; readonly label: string; readonly how: ConnectHow; readonly other: string | null }, workspaceId: string, warning: AccountWarning, at: number): DeckItem =>
+    item(`account:${account.id}:${warning.kind}`, workspaceId, `${[CLOUD_NAMES[account.provider], account.label].filter((x) => x !== '').join(', ')}: ${warning.kind === 'expires' ? `the ${account.how === 'key' ? 'key' : 'sign-in'} ends soon` : endedWords(account)}`, warning.says, at);
 
 /** Where its Open leads. `placeId`: the place it is about. */
 export function deployNoticeAt(item: Pick<DeckItem, 'id' | 'workspaceId'>): { readonly workspaceId: string; readonly placeId: string | null } | null {

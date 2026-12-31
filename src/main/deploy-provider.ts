@@ -63,6 +63,8 @@ export type Failure = {
     /** `no-access`: the scopes it wants, in the provider's own names, when it says them. */
     readonly needs?: readonly string[];
     readonly requestId?: string;
+    /** `sign-in-again`: it was not refused, it is for another account now. The name of that one. */
+    readonly other?: string;
 };
 export type Reply<T> = ({ readonly ok: true } & T) | Failure;
 

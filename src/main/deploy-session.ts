@@ -450,7 +450,7 @@ export class ProviderSessions {
         let who: Reply<{ readonly identity: AccountIdentity }>;
         try { who = await adapter.identity(session); } catch (error) { who = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
         if (!who.ok) throw new ProviderProblem({ ...who, reason: String(redactSecrets(who.reason, longestFirst([...signs]))) }, false);
-        if (who.identity.id !== was.id) stop('sign-in-again', otherAccountWords(who.identity, was));
+        if (who.identity.id !== was.id) throw new ProviderProblem({ ...failure('sign-in-again', otherAccountWords(who.identity.name, was.name)), other: who.identity.name }, false);
     }
 
     async #send(request: HttpRequest, signed: Readonly<Record<string, string>>, signal: AbortSignal, changes: boolean): Promise<HttpAnswer> {

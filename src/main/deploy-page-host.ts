@@ -297,7 +297,7 @@ export class DeployPageHost {
     }
 
     #account(a: CloudAccount, now: number): PageAccount {
-        return { id: a.id, provider: a.provider, label: a.label, how: a.how, status: a.status, may: a.capabilities, warnings: accountWarnings(a, now), expiresAt: a.expiresAt, workspaces: a.workspaces, costs: this.#adapters.get(a.provider)?.can.costs === true };
+        return { id: a.id, provider: a.provider, label: a.label, how: a.how, status: a.status, other: a.other, may: a.capabilities, warnings: accountWarnings(a, now), expiresAt: a.expiresAt, workspaces: a.workspaces, costs: this.#adapters.get(a.provider)?.can.costs === true };
     }
 
     #rules(workspaceId: string, repos: readonly PageRepo[], places: readonly KeptTarget[]): PageRules | null {

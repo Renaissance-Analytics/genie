@@ -1,7 +1,7 @@
 import { Button, Callout, Card, Chart, Dropdown, Icon } from '@particle-academy/react-fancy';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
-import { CAPABILITY_WORDS, type ConnectHow } from '../../core/deploy-account.js';
+import { CAPABILITY_WORDS, endedWords, type ConnectHow } from '../../core/deploy-account.js';
 import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, type CloudName } from '../../core/deploy-view.js';
 import { useOnlyLook } from '../only-look.js';
@@ -147,7 +147,7 @@ function costOf(costs: AccountCosts | string | undefined, placeId: string): Cost
 function NeedsYou({ account, touch, onAgain }: { account: PageAccount; touch: boolean; onAgain: (() => void) | null }) {
     return (
         <Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-deploy-needs-you={account.id}>
-            <div className="flex flex-wrap items-center gap-3 text-[13px]"><p className="min-w-52 flex-1"><span className="font-medium">{[CLOUD_NAMES[account.provider], account.label].filter((x) => x !== '').join(', ')}: the {account.how === 'key' ? 'key does not work any more' : 'sign-in has ended'}.</span> What runs there goes on running. Genie cannot see or deploy it.</p>
+            <div className="flex flex-wrap items-center gap-3 text-[13px]"><p className="min-w-52 flex-1"><span className="font-medium">{[CLOUD_NAMES[account.provider], account.label].filter((x) => x !== '').join(', ')}: {endedWords(account)}.</span> What runs there goes on running. Genie cannot see or deploy it.</p>
                 {onAgain ? <Button type="button" size={touch ? 'md' : 'sm'} color="blue" data-action="sign-in-again" onClick={onAgain}>{account.how === 'key' ? 'Give a new key' : 'Sign in again'}</Button> : null}</div>
         </Callout>
     );
@@ -293,7 +293,7 @@ function useLog(bridge: DeployBridge, workspaceId: string, placeId: string, of: 
 }
 
 function Account({ account, workspaces, costs, clock, may, touch, press, used }: { account: PageAccount; workspaces: DeployPage['workspaces']; costs: AccountCosts | string | undefined; clock: number; may: boolean; touch: boolean; press: Pressing; used: boolean }) {
-    const out = account.status === 'sign-in-again', allows = account.may.filter((c) => c.access === 'allowed').map((c) => CAPABILITY_WORDS[c.capability].toLowerCase()), known = typeof costs === 'object' ? costs : null, [asks, setAsks] = useState<'share' | 'end' | null>(null);
+    const out = account.status === 'sign-in-again', ended = endedWords(account), allows = account.may.filter((c) => c.access === 'allowed').map((c) => CAPABILITY_WORDS[c.capability].toLowerCase()), known = typeof costs === 'object' ? costs : null, [asks, setAsks] = useState<'share' | 'end' | null>(null);
     const asOf = known === null ? null : known.asOf ?? new Date(known.readAt).toISOString(), old = asOf !== null && clock - Date.parse(asOf) > COSTS_OLD_MS, refused = press.refused?.key === `account:${account.id}` ? press.refused.reason : null;
     return (
         <li data-deploy-account={account.id} className="flex flex-col gap-2 px-3 py-2">
@@ -301,8 +301,8 @@ function Account({ account, workspaces, costs, clock, may, touch, press, used }:
                 <CloudMark of={account.provider} />
                 <div className="flex min-w-0 flex-1 flex-col">
                     <span className="text-sm font-medium">{CLOUD_NAMES[account.provider]}</span><span className="text-[13px] text-[var(--fg-2)] [overflow-wrap:anywhere]">{account.label}</span>
-                    {out ? <span className="text-xs text-[var(--danger)]">The {account.how === 'key' ? 'key does not work' : 'sign-in has ended'}</span> : <span className={MUTED}>Allows: {allows.join(', ') || 'not known'}</span>}
-                    {account.warnings.filter((w) => w.kind !== 'sign-in-again').map((w) => <span key={w.kind} data-deploy-warning={w.kind} className="text-xs text-[var(--warning)]">{w.says}</span>)}
+                    {out ? <span className="text-xs text-[var(--danger)]">{ended[0]!.toUpperCase()}{ended.slice(1)}</span> : <span className={MUTED}>Allows: {allows.join(', ') || 'not known'}</span>}
+                    {account.warnings.filter((w) => w.kind !== 'sign-in-again' && w.kind !== 'another-account').map((w) => <span key={w.kind} data-deploy-warning={w.kind} className="text-xs text-[var(--warning)]">{w.says}</span>)}
                 </div>
                 <div className="shrink-0 text-right">
                     <p className={`text-sm tabular-nums ${known ? 'font-semibold' : 'text-[var(--fg-3)]'}`} title={typeof costs === 'string' ? costs : undefined}>{known ? moneyList(known.spent) || 'Nothing yet' : account.costs && costs === undefined && !out ? '' : 'Not known'}</p>
