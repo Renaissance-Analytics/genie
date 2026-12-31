@@ -624,14 +624,14 @@ function ChatFlyoutBody({
         const off = grace.subscribe(() => setHeldSeq((n) => n + 1));
         return () => { off(); grace.flush(); };
     }, [grace]);
-    const held = grace.held(thread?.agentId ?? '');
+    const mine = grace.held(thread?.agentId ?? '');
     // The host's rows of these are drawn now, so the copies are not: they are let go once that is on the screen.
-    const arrived = thread ? [...sentRows(thread, held).keys()].join(' ') : '';
+    const arrived = thread ? [...sentRows(thread, mine).keys()].join(' ') : '';
     useEffect(() => { if (arrived !== '') grace.arrived(arrived.split(' ')); }, [arrived, grace]);
     // One sent from elsewhere (a saved prompt): what its chat shows, once it does.
-    const unseen = thread?.loaded === true ? held.filter((h) => h.seen === undefined) : [];
+    const unseen = thread?.loaded === true ? mine.filter((h) => h.seen === undefined) : [];
     useEffect(() => { if (thread) for (const h of unseen) grace.note(h.id, seenLate(thread, h)); });
-    const startedSince = useStartedSince(held, agentRunning);
+    const startedSince = useStartedSince(mine, agentRunning);
     const sendActions: SendActions = {
         onUndo: (id) => { const h = grace.undo(id); if (h) putBack(h, true); },
         onSendNow: (id) => { grace.sendNow(id, deliver); },
@@ -640,7 +640,7 @@ function ChatFlyoutBody({
     // What the end of the thread IS: its agent, how many messages, and how long the last one is — a reply is one row that
     // GROWS as the agent writes (beta.33 item 6), and keyed on the count alone its words were written below a chat that
     // did not move until the next message arrived.
-    const drawn = thread ? withSends<ChatThreadMessage>(thread, held) : NO_MESSAGES;
+    const drawn = thread ? withSends<ChatThreadMessage>(thread, mine) : NO_MESSAGES;
     const followKey = chatFollowKey(thread?.agentId ?? null, drawn);
     /**
      * FOLLOWING LIVE = THE LAST 500 LINES (the owner, 2026-10-22; core/chat-window.ts). Only the messages holding the
