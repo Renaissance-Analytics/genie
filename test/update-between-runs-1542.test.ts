@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
 import { chatMessages } from '../src/core/chat-view.js';
+import { heldPrompts, promptDeliveries } from '../src/core/prompt-delivery.js';
 import { drainedCliUpdate } from '../src/core/cli-update-drain.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
@@ -50,9 +51,9 @@ afterEach(async () => {
 });
 
 /** One Genie. `slow`: a stopped process takes until `letItEnd`. `refuse`: what stands in the way of a start. */
-function genie(options: { slow?: boolean } = {}) {
+function genie(options: { slow?: boolean; /** B cannot be started on, and the way back to A takes until this. */ back?: Promise<void> } = {}) {
     const runs: { id: AgentId; prompts: string[]; events: DriverEvents; exit: () => void }[] = [], timers: (() => void)[] = [], said: string[] = [];
-    const accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
+    const wayBack = { asked: false }, accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
     let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
     let endNow: () => void = () => undefined;
     const ended = new Promise<void>((resolve) => { endNow = resolve; });
@@ -64,7 +65,7 @@ function genie(options: { slow?: boolean } = {}) {
     };
     const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
     const host = new SessionHost({
-        userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
+        userData: dir, processTree: tree, stopGraceMs: 0, ...(options.back ? { accountReady: (a: AccountRecord) => (a.id === B.id ? 'its folder is not ready' : null), folderFree: (a: AccountRecord) => { if (a.id !== A.id) return Promise.resolve(); wayBack.asked = true; return options.back!; } } : {}), currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
         driverFor: (record) => ({ events, shellLines }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
@@ -103,7 +104,7 @@ function genie(options: { slow?: boolean } = {}) {
     });
     const of = (id: AgentId) => runs.filter((r) => r.id === id);
     return {
-        host, store, drain, accounts, state, said, timers, find, of, letItEnd: () => { endNow(); }, first: () => of(atlas.id)[0]!, last: () => of(atlas.id).at(-1)!,
+        host, store, drain, wayBack, accounts, state, said, timers, find, of, letItEnd: () => { endNow(); }, first: () => of(atlas.id)[0]!, last: () => of(atlas.id).at(-1)!,
         all: () => of(atlas.id).slice(1).flatMap((r) => r.prompts).join('\n'),
         /** The other agent is in a turn, so the update waits for it all along. */
         begins() { for (const r of records()) { host.start(r, dir); host.prompt(r.id, 'the work'); } },
@@ -126,7 +127,7 @@ const started = (g: Genie) => ({ start: async (r: AgentRecord, how: Parameters<S
 
 /** What ends an agent to start it again. `cut`: in the middle of its turn. */
 const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => unknown }> = {
-    'a move to another account': { cut: true, go: (g) => { g.accounts.active = B; g.host.accountChanged('claude'); g.host.accountSwitched('claude', { account: B, headroom: null }); g.host.moveNow('claude', atlas.id); } },
+    'a move to another account': { cut: true, go: (g) => { g.accounts.active = B; const p = atlas.provider as AccountRecord['provider']; g.host.accountChanged(p); g.host.accountSwitched(p, { account: { ...B, provider: p }, headroom: null }); g.host.moveNow(p, atlas.id); } },
     'the person’s Restart': { cut: true, go: (g) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: sessionHostPort(() => g.host as never), startRefusal: () => null, cwdFor: () => dir } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart') },
     'a restart for its workspace’s trust': { cut: true, go: (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust') },
     'a new tool setting that ended its session': { cut: true, go: (g) => { atlas = { ...atlas, permissions: 'ask' }; g.host.toolSettingChanged(atlas.id); } },
@@ -378,7 +379,8 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect(g.first().prompts.join('')).not.toContain('the older one');
         return g;
     };
-    const HOLDS = ['the person’s Restart', 'a restart for its workspace’s trust'] as const;
+    // A move has it carried to the next run already as the old one ends; the others leave it.
+    const HOLDS = ['the person’s Restart', 'a restart for its workspace’s trust', 'a move to another account'] as const;
 
     it.each(HOLDS.flatMap((name) => (['goes on', 'is called off'] as const).map((how) => [name, how] as const)))('%s, and an update that %s: what its old run still held goes to the next one, once', async (name, how) => {
         const g = await holding(WAYS[name]!.go);
@@ -414,6 +416,46 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         await expect.poll(() => { g.of(atlas.id)[1]?.events.onTurnEnd?.(END); return times('the older one', g.all()); }, { timeout: 10_000 }).toBe(1);
         await wait(500);
         expect([g.of(atlas.id).length, times('the older one', g.all())]).toEqual([2, 1]);
+    });
+
+    it('a move, a Stop before its next run and Start right after: until then the message is shown as waiting, not as not sent', async () => {
+        const g = await holding(WAYS['a move to another account']!.go);
+        const state = () => { const rows = g.host.ledgerFor(atlas.id), row = heldPrompts(rows).find((p) => p.text === 'the older one'); return row && promptDeliveries(rows).get(row.id); };
+        g.host.stop(atlas.id);
+        await expect.poll(state, { timeout: 5_000 }).toBe('undelivered');
+        g.host.start(atlas, dir, { why: 'start' });
+        await expect.poll(state, { timeout: 5_000 }).toBe('carried');
+        g.letItEnd();
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 10_000 }).toBe(2);
+    });
+
+    it.each(HOLDS.flatMap((name) => (['goes on', 'is called off'] as const).map((how) => [name, how] as const)))('%s, a Stop and a Start while an update waits that %s: what its old run still held goes to the next one, once', async (name, how) => {
+        const g = await holding(WAYS[name]!.go);
+        void g.drain.begin('upgrade', () => undefined);
+        g.host.stop(atlas.id);
+        g.host.start(atlas, dir, { why: 'start' });
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(700);
+        let n = g;
+        if (how === 'is called off') g.drain.release();
+        else { await g.ends(); n = genie(); n.host.start(atlas, dir, { why: 'boot-restore' }); await n.host.deliverKept(atlas.id); }
+        const later = () => (n === g ? n.of(atlas.id).slice(1) : n.of(atlas.id)), got = () => later().flatMap((r) => r.prompts).join(' | ');
+        await expect.poll(() => { later().at(-1)?.events.onTurnEnd?.(END); return times('the older one', got()); }, { timeout: 10_000 }).toBe(1);
+        await wait(500);
+        expect(times('the older one', got())).toBe(1);
+    });
+
+    it.each(['a Stop', 'CONTROL: none'] as const)('%s on the way back from an account it could not start on', async (what) => {
+        let open!: () => void;
+        const g = genie({ back: new Promise<void>((resolve) => { open = resolve; }) });
+        g.begins();
+        WAYS['a move to another account']!.go(g);
+        await expect.poll(() => g.wayBack.asked, { timeout: 5_000 }).toBe(true);
+        if (what === 'a Stop') g.host.stop(atlas.id);
+        open();
+        await wait(1_000);
+        expect(g.of(atlas.id)).toHaveLength(what === 'a Stop' ? 1 : 2);
     });
 
     it('a stop of the person’s between the two runs: it does not come back', async () => {
