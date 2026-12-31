@@ -7,7 +7,7 @@
 # One line of JSON: { ok, front, said }.
 param([Parameter(Mandatory = $true)][string]$Do, [int]$Of = 0, [string]$Name = '', [string]$Keys = '')
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class TrayHand {
@@ -49,6 +49,21 @@ function Named($root, [string]$begins, [string]$kind = '') {
     } catch { }
   }
   $null
+}
+# To a place as a hand goes there, over the window it is in, and there only once nothing of another program lies over it: the icon's own tip stays
+# up for a moment after the pointer left it, over the last entry of a short panel, and takes the click.
+function GoTo($e) {
+  $r = $e.Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2; $over = 'nothing'
+  $w = New-Object TrayHand+R; [void][TrayHand]::GetWindowRect([TrayHand]::FindWindow([NullString]::Value, 'Genie tray'), [ref]$w)
+  $fx = ($w.L + $w.Ri) / 2; $fy = $w.T + 20
+  foreach ($i in 0..20) { [void][TrayHand]::SetCursorPos([int]($fx + ($x - $fx) * $i / 20), [int]($fy + ($y - $fy) * $i / 20)); Start-Sleep -Milliseconds 30 }
+  foreach ($i in 1..40) {
+    $at = $null; try { $at = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $x, $y)).Current } catch { }
+    if ($at -and $at.ProcessId -eq $e.Current.ProcessId) { return '' }
+    if ($at) { $over = "$($at.Name) ($($at.ProcessId))" }
+    Start-Sleep -Milliseconds 250
+  }
+  "$over lies over it"
 }
 function ClickOn($e) { $r = $e.Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2; Click $x $y; "$([int]$x),$([int]$y)" }
 function Window([string]$class, [string]$title) {
@@ -103,6 +118,8 @@ switch ($Do) {
     $e = $null
     foreach ($i in 1..40) { $e = Named (Window '' 'Genie tray') $Name; if ($e) { break }; Start-Sleep -Milliseconds 250 }
     if ($null -eq $e) { Done $false "the panel has no entry $Name" }
+    $over = GoTo $e
+    if ($over) { Done $false "the entry ${Name}: $over" }
     Done $true "the entry at $(ClickOn $e)"
   }
   default { throw "no such thing to do: $Do" }
