@@ -49,15 +49,15 @@ const ENV_FIELD = /^(?:env|env_?vars|environment_?variables|variables|secrets)$/
 const NAME = String.raw`(?:(?:token|passw(?:or)?d|passphrase|pwd|secret|secret_?key|credentials?|signature|(?<![A-Za-z0-9])sig|api_?key|access_?key|private_?key|[_-]key)(?:[_-][A-Za-z0-9_-]{0,40})?)(?![A-Za-z0-9])`;
 const PLAIN_KEY = String.raw`(?<![A-Za-z0-9_-])key(?![A-Za-z0-9_-])`;
 const AFTER = String.raw`(?:\\?["'])?[ \t]{0,8}`, REST = String.raw`[^\s&,;"'\\<>]`;
-/** Not what is cleaned already, nor what is no secret: yes, no and nothing. */
-const NO_VALUE = String.raw`(?!\[redacted\]|[{[(]|(?:true|false|null|undefined)(?![A-Za-z0-9]))`;
-const IN_QUOTES = String.raw`(?<quote>\\?["'])(?!\[redacted\])(?:(?!\k<quote>)[^\r\n]){1,4096}(?=\k<quote>)`;
-const behind = (name: string, sign: string, value: string): RegExp => new RegExp(String.raw`(?<before>${name}${AFTER}(?:${sign})[ \t]{0,8})(?:${IN_QUOTES}|(?:\\?["'])?${NO_VALUE}${value})`, 'gi');
+/** Not what is cleaned already, nor what is no secret: yes, no and nothing, and where a list or an object of its own begins. */
+const NO_VALUE = String.raw`(?!\[redacted\]|[{[](?:[\s"'\\{}[\]]|$)|(?:true|false|null|undefined)(?![A-Za-z0-9]))`;
+const IN_QUOTES = String.raw`(?<quote>\\?["'])(?!\[redacted\])(?:(?!\k<quote>)(?:\\.|[^\r\n\\])){1,4096}(?=\k<quote>)`;
+const behind = (name: string, sign: string, value: string, quoted = `${IN_QUOTES}|`): RegExp => new RegExp(String.raw`(?<before>${name}${AFTER}(?:${sign})[ \t]{0,8})(?:${quoted}(?:\\?["'])?${NO_VALUE}${value})`, 'gi');
 const NAMED: readonly RegExp[] = [
     behind('authorization', '=>|=|:', String.raw`(?:[A-Za-z0-9-]{1,40}[ \t]+)?(?!\[redacted\])${REST}+`),
     behind(NAME, '=>|={1,3}|:', `${REST}+`),
     behind(PLAIN_KEY, '=>|={1,3}', `${REST}+`),
-    behind(PLAIN_KEY, ':', String.raw`(?:(?=[^\s"']{0,64}[0-9])${REST}{12,}|${REST}{24,})`),
+    behind(PLAIN_KEY, ':', String.raw`(?:(?=[^\s"']{0,64}[0-9])${REST}{12,}|${REST}{24,})`, ''),
 ];
 /** The password in an address: `postgres://app:here@host`. */
 const IN_ADDRESS = /(:[/][/][^\s/:@"']{0,256}:)(?!\[redacted\])[^\s/@"']{1,1024}@/g;
