@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountCosts, Acted, DeployAct, DeployBridge, DeployPage, PlaceNow } from '../core/deploy-page.js';
+import { hostSays } from './components/HostButton.js';
 import { useInSight } from './kept-tabs.js';
+import { useShownComputer } from './shown-computer.js';
 
 /**
  * ONE WORKSPACE'S DEPLOYMENT, FROM ITS HOST (Tynn #883). The page itself comes at once; how each place is and what each account costs come
@@ -31,6 +33,7 @@ export function useDeployment(bridge: DeployBridge | undefined, workspaceId: str
     /** An answer to an older question is dropped. */
     const turn = useRef(0);
 
+    const at = useShownComputer();
     const read = useCallback(async (): Promise<void> => {
         const mine = ++turn.current, live = (): boolean => turn.current === mine;
         if (!bridge) { setReading({ state: 'failed', reason: NOT_THERE }); return; }
@@ -39,12 +42,14 @@ export function useDeployment(bridge: DeployBridge | undefined, workspaceId: str
         if (!got.ok) { setReading({ state: 'failed', reason: saidOf(got.reason) }); return; }
         const { page, here, guest } = got;
         setReading({ state: 'ready', is: { page, here, guest } });
+        // A press that never got its answer is over once the list shows what it asked for (core/press-over.ts).
+        hostSays({ places: { of: workspaceId, list: page.places.map(({ id, working }) => ({ id, working, plans: page.plans.flatMap((p) => (p.placeId === id ? [p.id] : [])) })) } }, at);
         const put = <T,>(set: (to: (was: ReadonlyMap<string, T | string>) => ReadonlyMap<string, T | string>) => void, id: string, value: T | string): void => { if (live()) set((was) => new Map(was).set(id, value)); };
         for (const place of page.places) void bridge.place(workspaceId, place.id).then((r) => put<PlaceNow>(setNow, place.id, r.ok ? r.now : r.reason), (error: unknown) => put<PlaceNow>(setNow, place.id, wordsOf(error)));
         // One that has numbers already keeps them while a newer question fails: they say of when they are.
         for (const account of page.accounts) if (account.costs) void bridge.costs(workspaceId, account.id).catch((error: unknown) => ({ ok: false as const, reason: wordsOf(error) }))
             .then((r) => { if (live()) setCosts((was) => (r.ok || typeof (was.get(account.id) ?? '') === 'string' ? new Map(was).set(account.id, r.ok ? r.costs : r.reason) : was)); });
-    }, [bridge, workspaceId]);
+    }, [bridge, workspaceId, at]);
     const inSight = useInSight(() => { void read(); });
 
     useEffect(() => {

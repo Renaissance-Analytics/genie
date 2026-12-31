@@ -24,7 +24,7 @@ function world() {
             deploys: async () => (is.answers ? { ok: true, deploys: [...(is.failed ? [{ id: is.failed, commit: null, state: 'failed', startedAt: NOW, endedAt: NOW, why: 'The build failed.', goBack: { can: false } }] : []), ...(is.live ? [{ id: 'd-1', commit: '4f2a91c0', state: 'live', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: false } }] : []), ...(is.back ? [{ id: 'd-0', commit: '91b47b04', state: 'replaced', startedAt: NOW, endedAt: NOW, why: null, goBack: { can: true } }] : [])] } : no),
         },
     } as never;
-    const make = () => new DeployWatch({ deployment, workspaces: () => ['ws-1'], file: join(dir, 'watch.json'), changed: () => { told.n += 1; }, now: () => NOW, every: () => () => undefined });
+    const make = () => { const made = new DeployWatch({ deployment, workspaces: () => ['ws-1'], file: join(dir, 'watch.json'), now: () => NOW, every: () => () => undefined }); made.onChange(() => { told.n += 1; }); return made; };
     return { is, told, watch: make(), again: make };
 }
 const titles = (w: { items(): { title: string }[] }) => w.items().map((i) => i.title);

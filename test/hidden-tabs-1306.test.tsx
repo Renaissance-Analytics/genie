@@ -67,22 +67,22 @@ describe('the strip', () => {
     it('with room for all there is no button', () => {
         room = 2_000;
         draw();
-        expect(host.querySelectorAll('[data-workspace-tab]').length).toBe(10);
+        expect(host.querySelectorAll('[data-workspace-tab]').length).toBe(11);
         expect(button()).toBeNull();
     });
 
     it('says how many there are, and that one of them waits', () => {
         draw();
-        // home and files are in view; artboard, four agents, compliance, + and Settings are not.
-        expect(button()?.getAttribute('aria-label')).toBe('8 more tabs, one is waiting');
-        expect(button()?.textContent).toContain('8');
+        // home and files are in view; artboard, four agents, deployment, compliance, + and Settings are not.
+        expect(button()?.getAttribute('aria-label')).toBe('9 more tabs, one is waiting');
+        expect(button()?.textContent).toContain('9');
         expect(button()?.querySelector('[data-hidden-state="waiting"]')).not.toBeNull();
     });
 
     it('lists each by its name, an agent with its state, in the strip’s order', () => {
         draw(); open();
         expect(listed().map((el) => el.getAttribute('data-hidden-tab'))).toEqual(['artboard', 'agent:a0', 'agent:a1', 'agent:a2', 'agent:a3', 'deployment', 'compliance', 'add', 'settings']);
-        expect(listed().map((el) => el.textContent)).toEqual(['ArtBoard', 'release-manageridle', 'docs-writeridle', 'api-reviewerwaiting', 'test-runneridle', 'Compliance', 'New tab', 'Settings']);
+        expect(listed().map((el) => el.textContent)).toEqual(['ArtBoard', 'release-manageridle', 'docs-writeridle', 'api-reviewerwaiting', 'test-runneridle', 'Deployment', 'Compliance', 'New tab', 'Settings']);
     });
 
     it('a click opens it, and brings it into view', () => {

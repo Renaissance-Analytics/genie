@@ -20,7 +20,6 @@ export interface DeployWatchPorts {
     workspaces(): readonly string[];
     /** Which were dismissed. */
     readonly file: string;
-    changed(): void;
     now?(): number;
     every?(run: () => void, ms: number): () => void;
 }
@@ -39,6 +38,7 @@ export class DeployWatch {
     #loaded = false;
     #looking: Promise<void> | null = null;
     #stop: () => void;
+    readonly #listeners = new Set<() => void>();
 
     constructor(ports: DeployWatchPorts) {
         this.#ports = ports;
@@ -81,11 +81,14 @@ export class DeployWatch {
         }, last.endedAt ?? last.at);
     }
 
+    onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
+    #changed(): void { for (const listener of this.#listeners) listener(); }
+
     dismiss(id: string): boolean {
         if (!this.items().some((i) => i.id === id)) return false;
         this.#away.add(id);
         this.#keep();
-        this.#ports.changed();
+        this.#changed();
         return true;
     }
 
@@ -115,7 +118,7 @@ export class DeployWatch {
             const next = placeNotice({ id: target.id, workspaceId, name: target.name, environment: target.environment }, incident, { state, live: liveDeploy(is), back: backTo(is) }, state.failed ? state.failed.why ?? 'The provider did not say why.' : health.health.why, had?.id === `${DEPLOY_NOTICE_PREFIX}place:${target.id}:${incident}` ? had.at : at);
             this.#wrong.set(target.id, next);
         }
-        if (JSON.stringify(this.items()) !== before) this.#ports.changed();
+        if (JSON.stringify(this.items()) !== before) this.#changed();
     }
     /** It is well again: the next time is another incident. */
     #over(placeId: string): void {

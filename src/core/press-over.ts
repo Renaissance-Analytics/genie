@@ -23,6 +23,8 @@ export interface HostSays {
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     /** The share links listed, and where: a workspace's own list is not the machine's. */
     readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
+    /** Where a workspace deploys to, and the plans of each that wait. */
+    readonly places?: { readonly of: string; readonly list: readonly { readonly id: string; readonly working: boolean; readonly plans: readonly string[] }[] } | undefined;
     /** What it is doing with the accounts now, asked here or anywhere else (core/at-work.ts). */
     readonly atWork?: readonly AtWork[] | undefined;
     /** ...and with everything FeatureAction asks for. */
@@ -84,6 +86,13 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     if (action === 'access.new-link') {
         const was = before?.links, is = now.links;
         return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
+    }
+    // Its plan waits there now, or is carried out: the rules let some go without asking. One taken off the list is not on it.
+    if (action === 'deploy.plan' || action === 'deploy.forget') {
+        if (before?.places === undefined || now.places?.of !== before.places.of) return false;
+        const was = before.places.list.find((p) => p.id === of), is = now.places.list.find((p) => p.id === of);
+        if (action === 'deploy.forget') return was !== undefined && is === undefined;
+        return is !== undefined && ((is.working && was?.working !== true) || is.plans.some((id) => was?.plans.includes(id) !== true));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
 }
