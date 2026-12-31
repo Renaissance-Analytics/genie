@@ -81,7 +81,9 @@ if (process.argv[2] === '--side') {
         const app = spawn(createRequire(join(side.app, 'package.json'))('electron'), [...(side.inspect ? [`--inspect=${side.inspect}`] : []), '.', ...(WIN ? [] : ['--no-sandbox', '--password-store=gnome-libsecret']), `--genie-browser-debug-port=${side.port + 100}`, `--remote-debugging-port=${side.port}`, `--user-data-dir=${side.data}`], { cwd: side.app, stdio: 'inherit' });
         const code = await new Promise((r) => { app.on('exit', (c) => r(c ?? 1)); });
         if (!existsSync(again)) process.exit(code);
+        writeFileSync(`${again}.ended`, ''); // Seen by whoever waits for it: only now can the file go without ending this too.
         while (existsSync(again)) await sleep(200);
+        rmSync(`${again}.ended`, { force: true });
     }
 }
 
@@ -411,7 +413,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                     writeFileSync(`${spec}.again`, '');
                     const said = await cleanQuit(inspector);
                     if (said !== 'ok') throw new Error(`${name}: did not take the quit: ${said}`);
-                    if (!(await until(async () => !alive(pid) && !(await there().then(() => true, () => false)), 120_000))) throw new Error(`${name}: did not end after its quit`);
+                    if (!(await until(async () => existsSync(`${spec}.again.ended`) && !alive(pid) && !(await there().then(() => true, () => false)), 120_000))) throw new Error(`${name}: did not end after its quit`);
                     me.page?.close();
                     say(`${name}: it quit, "Shut down everything"`);
                     between();
