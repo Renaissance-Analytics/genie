@@ -125,7 +125,7 @@ export async function hostingRig(options: { /** Tynn #1103: this window's normal
             ...(options.externalOpened ? { presentation: () => ({ openExternal: async (url: string) => { options.externalOpened!.push(url); } }) } : {}),
         });
         return {
-            features: { snapshot: () => service.snapshot(WINDOW_CONTEXT), act: (action: FeatureAction) => service.act(action, WINDOW_CONTEXT), onChange: (listener) => service.onChange(listener) },
+            features: { snapshot: () => service.snapshot(WINDOW_CONTEXT), act: (action: FeatureAction) => service.act(action, WINDOW_CONTEXT), onChange: (listener: (data: FeatureData) => void) => service.onChange(listener) },
             close: async () => { service.close(); knowledge.close(); },
         };
     };

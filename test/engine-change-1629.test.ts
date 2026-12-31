@@ -41,6 +41,8 @@ function docker() {
         slow: (name: string, on: boolean) => { if (on) slow.add(name); else slow.delete(name); },
         land: () => { for (const r of held.splice(0)) r(); },
         asked: () => held.length,
+        /** Docker has done it already, and its command has not come back. */
+        is: (name: string, state: string) => { containers.set(name, state); },
         stopTakes: (wait: () => Promise<void>) => { stopping = wait; },
     };
 }
@@ -98,6 +100,10 @@ describe('a service changed in Genie while Docker is still answering an older qu
             await vi.waitFor(() => expect(said(x.pushed.at(-1))).toEqual({ postgres: 'reading' }));
             await settled();
             expect(said(await x.features.snapshot())).toEqual({ postgres: 'reading' });
+            // Docker has stopped it, and its command goes on: the row's button is still the Stop that was pressed.
+            x.d.is(PG, 'exited'); x.d.event(PG);
+            await x.features.snapshot(); await settled();
+            expect((await x.features.snapshot()).services?.instances[0]).toMatchObject({ status: 'reading', before: 'running' });
         } finally { over(); }
         await pressed;
         await settled();

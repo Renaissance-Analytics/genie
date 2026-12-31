@@ -57,11 +57,11 @@ describe('the Services tab', () => {
         expect(stopping).toMatch(/<span class="sr-only">[^<]*Genie is reading this service’s state\.<\/span>/);
         const lines = (html: string) => (html.match(/<(?:p|div|li|ul|pre)[ >]/g) ?? []).length;
         expect(lines(stopping)).toBe(lines(row({ status: 'running' })));
-        expect(stop(stopping)).toMatch(/ disabled|aria-busy="true"/);
+        expect(stop(stopping)).toMatch(/ disabled=""|aria-busy="true"/);
         expect(stopping).not.toContain('aria-label="Start"');
         // CONTROL: the same row read as running has a Stop that can be pressed.
         expect(stop(row({ status: 'running' }))).toContain('aria-label="Stop"');
-        expect(stop(row({ status: 'running' }))).not.toMatch(/ disabled|aria-busy="true"/);
+        expect(stop(row({ status: 'running' }))).not.toMatch(/ disabled=""|aria-busy="true"/);
         expect(row({ status: 'unknown', note: 'the spawn host exited' })).toContain('state unknown');
     });
 
