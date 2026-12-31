@@ -1,5 +1,12 @@
 import type { ComingBack } from '../core/safe-mode.js';
+import type { BeatPorts } from './safe-mode-beat.js';
+import type { SessionHost } from './session-host.js';
 import type { Store } from './store.js';
+
+/** What the host's sign of life says of its agents. `unattended`: a cloud workstation, which goes on by itself after a sudden end. */
+export function lifeOf(host: Pick<SessionHost, 'startedIds' | 'inTurn'>, unattended: boolean): Pick<BeatPorts, 'started' | 'midTurn'> {
+    return { started: () => host.startedIds(), ...(unattended ? { midTurn: () => host.startedIds().filter((id) => host.inTurn(id)) } : {}) };
+}
 
 /**
  * WHO COMES BACK AFTER A SUDDEN END of a cloud workstation (Tynn #1618). A stop writes down who ran before it ends the first; a

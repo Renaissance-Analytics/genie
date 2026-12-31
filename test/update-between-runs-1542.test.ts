@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,9 +17,14 @@ import { restartAgent, switchDriver, type AgentOpsPorts, type AgentRestartPorts 
 import { sessionHostPort } from '../src/main/agent-ops-host-port.js';
 import { ComesBack } from '../src/main/comes-back.js';
 import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
+import { RESUME_AFTER_SUDDEN_END } from '../src/core/upgrade-drain.js';
+import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
+import { startBeat } from '../src/main/safe-mode-beat.js';
+import { SafeMode } from '../src/main/safe-mode-host.js';
 import { SessionHost } from '../src/main/session-host.js';
 import { recordShutdown } from '../src/main/shutdown-record.js';
 import { Store } from '../src/main/store.js';
+import { comeBackAfterSuddenEnd, lifeOf } from '../src/main/sudden-end.js';
 import { stopToStartAgain, trustRestart } from '../src/main/trust-restart.js';
 
 /**
@@ -37,6 +42,8 @@ const A = acct('1'), B = acct('2');
 const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 const times = (text: string, all: string) => all.split(text).length - 1;
 
+/** Where a next Genie ran on a copy. */
+const copies: string[] = [];
 let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], ends: (() => void)[], atlas: AgentRecord, busy: AgentRecord;
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-1542-between-')); hosts = []; drains = []; ends = [];
@@ -48,11 +55,11 @@ afterEach(async () => {
     for (const end of ends) end();
     for (const d of drains) d.force();
     for (const h of hosts) { await h.stopAll(); await h.drained(1_000); }
-    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    for (const d of [dir, ...copies.splice(0)]) await rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 /** One Genie. `slow`: a stopped process takes until `letItEnd`. `refuse`: what stands in the way of a start. */
-function genie(options: { slow?: boolean; /** B's folder is no longer ready once the old run has ended, and the way back to A takes until this. */ back?: Promise<void>; /** B's folder is free only then. */ free?: Promise<void> } = {}) {
+function genie(options: { slow?: boolean; /** B's folder is no longer ready once the old run has ended, and the way back to A takes until this. */ back?: Promise<void>; /** B's folder is free only then. */ free?: Promise<void>; /** Why no agent starts just now. */ held?: { now: string | null } } = {}) {
     const runs: { id: AgentId; prompts: string[]; events: DriverEvents; exit: () => void }[] = [], timers: (() => void)[] = [], said: string[] = [];
     const wayBack = { asked: false, ended: false }, accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
     let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -69,7 +76,7 @@ function genie(options: { slow?: boolean; /** B's folder is no longer ready once
         userData: dir, processTree: tree, stopGraceMs: 0, ...(options.back ? {
             accountReady: (a: AccountRecord) => { wayBack.ended ||= runs.some((r) => r.id === atlas.id) && !host.startedIds().includes(atlas.id); return a.id === B.id && wayBack.ended ? 'its folder is not ready' : null; },
             folderFree: (a: AccountRecord) => { if (a.id !== A.id) return Promise.resolve(); wayBack.asked = true; return options.back!; },
-        } : {}), ...(options.free ? { folderFree: (a: AccountRecord) => (a.id === B.id ? options.free! : Promise.resolve()) } : {}), currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
+        } : {}), ...(options.held ? { launchHeld: () => options.held!.now } : {}), ...(options.free ? { folderFree: (a: AccountRecord) => (a.id === B.id ? options.free! : Promise.resolve()) } : {}), currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
         driverFor: (record) => ({ events, shellLines }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
@@ -889,5 +896,82 @@ describe('a try that yields', () => {
     it('nothing was stopped: there is nothing for it to start', async () => {
         const g = genie();
         expect(g.host.againTry(atlas.id).wanted({ yields: true })).toBe(false);
+    });
+});
+
+/**
+ * A CLOUD WORKSTATION CUT OFF WHILE AN AGENT IS BETWEEN TWO RUNS (Tynn #1745 with #1618): killed, so nothing is written down any more. The
+ * next Genie has what was on the disk at that moment, and the last sign of life.
+ */
+describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOADED }))('a sudden end between its two runs: %s', { timeout: 60_000 }, (_name, way) => {
+    const alive = (unattended: boolean) => SafeMode.open(join(dir, 'runtime'), { unattended, pid: 7 });
+    /** Its old run is ended and the new one not up. `waits`: its new start waits for something short, and the old run is over. */
+    const between = async (o: { waits?: boolean; unattended?: boolean } = {}) => {
+        const held = { now: null as string | null }, g = genie({ slow: true, held }), mode = alive(o.unattended !== false);
+        ends.push(startBeat({ ...lifeOf(g.host, o.unattended !== false), onChange: (l) => g.host.subscribe(() => l()), beat: (ids, midTurn) => { mode.beat(ids, midTurn); }, every: () => () => {} }));
+        g.begins();
+        void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        if (o.waits) { held.now = 'The CLI is being replaced.'; g.letItEnd(); await g.host.ended(atlas.id); await wait(1_200); expect(g.of(atlas.id)).toHaveLength(1); }
+        return g;
+    };
+    /** Killed now: the next Genie on what is on the disk, as genie-host starts it. */
+    const next = async (unattended = true) => {
+        const at = join(tmpdir(), `genie-1745-${mintAgentId()}`);
+        copies.push(at);
+        await cp(dir, at, { recursive: true });
+        const was = dir;
+        dir = at;
+        try {
+            const mode = alive(unattended), n = genie(), waits: (() => Promise<void>)[] = [];
+            await comeBackAfterSuddenEnd(n.store, mode.comingBack());
+            await restoreAfterRelaunch({
+                safeMode: () => mode.active(), pending: () => n.store.beginRestore(), started: (id) => n.store.restoreStarted(id), schedule: (fn) => { waits.push(fn); },
+                start: async (id, resume) => {
+                    expect(n.host.start(n.find(id)!, at, { why: 'boot-restore' })).toEqual({ ok: true });
+                    await n.host.deliverKept(id as AgentId, resume ? { text: RESUME_AFTER_SUDDEN_END, by: 'genie' } : undefined);
+                },
+            });
+            for (const one of waits) await one();
+            return n;
+        } finally { dir = was; }
+    };
+    const got = (n: Genie) => n.of(atlas.id).flatMap((r) => r.prompts);
+    const aboutTheCut = (n: Genie) => got(n).flatMap((p) => p.match(/turn was c[a-z]+/g) ?? []);
+
+    it.each([['as its old run ends', false], ['while its new start waits', true]] as const)('%s: it comes back once, and is told once that its turn was cut', async (_when, waits) => {
+        await between({ waits });
+        const n = await next();
+        expect(n.of(atlas.id)).toHaveLength(1);
+        expect(n.host.probe(atlas.id)?.running).toBe(true);
+        const told = () => got(n).filter((p) => p.includes(RESUME_AFTER_SUDDEN_END)).length;
+        await expect.poll(() => { n.last().events.onTurnEnd?.(END); return told(); }, { timeout: 5_000 }).toBe(way.cut ? 1 : 0);
+        // Whatever waited in its chat is given to it by a Restart: not the cut a second time.
+        await n.host.deliverOwed(atlas.id);
+        n.last().events.onTurnEnd?.(END);
+        await wait(500);
+        expect({ told: told(), cut: aboutTheCut(n).length, all: got(n) }).toMatchObject({ told: way.cut ? 1 : 0, cut: way.cut ? 1 : 0 });
+    });
+
+    it('stopped by the person there: it stays stopped, and the one that ran comes back', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        const n = await next();
+        expect(n.of(atlas.id)).toHaveLength(0);
+        expect(n.of(busy.id)).toHaveLength(1);
+    });
+
+    it('a Stop and then Start: it comes back', async () => {
+        const g = await between();
+        g.host.stop(atlas.id);
+        g.host.start(atlas, dir, { why: 'start' });
+        expect((await next()).of(atlas.id)).toHaveLength(1);
+    });
+
+    it('on a person’s own computer nothing starts by itself, and the banner names those that ran', async () => {
+        await between({ unattended: false });
+        const n = await next(false);
+        expect([n.of(atlas.id).length, n.of(busy.id).length]).toEqual([0, 0]);
+        expect(await n.store.readRunningAtQuit()).toEqual([]);
     });
 });
