@@ -69,7 +69,7 @@ export const FEATURE_PRESSES = {
     'mail.whose': { ...quiet, lanes: NONE },
     // In whatever order they were picked.
     'mail.delete': { ids: (a) => [...a.ids].sort(), lanes: on('genie-mail') },
-    'mail.readAll': { lanes: on('genie-mail') },
+    'mail.readAll': { ids: (a) => [a.show], lanes: on('genie-mail') },
     'issueWatch.refresh': { ...workspace, lanes: (a) => [`issues ${a.workspaceId}`] },
     'storage.measure': { ...workspace, lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
@@ -263,6 +263,18 @@ export function pressOfFeature(action: FeatureAction): AtWork {
     if (action.kind === 'settings.set' || action.kind === 'settings.reset' || action.kind === 'settings.setSoundFile') return pressOfSetting(String(action.key));
     const row = rowOf(action);
     return { action: row?.once ? 'feature.once' : 'feature.act', of: row?.ids ? `${action.kind} ${markOf(...row.ids(action).map((id) => (id === null || id === undefined ? '' : String(id))))}` : action.kind };
+}
+
+/** The site `host` in the person's own browser, as an action: one piece of work with its row's in Hosting, which knows it by its id. */
+export function openYours(sites: readonly { readonly id: string; readonly host: string }[], host: string): Extract<FeatureAction, { kind: 'hosting.openInYourBrowser' }> {
+    const site = sites.find((s) => s.host.toLowerCase() === host.toLowerCase());
+    return site ? { kind: 'hosting.openInYourBrowser', siteId: site.id } : { kind: 'hosting.openInYourBrowser', host };
+}
+/** Of these sites, those that `work` lists as being opened in the person's own browser. */
+export function openedYours(sites: readonly { readonly id: string; readonly host: string }[], work: readonly AtWork[]): string[] {
+    const named = new Set(work.map((w) => `${w.action} ${w.of}`));
+    // By its id, and by its name as a window from before this asks.
+    return sites.filter((site) => [openYours([site], site.host), openYours([], site.host.toLowerCase())].some((action) => { const press = pressOfFeature(action); return named.has(`${press.action} ${press.of}`); })).map((site) => site.host.toLowerCase());
 }
 
 /** What the host lists as under way, and for how long at most. `null`: nothing for the other windows, or not an action it knows. */
