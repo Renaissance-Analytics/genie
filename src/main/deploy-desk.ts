@@ -169,8 +169,8 @@ export class DeployDesk {
 
     /** Not found, or not known: a list that cannot be read is said so. */
     #noTarget(): { readonly ok: false; readonly reason: string } { return no(this.#ports.targets.problem() ?? NO_TARGET); }
-    /** Null, or why there seem to be no places. */
-    problem(): string | null { return this.#ports.targets.problem(); }
+    /** Null, or why there seem to be no accounts or no places. */
+    problem(): string | null { return this.#ports.accounts.problem() ?? this.#ports.targets.problem(); }
     #put(target: KeptTarget): Said<{ readonly target: KeptTarget }> { const kept = this.#ports.targets.put(target); return kept.ok ? { ok: true, target } : kept; }
 
     #reach(workspaceId: string, accountId: string): Reached | { readonly ok: false; readonly reason: string } {

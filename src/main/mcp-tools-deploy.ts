@@ -25,7 +25,7 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  * what is shaped like a key: a log can hold anything.
  */
 export interface DeployForAgents {
-    readonly desk: Pick<DeployDesk, 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
+    readonly desk: Pick<DeployDesk, 'problem' | 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
 }
@@ -123,6 +123,8 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
     async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<Record<string, unknown>>> {
         const ws = caller.workspaceId;
         const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<Record<string, unknown>>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
+        const unread = desk.problem();
+        if (unread !== null) return { ok: false, reason: unread };
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {
