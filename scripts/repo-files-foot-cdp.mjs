@@ -4,7 +4,7 @@
  *   node scripts/repo-files-foot-cdp.mjs [out-dir]   (the `repo-files-foot` row of linux.sh and windows.ps1)
  *
  * A lived-in workspace with 6 and then 60 changed files, in a wide, a low, a narrower and a narrow window, the chat open. A file is ticked,
- * staged and taken back; the summary, the description and the commit are reached. Only with the mouse and its wheel: what a script scrolls
+ * staged and taken back; the summary, the description and the commit are reached; nothing in the panel scrolls sideways (Tynn #1723). Only with the mouse and its wheel: what a script scrolls
  * can be a box that no person can. `### repo-files-foot <check>=PASS|FAIL`, then `### repo-files-foot=`.
  */
 import { execFileSync } from 'node:child_process';
@@ -107,6 +107,25 @@ try {
         return found.slice(0, 4);
     }, CARD);
 
+    /**
+     * Every box in the panel, and the panel, that scrolls or is cut off sideways, with what reaches furthest out of it. Not the lines of a diff:
+     * they scroll in their own box, because a line of code is not broken.
+     */
+    const sideways = () => page((sel) => {
+        const panel = document.querySelector(sel), found = [], px = (n) => Math.round(n);
+        const called = (e) => [e.tagName.toLowerCase(), ...[...e.attributes].filter((a) => a.name.startsWith('data-')).map((a) => a.name), (e.textContent ?? '').trim().slice(0, 24)].filter(Boolean).join(' ');
+        for (const box of [panel, ...panel.querySelectorAll('*')]) {
+            const how = getComputedStyle(box);
+            if (how.overflowX === 'visible' || box.clientWidth === 0 || box.scrollWidth <= box.clientWidth + 1 || box.closest('[data-git-diff] pre, input, textarea') !== null) continue;
+            // A word that is shortened with three dots is meant to be.
+            if (how.textOverflow === 'ellipsis') continue;
+            const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
+            const out = [...box.querySelectorAll('*')].map((e) => [e.getBoundingClientRect().right - edge, e]).filter(([by]) => by > 0.5).sort((a, b) => b[0] - a[0]).slice(0, 4);
+            found.push({ box: called(box), wide: box.clientWidth, holds: box.scrollWidth, out: out.map(([by, e]) => `${px(by)} ${called(e)}`) });
+        }
+        return found;
+    }, PANEL);
+
     // ── THE PANEL, with the chat beside it ──
     await size([1440, 900]);
     await look('dark');
@@ -153,6 +172,8 @@ try {
             check(JSON.stringify(before) === JSON.stringify(after), `${at}-nothing-moves-when-a-file-is-ticked`, [before.slice(0, 4), after.slice(0, 4)]);
             check((await spot(STAGE))?.whole === true, `${at}-stage-is-in-view-beside-the-ticked-file`, await spot(STAGE));
             check((await underFoot()).length === 0, `${at}-no-file-shows-under-the-buttons`, await underFoot());
+            const wide = await sideways();
+            check(wide.length === 0, `${at}-nothing-scrolls-sideways`, wide);
             await shot(`${at}-ticked`);
             if (width === 1440 && height === 900) { await look('light'); await sleep(500); await shot(`${at}-ticked-light`); await look('dark'); await sleep(500); }
             const pressed = await press(STAGE);
@@ -196,6 +217,28 @@ try {
             }
             if ((await ticked()) > 0) { const top = await wheelTo(FIRST, true); if (top?.whole) await pressAt(top); await sleep(400); }
             check((await ticked()) === 0, `${at}-CONTROL-nothing-ticked-for-the-next`);
+        }
+    }
+    // ── A FILE THAT GIT KNOWS, with long lines and a long path: its changes beside or under the list ──
+    const long = 'src/suppliers/agreements-of-the-spring-catalogue/conditions-for-orders-and-their-delivery-dates.ts';
+    mkdirSync(join(shop, long, '..'), { recursive: true });
+    const lines = (n) => Array.from({ length: 12 }, (_, i) => `export const condition${i} = 'Delivery within ${i + n} days, or the supplier says so in writing before the order is confirmed by the shop';`).join('\n');
+    writeFileSync(join(shop, long), lines(1)); git('add', '-A'); git('commit', '-q', '-m', 'The conditions'); writeFileSync(join(shop, long), lines(2));
+    await size([1440, 900]);
+    await pressAt(await spot(['[data-action="repo-refresh"]', 0]));
+    const ONE = [`${CARD} [data-git-path="${long}"] label`, 0];
+    if (check(Boolean(await until(async () => (await spot(ONE)) !== null, 20_000, 200)), 'CONTROL-the-long-path-is-listed')) {
+        const it = await wheelTo(ONE);
+        if (it?.whole) await pressAt(it);
+        check(Boolean(await until(() => page((s) => document.querySelector(`${s} [data-git-diff] pre`) !== null, PANEL), 20_000, 200)), 'CONTROL-its-changes-are-shown');
+        for (const [width, height] of [...SIZES, [760, 900]]) for (const mode of ['one', 'two']) {
+            await size([width, height]);
+            const wide = await sideways();
+            check(wide.length === 0, `changes-${mode}-${width}x${height}-nothing-scrolls-sideways`, wide);
+            await wheelTo(['[data-action="repo-diff-mode"]', 0]);
+            await shot(`changes-${mode}-${width}x${height}`);
+            await pressAt(await spot(['[data-action="repo-diff-mode"]', 0]));
+            await sleep(400);
         }
     }
 } catch (error) {
