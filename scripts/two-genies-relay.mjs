@@ -14,7 +14,7 @@
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
  *   g.host.signInCode()                              a code for a new sign-in to the stand-in Tynn, good once
- *   await g.host.restart();                          its app and genie-host end and start again, on what they kept; `restart(change)`: changed in between
+ *   await g.host.restart();                          its app and genie-host end and start again, on what they kept; `restart(between)`: what is run in between
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
  *   g.relay.away();  g.relay.back();                the same, and no window is let in again until it is back
@@ -397,8 +397,9 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             },
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
-            async restart(change) {
-                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); change?.(); return me.start(); }
+            /** `between`: run while nothing of it is there. */
+            async restart(between = () => {}) {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(); }
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
@@ -409,7 +410,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                     await until(() => ours().length === 0, 5_000);
                 }
                 if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
-                change?.();
+                between();
                 rmSync(`${spec}.again`);
                 return me.attach();
             },
