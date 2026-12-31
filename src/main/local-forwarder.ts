@@ -71,7 +71,7 @@ function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<
 
 export async function startForwarder({ to, server, serverKey, roots, limits, system = process.platform, log }: { readonly to: string; readonly server: LocalServer; /** The key a person saved for THIS address (main/model-servers.ts). */ readonly serverKey?: string; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[]; readonly limits?: Partial<typeof LIMITS>; /** Where the agent's commands run. */ readonly system?: NodeJS.Platform; readonly log?: (line: string) => void }): Promise<Forwarder> {
     const target = new URL(to).origin, key = randomBytes(32).toString('base64url'), right = digest(`Bearer ${key}`), most = { ...LIMITS, ...limits };
-    let noted = false;
+    const noted = new Set<string>();
 
     const take = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         if (!timingSafeEqual(digest(req.headers.authorization ?? ''), right)) { say(res, 401, 'This address is for one agent of Genie only.'); return; }
@@ -85,7 +85,7 @@ export async function startForwarder({ to, server, serverKey, roots, limits, sys
             if (!carried.ok) { say(res, 422, carried.reason); return; }
             body = Buffer.from(carried.body, 'utf8');
             groups = carried.groups;
-            if (carried.note !== undefined && !noted) { noted = true; log?.(carried.note); }
+            for (const line of [carried.note, carried.late]) if (line !== undefined && !noted.has(line)) { noted.add(line); log?.(line); }
         }
         const headers: OutgoingHttpHeaders = { accept: req.headers.accept ?? '*/*', ...(serverKey === undefined ? {} : { authorization: `Bearer ${serverKey}` }), ...(body === null ? {} : { 'content-type': 'application/json', 'content-length': body.length }) };
         const up = openLocal(target + path, { method: req.method ?? 'POST', headers, ...(roots === undefined ? {} : { roots }) }, (answer) => {

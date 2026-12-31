@@ -39,7 +39,7 @@ class Fake {
                 const say = (it: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(it)); }, call = `${req.method} ${req.url}`;
                 this.asked.push({ what: call, model: b.model ?? '', auth: req.headers.authorization });
                 if (this.hang?.test(call)) return;
-                if (call === 'POST /v1/responses') { say({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: this.deaf ? 'I do not know.' : /heron-[0-9]+/.exec(JSON.stringify(b.input))?.[0] ?? '' }] }] }); return; }
+                if (call === 'POST /v1/responses') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end([{ type: 'response.output_text.delta', delta: this.deaf ? 'I do not know.' : /heron-[0-9]+/.exec(JSON.stringify(b.input))?.[0] ?? '' }, { type: 'response.completed' }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')); return; }
                 if (this.kind === 'lmstudio') {
                     if (call === 'GET /api/v1/models') say({ models: [{ key: MODEL, type: 'llm', size_bytes: 5_000, max_context_length: this.max, loaded_instances: this.loaded.map((c) => ({ id: c.id, config: { context_length: c.context } })) }] });
                     else if (call === 'POST /api/v1/models/load') { this.ttl = b.ttl_seconds; this.loaded.push({ id: this.loaded.length === 0 ? MODEL : `${MODEL}:${this.loaded.length + 1}`, context: b.context_length! }); say({ status: 'loaded' }); }

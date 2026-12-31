@@ -6,13 +6,15 @@ import { trueWords } from './local-words.js';
  *
  * Codex sends its instructions as several "developer" messages. Measured 2026-12-30: Ollama drops them for some models without
  * an error, LM Studio gives some only the first and fails others. ONE "system" message at the start arrived with every model
- * tried. So all of them go into one, in their order, also those that come later in the conversation. LM Studio does not know
+ * tried. So all of them go into one, in their order, also those that come later in the conversation. One is left where it stands,
+ * as the user's: the note Codex adds when a command runs longer, and again when it ends. Moved to the start it changes the start, and
+ * the server reads the whole conversation anew (measured: 165 s for 7,000 tokens, each time). LM Studio does not know
  * Codex's groups of tools either ("namespace"): there each tool stands by itself, and a call of one gets its group back.
  *
  * ALL ELSE STAYS AS IT WAS WRITTEN, to the byte: the text is cut and joined, never written anew from what was read.
  */
 export interface ToolGroup { readonly namespace: string; readonly name: string }
-export type Carried = { readonly ok: true; readonly body: string; readonly groups: ReadonlyMap<string, ToolGroup>; /** For the log, with no word of the request. */ readonly note?: string } | { readonly ok: false; readonly reason: string };
+export type Carried = { readonly ok: true; readonly body: string; readonly groups: ReadonlyMap<string, ToolGroup>; /** For the log, with no word of the request. */ readonly note?: string; readonly late?: string } | { readonly ok: false; readonly reason: string };
 
 /** Where one part of a JSON text stands. Only used on a text that JSON.parse took. */
 interface Part { readonly from: number; readonly to: number }
@@ -22,6 +24,9 @@ const space = (text: string, at: number): number => { let i = at; while (text.ch
 function stringEnd(text: string, at: number): number {
     for (let i = at + 1; ; i += 1) { const c = text[i]; if (c === '"') return i + 1; if (c === undefined) return i; if (c === BACKSLASH) i += 1; }
 }
+/** By the element's name and nothing else in the message. Any other goes to the start: slow, but never lost. scripts/local-note-live.ts shows whether Codex still writes it so. */
+const LATE = 'Codex sent an instruction in the middle of a conversation that Genie does not know. It went to the start, so the server reads the whole conversation again.';
+const NOTE = /^\s*<command_sessions>[^<]*<[/]command_sessions>\s*$/;
 const BACKSLASH = String.fromCharCode(92);
 function valueEnd(text: string, at: number): number {
     if (text[at] === '"') return stringEnd(text, at);
@@ -106,11 +111,12 @@ export function carryRequest(body: string, server: LocalServer, system: NodeJS.P
     }
 
     const input = one('input')!, conversation = read['input'] as readonly Said[];
-    let moved = false, unread = false;
+    let moved = false, unread = false, talk = false, late = false;
     const kept = items(body, input.from).flatMap((part, i) => {
         const item = conversation[i]!;
         // By the role alone: a message may leave out that it is one.
-        if (item?.role === 'developer' || item?.role === 'system') { const text = textOf(item); moved = true; if (text === null) unread = true; else instructions.push(text); return []; }
+        if (item?.role === 'developer' || item?.role === 'system') { const text = textOf(item); moved = true; if (text !== null && NOTE.test(text)) return [JSON.stringify({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] })]; if (text === null) unread = true; else instructions.push(text); late ||= talk; return []; }
+        talk = true;
         if (apart && item?.type === 'function_call' && typeof item.namespace === 'string') { moved = true; return [changed(body, part, { name: JSON.stringify(`${item.namespace}__${String(item.name)}`), namespace: null })]; }
         return [cut(body, part)];
     });
@@ -121,7 +127,7 @@ export function carryRequest(body: string, server: LocalServer, system: NodeJS.P
 
     let out = body;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.text + out.slice(e.to);
-    return { ok: true, body: out, groups, ...(note === undefined ? {} : { note }) };
+    return { ok: true, body: out, groups, ...(note === undefined ? {} : { note }), ...(late ? { late: LATE } : {}) };
 }
 
 /** One line of a streamed answer: a call of a tool that was taken out of its group gets the group back. */
