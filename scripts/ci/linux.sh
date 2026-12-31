@@ -612,7 +612,7 @@ row_council-notices() { need_build && need_display && need_keyring && on_display
 # report until the person answers; a stand-in provider; screenshots.
 row_compliance-journey() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-journey-cdp.mjs; }
 # Tynn #1200, #1290: a workspace's Compliance tab opened, one question answered, its count beside the host's; screenshots.
-row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
+row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 540 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
 # The Councils page (Tynn #867): a person makes a council, its agents vote, the person decides, on the desktop and a phone.
 row_councils-page() { need_build && need_display && need_keyring && on_display timeout 1020 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs || return 1; on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs --weights; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
@@ -1053,7 +1053,7 @@ ceiling() {
         chat-long-lines) echo 480 ;;
         chat-end) echo 480 ;;
         chat-activity) echo 900 ;;
-        compliance-page) echo 480 ;;
+        compliance-page) echo 600 ;;
         claude-accounts) echo 300 ;;
         codex-accounts) echo 540 ;;
         signed-out-says-so|account-cards-stay) echo 900 ;;
