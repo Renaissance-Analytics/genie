@@ -84,6 +84,38 @@ describe('the New agent window', () => {
         await show({ startsOn: 'claude', note: 'said again' });
         expect(provider().value).toBe('codex');
     });
+    it('a provider picked before the host has answered is kept, whatever the answer says, and the agent is made on it', async () => {
+        await show(null);
+        await pick('codex');
+        await show({ startsOn: 'claude', note: 'Codex is set, but it is not signed in.' });
+        expect(provider().value).toBe('codex');
+        expect(at('[data-new-agent-note]')).toBeNull();
+        // Going back to the one that stood there is a choice too.
+        await act(async () => root.unmount());
+        root = createRoot(box);
+        await show(null);
+        await pick('codex');
+        await pick('claude');
+        await show({ startsOn: 'codex' });
+        expect(provider().value).toBe('claude');
+        await type('name', 'wren'); await type('purpose', 'Docs');
+        await act(async () => at<HTMLButtonElement>('[data-action="create-agent"]')!.click());
+        expect(onCreate).toHaveBeenLastCalledWith({ name: 'wren', purpose: 'Docs', provider: 'claude' });
+    });
+    it('nothing moves when the line comes: it stands in the room of the hint that was there, two lines from the start', async () => {
+        const parts = () => [...at('[data-new-agent]')!.querySelectorAll('*')].map((e) => e.tagName);
+        await show(null);
+        const before = parts(), room = at('[data-new-agent-hint]')!;
+        expect(room.getAttribute('class')).toContain('min-h-[2lh]');
+        await show({ startsOn: 'claude', note: 'Codex is set, but it is not signed in.' });
+        expect(at('[data-new-agent-hint]')).toBe(room);
+        expect(room.getAttribute('class')).toContain('min-h-[2lh]');
+        expect(room.textContent).toBe('Codex is set, but it is not signed in.');
+        expect(parts()).toEqual(before);
+        await pick('codex');
+        expect(at('[data-new-agent-hint]')).toBe(room);
+        expect(room.textContent).toContain('You can switch it later.');
+    });
     it('an older host says nothing of it: as before', async () => {
         await show(undefined);
         expect(provider().value).toBe('claude');
