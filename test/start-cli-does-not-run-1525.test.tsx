@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -44,7 +44,7 @@ afterEach(async () => {
 
 /**
  * A program that runs, for Windows (Tynn #1530), where a script cannot stand in for claude.exe: made once with the compiler of Windows itself.
- * It answers `--version`, and quits as an agent with what the file beside it says.
+ * It answers `--version`, and quits as an agent with what the file beside it says. For 64 bit, as Claude Code is: the check reads that first.
  */
 let made: string | null = null;
 beforeAll(() => {
@@ -53,8 +53,9 @@ beforeAll(() => {
     const source = `using System; using System.IO; static class StandIn { static int Main(string[] args) {
         if (args.Length > 0 && args[0] == "--version") { Console.WriteLine("2.1.300 (Claude Code)"); return 0; }
         Console.Error.Write(File.ReadAllText(Path.ChangeExtension(System.Reflection.Assembly.GetExecutingAssembly().Location, ".said"))); return 1; } }`;
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$ErrorActionPreference = "Stop"; Add-Type -TypeDefinition $env:STAND_IN -OutputAssembly $env:STAND_IN_EXE -OutputType ConsoleApplication'],
-        { env: { ...process.env, STAND_IN: source, STAND_IN_EXE: join(made, 'claude.exe') }, timeout: 60_000, windowsHide: true });
+    writeFileSync(join(made, 'claude.cs'), source);
+    execFileSync(join(process.env['SystemRoot'] ?? 'C:/Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+        ['/nologo', '/platform:x64', '/target:exe', `/out:${join(made, 'claude.exe')}`, join(made, 'claude.cs')], { timeout: 60_000, windowsHide: true });
 }, 90_000);
 afterAll(() => { if (made) rmSync(made, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 

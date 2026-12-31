@@ -191,6 +191,8 @@ describe('the open mail', () => {
         const ask = async () => ({});
         await open(mail({ html: `<img src="${REMOTE}"><img src="${REMOTE}"><img src="https://pictures.example.test/c.png"><img src="${PLAIN}">` }), ask);
         expect($('[data-action="mail-pictures"]')!.textContent).toBe('Show images (2)');
+        // Another page: this one has read its mail.
+        act(() => root.unmount()); root = createRoot(host);
         await open(mail({ html: '<p>Hi</p>' }), ask);
         expect($('iframe[data-mail-html]')).not.toBeNull();
         expect($('[data-action="mail-pictures"]')).toBeNull();
