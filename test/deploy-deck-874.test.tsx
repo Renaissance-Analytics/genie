@@ -98,6 +98,43 @@ describe('what the person sees', () => {
     });
 });
 
+/** Seen in pictures: the names to type pushed Approve and Reject out of the notice, and three things scrolled inside each other. */
+describe('in a notice, whose height is set', () => {
+    const TWO = [...STEPS, step('destroy', { kind: 'database', name: 'a-second-one', providerId: 'db-10' }, costs('-10'), { loses: 'All its data goes with it.' })];
+    const parts = (item: DeckItem, over: Parameters<typeof view>[1] = {}) => {
+        const html = renderToStaticMarkup(view(item, { bounded: true, ...over })), at = html.indexOf('data-deploy-answer=""');
+        return { html, scrolls: html.slice(0, at), stays: html.slice(at) };
+    };
+
+    it('one thing scrolls: its title, the steps and the names to type; the sum, what is lost and the answers always stay', () => {
+        const { html, scrolls, stays } = parts(deck(TWO).item());
+        expect(html.match(/overflow-y-auto/g)).toHaveLength(1);
+        expect([scrolls.includes('overflow-y-auto'), scrolls.match(/data-deploy-step=""/g)?.length, scrolls.match(/data-deploy-type="/g)?.length, markupText(scrolls).includes('atlas wants to change web')]).toEqual([true, 5, 2, true]);
+        expect(stays).not.toContain('data-deploy-type');
+        expect(button(stays, 'approve') !== '' && button(stays, 'reject') !== '').toBe(true);
+        for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first.']) expect(markupText(stays)).toContain(words);
+    });
+
+    it('why Approve is off is said only while a name is missing', () => {
+        const typed = { 'orders-old': 'orders-old', 'a-second-one': 'a-second-one' };
+        expect(markupText(parts(deck(TWO).item(), { typed }).html)).not.toContain('Type what is lost first.');
+        expect(markupText(parts(deck([STEPS[0]!]).item()).html)).not.toContain('Type what is lost first.');
+    });
+
+    it('a price that is in doubt stays beside the answers with its link; one that is not only says where it is from, above', () => {
+        const doubt = parts(deck([step('deploy', { kind: 'app', name: 'web' }, costs('12', { asOf: '2026-10-16' }))]).item()), sure = parts(deck().item());
+        expect([doubt.stays.includes('https://cloud.example/prices'), markupText(doubt.stays).includes('prices may be stale')]).toEqual([true, true]);
+        expect([markupText(sure.scrolls).includes('The price list of DigitalOcean'), markupText(sure.stays).includes('The price list of DigitalOcean')]).toEqual([true, false]);
+    });
+});
+
+it('on a phone all that is pressed or typed in is large enough for a finger', () => {
+    const html = renderToStaticMarkup(view(deck().item(), { touch: true }));
+    for (const own of ['[&amp;_button]:min-h-11', '[&amp;_a]:min-h-11', '[&amp;_input]:min-h-11']) expect(html).toContain(own);
+    // CONTROL
+    expect(renderToStaticMarkup(view(deck().item()))).not.toContain('min-h-11');
+});
+
 describe('Approve', () => {
     it('is off until the name of the data is typed exactly, and sends what was typed', () => {
         const { item } = deck(), sent: [readonly string[] | undefined, string][] = [];
