@@ -244,6 +244,8 @@ try {
     // THE LINE COVERS NOTHING THAT IS ASKED OR SAID ELSEWHERE, AND MOVES NOTHING: rook has asked, its mail goes on, two notices stand.
     const rook = onDesktop(ROOK), asked = 'Bring the tables up to date, please.';
     await go(p, `#genie://agent/${ROOK}?tab=stream`);
+    // The next turn of a stand-in Codex asks for this command (stub-codex.mjs, command mode): rook's, for nobody else gets any.
+    writeFileSync(join(g.host.temp, 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: 'npm run tables' }));
     mailTo = 'rook';
     await send(p, asked, rook);
     await judge(p, '3-to-one-that-asks', asked, { watch: 25_000, reached: false });
@@ -275,6 +277,9 @@ try {
         check(found.still === true, `3-${name}-nothing-moves-for-the-line`);
         await picture(`3-the-line-at-${name}`);
     }
+    // Answered, so that it is at rest again.
+    await p.evaluate((s) => { document.querySelector(`${s} [data-chat-approval] [data-approval-option]`)?.click(); return true; }, rook.chat);
+    check(Boolean(await until(() => p.evaluate((s) => { const c = document.querySelector(s); return c.querySelector('[data-chat-approval]') === null && c.dataset.chatBusy !== 'true'; }, rook.chat), 60_000, 500)), '3-CONTROL-it-was-answered-and-is-at-rest');
     // REFUSED, at 480: the reason and all its buttons are there; Edit puts it back in the box, before what was typed since, and the row leaves.
     const refused = '/nosuch please, on the second page', since = 'typed since';
     await send(p, refused, rook);
@@ -316,6 +321,8 @@ try {
     await until(() => received().some((r) => r.text.includes(lost)), 20_000);
     await picture('5-before-the-answer', remote);
     g.relay.drop();
+    // It asks to be let in again, and the person at the host does that.
+    check(await g.allow(), '5-CONTROL-let-in-again');
     await judge(remote, '5-the-link-lost-before-the-answer', lost, { ms: 90_000, off: true });
     await picture('5-the-link-is-back', remote);
     g.relay.away();
@@ -325,6 +332,7 @@ try {
         check(Boolean(await until(async () => (await last(remote)).includes('refused'), 60_000)), '5-no-link-it-stays-with-the-reason', await logOf(remote));
         await picture('5-no-link', remote);
         g.relay.back();
+        await g.allow();
         await until(() => remote.evaluate((s) => { const b = document.querySelector(`${s} [data-action="send-again"]`); if (!b || b.disabled) return false; b.click(); return true; }, bolt.chat), 60_000, 2_000);
         for (let i = 0; i < 20 && (await last(remote)).includes('refused'); i += 1) { await sleep(3_000); if ((await last(remote)).includes('refused')) await remote.evaluate((s) => { document.querySelector(`${s} [data-action="send-again"]`)?.click(); return true; }, bolt.chat); }
         await judge(remote, '5-sent-again-when-the-link-is-back', none, { off: true });
@@ -332,10 +340,19 @@ try {
     }, async (error) => {
         // The window may say that the other computer is not reached, and offer no box meanwhile: then nothing can be lost there.
         say(`no message can be written with no link: ${error.message}`); await picture('5-no-link', remote); g.relay.back();
+        check(await g.allow() && Boolean(await until(() => remote.evaluate((s) => document.querySelector(s) !== null, bolt.chat), 60_000)), '5-the-chat-is-back-with-the-link');
+        await picture('5-the-chat-is-back', remote);
     });
 
     // 6. A PHONE.
     if (phone) {
+        // One computer drives at a time: the other one's window goes, and the phone comes in anew.
+        await remote.evaluate(() => { setTimeout(() => window.close(), 50); return true; });
+        await sleep(2_000);
+        await phone.evaluate(() => { setTimeout(() => window.location.reload(), 50); return true; });
+        await sleep(2_000);
+        check(Boolean(await until(() => phone.evaluate((s, chat) => { if (document.querySelector(chat)) return true; document.querySelector(s)?.click(); return false; }, `[data-mobile-agent="${BOLT}"]`, ON_PHONE.field), 60_000, 1_000)), '6-CONTROL-the-phone-is-in-again');
+        await sleep(1_500);
         await send(phone, 'Asked from the phone.', ON_PHONE);
         await judge(phone, '6-phone', 'Asked from the phone.');
         await picture('6-phone', phone);
