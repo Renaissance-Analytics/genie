@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -187,7 +187,7 @@ describe('an agent the person stopped', () => {
 
 describe('what Tynn is told (Tynn #1650)', () => {
     const settle = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
-    it('each sudden end and safe mode on and off, each with a later order; a start after a clean end is no news', () => {
+    it('each sudden end and safe mode on and off, each with a later order; a start after a clean end says the same again', () => {
         const dir = folder();
         const first = killed(dir, T0, ['a'], []).suddenEnds()!;
         expect(first).toEqual({ order: T0, safeMode: false, ends: [] });
@@ -197,9 +197,9 @@ describe('what Tynn is told (Tynn #1650)', () => {
         expect(on).toEqual({ order: T0 + 6 * MIN, safeMode: true, ends: [T0, T0 + 5 * MIN] });
         held.writeCleanExit('SIGTERM');
         const again = open(dir, T0 + 20 * MIN);
-        expect(again.suddenEnds()).toEqual(on);
+        expect(again.suddenEnds()).toEqual({ ...on, order: T0 + 20 * MIN });
         again.leave();
-        expect(again.suddenEnds()).toEqual({ order: T0 + 20 * MIN, safeMode: false, ends: [T0, T0 + 5 * MIN] });
+        expect(again.suddenEnds()).toEqual({ order: T0 + 20 * MIN + 1, safeMode: false, ends: [T0, T0 + 5 * MIN] });
     });
     it('two changes in one moment, or with the clock put back a little, still have their order; one from a clock that was far ahead is not followed', () => {
         const dir = folder();
@@ -244,7 +244,7 @@ describe('what Tynn is told (Tynn #1650)', () => {
             if (restart) mode.writeCleanExit('SIGTERM');
             const now = restart ? SafeMode.open(dir, { now: () => clock.here, pid: 1, unattended: true }) : mode;
             now.leave(); t.report(now).check(); await settle();
-            expect(t.has.at(-1)).toMatchObject({ order: T0 + 4 * MIN + 1, safeMode: false });
+            expect(t.has.at(-1)).toMatchObject({ order: T0 + 4 * MIN + (restart ? 2 : 1), safeMode: false });
             expect(t.waits).toEqual([]);
         }
     });
@@ -264,6 +264,21 @@ describe('what Tynn is told (Tynn #1650)', () => {
         const clock = { tynn: T0, here: T0 + 4 * MIN }, t = tynn(clock), { mode } = inSafeMode(clock);
         t.report(mode, () => { clock.here = T0 - 2 * MIN; mode.leave(); }).check(); await settle();
         expect(t.has.map((e) => [e.order, e.safeMode])).toEqual([[T0 + 4 * MIN, true], [T0 + 4 * MIN + 1, false]]);
+    });
+    it('a move that goes back: what the machine it was moved to said for a while is over once the old one runs again', async () => {
+        const clock = { tynn: T0 }, t = tynn(clock), old = folder(), moved = folder();
+        const before = killed(old, T0 - 60 * MIN, ['a'], []);
+        t.report(before).check(); await settle();
+        before.writeCleanExit('SIGTERM');
+        cpSync(old, moved, { recursive: true });
+        // Genie never comes up there, again and again.
+        killed(moved, T0 + MIN, ['a'], []); killed(moved, T0 + 2 * MIN, ['a'], []);
+        clock.tynn = T0 + 3 * MIN;
+        t.report(open(moved, T0 + 3 * MIN)).check(); await settle();
+        expect(t.has.at(-1)).toMatchObject({ safeMode: true, ends: [T0 + MIN, T0 + 2 * MIN] }); // CONTROL: Tynn has the new one's word
+        clock.tynn = T0 + 10 * MIN;
+        t.report(open(old, T0 + 10 * MIN)).check(); await settle();
+        expect(t.has.at(-1)).toMatchObject({ safeMode: false, ends: [] });
     });
     it('only what Tynn really took counts as told: not a Tynn that does not know this machine, nor one that refused it', async () => {
         const told = async (status: number) => {
