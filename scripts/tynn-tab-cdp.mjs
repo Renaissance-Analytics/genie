@@ -625,7 +625,7 @@ async function waitFor(label, expression, ms = 30_000) {
 async function markSeen(selector) {
     const box = await ev((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.right - 30, y: r.top + 4, width: 26, height: r.height - 8, scale: 1 } : null; }, selector);
     if (!box) return null;
-    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: box }, 30_000);
+    const { result: { data } } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: box }, 30_000);
     return ev(async (png) => {
         const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }));
         const pen = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d'); pen.drawImage(img, 0, 0);
