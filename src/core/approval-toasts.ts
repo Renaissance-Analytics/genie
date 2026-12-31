@@ -42,8 +42,11 @@ export const TIGHT_WIDTH = 640;
 export const TIGHT_HEIGHT = 560;
 /** Of the page column, in px. One that was not measured is taken to be large enough. */
 export const toastsTight = (width: number, height: number): boolean => width > 0 && height > 0 && (width < TIGHT_WIDTH || height < TIGHT_HEIGHT);
-/** The most a card is high: what the column may take, less the lines over it (components/ToastColumn.tsx). What is in it scrolls; its buttons do not. */
-export const CARD_HEIGHT = 'max-h-[calc(var(--toast-room,100vh)-var(--toast-lines,0px))]';
+/**
+ * The most a card is high: what the column may take, less the lines over it (components/ToastColumn.tsx). What is in it scrolls; its buttons do not.
+ * One that says what it needs at the least (`--card-least`, renderer/card-least.ts) gets that, and the column scrolls.
+ */
+export const CARD_HEIGHT = 'max-h-[max(calc(var(--toast-room,100vh)-var(--toast-lines,0px)),var(--card-least,0px))]';
 
 /** An approval the toasts carry. */
 export function isApprovalToast(item: DeckItem): boolean {

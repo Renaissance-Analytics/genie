@@ -1,10 +1,11 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { useCardLeast } from '../card-least.js';
 import { useOnlyLook } from '../only-look.js';
 import { CloudMark } from './CloudMark.js';
 
@@ -33,15 +34,21 @@ const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:t
 
 function Step({ step }: { step: DeployStepView }) {
     return (
-        <li data-deploy-step="" data-destroys={step.destroys ? 'true' : undefined} className={`flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
+        <li data-deploy-step="" data-destroys={step.destroys ? 'true' : undefined} className={`relative flex flex-wrap items-start gap-x-3 gap-y-0.5 px-3 py-2 text-[13px] ${step.destroys ? 'text-[var(--danger)]' : ''}`}>
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
                 <span className="font-medium">{step.does} {step.name}</span>
                 {[...(step.detail === null ? [] : [step.detail]), ...step.also].map((line) => <span key={line} className={step.destroys ? '' : 'text-[var(--fg-3)]'}>{line}</span>)}
             </span>
-            <span className="tabular-nums">{step.price}</span>
+            <span className="tabular-nums">{step.short === step.price ? step.price : <><span aria-hidden="true">{step.short}</span><span className="sr-only">{step.price}</span></>}</span>
         </li>
     );
+}
+
+const Whole = ({ children }: { children: ReactNode }) => <div className="flex flex-col gap-3">{children}</div>;
+/** What scrolls in a notice: never lower than its title and one whole step, so that nobody approves what they see nothing of. */
+function Scrolls({ children }: { children: ReactNode }) {
+    return <div ref={useCardLeast('[data-deploy-step]')} data-deploy-scrolls="" className="flex flex-col gap-3 overflow-y-auto">{children}</div>;
 }
 
 export function DeployPlanCard(props: DeployPlanCardProps) {
@@ -65,9 +72,10 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
         </div>
     ) : null;
+    const Part = bounded ? Scrolls : Whole;
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
-            <div className={`flex flex-col gap-3 ${bounded ? 'min-h-16 overflow-y-auto' : ''}`}>
+            <Part>
                 <div className="flex items-center gap-3">
                     <CloudMark of={plan.provider} />
                     <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
@@ -82,7 +90,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
                 <p className={MUTED}>{plan.why}</p>
                 {bounded ? <>{doubt ? null : sources}{names}</> : null}
-            </div>
+            </Part>
             <div data-deploy-answer="" className="flex shrink-0 flex-col gap-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span data-deploy-price="" className="text-[15px] font-semibold tabular-nums">{plan.price}</span>

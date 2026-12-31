@@ -123,11 +123,18 @@ export function moneyWords(money: Money): string {
 /** More or less, in words: a sign is easily missed. */
 const changeWords = (money: Money): string => `${moneyWords({ ...money, amount: money.amount.replace('-', '') })} ${money.amount.startsWith('-') ? 'less' : 'more'} a month`;
 
+/** "+ $15.00", for a list that says once below it that this is a month. */
+const changeShort = (money: Money): string => `${money.amount.startsWith('-') ? '-' : '+'} ${moneyWords({ ...money, amount: money.amount.replace('-', '') })}`;
+
 /** What one step does to the bill. What is worked out or rounded says "about", also when it is nothing. */
-export function stepPriceWords(price: StepPrice): string {
+export const stepPriceWords = (price: StepPrice): string => stepWords(price, changeWords);
+/** The same as short as it can be said. */
+export const stepPriceShort = (price: StepPrice): string => stepWords(price, changeShort);
+
+function stepWords(price: StepPrice, change: (money: Money) => string): string {
     if (!isPrice(price)) return 'Price not known';
     const { monthly, once, usage, how } = price, about = how === 'exact' ? '' : 'About ';
-    const parts = [...(isZero(monthly) ? [] : [changeWords(monthly!)]), ...(isZero(once) ? [] : [`${moneyWords(once!)} once`])];
+    const parts = [...(isZero(monthly) ? [] : [change(monthly!)]), ...(isZero(once) ? [] : [`${moneyWords(once!)} once`])];
     if (parts.length === 0) return usage ? 'By use' : how === 'exact' ? 'No cost' : `About ${moneyWords(monthly ?? once!)}`;
     return `${about}${parts.join(', ')}${usage ? ', plus use' : ''}`;
 }

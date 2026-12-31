@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_TOASTS, isApprovalToast, toastReducer, toastView } from '../src/core/approval-toasts.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { deckActionForWire } from '../src/core/deck-answer-wire.js';
-import { planPriceWords, stepPriceWords, type StepPrice } from '../src/core/deploy-estimate.js';
+import { planPriceWords, stepPriceShort, stepPriceWords, type StepPrice } from '../src/core/deploy-estimate.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
 import { deployDeck } from '../src/main/deploy-deck.js';
 import { deployHost, endedMail } from '../src/main/deploy-host.js';
@@ -121,6 +121,17 @@ describe('what the person sees', () => {
     });
 });
 
+it('a step has its price in short, and in words for who hears it; the sum says "a month"', () => {
+    const html = renderToStaticMarkup(view(deck().item())), row = (at: number): string => html.split('data-deploy-step=""')[at]!;
+    for (const [at, short, long] of [[1, '+ $15.00', '$15.00 more a month'], [4, '- $10.00', '$10.00 less a month']] as const) {
+        expect(row(at)).toContain(`<span aria-hidden="true">${short}</span>`);
+        expect(row(at)).toContain(`<span class="sr-only">${long}</span>`);
+    }
+    // What is the same in both is there once.
+    expect(row(2).match(/No cost/g)).toHaveLength(1);
+    expect(html).toMatch(/data-deploy-price=""[^>]*>[$]5[.]00 more a month</);
+});
+
 /** Seen in pictures: the names to type pushed Approve and Reject out of the notice, and three things scrolled inside each other. */
 describe('in a notice, whose height is set', () => {
     const TWO = [...STEPS, step('destroy', { kind: 'database', name: 'a-second-one', providerId: 'db-10' }, costs('-10'), { loses: 'All its data goes with it.' })];
@@ -227,6 +238,10 @@ describe('prices in words', () => {
         [costs('15'), '$15.00 more a month'], [costs('-15'), '$15.00 less a month'], [costs('0'), 'No cost'], [costs('0', { how: 'rounded' }), 'About $0.00'], [costs('7', { how: 'estimate', usage: true }), 'About $7.00 more a month, plus use'],
         [costs(null, { usage: true }), 'By use'], [costs(null, { once: { amount: '5', currency: 'EUR' } }), '€5.00 once'], [open, 'Price not known'], [costs('not a number'), 'Price not known'],
     ])('a step: %j is "%s"', (price, words) => { expect(stepPriceWords(price)).toBe(words); });
+    it.each<[StepPrice, string]>([
+        [costs('15.15'), '+ $15.15'], [costs('-60.90'), '- $60.90'], [costs('0'), 'No cost'], [costs('0', { how: 'rounded' }), 'About $0.00'], [costs('7', { how: 'estimate', usage: true }), 'About + $7.00, plus use'],
+        [costs(null, { usage: true }), 'By use'], [costs('15', { once: { amount: '5', currency: 'EUR' } }), '+ $15.00, €5.00 once'], [open, 'Price not known'], [costs('not a number'), 'Price not known'],
+    ])('a step in short: %j is "%s"', (price, words) => { expect(stepPriceShort(price)).toBe(words); });
     it.each<[string, StepPrice[], string]>([
         ['more and less that are even', [costs('15'), costs('-15')], 'Nothing more a month'], ['one not known', [costs('15'), open], '$15.00 more a month, and 1 price not known'], ['none known', [costs('0'), open], 'Price not known'],
         ['two currencies', [costs('15'), costs('3', { monthly: { amount: '3', currency: 'EUR' } })], '$15.00 more a month, €3.00 more a month'], ['use alone', [costs(null, { usage: true })], 'Costs by use'],
