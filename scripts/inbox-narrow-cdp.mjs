@@ -124,6 +124,28 @@ try {
         await p.shot(join(OUT, `1-the-list-${s[0]}.png`));
     }
 
+    // THE FILTERS: the edge or the filling of the chosen one, as painted, can be told from every other one's.
+    const painted = await p.evaluate(async () => {
+        const root = document.documentElement, was = [root.classList.contains('dark'), root.getAttribute('data-theme')], seen = {};
+        const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const over = (colours) => { ctx.clearRect(0, 0, 1, 1); for (const c of colours) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const light = (c) => { const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100; };
+        for (const dark of [false, true]) {
+            root.classList.toggle('dark', dark); root.setAttribute('data-theme', dark ? 'dark' : 'light');
+            await new Promise((done) => setTimeout(done, 400));
+            const all = [...document.querySelectorAll('[data-inbox-filter]')].map((e) => {
+                const under = []; for (let x = e; x; x = x.parentElement) under.unshift(getComputedStyle(x).backgroundColor);
+                return { chosen: e.getAttribute('aria-pressed') === 'true', own: over(under), edge: over([...under, getComputedStyle(e).borderTopColor]) };
+            });
+            const [one] = all.filter((b) => b.chosen), others = all.filter((b) => !b.chosen);
+            seen[dark ? 'dark' : 'light'] = [others.length, one ? Math.min(...others.map((o) => Math.max(apart(one.own, o.own), apart(one.edge, o.edge)))) : 0];
+        }
+        root.classList.toggle('dark', was[0]); if (was[1] === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', was[1]);
+        return seen;
+    });
+    check(['light', 'dark'].every((l) => painted[l][0] === 3 && painted[l][1] >= 1.5), '1b-the-chosen-filter-can-be-told-from-the-others', words(painted));
+
     // A THREAD, opened in the middle of the list in the narrowest window, and the way back.
     await size(SIZES[0]);
     await p.evaluate((s) => { const e = document.querySelector(s); e.scrollTop = 200; return true; }, LIST);

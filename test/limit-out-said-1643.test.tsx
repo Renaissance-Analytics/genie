@@ -40,6 +40,12 @@ describe('a window the provider refuses the account for', () => {
         expect(withRefusal([FIVE, WEEK], codex, NOW).map((w) => 'out' in w)).toEqual([true, false]);
         expect(withRefusal([WEEK], codex, NOW)).toEqual([WEEK]);
     });
+    it('with a name of its own is never taken for another that starts again at the same time', () => {
+        const refused: RefusedWindow = { window: 'seven_day_opus', resetsAtMs: NOW + 72 * HOUR, at: NOW - HOUR };
+        expect(withRefusal([WEEK], refused, NOW, NOW)).toEqual([WEEK, { refreshed: false, window: '7d opus', leftPct: 0, over: false, resetsAtMs: NOW + 72 * HOUR, out: true }]);
+        // One whose words name no length is still found by its reset.
+        expect(withRefusal([WEEK], { ...refused, window: 'model_limit' }, NOW).map((w) => [w.window, 'out' in w])).toEqual([['7d', true]]);
+    });
     it('is as it was read again once that reset is past, and with no refusal', () => {
         for (const refused of [null, undefined, { window: 'seven_day', resetsAtMs: NOW }]) expect(withRefusal([FIVE, WEEK], refused, NOW)).toEqual([FIVE, WEEK]);
     });
