@@ -7,5 +7,6 @@ import type { fileLockIdentityStatus } from '@particle-academy/prism-harness';
  */
 export function lockIdentityLine(status: Pick<ReturnType<typeof fileLockIdentityStatus>, 'code' | 'sample_duration_ms' | 'retry_after_ms'>): string | null {
     if (status.code === null) return null;
-    return `lock identity not read: this computer refused or did not answer the reading of its start (took ${Math.round(status.sample_duration_ms)} ms, tried again after ${Math.round(status.retry_after_ms)} ms). Every chat write may wait for it; the reason is not known.`;
+    const again = status.retry_after_ms === null ? '' : `, tried again after ${Math.round(status.retry_after_ms)} ms`;
+    return `lock identity not read: this computer refused or did not answer the reading of its start (took ${Math.round(status.sample_duration_ms)} ms${again}). Every chat write may wait for it; the reason is not known.`;
 }
