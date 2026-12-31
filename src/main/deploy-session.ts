@@ -255,7 +255,7 @@ export class ProviderSessions {
         return {
             accountId: account.accountId, signal, now: this.#now,
             mark: (name, value) => this.mark(account.accountId, name, value),
-            granted: async () => (await this.#signedIn(adapter, account)).granted ?? null,
+            granted: async () => (await this.#signedIn(adapter, account, signal)).granted ?? null,
             logFile: async (address) => {
                 if (step !== null || !answers.some((text) => isIn(text, address))) return stop('refused', 'Genie did not read this: the provider did not give this address.');
                 seen.own.add(address);
@@ -410,6 +410,7 @@ export class ProviderSessions {
         const signs = new Set<string>();
         const session: ProviderSession = {
             accountId: account.accountId, signal, now: this.#now, mark: (name, value) => this.mark(account.accountId, name, value),
+            granted: async () => opened.granted ?? null, logFile: async () => null,
             http: async (request) => {
                 const refusal = refusalOf(adapter, request, false);
                 if (refusal !== null) return stop('refused', `Genie did not send this: ${refusal}.`);

@@ -149,9 +149,9 @@ describe('disconnecting', () => {
         expect([w.book.list(), w.store.size]).toEqual([[], 0]);
     });
 
-    it('CONTROL: a provider without it is only forgotten', async () => {
+    it('CONTROL: a provider without it is only forgotten, and that it may go on there is said', async () => {
         const w = await connected(null);
-        expect(await w.out()).toEqual({ ok: true, stays: null });
+        expect(await w.out()).toEqual({ ok: true, stays: { reason: 'Genie deleted this sign-in here. DigitalOcean may accept it until it ends. You can end it there.', pageUrl: null } });
         expect([w.ended(), w.store.size]).toEqual([[], 0]);
     });
 });

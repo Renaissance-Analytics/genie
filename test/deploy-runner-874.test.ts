@@ -59,7 +59,7 @@ function world(setup: Setup = {}) {
     const adapter = {
         provider: 'laravel-cloud', hosts: ['api.cloud.example'], reads: [],
         ways: [{ how: 'key', allows: 'x', pageUrl: 'x', scopes: [], open: sign }, { how: 'tool', allows: 'x', tool: 'cloud', login: [], open: sign }],
-        identity: async (s) => { const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/me' }); return { ok: true, identity: { id: (JSON.parse(a.text) as { id: string }).id, name: 'Main team' } }; },
+        identity: async (s) => { const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/me' }); const { id } = JSON.parse(a.text) as { id: string }; return { ok: true, identity: { id, name: id === 'team-1' ? 'Main team' : 'Another team' } }; },
         live: async (s, service) => {
             const a = await s.http({ method: 'GET', url: 'https://api.cloud.example/state' });
             if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' };
@@ -481,7 +481,7 @@ describe('the right account', () => {
     it('the provider\'s own program is signed in to another account now: nothing is planned, and the account asks to sign in', async () => {
         const w = world({ how: 'tool' }), runner = await w.start();
         w.cloud.who = 'team-9';
-        expect(await runner.propose(ask(again('c-2')))).toEqual({ kind: 'refused', reason: 'The program of the provider is signed in to another account now.' });
+        expect(await runner.propose(ask(again('c-2')))).toEqual({ kind: 'refused', reason: 'This sign-in is for Another team now, not for Main team. Connect Main team again.' });
         expect([w.cloud.sent, w.accounts.list()[0]!.status]).toEqual([[], 'sign-in-again']);
     });
 
