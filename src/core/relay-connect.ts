@@ -46,7 +46,11 @@ export function notLetIn(reason: string): string | null {
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 
-/** What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587). */
+/**
+ * What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587).
+ * The other machine sends DEVICE_REMOVED as it stands here, and `connectEnded` knows it by the whole sentence (Tynn #1654). With other
+ * words, a Genie of before the change still says why at either end, but its page has no Sign in button any more: only Retry.
+ */
 export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
 export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 

@@ -159,6 +159,9 @@ describe('which of them asks for a sign-in on THIS computer (Tynn #1654)', () =>
         expect(own.some((reason) => /sign in to Tynn/i.test(reason))).toBe(true); // CONTROL: the words are there
         expect(all.filter(asks)).toEqual([DEVICE_REMOVED]);
     });
+    it('that sentence is what machines say to each other: another wording takes the button from every pair of an older and a newer Genie', () => {
+        expect(DEVICE_REMOVED).toBe('This device was removed in Tynn, so the connection ended. Sign in again to use it.');
+    });
     it('an older Genie or relay that says something like it, and only says it, brings no sign-in', () => {
         for (const reason of ['sign in to Tynn', 'This device was removed', `studio: ${DEVICE_REMOVED}`, 'This device was removed from your Tynn account. Sign in to Tynn on it again to connect.']) expect([reason, asks(reason)]).toEqual([reason, false]);
     });
