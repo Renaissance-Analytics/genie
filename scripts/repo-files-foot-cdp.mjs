@@ -183,10 +183,16 @@ try {
             }
             if (files === 60) {
                 await page((c) => { document.querySelector(`${c} [data-git-path] :is([role="checkbox"], input)`).focus(); return true; }, CARD);
-                for (let n = 0; n < 20; n += 1) for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-                await sleep(400);
+                // Each of them on the way: a list that scrolls only now and then has the next ones under the buttons in between.
+                const under = [];
+                for (let n = 0; n < 20; n += 1) {
+                    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+                    await sleep(80);
+                    const there = await spot([`${CARD} [data-git-path]:focus-within`, 0]);
+                    if (there?.whole !== true) under.push([n + 1, there && Math.round(there.y)]);
+                }
                 const on = await page((c) => [...document.querySelectorAll(`${c} [data-git-path]`)].findIndex((li) => li.contains(document.activeElement)), CARD);
-                check(on > 5 && (await spot([`${CARD} [data-git-path]:focus-within`, 0]))?.whole === true, `${at}-a-file-reached-with-the-keys-is-not-under-the-buttons`, { on, at: await spot([`${CARD} [data-git-path]:focus-within`, 0]) });
+                check(on > 5 && under.length === 0, `${at}-a-file-reached-with-the-keys-is-not-under-the-buttons`, { on, under });
             }
             if ((await ticked()) > 0) { const top = await wheelTo(FIRST, true); if (top?.whole) await pressAt(top); await sleep(400); }
             check((await ticked()) === 0, `${at}-CONTROL-nothing-ticked-for-the-next`);
