@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEVICE_REMOVED, endedView, GRANT_UNANSWERED, noAnswer, NOT_ALLOWED, overForGood, relayConnectView, RESTARTS, saysRestart, TYNN_SILENT } from '../src/core/relay-connect.js';
+import { asksSignIn, connectEnded, DEVICE_REMOVED, endedView, GRANT_UNANSWERED, noAnswer, NOT_ALLOWED, overForGood, relayConnectView, RESTARTS, saysRestart, TYNN_SILENT } from '../src/core/relay-connect.js';
 import { E2E_HOST_WORDS, e2eWords } from '../src/main/relay-e2e.js';
 import { UNBOUND_GRANT } from '../src/main/relay-host.js';
+import { DeviceLinkService } from '../src/main/device-link-service.js';
+import { deviceLinkProtocol } from '../src/main/device-link-protocol.js';
+import { mintConnectGrant } from '../src/main/tynn-network.js';
 import { HOST_GIVE_UP_MS, hostReconnect, silentDelay, type DialOutcome, type HostHold } from '../src/renderer/host-reconnect.js';
 
 /**
@@ -141,6 +144,59 @@ describe('every reason a connection to another machine ends with', () => {
     it('the steps under it are those of the dial it makes', () => {
         const view = relayConnectView(NAME, { kind: 'reconnecting', because: 'ended', reason: TYNN_SILENT, step: 'relay' });
         expect([view.problem, view.steps.map((s) => s.status)]).toEqual([null, ['done', 'working', 'waiting']]);
+    });
+});
+
+describe('which of them asks for a sign-in on THIS computer (Tynn #1654)', () => {
+    /** What this computer says itself of a connection, each sentence decided here: none of them is about its own sign-in. */
+    const OWN: Record<keyof typeof e2eWords, false> = { notProved: false, noKey: false, oldHost: false, changed: false, limit: false };
+    const asks = (reason: string): boolean => asksSignIn(connectEnded(reason));
+    it('of all the words a connection ends with, only that this device was removed', () => {
+        expect(Object.keys(e2eWords).sort()).toEqual(Object.keys(OWN).sort());
+        // A machine may be called anything.
+        const own = Object.values(e2eWords).flatMap((words) => [NAME, 'sign in to Tynn', 'This device was removed in Tynn', DEVICE_REMOVED].map((name) => words(name)));
+        const all = [...Object.keys(WRITTEN), ...Object.values(VALUE), ...Object.values(BUILT).flatMap((b) => Object.keys(b)), ...own, ...RESTARTS, NOT_ALLOWED, GRANT_UNANSWERED, DEVICE_REMOVED];
+        expect(own.some((reason) => /sign in to Tynn/i.test(reason))).toBe(true); // CONTROL: the words are there
+        expect(all.filter(asks)).toEqual([DEVICE_REMOVED]);
+    });
+    it('that sentence is what machines say to each other: another wording takes the button from every pair of an older and a newer Genie', () => {
+        expect(DEVICE_REMOVED).toBe('This device was removed in Tynn, so the connection ended. Sign in again to use it.');
+    });
+    it('an older Genie or relay that says something like it, and only says it, brings no sign-in', () => {
+        for (const reason of ['sign in to Tynn', 'This device was removed', `studio: ${DEVICE_REMOVED}`, 'This device was removed from your Tynn account. Sign in to Tynn on it again to connect.']) expect([reason, asks(reason)]).toEqual([reason, false]);
+    });
+    it('a machine that is offline, or whose Genie is too old, never does', () => {
+        const failed = { kind: 'failed', step: 'tynn', reason: 'x', signIn: true } as const;
+        expect([asksSignIn(failed), asksSignIn({ ...failed, offline: true }), asksSignIn({ ...failed, skew: { host: null, client: null } }), asksSignIn({ kind: 'working', step: 'tynn' })]).toEqual([true, false, false, false]);
+    });
+    it('a dial says it where it is known: what Tynn answers it, by its status or code and never by its sentence', async () => {
+        const mint = async (status: number, body: unknown) => { const r = await mintConnectGrant((async () => ({ status, ok: status < 300, json: async () => body })) as never, 'ws_x', {} as never); return r.ok ? null : r.signIn === true; };
+        const answers: [string, number, unknown, boolean][] = [
+            ['signed out, or not shared', 404, {}, true],
+            ['this device was removed', 409, { error: 'device_removed', message: 'This device was removed from your Tynn account.' }, true],
+            ['the machine is not active', 409, { message: 'Open Genie there and sign in to Tynn.' }, false],
+            ['a share link that is over', 410, { error: 'link_revoked', message: 'sign in to Tynn' }, false],
+            ['out of reach of this person', 403, { error: 'workspace_out_of_scope', message: 'sign in to Tynn' }, false],
+            ['busy', 503, { message: 'sign in to Tynn' }, false],
+            ['no grant in it', 201, {}, false],
+        ];
+        for (const [what, status, body, expected] of answers) expect([what, await mint(status, body)]).toEqual([what, expected]);
+        // A new way for it to say no is decided here too.
+        const grant = read('../src/main/tynn-network.ts').split('export async function mintConnectGrant(')[1]!.split(/\nexport /)[0]!;
+        expect(grant.match(/return \{ ok: false, reason/g)).toHaveLength(5);
+    });
+    it('and this Genie itself, when it is signed out; the mark reaches the window', async () => {
+        const link = new DeviceLinkService({ tokens: {} as never, socket: () => { throw new Error('no sockets'); }, send: () => {}, log: () => {}, relay: { signedIn: () => false } as never });
+        expect(await deviceLinkProtocol({ link } as never).call('w', 'openRelay', ['ws_x'])).toMatchObject({ ok: false, signIn: true });
+        const refused = (signIn: boolean) => deviceLinkProtocol({ link: { openRelay: async () => ({ ok: false, stage: 'tynn', refusal: { ok: false, reason: 'no', ...(signIn ? { signIn: true } : {}) } }) } } as never).call('w', 'openRelay', ['ws_x']);
+        expect([await refused(true), await refused(false)]).toEqual([{ ok: false, reason: 'no', stage: 'tynn', signIn: true }, { ok: false, reason: 'no', stage: 'tynn' }]);
+        expect(read('../src/main/genie-host.ts')).toMatch(/reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true as const/);
+    });
+    it('the window takes the mark, not the words, and drops it where it says something else', () => {
+        const app = read('../src/renderer/App.tsx');
+        expect(app).toMatch(/\(opened\.signIn === true && reason === opened\.reason \? \{ signIn: true \} : \{\}\)/);
+        expect(app).toMatch(/useOwnTynnSignIn\(ownWindowBridge\(\), [^\n]*asksSignIn\(remote\.relayConnect\)/);
+        expect(app.match(/setRelayConnect\(connectEnded\(/g)).toHaveLength(2);
     });
 });
 

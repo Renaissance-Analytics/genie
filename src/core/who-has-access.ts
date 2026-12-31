@@ -128,20 +128,11 @@ export function authenticatorUrl(tynnUrl: string): string {
     try { return `${new URL(tynnUrl).origin}/account/security`; } catch { return tynnUrl; }
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-/** "12 Sep", with the year when it is another one. */
-export function dayWords(iso: string | null, now: number): string | null {
-    const d = iso === null ? null : new Date(iso);
-    if (!d || Number.isNaN(d.getTime())) return null;
-    return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`}`;
-}
-
 export const nameOfPerson = (p: PersonWithAccess): string => p.name ?? p.email ?? 'Somebody Tynn does not name';
 
-/** The line under a person's name: only what Tynn knows. */
-export function personWords(p: PersonWithAccess, now: number): string {
-    const since = dayWords(p.since, now);
-    return [p.name !== null ? p.email : null, p.by === 'invite' ? 'invited by email' : null, since === null ? null : `since ${since}`].filter((x) => x !== null).join(', ');
+/** The line under a person's name: only what Tynn knows. `since` is the day in words, which the window makes (renderer/day.ts). */
+export function personWords(p: PersonWithAccess, since: string): string {
+    return [p.name !== null ? p.email : null, p.by === 'invite' ? 'invited by email' : null, since === '' ? null : `since ${since}`].filter((x) => x !== null).join(', ');
 }
 
 export function linkTitle(l: Pick<LinkWithAccess, 'state' | 'holder'>): string {
@@ -150,9 +141,8 @@ export function linkTitle(l: Pick<LinkWithAccess, 'state' | 'holder'>): string {
     return l.holder === null ? said : `${said} by ${l.holder}`;
 }
 
-export function linkEnds(l: LinkWithAccess, now: number): string {
-    const day = dayWords(l.endsAt, now);
-    return day === null ? 'until you end it' : `ends ${day}`;
+export function linkEnds(day: string): string {
+    return day === '' ? 'until you end it' : `ends ${day}`;
 }
 
 /** What somebody reaches, by the names the workspaces have here. */
