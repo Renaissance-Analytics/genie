@@ -1,7 +1,7 @@
 import { HostButton } from './HostButton.js';
 import { Avatar, Badge, Button, Callout, Icon, Popover, Progress } from '@particle-academy/react-fancy';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { switchingWords, type MoveAfter } from '../../core/account-move.js';
+import { holdWords, MOVE_NOW_TITLE, switchingWords, type MoveAfter } from '../../core/account-move.js';
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { apartOf, noneWords, type PerUseQuestion } from '../../core/account-payment.js';
@@ -199,9 +199,15 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
              * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
              * on the active account, a new chat, asked first.
              */
-            <Callout color={stillOn.every((s) => s.withWork && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+            <Callout color={stillOn.every((s) => (s.withWork || s.holds) && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
+                {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && !s.holds && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
                 {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
+                {stillOn.map((s) => (s.holds && s.agentId ? (
+                    <div key={`holds|${s.agentId}`} data-accounts-holds={s.agentId} className="flex items-center justify-between gap-2">
+                        <span className="min-w-0">{`${s.name ?? 'An agent'} switches to ${active.label} ${holdWords(s.holds)}`}</span>
+                        {onAccountsAct ? <HostButton action="accounts.move-now" of={s.agentId} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={() => onAccountsAct({ kind: 'move-now', provider, agentId: s.agentId! })}>Move now</HostButton> : null}
+                    </div>
+                ) : null))}
                 {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
                 {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
