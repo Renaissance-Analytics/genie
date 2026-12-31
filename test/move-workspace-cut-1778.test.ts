@@ -18,7 +18,7 @@ type At = 'drain' | 'runtime.stop' | 'copy' | 'verify' | 'rename-before' | 'rena
 const MANIFEST = { files: 3, dirs: 1, links: 0, bytes: 30, skipped: [], gitMarkers: ['.git'], entries: new Map(), linkTargets: new Map() } as unknown as TreeManifest;
 
 function world(sameDisk: boolean) {
-    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null, during: null as (() => void) | null };
+    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null };
     /** A host on it, that dies at `cut`: from then on it answers nothing and does nothing. */
     const host = (cut: At | null = null) => {
         let dead = false;
@@ -59,7 +59,7 @@ function world(sameDisk: boolean) {
                 scan: async () => (dead ? never() : MANIFEST),
                 copy: async (_from, to) => { if (dead) return never(); said(`copy to ${to}`); w.disk.set(to, 1); await step('copy', () => {}); w.disk.set(to, 3); return MANIFEST; },
                 verify: () => step('verify', () => ({ ok: true as const })),
-                holds: async (original, copy) => { said(`compare ${original} with ${copy}`); w.during?.(); return w.lacks === null ? { ok: true as const } : { ok: false as const, reason: w.lacks }; },
+                holds: async (original, copy) => { said(`compare ${original} with ${copy}`); return w.lacks === null ? { ok: true as const } : { ok: false as const, reason: w.lacks }; },
                 remove: (p) => step('remove', () => { said(`remove ${p}`); w.disk.delete(p); }),
                 trash: (p) => step('trash', () => { said(`trash ${p}`); w.disk.delete(p); return `/srv/work/.trash/genie-1/item`; }),
             },
