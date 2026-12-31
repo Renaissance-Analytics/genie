@@ -1,4 +1,5 @@
 import { heldRows, rowsPatch, type AgentPushPayload, type HeldRows } from '../core/agent-push-wire.js';
+import { mailOf, mailOnce } from '../core/mail-once.js';
 import { Coalescer } from '../core/coalesce.js';
 import { measureAgentRead } from '../core/agent-read-timing.js';
 import { asAgentId, type AgentId } from '../core/identity.js';
@@ -23,6 +24,8 @@ export interface AgentPushPorts<D extends { readonly rows: readonly R[] }, R> {
      * given up or too old); `no-room` = too much lies there already; `failed` = it could not be sent.
      */
     send(agentId: string, payload: AgentPushPayload<Omit<D, 'rows'>, R>, read: () => void): 'sent' | 'held' | 'no-room' | 'failed' | void;
+    /** Whether the window takes only what changed of an agent's mail (core/mail-once.ts). */
+    mailOnce?(): boolean;
     /** Whether one more large push can be taken now; asked before a refused one is built again. */
     room?(): boolean;
     /** It could not be built. */
@@ -30,6 +33,9 @@ export interface AgentPushPorts<D extends { readonly rows: readonly R[] }, R> {
     schedule(ms: number, fn: () => void): () => void;
     now(): number;
 }
+
+/** What the window has of an agent: the rows of the push it applied last, and the mail. */
+type Held<R> = HeldRows<R> & { readonly mail: ReturnType<typeof mailOf> };
 
 /** At most this often per agent: twenty a second still reads as live text, and costs a fraction of a core. */
 export const AGENT_PUSH_INTERVAL_MS = 50;
@@ -49,6 +55,7 @@ export const AGENT_PUSH_AGAIN_MS: readonly number[] = [1_000, 5_000, 30_000];
  *    latest state (core/coalesce.ts);
  *  - **only the rows that changed** — a patch against the window's last push (core/agent-push-wire.ts), which the
  *    preload applies before the renderer sees a whole detail as it always has;
+ *  - **its mail once** (Tynn #1718): whole with the first push, then only what changed of it (core/mail-once.ts);
  *  - **a large one is followed by the next only when the window has read it** (Tynn #1629): each took a place of the window's few, so one
  *    busy agent took them all from a window that reads slowly. What changes meanwhile is one push after it;
  *  - **one the window has no room for waits** (Tynn #1629): nothing is built for it until a place is free (`roomFreed`). Then the
@@ -59,7 +66,7 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
     readonly #ports: AgentPushPorts<D, R>;
     readonly #watched = new Set<string>();
     /** What the window holds per agent: the push it applied last. */
-    readonly #held = new Map<string, HeldRows<R>>();
+    readonly #held = new Map<string, Held<R>>();
     /** Whose large push lies unread, and whether it changed since. */
     readonly #unread = new Map<string, boolean>();
     /** Wait for a place, in the order they came. */
@@ -169,18 +176,20 @@ export class AgentPush<D extends { readonly rows: readonly R[] }, R> {
         this.#failed.set(agentId, { times, cancel: this.#ports.schedule(AGENT_PUSH_AGAIN_MS[Math.min(times, AGENT_PUSH_AGAIN_MS.length) - 1]!, () => this.#coalescer.request(agentId)) });
     }
 
-    #send(agentId: string, before: HeldRows<R> | null): ReturnType<AgentPushPorts<D, R>['send']> {
+    #send(agentId: string, before: Held<R> | null): ReturnType<AgentPushPorts<D, R>['send']> {
         const payload = measureAgentRead(agentId, 'producer', () => {
             const detail = this.#ports.detailFor(agentId);
             const rows = detail?.rows ?? [];
             const seq = ++this.#seq;
             const patch = rowsPatch(before, rows);
-            this.#held.set(agentId, heldRows(seq, rows));
             let rest: Omit<D, 'rows'> | null = null;
             if (detail !== null) {
                 const { rows: _rows, ...others } = detail;
                 rest = others;
             }
+            this.#held.set(agentId, { ...heldRows(seq, rows), mail: mailOf(rest) });
+            // On a push that starts the window over it is whole, as the rows are.
+            if (rest !== null && before !== null && 'comms' in rest && this.#ports.mailOnce?.() === true) rest = { ...rest, comms: mailOnce(before.mail, mailOf(rest)) };
             return { seq, detail: rest, rows: patch };
         });
         return measureAgentRead(agentId, 'send', () => this.#ports.send(agentId, payload, () => this.#read(agentId)));

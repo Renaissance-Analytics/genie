@@ -18,6 +18,7 @@ import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
 import { joinParts, partsRef } from '../core/answer-parts.js';
 import type { OlderAsk, OlderReply } from '../core/older-chat.js';
+import { mailOf, withMail } from '../core/mail-once.js';
 import { RemoteAgents, TOO_LARGE_FROM_THERE } from './remote-agents.js';
 import { deckActionForWire } from '../core/deck-answer-wire.js';
 import { bytesToBase64 } from '../core/mobile.js';
@@ -201,6 +202,8 @@ const OLDER_GENIE = ' runs an older Genie that cannot do this yet; update it';
  */
 export class AgentWindows {
     readonly #receivers = new Map<string, WindowReceiver<TimedEvent>>();
+    /** The mail held of each agent (Tynn #1718, core/mail-once.ts). */
+    readonly mail = new Map<string, ReturnType<typeof mailOf>>();
 
     receiver(agentId: string): WindowReceiver<TimedEvent> {
         let r = this.#receivers.get(agentId);
@@ -513,10 +516,13 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** A phone's push applied to its window: the whole detail, `null` for no such agent, or `undefined` = ask again. */
     const applyPush = (agentId: string, push: PhonePush): AgentDetail | null | undefined => {
         const receiver = windows.receiver(agentId);
-        if (push.detail === null) { receiver.reset(); return null; }
+        if (push.detail === null) { receiver.reset(); windows.mail.delete(agentId); return null; }
+        const detail = withMail(windows.mail.get(agentId), push.detail);
+        if (detail === undefined) return undefined;
         const rows = receiver.apply(push.seq, push.rows);
+        if (rows !== undefined) windows.mail.set(agentId, mailOf(detail));
         const rowsBefore = receiver.earlier();
-        return rows === undefined ? undefined : ({ ...push.detail, rows, ...(rowsBefore === undefined ? {} : { rowsBefore }) } as AgentDetail);
+        return rows === undefined ? undefined : ({ ...detail, rows, ...(rowsBefore === undefined ? {} : { rowsBefore }) } as AgentDetail);
     };
     /** Open (or re-open) this connection's window on an agent, resuming from what the phone already holds. */
     const watch = async (agentId: string): Promise<AgentDetail | null> => {
