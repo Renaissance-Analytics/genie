@@ -65,8 +65,9 @@ export interface DeckAnswerPorts {
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
     readonly attach?: { answer(id: string, optionId: string): Promise<void> };
-    /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
+    /** The notice of a damaged mail database (Tynn #1684): the name of the old file while it is there, and putting the notice away. */
     readonly mailLost?: { kept(): string | null; dismiss(): Promise<boolean> };
+    /** Open the agents' mail now, or an empty one in place of a damaged file (Tynn #1257); a refusal is thrown in words. */
     readonly openMail?: (empty: boolean) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** The person's word on what somebody else let an agent do (Tynn #1277); a refusal is thrown in words. Absent or undefined = this caller may not say it. */
     readonly agentWider?: ((agentId: string, choice: 'allow' | 'keep', token: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | undefined;
