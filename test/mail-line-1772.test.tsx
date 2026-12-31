@@ -21,7 +21,7 @@ const ROWS = [row('a1', 'atlas'), row('a2', 'wren'), row('a3', 'vesper')];
 type Sent = Parameters<typeof chatCommsOf>[0][number];
 const mail = (id: string, when: number, over: Partial<Sent> = {}): Sent => ({ id, from: 'a2', to: 'a1', text: `words of ${id}`, sentAt: new Date(when).toISOString(), readAt: 'read', ...over });
 const said = (id: string, when: number, speaker: 'you' | 'agent', text = id) => ({ id, at: when, event: { kind: 'message' as const, speaker, peerName: null, text } });
-const thought = (id: string, when: number) => ({ id, at: when, event: { kind: 'thinking' as const, text: 'a thought' } });
+const thought = (id: string, when: number) => ({ id, at: when, event: { kind: 'think' as const, text: 'a thought' } });
 const detail = (rows: readonly unknown[], comms: readonly MailLike[]): AgentDetail => ({ agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: null, turns: 0, cost: null, refusal: null, rows, comms } as unknown as AgentDetail);
 let root: Root, box: HTMLElement;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
@@ -125,7 +125,7 @@ describe('Genie’s own mail', () => {
         ['your vote', body({ tier: 'required' }), 'Your vote is needed on fancy-dev-kit-0047'],
         ['another event', body({ event: 'vote_recorded' }), 'Vote recorded: fancy-dev-kit-0047'],
         ['one without a proposal', JSON.stringify({ event: 'council_joined' }), 'Council joined'],
-        ['cut short', body({ event: 'vote_recorded' }).slice(0, 180), 'Vote recorded: fancy-dev-kit-0047'],
+        ['cut short', body({ event: 'vote_recorded' }).slice(0, -2), 'Vote recorded: fancy-dev-kit-0047'],
         ['anything else', '{"a": 1}', 'Data for the agent'],
     ])('from a Genie that does not send the sentence, never JSON: %s', async (_, text, sentence) => {
         await draw([], [council('c1', { text })]); await press(toggle());

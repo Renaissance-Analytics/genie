@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import { chatCommsOf, chatThreadFrom, mailSubject, type MailLike } from '../src/core/chat-view.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
-import { ChatFlyout, ChatMailRow } from '../src/renderer/components/ChatFlyout.js';
+import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 
 /**
  * AGENTINBOX MAIL IN THE CHAT, WITH ITS CONTEXT (beta.33 items 7 + 18).
@@ -128,22 +128,12 @@ function findAll(node: ReactNode, match: (p: Props) => boolean, out: Props[] = [
 }
 
 describe('the rows', () => {
-    // Changed 2026-10-21 (the owner, of a chat full of mail: "reduce the size of these. I don't need to see so much content,
-    // that is what the link to open it is for"): a mail row is its head and a SHORT preview, not the whole message.
-    it('a MAIL row: who to whom, a short plain preview (not the whole message), and a press opens it in the AgentInbox', () => {
+    // Changed 2026-12-31 (Tynn #1772): the person's mail stands in the chat as their words; agents' mail is one line, its cards are gone
+    // (test/mail-line-1772.test.tsx). Before: a card for each, a short preview of two lines.
+    it('the person’s mail: what they chose and noted, in full view, and a press opens it in the AgentInbox', () => {
         const thread = chatThreadFrom(detail([mail('m2', 'human', 'a1', FTQ_ANSWER, T + 70_000)]), 'a1', rows, () => 0);
         const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onOpenMail={() => {}} />);
-        expect(html).toMatch(/data-chat-message="m2" data-who="mail"[\s\S]*you → atlas[\s\S]*Deploy — Ship it tonight\? → Yes · Note: after the backup/);
-        const mailHtml = html.slice(html.indexOf('data-chat-message="m2"'));
-        const preview = /data-mail-preview="[^"]*"[^>]*class="([^"]*)"/.exec(mailHtml) ?? /class="([^"]*)"[^>]*data-mail-preview=/.exec(mailHtml);
-        expect(preview?.[1]).toMatch(/\bline-clamp-2\b/);
-        // Not the message rendered: no list, no bold — the AgentInbox is where it is read in full.
-        expect(mailHtml.slice(0, mailHtml.indexOf('</div></div>'))).not.toMatch(/<(ul|li|strong|h\d)\b/);
-        // A long message is cut short, with an ellipsis.
-        const long = chatThreadFrom(detail([mail('m9', 'a2', 'a1', `- **first**\n${'word '.repeat(200)}`, T + 80_000)]), 'a1', rows, () => 0);
-        const longRow = renderToStaticMarkup(ChatMailRow({ m: long.messages.find((m) => m.id === 'm9')! }));
-        expect(longRow).toMatch(/…/);
-        expect(longRow.length).toBeLessThan(2_000);
+        expect(html).toMatch(/data-chat-message="m2" data-who="mail"[\s\S]*you[\s\S]*Deploy: Yes\nafter the backup/);
         const opened: string[] = [];
         const row = ChatMailRow({ m: thread.messages.find((m) => m.id === 'm2')!, onOpenMail: (id) => opened.push(id) });
         const buttons = findAll(row, (p) => p['data-open-mail'] !== undefined);
@@ -152,33 +142,26 @@ describe('the rows', () => {
         expect(opened).toEqual(['m2']);
     });
 
-    it('multiple mails render their individual cards and links without the separate delivery row', () => {
-        const thread = chatThreadFrom(detail([mail('m2', 'human', 'a1', FTQ_ANSWER, T), mail('m4', 'a3', 'a1', 'review done', T)], [{
+    it('agents’ mail is one line, cut short, and there is no delivery row beside it', () => {
+        const thread = chatThreadFrom(detail([mail('m2', 'human', 'a1', FTQ_ANSWER, T), mail('m9', 'a2', 'a1', `- **first**\n${'word '.repeat(200)}`, T + 80_000)], [{
             id: 'e3',
             event: { kind: 'message', speaker: 'peer', peerName: 'genie', text: 'You have 2 unread AgentInbox messages; collect them with agentinbox receive.', mail: [
                 { id: 'm2', from: 'human', fromName: null, text: FTQ_ANSWER, sentAt: new Date(T).toISOString() },
-                { id: 'm4', from: 'a3', fromName: 'vesper', text: 'review done', sentAt: new Date(T).toISOString() },
             ] },
             at: T + 130_000,
         }]), 'a1', rows, () => 0);
         const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onOpenMail={() => {}} />);
         expect(html).not.toContain('data-who="delivery"');
         expect(html).not.toContain('told atlas');
-        expect(html).toContain('you → atlas');
-        expect(html).toContain('vesper → atlas');
-        expect(html).toContain('Deploy — Ship it tonight? → Yes');
-        expect(html).toContain('review done');
         expect(html).not.toContain('agentinbox receive');
-        const opened: string[] = [];
-        const buttons = thread.messages.filter(m => m.who === 'mail').flatMap(m => findAll(ChatMailRow({ m, onOpenMail: id => opened.push(id) }), p => p['data-open-mail'] !== undefined));
-        expect(buttons).toHaveLength(2);
-        for (const b of buttons) (b.onClick as () => void)();
-        expect(opened).toEqual(['m2', 'm4']);
+        const line = html.slice(html.indexOf('data-mail-line="1"'));
+        expect(line).toMatch(/wren → atlas: first word[\s\S]*…/);
+        expect(line.slice(0, line.indexOf('</button>')).length).toBeLessThan(2_500);
     });
 
     it('with nowhere to open mail (no onOpenMail) the rows still show their context, as text, not as dead buttons', () => {
         const m = chatThreadFrom(detail([mail('m2', 'human', 'a1', FTQ_ANSWER, T)]), 'a1', rows, () => 0).messages.find((x) => x.id === 'm2')!;
         expect(findAll(ChatMailRow({ m }), (p) => p['data-open-mail'] !== undefined)).toHaveLength(0);
-        expect(renderToStaticMarkup(ChatMailRow({ m }))).toContain('you → atlas');
+        expect(renderToStaticMarkup(ChatMailRow({ m }))).toContain('Deploy: Yes');
     });
 });

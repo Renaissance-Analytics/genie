@@ -22,6 +22,7 @@ import { useSendKey } from '../send-key-store.js';
 import type { Approval } from '../../core/approval.js';
 import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands.js';
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
+import { ChatMailLine, ChatMailRow } from './ChatMail.js';
 import { PinMessage } from './PinMessage.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
@@ -33,7 +34,8 @@ import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
-import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { withMailLines } from '../../core/mail-line.js';
+import { chatFollowKey, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -91,7 +93,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'person' | 'subject' | 'oldest' | 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForUpdate' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'switchNamed' | 'queuedForReturn' | 'keptForStart' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -235,44 +237,6 @@ function ChatQueuedNoteLive(props: Omit<Parameters<typeof ChatQueuedNote>[0], 'n
 function ChatWaitingLive(props: Omit<Parameters<typeof ChatWaiting>[0], 'now'>) {
     const now = useNow(true);
     return <ChatWaiting {...props} now={now} />;
-}
-
-/**
- * A PIECE OF AGENTINBOX MAIL in the chat (beta.33 items 7 + 18; the owner: "I need to be able to see the context in
- * agentInbox deliveries … click an inbox post and have it open the agent inbox"). Who to whom and when, then a short
- * preview (2026-10-21: no longer the whole message) — an FTQ answer reads as its question's header, the option chosen and
- * the note, on one line. The head opens that
- * message in the AgentInbox; with nowhere to open it (the doctor window), it is plain text, never a dead button.
- * Hook-free, so a test can press it.
- */
-export function ChatMailRow({ m, agentId, onOpenMail }: { m: ChatThreadMessage; agentId?: string | undefined; onOpenMail?: ((messageId: string) => void) | undefined }) {
-    const head = (
-        <>
-            <Icon name="mail" size="xs" />
-            <span>{m.from}</span>
-            <span className="text-[var(--fg-4)]">· AgentInbox{m.at !== null && m.at !== undefined ? <> · <span data-chat-time={m.at}>{clock(m.at)}</span></> : null}</span>
-        </>
-    );
-    const mailId = m.mailId ?? m.id;
-    return (
-        <div data-chat-message={m.id} data-who="mail" className="flex min-w-0 max-w-[94%] flex-col gap-1 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-            {onOpenMail ? (
-                <Button size="xs" type="button" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)} className="flex items-center gap-1.5 self-start font-mono text-[11px] text-[var(--violet-400)]">
-                    {head}
-                </Button>
-            ) : (
-                <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--violet-400)]">{head}</div>
-            )}
-            {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
-            </div>
-            {/* A SHORT PREVIEW, not the message (the owner, 2026-10-21: "I don't need to see so much content, that is what the
-                link to open it is for"): one plain line of it, at most two lines tall; the head opens it in full. */}
-            <p data-mail-preview={m.id} className="line-clamp-2 text-[13px] text-[var(--fg-2)]">{mailSubject(personLine(m.text))}</p>
-            <span data-mail-receipt={m.delivered ? 'delivered' : 'waiting'} className="font-mono text-[11px] text-[var(--fg-3)]">{m.delivered ? 'Delivered' : 'Waiting'}</span>
-            {!m.delivered && m.reason ? <p data-mail-refusal={mailId} className="text-[12px] text-[var(--warning)]">{personLine(m.reason)}</p> : null}
-        </div>
-    );
 }
 
 /**
@@ -1392,7 +1356,10 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                     <div className="h-4 w-4/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
                 </div>
             ) : null}
-            {messages.map((m) => {
+            {withMailLines(messages, mailOnly).map((entry) => {
+                // Agents' mail between two messages: one line, however many (Tynn #1772).
+                if (entry.mails) return <ChatMailLine key={entry.id} id={entry.id} mails={entry.mails} agentId={thread?.agentId} onOpenMail={onOpenMail} touch={touch} />;
+                const m = entry.m;
                 const who = m.who ?? (m.from === 'you' ? 'you' : 'agent');
                 const stamp = m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="font-mono">{clock(m.at)}</span> : null;
                 // The agent's mail with another agent (the board): one mono line, the arrows icon — no bubble, no speaker.

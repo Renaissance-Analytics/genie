@@ -53,9 +53,9 @@ describe('observedMail: the thread and the unread count', () => {
     it('mail uses the shared two-state card, oldest first; unread still counts its mail the human has not received', () => {
         expect(observedMail(recent, 'agent_k', 'kora')).toEqual({
             messages: [
-                { id: 'm1', who: 'mail', from: 'you → kora', text: 'look at the tests', delivered: true, at: Date.parse('2026-10-12T14:05:00.000Z'), mailId: 'm1' },
-                { id: 'm2', who: 'mail', from: 'kora → you', text: 'on it', delivered: false, at: Date.parse('2026-10-12T14:08:00.000Z'), mailId: 'm2' },
-                { id: 'm3', who: 'mail', from: 'you → kora', text: 'and the docs', delivered: false, at: Date.parse('2026-10-12T14:09:00.000Z'), mailId: 'm3' },
+                { id: 'm1', who: 'mail', from: 'you → kora', text: 'look at the tests', delivered: true, at: Date.parse('2026-10-12T14:05:00.000Z'), mailId: 'm1', person: 'wrote' },
+                { id: 'm2', who: 'mail', from: 'kora → you', text: 'on it', delivered: false, at: Date.parse('2026-10-12T14:08:00.000Z'), mailId: 'm2', person: 'got' },
+                { id: 'm3', who: 'mail', from: 'you → kora', text: 'and the docs', delivered: false, at: Date.parse('2026-10-12T14:09:00.000Z'), mailId: 'm3', person: 'wrote' },
             ],
             unread: 1,
         });
