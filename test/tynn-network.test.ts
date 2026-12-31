@@ -23,7 +23,7 @@ import { fakeRelay, settle } from './relay-fake.js';
  * still active (`POST …/grants/introspect`).
  */
 
-const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const json = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, headers: new Headers(), json: async () => body });
 
 describe('connectableWorkstations — what this person may reach through Tynn', () => {
     it('lists Tynn’s rows, never this machine itself, each once', async () => {
