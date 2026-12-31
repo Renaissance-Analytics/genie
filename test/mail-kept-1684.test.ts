@@ -229,7 +229,11 @@ describe('a damaged database', () => {
         closeMail(home);
         const again = await open();
         expect(again.lost()).toEqual(was);
+        const told: unknown[] = [];
+        const off = again.onLost(() => { told.push(again.lost()); });
         expect(await again.dismissLost()).toBe(true);
+        expect(told, 'every window hears of it at once').toEqual([null]);
+        off();
         expect([again.lost(), existsSync(at(was!.kept))]).toEqual([null, true]);
         closeMail(home);
         expect((await open()).lost()).toBeNull();
@@ -240,6 +244,12 @@ describe('a damaged database', () => {
         const cut = { at: '2026-12-26T11:59:00.000Z', kept: 'mail.db.damaged-1', copyAt: '2026-12-26T08:00:00.000Z', more: 3 };
         writeFileSync(at('mail-lost.json'), JSON.stringify(cut));
         expect((await open()).lost()).toEqual({ ...cut, kept: kept() });
+    });
+
+    it('genie-host tells its windows and the phone when the notice goes', () => {
+        const host = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
+        expect(host).toContain('own.inbox.onLost(() => phoneRegistry.touch())');
+        expect(host).toContain('own.inbox.onLost(listener)');
     });
 
     it('CONTROL: mail that opens as it should says nothing', async () => {
