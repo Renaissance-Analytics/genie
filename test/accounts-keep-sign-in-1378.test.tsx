@@ -36,7 +36,7 @@ afterEach(() => { vi.useRealTimers(); });
 const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'genie-1378-')); dirs.push(d); return d; };
 
 /** The stand-in Claude Code (scripts/slow-renew-stub-claude.mjs) and one account's folder, signed in. */
-function standIn(how: { beforeMs?: number; afterMs?: number; deaf?: boolean }) {
+function standIn(how: { startMs?: number; beforeMs?: number; afterMs?: number; deaf?: boolean }) {
     const stub = folder(), account = folder(), script = join(stub, 'claude.mjs');
     copyFileSync(join(__dirname, '..', 'scripts', 'slow-renew-stub-claude.mjs'), script);
     writeFileSync(join(stub, 'how.json'), JSON.stringify(how));
@@ -54,6 +54,16 @@ function standIn(how: { beforeMs?: number; afterMs?: number; deaf?: boolean }) {
         options: (over: Partial<ClaudeUsageReadOptions> = {}): ClaudeUsageReadOptions => ({ configDir: account, cwd: folder(), binary: process.execPath, binaryArgs: [script], timeoutMs: 30_000, ...over }),
     };
 }
+/** The product's own timer of `ms`, let run out when the test says so; every other timer is as it was. How long a program takes to start is then no part of it. */
+function clockOf(ms: number) {
+    const real = globalThis.setTimeout, held: Array<() => void> = [];
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, after?: number, ...rest: unknown[]) => {
+        if (after !== ms) return real(run, after, ...rest as []);
+        held.push(run);
+        return real(() => {}, 0);
+    }) as typeof setTimeout);
+    return { set: () => held.length, runsOut: () => { for (const run of held.splice(0)) run(); }, back: () => { spy.mockRestore(); } };
+}
 const leaves = () => { const all: Promise<unknown>[] = []; return { gone: (p: Promise<unknown>) => { all.push(p); }, all: () => Promise.all(all) }; };
 
 describe('a reading never cuts Claude Code off while it renews or saves its sign-in', () => {
@@ -67,11 +77,18 @@ describe('a reading never cuts Claude Code off while it renews or saves its sign
     }, 40_000);
 
     it('it took too long: the time-out is said at once, and Claude Code still ends by itself', async () => {
-        const s = standIn({ beforeMs: 8_000 }), l = leaves();
-        await expect(readClaudeUsage(s.options({ gone: l.gone, timeoutMs: 5_000 }))).rejects.toMatchObject({ code: USAGE_FAILURE.timeout });
-        expect(s.log()).toEqual(['began', 'renewing']);
-        await l.all();
-        expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
+        // It starts later than its time is long, as on a machine that is busy: the time runs out while it renews, not before it is there.
+        const LIMIT = 1_378, s = standIn({ startMs: 2 * LIMIT, beforeMs: 8_000 }), l = leaves(), clock = clockOf(LIMIT);
+        try {
+            const reading = expect(readClaudeUsage(s.options({ gone: l.gone, timeoutMs: LIMIT }))).rejects.toMatchObject({ code: USAGE_FAILURE.timeout });
+            expect(clock.set()).toBe(1);
+            await s.until('renewing');
+            clock.runsOut();
+            await reading;
+            expect(s.log()).toEqual(['began', 'renewing']);
+            await l.all();
+            expect([s.kept(), s.log().at(-1)]).toEqual([true, 'ended']);
+        } finally { clock.back(); }
     }, 60_000);
 
     it('somebody waits for it (an update, an agent, a stop of Genie): it is let finish, and its answer counts', async () => {

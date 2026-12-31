@@ -14,7 +14,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { isGeniePage, mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -58,7 +58,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify([{
     id: AGENT.id, workspaceId: WS.id, provider: 'codex', name: AGENT.key, instructions: null, threadId: null,
     createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none',
 }], null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 // THE FILES: line n of a code file says its number, so a picture shows where it stands.
 mkdirSync(join(wsPath, 'notes'), { recursive: true });
