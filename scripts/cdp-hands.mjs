@@ -69,10 +69,12 @@ foreach ($h in $all) {
   elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
 }
 `;
+/** Whether the page is drawn: it says so, and a frame comes. A window that was covered and then minimised can go on saying "visible" (gate 1231-151042). */
+export const isDrawn = (page) => page.evaluate('new Promise((done) => { if (document.visibilityState !== "visible") return done(false); requestAnimationFrame(() => done(true)); setTimeout(() => done(false), 2000); })');
 /** Windows gives a page that another window covers wholly no presses and no pictures, so only the windows of `side` are left on the screen, and `page` is seen. */
 export async function uncover(side, page = side.page) {
     if (process.platform !== 'win32') return;
-    const visible = () => page.evaluate('document.visibilityState === "visible"');
+    const visible = () => isDrawn(page);
     for (let n = 0; n < 4 && !(await visible()); n += 1) {
         const r = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ONLY(side.child.pid, n % 2 === 1), 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
         console.log(`  ${side.name}'s window: ${(r.stdout || r.stderr || String(r.error)).trim().replace(/\s*\n\s*/g, '; ').slice(0, 300)}`);
