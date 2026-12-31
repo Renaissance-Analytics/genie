@@ -187,8 +187,8 @@ export class DeployDesk {
     }
 
     /** No sign-in of this workspace's accounts and nothing shaped like one stands in it any more. For what an agent reads. */
-    async withoutSecrets(workspaceId: string, text: string): Promise<string> {
-        let out = text;
+    async withoutSecrets<T>(workspaceId: string, answer: T): Promise<T> {
+        let out = answer;
         for (const account of this.#ports.accounts.forWorkspace(workspaceId)) out = await this.#ports.sessions.without(handleOf(this.#ports.accounts, account), out);
         return out;
     }

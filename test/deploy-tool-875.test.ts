@@ -188,7 +188,7 @@ describe('whose it is', () => {
 
 describe('what comes out', () => {
     it('no answer and no line of the record has the sign-in or what is shaped like one, though the provider says it', async () => {
-        const w = world({ log: `starting with ${CANARY} and ${SHAPED}` }); await w.start();
+        const w = world({ log: `starting with ${CANARY} and ${SHAPED}, password: ` }); await w.start();
         for (const args of [{ action: 'accounts' }, { action: 'targets' }, { action: 'found', account: 'acc-1' }, { action: 'adopt', account: 'acc-1', service: 'app-9' }, { action: 'targets' }, { action: 'status', target: 'tgt-1' }, { action: 'logs', target: 'tgt-1' }, { action: 'costs', account: 'acc-1' }, { action: 'plan', target: 'tgt-1', want: { kind: 'web' } }, { action: 'deploy', target: 'tgt-1' }]) expect((await w.ask(args)).isError, args.action).toBe(false);
         await w.runner.quiet('tgt-1');
         expect(w.said.join('')).toContain('starting with [redacted]');
