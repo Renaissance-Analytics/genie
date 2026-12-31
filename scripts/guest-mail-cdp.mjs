@@ -23,6 +23,7 @@ mkdirSync(OUT, { recursive: true });
 let live = null;
 const finish = async () => {
     const g = live; live = null; if (!g) return;
+    if (failures.length > 0) { console.log('--- the relay: who ended which connection'); for (const l of g.relay.ended) console.log(l); console.log(`--- the last presses, by what they hit: ${pressed.slice(-12).join(', ')}`); }
     if (failures.length > 0) for (const s of [g.host, g.viewer]) { console.log(`--- ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-45)) console.log(l.slice(0, 260)); }
     check(await g.end(), 'z-everything-started-is-ended');
 };
@@ -42,11 +43,23 @@ const away = async (agent) => ((await inbox(agent, { action: 'list' })).peers ??
 const words = (r) => String(r.error ?? r.reason ?? JSON.stringify(r));
 
 // ── A PERSON'S HANDS ──
+/** What each press hit. */
+const pressed = [];
+/**
+ * Presses what stands still (Tynn #1736): as a window gets the control of a machine, "Take control" goes and every button after it moves
+ * to the left, so a press at the place of a moment ago hit Disconnect. What a press hit is looked at, and another control is a failure.
+ */
 async function click(p, selector, ms = 20_000) {
     await closeWhatsNew((expression) => p.evaluate(expression));
-    const at = await until(() => p.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, selector), ms);
+    let was = '';
+    const still = (at) => { const now = at ? `${at.x} ${at.y}` : ''; if (now !== '' && now === was) return at; was = now; return null; };
+    const at = await until(async () => still(await p.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, selector)), ms);
     if (!at) return false;
+    await p.evaluate((sel) => { window.rowHit = null; addEventListener('mousedown', (e) => { const on = e.target.closest?.('button, [role="switch"], [role="checkbox"], label, input, a, [data-action]'); window.rowHit = { right: [...document.querySelectorAll(sel)].some((x) => x.contains(e.target)), what: on?.getAttribute('data-action') ?? on?.getAttribute('role') ?? e.target.tagName }; }, { capture: true, once: true }); }, selector);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    const hit = await p.evaluate('window.rowHit').catch(() => null);
+    pressed.push(hit?.what ?? '?');
+    if (hit && !hit.right) check(false, 'a-press-hit-another-control', `${selector}: ${hit.what}`);
     return true;
 }
 const TICK = (agent) => `[data-agent-mail-mine="${agent}"] [role="checkbox"], [data-agent-mail-mine="${agent}"] input[type="checkbox"], [data-agent-mail-mine="${agent}"] label`;
