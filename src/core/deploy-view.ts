@@ -1,6 +1,6 @@
 import { keyLines, type KeysRead } from './deploy-keys.js';
 import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
-import { planPriceWords, estimateOf, sourceWords, stepPriceWords, type StepPrice } from './deploy-estimate.js';
+import { planPriceWords, estimateOf, sourceWords, stepPriceShort, stepPriceWords, type StepPrice } from './deploy-estimate.js';
 
 /**
  * A DEPLOYMENT PLAN AS THE PERSON READS IT (Tynn #874): the same on the Deck, in a notice, on the phone and on the Deployment tab. Pure, and
@@ -22,7 +22,9 @@ export interface DeployStepView {
     readonly does: string;
     readonly name: string;
     readonly detail: string | null;
+    /** "$15.00 more a month"; and `short`, "+ $15.00". */
     readonly price: string;
+    readonly short: string;
     readonly destroys: boolean;
     /** What goes with it, and what else it brings about. */
     readonly also: readonly string[];
@@ -86,7 +88,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys, u
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
         steps: steps.map(({ kind, resource, detail, loses, alsoMeans, price }) => ({
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
-            price: stepPriceWords(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
+            price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
         price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
         manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${target.service}`, on: `From now on Genie manages ${target.service}`, means: unmanaged.means },
