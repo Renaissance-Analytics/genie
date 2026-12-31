@@ -146,6 +146,8 @@ export interface AgentDetail {
      * the rows it last showed for this agent, or draws loading — never its mail rows alone. Absent = whole (an older host).
      */
     rowsPending?: boolean | undefined;
+    /** Said by this page alone (Tynn #1748): `rows` are the newest of a chat it had no room for (renderer/agent-detail.ts); the rest is on its way. */
+    rowsKept?: boolean | undefined;
     /** How many of the ledger's rows are before `rows`: a phone is sent a window on it (Tynn #1260). Absent = not said. */
     rowsBefore?: number | undefined;
     /** The agent's recent AgentInbox mail with other agents (its chat shows each as a system row); absent = not read. */

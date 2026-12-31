@@ -1463,7 +1463,7 @@ function ShellBody({
                             />
                             </AgentTabsProvider>
                             </ErrorBoundary>
-                            {agentProblem || agentDetail.rowsPending === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
+                            {agentProblem || agentDetail.rowsPending === true || agentDetail.rowsKept === true ? <AgentReadLine key={`${parsed.agentId}:${agentProblem ? 'problem' : 'reading'}`} name={agentDetail.agent.name} problem={agentProblem} /> : null}
                         </div>
                     ) : null}
 
