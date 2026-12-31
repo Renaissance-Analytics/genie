@@ -70,7 +70,8 @@ describe('the removed-device page', () => {
         expect(t.order).toEqual(['asked Tynn', 'integrations.tynnSignIn']);
         expect(opened).toEqual([PAGE]);
         expect(retried).toBe(0);
-        expect(host.textContent).toContain('This window connects by itself');
+        expect(host.querySelector('[data-relay-signing-in] [role="status"]')?.textContent).toBe('Waiting for you to sign in in the browser. This window connects by itself after that.');
+        expect(button('relay-sign-in')!.textContent).toBe('Open Tynn again');
         // Where no browser opens: the link, and the code by hand.
         expect(host.querySelector('[data-tynn-sign-in-url]')?.getAttribute('data-tynn-sign-in-url')).toBe(PAGE);
         expect(host.querySelector('[data-form="tynn-code"] input[name="code"]')).not.toBeNull();
