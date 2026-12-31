@@ -1469,6 +1469,26 @@ fn a_swap_asked_twice_is_one_swap() {
     assert_eq!(v["hostUpdate"]["phase"], "done", "one swap, and nothing failed after it: {v}");
 }
 
+/// Tynn #1684: the old host saves a copy of the mail before it goes, which can take a minute on a busy disk. What it says of that is
+/// in the update window, and gone with the host.
+#[test]
+fn while_the_old_host_stops_the_update_says_what_it_is_at() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, old) = host_update_ready("u-swap-says", &[], None);
+    let says = |pid: u32, words: &str| std::fs::write(r.runtime_dir().join("host-stopping.json"), json!({"pid": pid, "step": "mail", "remaining": 9, "at": 0, "said": words}).to_string()).unwrap();
+    says(old + 1, "Another host's words.");
+    ok(&w.call("launcher.apply", json!([{"track": "host", "afterPid": old}])));
+    wait_for("the old host is waited for", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "stopping");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["said"].is_null(), "what another process left there is not said");
+    says(old, "Saving a copy of the agents' mail.");
+    wait_for("its words are said", 10, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["said"] == "Saving a copy of the agents' mail.");
+    kill(old);
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    wait_for("the swap ended", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] == "done");
+    assert_ne!(ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["said"], "Saving a copy of the agents' mail.");
+}
+
 #[test]
 fn a_launcher_started_again_still_says_why_the_host_update_failed_until_it_is_asked_again() {
     let _one = one_at_a_time();

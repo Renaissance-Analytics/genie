@@ -418,10 +418,10 @@ describe('the copy older versions read', () => {
         const stuck = await open({ copy: { ...never, startWorker: () => ({ on: () => undefined, unref: () => undefined, terminate: async () => 0 }) as never } });
         await send(stuck, a, b, 'after');
         const began = Date.now();
-        await stuck.close(200);
+        await stuck.close(200, 200, { beginsMs: 200 });
         expect(Date.now() - began).toBeLessThan(2_000);
         expect(texts(JSON.parse(await readFile(json(), 'utf8')).messages)).toEqual(['the last one']);
-        expect(said.join()).toContain('not ready within 200 ms');
+        expect(said.join()).toContain('had not begun within 200 ms');
     });
 
     it('a stop with nothing new writes nothing', async () => {

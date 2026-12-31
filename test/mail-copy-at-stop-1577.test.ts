@@ -11,7 +11,7 @@ import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore } from '../src/main/inbox-store.js';
-import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_STANDS_MS } from '../src/main/mail-copy.js';
+import { MAIL_COPY_AT_STOP_MS, MAIL_COPY_BEGINS_MS, MAIL_COPY_STANDS_MS } from '../src/main/mail-copy.js';
 import { rmHome } from './helpers/mail.js';
 
 let home: string; let said: string[];
@@ -109,12 +109,12 @@ describe('an update stops Genie', () => {
         const gone = Number(/HOST_GONE: Duration = Duration::from_secs[(]([0-9]+)[)]/.exec(source('native', 'launcher', 'src', 'host.rs'))?.[1]) * 1_000;
         const host = source('src', 'main', 'genie-host.ts'), of = (name: string): number => Number(new RegExp(`const ${name} = ([0-9_]+);`).exec(host)?.[1]?.replaceAll('_', ''));
         // The agents and the readings of accounts side by side, then a tool being replaced (30 s, in the shutdown itself), this copy, and the saves.
-        const longest = of('QUIT_READING_MS') + 30_000 + MAIL_COPY_AT_STOP_MS + of('SAVES_ON_STOP_MS');
+        const longest = of('QUIT_READING_MS') + 30_000 + MAIL_COPY_BEGINS_MS + MAIL_COPY_AT_STOP_MS + of('SAVES_ON_STOP_MS');
         expect(longest).toBeGreaterThan(MAIL_COPY_AT_STOP_MS);
         expect(longest).toBeLessThan(gone);
     });
     it('it is a step of its own, so that time is counted from where it begins', () => {
-        const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close();');
+        const host = source('src', 'main', 'genie-host.ts'), close = host.indexOf('await own.inbox.close(');
         expect(close).toBeGreaterThan(0);
         expect([...host.slice(0, close).matchAll(/stopping[.]step[(]'([a-z ]+)'/g)].at(-1)![1]).toBe('mail');
     });
