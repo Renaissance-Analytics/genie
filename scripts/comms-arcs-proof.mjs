@@ -17,6 +17,7 @@
  * therefore seconds to a couple of minutes; the 24 h fade is covered by test/flight-arcs.test.ts.
  */
 import { mainWindow } from './cdp-main-window.mjs';
+import { seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -69,7 +70,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({
     id: a.id, workspaceId: a.ws, provider: 'codex', name: a.key, instructions: null, threadId: null,
     createdAt: nowIso, lastUsedAt: null, mode: 'manual', accessScope: 'none',
 })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: process.env.ARCS_THEME === 'light' ? 'light' : 'dark', whats_new_seen_version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version }, null, 2));
+seedSettings(genieHome, { theme: process.env.ARCS_THEME === 'light' ? 'light' : 'dark' });
 
 // THE MAIL: [from, to, seconds after MAIL_FROM_S, read?]. meridian is the hovered agent: it sent to sable (read, unanswered),
 // ember (unread), cobalt (read, unanswered) and atlas (unread); vesper wrote to it (read, unanswered), quill (unread).
