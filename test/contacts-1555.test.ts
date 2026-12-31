@@ -22,6 +22,8 @@ const row = (over: Record<string, unknown> = {}, contact: Record<string, unknown
     asked_each_visit: false, stands: true, paused: null, knocks: [], accepted_at: '2026-12-29T09:00:00+00:00', ...over,
 });
 const one = (over: Record<string, unknown> = {}, contact: Record<string, unknown> = {}): Contact => parseContacts({ relationships: [row(over, contact)] })![0]!;
+/** On Windows a write that is refused is tried again for some 2.5 s before it has failed (store.ts), and these tests have up to three. */
+const REFUSED = 30_000;
 const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
 describe('what Tynn says about contacts', () => {
@@ -276,7 +278,7 @@ describe('the contact store', () => {
         await rm(file, { recursive: true, force: true });
         await b.store.refresh();
         expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ cut: ['r1'] });
-    });
+    }, REFUSED);
 
     it('a cut neither written down nor told is over here now, and says that it may not last', async () => {
         const home = await mkdtemp(join(tmpdir(), 'contacts-'));
@@ -299,7 +301,7 @@ describe('the contact store', () => {
         await mkdir(join(other, 'in-the-way'), { recursive: true });
         expect(await heard.store.cut('r1')).toEqual({ ok: true, told: true });
         expect(heard.store.listed()).toEqual([]);
-    });
+    }, REFUSED);
 
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {
         const b = await book();
