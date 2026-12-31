@@ -207,7 +207,7 @@ describe('the window', () => {
     const start = (): void => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); };
     beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.localStorage.clear(); went = []; asked = []; start(); });
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; window.localStorage.clear(); });
-    const features = (ended: string | null, signedIn = false): FeatureData => ({ ...EMPTY_FEATURES, integrations: { tynnSignedIn: signedIn, tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, ...(ended === null ? {} : { ended }) }, github: { status: 'signed-in' } } as never });
+    const features = (ended: string | null, signedIn = false): FeatureData => ({ ...EMPTY_FEATURES, integrations: { tynnSignedIn: signedIn, gated: [], tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, ...(ended === null ? {} : { ended }) }, github: { status: 'signed-in' } } as never });
     const show = (f: FeatureData, more: Record<string, unknown> = {}, workspaces: unknown[] = [{ id: 'w', path: '/w', agentsKnown: true }]): void => act(() => root.render(
         <Shell route="genie://dashboard" snapshot={{ ...EMPTY_SNAPSHOT, workspaces: workspaces as never }} features={f} servable={['dashboard', 'agent', 'workspace']} agentDetail={null} agentResolved={false} selectedRowId={null} chatThread={null} pinned={null}
             onNavigate={(to) => { went.push(to); }} onFeature={(a) => { asked.push(a); }} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}} {...more} />,
@@ -221,10 +221,28 @@ describe('the window', () => {
         expect(TYNN_ENDED).toBe('Tynn ended this sign-in. Sign in again to use Tynn here.');
         press('tynn-ended-sign-in');
         expect(went).toEqual(['genie://settings/tynn']);
+        expect(asked).toEqual([{ kind: 'integrations.tynnSignIn' }]);
         // It stays until they are signed in.
         expect(bar()).not.toBeNull();
         show(features(null, true));
         expect(bar()).toBeNull();
+    });
+
+    it('one press goes to Tynn’s settings and starts the sign-in, there too, and shows the work at both buttons; pressed again meanwhile it asks nothing twice (Tynn #1654)', async () => {
+        const waiting: Array<(outcome: unknown) => void> = [];
+        const there = { route: 'genie://settings/tynn', servable: ['settings'], onFeature: (a: unknown) => { asked.push(a); return new Promise((done) => { waiting.push(done); }); } };
+        show(features('one'), there);
+        const button = (from: ParentNode, action: string): HTMLElement => from.querySelector<HTMLElement>(`[data-action="${action}"]`)!;
+        const busy = (b: HTMLElement): boolean => b.getAttribute('aria-busy') === 'true';
+        expect([busy(button(bar()!, 'tynn-ended-sign-in')), busy(button(host, 'tynn-sign-in'))]).toEqual([false, false]);
+        press('tynn-ended-sign-in');
+        await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+        expect(asked).toEqual([{ kind: 'integrations.tynnSignIn' }]);
+        expect([busy(button(bar()!, 'tynn-ended-sign-in')), busy(button(host, 'tynn-sign-in'))]).toEqual([true, true]);
+        press('tynn-ended-sign-in');
+        expect(asked).toHaveLength(1);
+        await act(async () => { waiting[0]!({ ok: false, reason: 'no browser could be opened' }); await Promise.resolve(); });
+        expect(document.body.textContent).toContain('no browser could be opened');
     });
 
     it('closed, it stays closed after a restart of the window; the next one that ends is said', () => {

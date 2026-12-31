@@ -55,6 +55,9 @@ export const overForGood = (reason: string): boolean => reason === NOT_ALLOWED |
     // The Genie here has to be updated first (main/relay-e2e.ts, main/relay-host.ts).
     || /^The Genie on the machine you are connecting from is too old\b|^this grant is not bound to a key\b/.test(reason);
 
+/** Whether what ended it asks the person to sign in on this computer, so the page offers that (Tynn #1654). */
+export const asksSignIn = (reason: string): boolean => /^This device was removed\b|\bsign in to Tynn\b/i.test(reason);
+
 /** Why a session ended that Tynn did not confirm in time, as the machine says it (main/relay-host.ts). */
 export const TYNN_SILENT = 'Tynn did not answer for 2 minutes whether this access still holds, so the connection was ended. Connect again once Tynn answers.';
 /** What a machine says that got no answer from Tynn about a grant (main/tynn-network.ts). */

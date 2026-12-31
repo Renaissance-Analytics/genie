@@ -23,6 +23,7 @@ import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
+import { TynnSignInByHand } from './TynnSignInByHand.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
 import { Avatar, Badge, Button, Card, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
@@ -3187,8 +3188,6 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
  * link stays on screen for a machine without a browser. There is no token to type. Signed in: who, and Sign out.
  */
 function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
-    // Copied through main's clipboard, and it says whether it landed (CopyText).
-    const link = useCopyText();
     const tooOldView = useContext(TynnTooOldContext);
     const tooOld = tynn.tooOld ?? tooOldView.tooOld;
     return (
@@ -3208,20 +3207,7 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
                 <>
                     <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
                     <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
-                    {tynn.signInUrl ? (
-                        <div data-tynn-sign-in-url={tynn.signInUrl} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2.5">
-                            <span className="text-xs text-[var(--fg-3)]">No browser on this machine? Copy this link, open it on any device, sign in, then paste the code below.</span>
-                            <div className="flex min-w-0 items-center gap-1.5">
-                                <span className="flex-1 truncate font-mono text-xs text-[var(--fg-3)]" title={tynn.signInUrl}>{tynn.signInUrl}</span>
-                                <Button type="button" data-action="tynn-copy-sign-in-url" variant="ghost" size="xs" onClick={() => { void link.copy(tynn.signInUrl ?? ''); }}>{copyWords(link.state, 'Copy')}</Button>
-                                <CopyAnnounce state={link.state} />
-                            </div>
-                        </div>
-                    ) : null}
-                    <ActForm data-form="tynn-code" as="integrations.tynnCode" onAction={onAction} className="flex flex-wrap items-end gap-2" onDone={(form) => form.reset()}
-                        ask={(form) => ({ kind: 'integrations.tynnCode', code: String(new FormData(form).get('code') ?? '') })} send={{ size: 'sm', children: 'I have a code' }}>
-                        <Input name="code" autoComplete="off" spellCheck={false} placeholder="Paste sign-in code from Tynn" aria-label="Sign-in code" />
-                    </ActForm>
+                    <TynnSignInByHand url={tynn.signInUrl} onAction={onAction} />
                 </>
             )}
             {tynn.message ? <span data-tynn-message="" className="text-xs text-[var(--danger)]">{tynn.message}</span> : null}
