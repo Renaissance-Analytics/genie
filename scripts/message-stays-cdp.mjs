@@ -129,7 +129,7 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
     check(!states.some((s) => /(^|\+)([2-9]|\d\d)/.test(s)), `${name}-never-twice`, states);
     if (!off) check(states[0]?.includes('seen') && states.find((s) => / row$/.test(s))?.includes('seen'), `${name}-in-view-from-the-press-to-the-row`, states);
     // Out of view and not said where it is, for longer than a person would see. Once the turn that read it is over it is answered, and nothing is said of it.
-    const t0 = await page.evaluate(() => window.__stays.t0), read = received().find((r) => r.text.includes(mark))?.at ?? Infinity, answered = (turns().find((t) => t.at > read)?.at ?? Infinity) - t0;
+    const t0 = await page.evaluate(() => window.__stays.t0), read = received().find((r) => r.text.includes(mark))?.at ?? Infinity, answered = (turns().find((t) => t.at > read && (t.stays || !mark.includes('start a long turn')))?.at ?? Infinity) - t0;
     const lost = there.filter(([at, s], i) => at < answered && s.includes(' off') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
     const beside = there.filter(([at, s], i) => s.includes('said again') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
