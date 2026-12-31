@@ -55,14 +55,16 @@ const TABS = [
 /** Where each shown page is and its box, and what is wrong in the window. */
 const look = (p) => p.evaluate(() => {
     const seen = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0;
-    const main = document.querySelector('main'), pane = main.getBoundingClientRect(), wrong = [];
+    const main = document.querySelector('main'), pane = main.getBoundingClientRect(), wrong = [], ends = [];
     const pages = [...document.querySelectorAll('webview')].filter((w) => getComputedStyle(w).visibility === 'visible' && seen(w)).map((w) => {
         const f = w.parentElement.getBoundingClientRect(), b = w.getBoundingClientRect();
         const l = Math.max(f.left, b.left), t = Math.max(f.top, b.top), r = Math.min(f.right, b.right), d = Math.min(f.bottom, b.bottom);
         if (l < pane.left - 1 || t < pane.top - 1 || r > pane.right + 1 || d > pane.bottom + 1) wrong.push(`a page is out of its pane: ${[l, t, r, d].map(Math.round)} in ${[pane.left, pane.top, pane.right, pane.bottom].map(Math.round)}`);
+        ends.push([l, t, r, d]);
         return [l, t, r - l, d - t].map(Math.round);
     });
-    const boxes = [...document.querySelectorAll('[data-site-panel-box]')].filter(seen).map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); });
+    const boxEnds = [];
+    const boxes = [...document.querySelectorAll('[data-site-panel-box]')].filter(seen).map((b) => { const r = b.getBoundingClientRect(); boxEnds.push([r.left, r.top, r.right, r.bottom]); return [r.left, r.top, r.width, r.height].map(Math.round); });
     const named = (e) => (e.getAttribute('data-action') ?? e.getAttribute('data-site-action') ?? e.getAttribute('data-layout-option') ?? e.getAttribute('aria-label') ?? e.innerText ?? '').slice(0, 40);
     const press = (sel, inside) => { for (const e of document.querySelectorAll(sel)) {
         if (!seen(e)) continue;
@@ -75,9 +77,13 @@ const look = (p) => p.evaluate(() => {
     if (main.scrollWidth > main.clientWidth) wrong.push(`the tab scrolls sideways: ${main.scrollWidth} in ${main.clientWidth}`);
     if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the window scrolls sideways');
     for (const b of document.querySelectorAll('[data-panel]')) if (seen(b) && b.scrollWidth > b.clientWidth) wrong.push(`a panel scrolls sideways: ${b.scrollWidth} in ${b.clientWidth}`);
-    return { pages, boxes, wrong };
+    for (const b of document.querySelectorAll('[data-site-bar]')) if (seen(b)) { const r = b.getBoundingClientRect(); if (r.width >= 260 && r.height > 34) wrong.push(`the bar over a site takes ${Math.round(r.height)} px`); }
+    // A page lies on whole pixels, a box on halves too: each edge is less than one pixel from its own.
+    const byLeft = (a, b) => a[0] - b[0], others = boxEnds.toSorted(byLeft);
+    const apart = ends.length === others.length ? Math.max(0, ...ends.toSorted(byLeft).flatMap((page, i) => page.map((edge, k) => Math.abs(edge - others[i][k])))) : 9999;
+    return { pages, boxes, apart, wrong };
 });
-const same = (now) => words(now.pages.toSorted((a, b) => a[0] - b[0])) === words(now.boxes.toSorted((a, b) => a[0] - b[0]));
+const same = (now) => now.apart < 1;
 
 try {
     const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });

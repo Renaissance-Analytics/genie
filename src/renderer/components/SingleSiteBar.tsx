@@ -1,7 +1,7 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import type { AtWork } from '../../core/at-work.js';
 import { HostButton } from './HostButton.js';
-import { YourBrowserButton } from './YourBrowserButton.js';
+import { SiteBarWords, YourBrowserButton } from './YourBrowserButton.js';
 
 /** What a page can do now, as its <webview> or view reports it. */
 export interface SiteState {
@@ -49,8 +49,8 @@ export function SingleSiteBar(p: SingleSiteBarProps) {
     // In a window of the browser the page lies over anything drawn there: that window says why not in a line of its own.
     const quietly = inPanel ? undefined : true;
     return (
-        <div data-site-bar={p.where} className="flex min-h-7 shrink-0 flex-wrap items-center gap-1 border-b border-[var(--border-1)] px-2 text-[11px]">
-            <div className="flex min-w-0 flex-1 basis-48 items-center gap-1">
+        <div data-site-bar={p.where} className="@container/site flex min-h-7 shrink-0 flex-wrap items-center gap-1 border-b border-[var(--border-1)] px-2 py-0.5 text-[11px]">
+            <div className="flex min-w-0 flex-1 basis-40 items-center gap-1">
                 <Button size="xs" labelClassName="contents" type="button" data-site-action="back" aria-label="Back" title="Back" disabled={!p.state.canGoBack} className={button} onClick={p.onBack}>
                     <Icon name="chevron-left" size="xs" />
                 </Button>
@@ -67,7 +67,7 @@ export function SingleSiteBar(p: SingleSiteBarProps) {
                 {p.onOpenInYourBrowser && /\.gen$/i.test(p.host) ? <YourBrowserButton host={p.host} open={p.onOpenInYourBrowser} work={p.yours} underWay={p.openingYours === true} quietly={quietly} data-site-action="open-in-your-browser" className={button} /> : null}
                 <HostButton action={inPanel ? 'site.pop-out' : 'site.pop-back'} of={p.panelKey ?? p.host} quietly={quietly} size="xs" labelClassName="contents" type="button" data-site-action="pop" title={`${label}: the page reloads there`} className={button} run={() => p.onPop()}>
                     <Icon name="external-link" size="xs" />
-                    {label}
+                    <SiteBarWords>{label}</SiteBarWords>
                 </HostButton>
             </span>
         </div>

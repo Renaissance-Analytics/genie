@@ -128,4 +128,13 @@ describe('a tab in a narrow window', () => {
         const bar = classes(renderToStaticMarkup(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} />), 'data-site-bar');
         expect(bar).toContain('flex-wrap'); expect(bar).not.toContain('h-7');
     });
+    it('whose buttons are their icons alone in a narrow panel, with what they do in their titles', () => {
+        const html = renderToStaticMarkup(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} onOpenInYourBrowser={async () => ({ ok: true })} />);
+        expect(classes(html, 'data-site-bar')).toContain('@container/site');
+        const own = new DOMParser().parseFromString(html, 'text/html');
+        for (const [action, words] of [['open-in-your-browser', 'Open in your browser'], ['pop', 'Pop out']] as const) {
+            const button = own.querySelector(`[data-site-action="${action}"]`)!, said = [...button.querySelectorAll('span')].find((s) => s.textContent === words && s.className.includes('hidden'));
+            expect([said?.className, (button.getAttribute('title') ?? '') !== '']).toEqual(['@max-[30rem]/site:hidden', true]);
+        }
+    });
 });
