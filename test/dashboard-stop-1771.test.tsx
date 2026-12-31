@@ -5,8 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { statePill } from '../src/core/agent-view.js';
 import { chatContext } from '../src/core/chat-view.js';
-import { comingOf, dashboardColumns, fitColumns, statusOf, type AgentRow } from '../src/core/dashboard-view.js';
+import { colourState, comingOf, dashboardColumns, fitColumns, statusOf, type AgentRow } from '../src/core/dashboard-view.js';
 import { pressOver } from '../src/core/press-over.js';
+import { agentRowFor } from '../src/core/roster.js';
+import { workspaceDashboard } from '../src/core/workspace-dashboard.js';
 import { Dashboard, type DashboardProps } from '../src/renderer/components/Dashboard.js';
 import { setDashboardFilter } from '../src/renderer/dashboard-filter.js';
 import { hostSays } from '../src/renderer/components/HostButton.js';
@@ -164,10 +166,10 @@ describe('Stop on the row', () => {
 
 describe('Stopped by you', () => {
     const mine = stoppedRow('one', { stoppedByYou: true });
-    it('Start is right there, on the row; one stopped otherwise has none there, and reads as before', async () => {
+    it('Start is right there, on the row; one stopped otherwise reads as before', async () => {
         const h = held(), opened: string[] = [];
         everyRow(); await board([mine, stoppedRow('two')], { onStopAgent: () => undefined, onStartAgent: h.ask, onOpenAgent: (id) => { opened.push(id); } });
-        expect([start('two'), status('two')]).toEqual([null, statusOf(stoppedRow('two')).word]);
+        expect(status('two')).toBe('Stopped');
         await press(start('one'));
         expect([h.asked, opened, start('one')!.getAttribute('aria-busy')]).toEqual([['one'], [], 'true']);
         await h.answer();
@@ -178,6 +180,35 @@ describe('Stopped by you', () => {
         await board([mine, stoppedRow('ended'), row('failed', { state: 'broken', reason: 'exit 1' }), stoppedRow('left', { stoppedByYou: true, ending: { left: 'node (41)' } })], { onStopAgent: () => undefined, onStartAgent: () => undefined });
         const colours = (id: string) => [$(`[role="row"][data-agent="${id}"]`)!, $(`[data-agent="${id}"] [data-fidelity]`)!].map((el) => el.style.getPropertyValue('--agent-status'));
         expect(['one', 'ended', 'failed', 'left'].map(colours)).toEqual([['var(--fg-4)', 'var(--fg-4)'], ...Array.from({ length: 3 }, () => ['var(--danger)', 'var(--danger)'])]);
+    });
+
+    it('one that ended by itself, or never started, has the same Start, with the same guard; not one that runs, is starting now or still ends', async () => {
+        const h = held(), all = [stoppedRow('ended'), stoppedRow('fresh', { notStarted: true }), stoppedRow('soon', { coming: { phase: 'starting', words: 'Soon.' } }), stoppedRow('now', { coming: { phase: 'starting', words: 'Now.', now: true } }), stoppedRow('ending', { ending: {} }), row('turn', { state: 'stopped' })];
+        // With no Stop to press either: a window that may only start.
+        everyRow(); await board(all, { onStartAgent: h.ask });
+        expect(all.map((r) => start(r.id) !== null)).toEqual([true, true, true, false, false, false]);
+        // It ends under the pointer that was on its Stop: that click is not for Start.
+        await board([row('dies')], { onStopAgent: () => undefined, onStartAgent: h.ask });
+        await board([stoppedRow('dies')], { onStopAgent: () => undefined, onStartAgent: h.ask });
+        const click = () => act(async () => { start('dies')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
+        await click();
+        expect(h.asked).toEqual([]);
+        await act(async () => { await new Promise((r) => setTimeout(r, 550)); });
+        await click();
+        expect(h.asked).toEqual(['dies']);
+        await h.answer();
+    });
+
+    it('never started is "Not started" and grey, as its chat says; one whose turn alone was stopped is grey too; the count and the filter stay', async () => {
+        const record = { id: 'fresh', name: 'fresh', provider: 'claude', workspaceId: 'atlas' } as Parameters<typeof agentRowFor>[0];
+        const fresh = agentRowFor(record, null, () => 1), turn = row('turn', { state: 'stopped' }), older = stoppedRow('older');
+        expect([statusOf(fresh), statusOf(turn), statusOf(older)]).toEqual([{ word: 'Not started', detail: null, tone: 'muted' }, { word: 'Stopped', detail: null, tone: 'muted' }, { word: 'Stopped', detail: null, tone: 'bad' }]);
+        expect([fresh, turn, older].map(colourState)).toEqual(['sleeping', 'sleeping', 'stopped']);
+        expect(statusOf({ ...fresh, coming: { phase: 'not-started', words: 'Claude Code is not installed.' } }).tone).toBe('bad');
+        await board([fresh, turn, older], { onStartAgent: () => undefined });
+        expect([status('fresh'), $('[data-dashboard-filter="stopped"]')?.textContent]).toEqual([null, 'Stopped 3']);
+        const feed = { running: false, since: null, lastAt: null, beats: [], items: [], plan: null } as never;
+        expect(workspaceDashboard({ workspaceId: 'atlas', rows: [fresh, older], deckItems: [], feeds: { fresh: feed, older: feed }, now: 1 }).lanes.map((l) => [l.word, l.stopped])).toEqual([['Not started', true], ['Stopped', true]]);
     });
 
     it('the column has a name for a screen reader, and no sign that reads as a box to tick', async () => {

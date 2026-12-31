@@ -533,6 +533,8 @@ try {
     await waitFor(`${fell.name} under "Stopped"`, [(id) => document.querySelector(`[role="row"][data-agent="${id}"] [data-fidelity]`) !== null, fell.id], 10_000);
     const looks = await ev([(ids) => { const red = document.createElement('i'); red.style.color = 'var(--danger)'; document.body.append(red); const danger = getComputedStyle(red).color; red.remove(); return ids.map((id) => { const r = document.querySelector(`[role="row"][data-agent="${id}"]`); return r && { says: r.querySelector('[data-column="status"]').textContent, red: getComputedStyle(r).borderLeftColor === danger, dot: getComputedStyle(r.querySelector('[data-fidelity]')).color === danger }; }); }, [pair[0].id, fell.id]]);
     check("13. the person's own stop is not red, and one that ended by itself is", looks[0]?.red === false && looks[0].dot === false && looks[1]?.red === true && looks[1].dot === true, { away, looks });
+    const never = await ev([() => { const r = [...document.querySelectorAll('[role="row"][data-agent]')].find((x) => x.querySelector('[data-column="status"]').textContent === 'Not started'); const grey = document.createElement('i'); grey.style.color = 'var(--fg-4)'; document.body.append(grey); const calm = getComputedStyle(grey).color; grey.remove(); return r ? { name: r.querySelector('[data-agent-name]').textContent, grey: getComputedStyle(r).borderLeftColor === calm, start: r.querySelector('[data-start-agent]') !== null } : null; }]);
+    check('13b. the one that was never started says so, is grey and can be started there', never?.grey === true && never.start === true, never);
     // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows and on two boards, light and dark, with agents they stopped beside one that ended by itself (Tynn #1771).
     if (process.env.DASHBOARD_TABLE_PICTURES === '1') {
         await sizeWindow(1440);
@@ -544,6 +546,12 @@ try {
             for (const board of [1130, 600]) { await sizeBoard(board); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: HEIGHT - 5, button: 'none' }); await shot(`E-board-${board}-${theme}`); }
         }
     }
+    // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with a real click.
+    await sizeBoard(1130);
+    const again = await ev([(id) => { const r = document.querySelector(`[data-start-agent="${id}"]`)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, fell.id]);
+    if (again) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: again.x, y: again.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+    const upAgain = await waitFor(`${fell.name} runs again`, [(id) => document.querySelector(`[data-stop-agent="${id}"]`) !== null, fell.id], 30_000), itsPrograms = programsOf(fell.id);
+    check('14. one that ended by itself is started from its row, and its program runs', again !== null && upAgain && itsPrograms.length > 0, { again, upAgain, programs: itsPrograms.length });
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
