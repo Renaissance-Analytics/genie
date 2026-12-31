@@ -432,7 +432,9 @@ describe('the wiring', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         expect(host).toMatch(/transportHub\(hostSites \? withDirectSites\(remoteListen\.transport, hostSites\) : remoteListen\.transport\)/);
         expect(host).toMatch(/\.\.\.\(hostSites \? \{ site: hostSites \} : \{\}\)/);
-        expect(host.match(/siteRefusal\(/g)).toHaveLength(1);
+        // One judge for both: RemoteHost, asked at the one door they share (relay-site.ts, Tynn #1732).
+        expect(host.match(/hostSites\?\.open\(remoteAccessHost\.remote\);/g)).toHaveLength(1);
+        expect(host).not.toMatch(/siteRefusal\(/);
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app.match(/\.\.\.browserLent\(net, opened\.channel, companionTicket\.current !== null\)/g)).toHaveLength(2);
     });
