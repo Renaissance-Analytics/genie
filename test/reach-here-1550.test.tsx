@@ -87,14 +87,14 @@ const card = () => q('[data-reach-card]')?.getAttribute('data-reach-card') ?? nu
 const words = () => q('[data-reach-card]')?.textContent ?? '';
 
 let reach: Reach | null = null;
-function Rig(p: { remote: RemoteSection | null; asked: boolean; dnd?: boolean; run: ((a: FeatureAction) => Promise<ActOutcome>) | null; onSignIn?: (() => void) | undefined }) {
+function Rig(p: { remote: RemoteSection | null; asked: boolean; dnd?: boolean; run: ((a: FeatureAction) => Promise<ActOutcome>) | null; onSignIn?: (() => void) | undefined; bar?: boolean }) {
     reach = useReach(p.remote, { remote_access_asked: p.asked, do_not_disturb: p.dnd === true }, p.run);
-    return reach?.card ? <ReachCard card={reach.card} reach={reach} onSignIn={p.onSignIn} /> : null;
+    return reach?.card ? <ReachCard card={reach.card} reach={reach} onSignIn={p.onSignIn} onAction={p.run ?? (() => {})} barSignsIn={p.bar === true} /> : null;
 }
-function rig(first: { remote?: RemoteSection | null; asked?: boolean; dnd?: boolean; answer?: ActOutcome; own?: boolean } = {}) {
+function rig(first: { remote?: RemoteSection | null; asked?: boolean; dnd?: boolean; answer?: ActOutcome; own?: boolean; bar?: boolean } = {}) {
     const asked: FeatureAction[] = [];
     let went = 0;
-    let at = { remote: first.remote === undefined ? machine() : first.remote, asked: first.asked ?? false, dnd: first.dnd ?? false };
+    let at = { remote: first.remote === undefined ? machine() : first.remote, asked: first.asked ?? false, dnd: first.dnd ?? false, bar: first.bar ?? false };
     const run = async (a: FeatureAction): Promise<ActOutcome> => { asked.push(a); return first.answer ?? { ok: true }; };
     const draw = () => act(() => { root.render(<Rig {...at} run={first.own === false ? null : run} onSignIn={() => { went += 1; }} />); });
     draw();
@@ -240,6 +240,25 @@ describe('Turn on', () => {
         r.now({ remote: on({ state: 'reachable', relay: FROM }) });
         expect(card()).toBe('reachable');
     });
+    it('one Sign in on a page: while the bar at the top has it, the card says in one line what is not possible; the bar closed, the button is back', async () => {
+        const r = rig({ remote: machine({ enabled: true, tynnWorkstation: { registered: false, reason: 'Signed out of Tynn.', last: true, signIn: true } }), asked: true, bar: true });
+        act(() => reach!.show());
+        expect(q('[data-reach-reason]')?.textContent).toBe('Signed out of Tynn: your other workstations and their agents cannot open it until you sign in again.');
+        expect(q('[data-action="reach-sign-in"]')).toBeNull();
+        r.now({ bar: false });
+        expect(q('[data-reach-reason]')?.textContent).toBe('Signed out of Tynn.');
+        await press('[data-action="reach-sign-in"]');
+        expect([r.asked, r.went()]).toEqual([[{ kind: 'integrations.tynnSignIn' }], 1]);
+    });
+    it('the button is the one press of the bar and of the page: under way in one it is under way in all', () => {
+        const card = readFileSync('src/renderer/components/ReachCard.tsx', 'utf8');
+        expect(card).toMatch(/<ActButton[^>]*data-action="reach-sign-in" ask=[{][{] kind: 'integrations[.]tynnSignIn' [}][}]/);
+    });
+    it('CONTROL: the bar changes no other reason', () => {
+        rig({ remote: on({ state: 'unavailable', reason: 'busy' }), asked: true, bar: true });
+        act(() => reach!.show());
+        expect(q('[data-reach-reason]')?.textContent).toBe('busy');
+    });
     it('CONTROL: another reason offers no sign-in', () => {
         rig({ remote: on({ state: 'unavailable', reason: 'busy' }), asked: true });
         act(() => reach!.show());
@@ -341,7 +360,7 @@ describe('wired', () => {
     it('the window: its own machine only, the card in the column, the header and the list', () => {
         expect(read('renderer/App.tsx')).toMatch(/useReach\(features\.remote, features\.settings\.values, remote\.bound === null && remote\.state\?\.connected !== true && resolvedBridge \? featureAct : null\)/);
         const shell = read('renderer/Shell.tsx');
-        expect(shell).toContain('<ReachCard');
+        expect(shell).toMatch(/<ReachCard [^>]*barSignsIn=[{]tynnEnded[.]shown[}]/);
         expect(shell).toMatch(/reach=\{reach\?\.mark/);
     });
     it('the host: the agents’ list has the same words as the person’s', () => {

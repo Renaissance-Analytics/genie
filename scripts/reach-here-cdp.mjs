@@ -141,9 +141,13 @@ try {
     await closeWhatsNew((e) => p.evaluate(e));
     check(await until(async () => (await text(p, HEAD)) === 'Not reachable', 90_000, 500) && !g.relay.hosts.has(HOST_WORKSTATION), '8-signed-out-by-tynn-the-header-says-not-reachable-and-that-is-so');
     await click(p, HEAD);
-    check(await cardIs(p, 'failed') && /Signed out of Tynn\./.test(await text(p, CARD) ?? '') && await has(p, '[data-action="reach-sign-in"]'), '8b-why-and-the-way-to-sign-in', await text(p, CARD));
+    check(await cardIs(p, 'failed') && /Signed out of Tynn: your other workstations/.test(await text(p, CARD) ?? '') && await has(p, '[data-action="tynn-ended-sign-in"]') && !await p.evaluate(() => document.querySelector('[data-action="reach-sign-in"]') !== null), '8b-why-and-one-sign-in-on-the-bar', await text(p, CARD));
     bad = await pictures(p, '06-signed-out', CARD);
     check(bad.length === 0, '8c-whole-in-every-width-and-theme', bad.join(' '));
+    await click(p, '[data-action="tynn-ended-close"]');
+    check(await gone(p, '[data-tynn-ended]', 10_000) && await has(p, '[data-action="reach-sign-in"]'), '8c2-the-bar-closed-the-card-has-the-button', await text(p, CARD));
+    bad = await pictures(p, '06b-signed-out-bar-closed', CARD);
+    check(bad.length === 0, '8c3-whole-in-every-width-and-theme', bad.join(' '));
     await click(p, '[data-action="reach-sign-in"]');
     check(await has(p, '[data-tynn-sign-in] [data-form="tynn-code"]', 15_000), '8d-the-button-goes-to-the-sign-in');
     await p.shot(join(OUT, '07-sign-in-1440-dark.png'));
