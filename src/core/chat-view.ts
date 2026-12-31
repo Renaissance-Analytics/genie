@@ -219,6 +219,8 @@ export interface ChatThreadView {
     messages: readonly ChatMessage[];
     /** Sends the host has in a row that is no message here: a command it ran (Tynn #1718). */
     taken?: readonly string[];
+    /** The person's newest message, once it was answered: the turn in which the agent wrote after it is over (Tynn #1718). */
+    answered?: string;
     /** `null` until the agent's detail has been read — not "Idle". */
     context: ChatContext | null;
     /** WHAT THE AGENT IS DOING, for the end of the chat (Tynn #1549), until it has answered. `null` = nothing, or its last line says it. */
@@ -642,7 +644,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     const activity = read ? chatActivity(read, start > 0 ? read.rows.slice(start) : read.rows, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
-    const taken = conversation ? commandsTaken(conversation.rows) : [];
+    const taken = conversation ? commandsTaken(conversation.rows) : [], answered = conversation ? answeredOf(conversation.rows, messages) : null;
     return {
         agentId: subjectId,
         name: detail?.agent.name ?? row?.name ?? subjectId,
@@ -650,6 +652,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         unread: null,
         messages,
         ...(taken.length > 0 ? { taken } : {}),
+        ...(answered === null ? {} : { answered }),
         context: detail ? chatContext(detail, coming) : null,
         activity,
         loaded: conversation !== null && !waiting,
@@ -703,12 +706,23 @@ const switchingTo = (label: string): string => `Switching to ${label}`;
 function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[], s: LiveSession | null): ChatMessage | null {
     const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true && x.unsure !== true && (x.delivered || x.queued === true));
     if (!m || m.queued === true) return m ?? null;
-    const at = rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
+    const at = handedAt(rows, m);
     // An agent between turns has ended the one it began, also when nothing says so; but a run that began for an account move goes on with it.
     const between = s?.running === true && s.starting !== true && s.account?.restarting !== true && s.turnState !== 'working' && s.inTurn !== true;
     const moved = rows.findLastIndex((r) => r.event.kind === 'run' && r.event.quiet === true);
     const over = (e: StreamEvent): boolean => e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'run' && e.quiet !== true) || (e.kind === 'message' && e.speaker === 'agent');
     return at >= 0 && !rows.slice(at + 1).some((r, i) => over(r.event) || (r.event.kind === 'turn' && between && at + 1 + i > moved)) ? m : null;
+}
+
+/** Where a message was handed over: its own row, or the later one that says so. */
+const handedAt = (rows: readonly TimedEvent[], m: ChatMessage): number => rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
+
+/** The person's newest message, when the turn in which the agent wrote after it is over; else `null`. */
+function answeredOf(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): string | null {
+    const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true), at = m && m.queued !== true ? handedAt(rows, m) : -1;
+    if (!m || at < 0) return null;
+    const wrote = rows.findIndex((r, i) => i > at && r.event.kind === 'message' && r.event.speaker === 'agent');
+    return wrote >= 0 && rows.some((r, i) => i > wrote && (r.event.kind === 'finished' || r.event.kind === 'stopped' || r.event.kind === 'turn')) ? m.id : null;
 }
 
 /**

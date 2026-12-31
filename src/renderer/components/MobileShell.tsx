@@ -592,7 +592,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
         place.current = messagesInView(el);
     }, [followKey, panel, thread?.messages[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
-    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(chatScroll, messages, detail?.session?.running === true && (detail.session.turnState === 'working' || detail.session.pendingApproval !== null));
+    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(chatScroll, messages, detail?.session?.running === true && (detail.session.turnState === 'working' || detail.session.pendingApproval !== null), thread?.answered);
     if (!detail) {
         return (
             <div data-mobile-agent-view="loading" className={SCREEN} aria-busy>

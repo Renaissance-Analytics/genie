@@ -143,10 +143,13 @@ export class SendGrace {
         return h;
     }
 
-    /** Take it back before it went, or once it was refused: answers what was held, or `null` when the host has it. */
-    undo(id: string): HeldSend | null {
+    /**
+     * Take it back before it went, or once it was refused: answers what was held, or `null` when the host has it. `put` has it first, and
+     * `false` from it (there is nowhere to put it) leaves it here: it is never in neither place.
+     */
+    undo(id: string, put?: (h: HeldSend) => boolean): HeldSend | null {
         const h = this.#items.find((x) => x.id === id && !x.sending && (x.stage === undefined || x.stage === 'refused'));
-        if (!h) return null;
+        if (!h || put?.(h) === false) return null;
         this.#drop([id]);
         return h;
     }

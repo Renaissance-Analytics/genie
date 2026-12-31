@@ -16,12 +16,14 @@ const whose = (m: Looked): string => m.who ?? (m.from === 'you' ? 'you' : 'agent
 
 /**
  * The message a person looks for: their newest, and that one only. Until it is answered: the agent wrote after it and is at rest (what it
- * writes at work may be about what came before). One that was not sent, until something is done about it.
+ * writes at work may be about what came before); from then on it is `answered`, also at work again. One that was not sent, until
+ * something is done about it.
  */
-export function lookedFor(messages: readonly Looked[], atWork: boolean): Omit<SentPlace, 'where'> | null {
+export function lookedFor(messages: readonly Looked[], atWork: boolean, answered?: string): Omit<SentPlace, 'where'> | null {
     const at = messages.findLastIndex((m) => whose(m) === 'you' && m.withdrawn !== true), it = messages[at];
     if (!it) return null;
     if (it.send?.stage === 'refused') return { id: it.id, text: it.text, says: it.send.unknown ? 'May not have arrived' : 'Not sent', refused: true };
+    if (it.id === answered) return null;
     return !atWork && messages.slice(at + 1).some((m) => whose(m) === 'agent') ? null : { id: it.id, text: it.text, says: 'Your message', refused: false };
 }
 
@@ -33,8 +35,8 @@ const SLIVER = 24;
  * what was just sent out of the top; read further up, it is below. `look` is called when the scroller moved; each draw looks by itself,
  * after the chat has put its end or the reader's place in view.
  */
-export function useSentPlace(scroller: RefObject<HTMLElement | null>, messages: readonly Looked[], atWork: boolean): { readonly place: SentPlace | null; readonly look: () => void; readonly show: () => void } {
-    const [place, setPlace] = useState<SentPlace | null>(null), sought = lookedFor(messages, atWork);
+export function useSentPlace(scroller: RefObject<HTMLElement | null>, messages: readonly Looked[], atWork: boolean, answered?: string): { readonly place: SentPlace | null; readonly look: () => void; readonly show: () => void } {
+    const [place, setPlace] = useState<SentPlace | null>(null), sought = lookedFor(messages, atWork, answered);
     const find = (id: string): HTMLElement | undefined => [...(scroller.current?.querySelectorAll<HTMLElement>('[data-chat-message][data-who="you"]') ?? [])].findLast((m) => m.dataset['chatMessage'] === id);
     const look = (): void => {
         const row = sought ? find(sought.id)?.getBoundingClientRect() : undefined, view = scroller.current?.getBoundingClientRect();

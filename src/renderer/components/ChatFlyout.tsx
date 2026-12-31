@@ -109,6 +109,8 @@ export interface ChatThread {
     messages: readonly ChatThreadMessage[];
     /** Sends the host has in a row that is no message here (`core/chat-view.ts`). */
     taken?: readonly string[] | undefined;
+    /** Their newest message, once it was answered (core/chat-view.ts). */
+    answered?: string | undefined;
     /** The line under the header — what the agent is doing, in the board's words; `null` = not read yet. */
     context?: ChatContext | null | undefined;
     /** The subject's own conversation is loaded (`core/chat-view.ts`); absent = not said, drawn as not loaded. */
@@ -597,9 +599,12 @@ function ChatFlyoutBody({
         putBackUndone(composerRefs.current, chat, undone, focus,
             keeper && chat !== '' ? { initial: (c) => keeper.initial(c) ?? null, change: (c, d) => keeper.change(c, d) } : null);
     };
-    const putBack = (h: HeldSend, focus: boolean): void => {
+    const putBack = (h: HeldSend, focus: boolean): boolean => {
+        // No box for its chat, and nothing that keeps a draft for it.
+        if (!composerRefs.current.get(h.chat) && !(keeper && h.chat !== '')) return false;
         for (const a of h.attachments ?? []) if (a.file) heldFiles.current.set(a.id, a.file);
         putBackInto(h.chat, h.draft ?? h.text, focus);
+        return true;
     };
     /*
      * ONE ROW, FROM THE PRESS TO THE END (Tynn #1718, core/sent-rows.ts): what goes from here is in the thread from the press on, and stays
@@ -633,7 +638,7 @@ function ChatFlyoutBody({
     useEffect(() => { if (thread) for (const h of unseen) grace.note(h.id, seenLate(thread, h)); });
     const startedSince = useStartedSince(mine, agentRunning);
     const sendActions: SendActions = {
-        onUndo: (id) => { const h = grace.undo(id); if (h) putBack(h, true); },
+        onUndo: (id) => { grace.undo(id, (h) => putBack(h, true)); },
         onSendNow: (id) => { grace.sendNow(id, deliver); },
         onRemove: (id) => { const h = grace.undo(id); if (h) keeper?.sent(h.chat, sentRefs(h.attachments ?? [])); },
     };
@@ -715,7 +720,7 @@ function ChatFlyoutBody({
         keepPlace(el);
     }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     /** Their message, when what came after it has pushed it out of view, or it is below what is read (Tynn #1718). */
-    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown, busy || Boolean(approval));
+    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown, busy || Boolean(approval), thread?.answered);
     /**
      * An OBSERVED agent gets a different SHAPE of chat, not a disabled one.
      *

@@ -28,7 +28,7 @@ export function ChatSendLine({ send: h, now: fixed, refused, touch = false, onUn
             {refused}
             <span className="flex flex-wrap items-center justify-end gap-1.5">
                 <Button size="xs" type="button" data-action="send-again" data-held={h.id} onClick={() => onSendNow(h.id)} className={touch ? 'min-h-11' : ''}>Send again</Button>
-                <Button size="xs" variant="ghost" type="button" data-action="edit-send" data-held={h.id} title="Back into the message box" onClick={() => onUndo(h.id)} className={small}>Edit</Button>
+                <Button size="xs" variant="ghost" type="button" data-action="edit-send" data-held={h.id} title={h.unknown ? 'It may have arrived. Back into the message box' : 'Back into the message box'} onClick={() => onUndo(h.id)} className={small}>Edit</Button>
                 <Button size="xs" variant="ghost" type="button" icon="x" data-action="remove-send" data-held={h.id} aria-label="Remove this message" title="Remove this message" onClick={() => onRemove(h.id)} className={touch ? 'min-h-11 min-w-11' : ''} />
             </span>
         </div>
