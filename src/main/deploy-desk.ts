@@ -65,6 +65,9 @@ export class DeployDesk {
         if (!at.ok) return at;
         const read = await this.#fresh(`services/${accountId}`, FRESH_MS, () => at.call((s) => at.adapter.services(s)));
         if (!read.ok) return no(read.reason);
+        // Whose the others are is not known then, so none is offered.
+        const unread = this.#ports.targets.problem();
+        if (unread !== null) return no(unread);
         const known = new Set(this.#ports.targets.atAccount(accountId).map((t) => t.service?.id));
         return { ok: true, services: read.services.filter((s) => !known.has(s.ref.id)) };
     }
@@ -166,6 +169,8 @@ export class DeployDesk {
 
     /** No sign-in of this workspace's accounts and nothing shaped like one stands in it any more. For what an agent reads: refused while one of them cannot be read. */
     async withoutSecrets<T>(workspaceId: string, answer: T): Promise<Said<{ readonly answer: T }>> {
+        const unread = this.#ports.accounts.problem();
+        if (unread !== null) return no(unread);
         let out = answer;
         for (const account of this.#ports.accounts.forWorkspace(workspaceId)) {
             const clean = await this.#ports.sessions.without(handleOf(this.#ports.accounts, account), out);

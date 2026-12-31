@@ -194,8 +194,8 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             if (refused !== null || !action) return err(refused ?? 'There is no such action.');
             try {
                 // Before anything is begun: what cannot be cleaned cannot be answered.
-                const can = desk.problem() === null ? await desk.withoutSecrets(caller.workspaceId, null) : null;
-                if (can !== null && !can.ok) return err(`${can.reason} Nothing was done.`);
+                const can = await desk.withoutSecrets(caller.workspaceId, null);
+                if (!can.ok) return err(`${can.reason} Nothing was done.`);
                 const done = await act(caller, by, action, args), clean = await desk.withoutSecrets<object>(caller.workspaceId, done.ok ? done : { ok: false, error: done.reason });
                 return clean.ok ? { text: JSON.stringify(clean.answer), isError: !done.ok } : err(`${clean.reason} What was asked may be done: look at \`targets\` and \`status\` before you ask again.`);
             } catch (error) {

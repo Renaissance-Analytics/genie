@@ -108,10 +108,18 @@ function isIn(answer: string, text: string): boolean {
     try { return has(JSON.parse(answer)); } catch { return false; }
 }
 
-/** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
-interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
-
 /** What is secret in a kept sign-in: the whole key, or what a name says is one. Its scopes, its ids and its times stand in many a file. */
+/** Every text of a kept sign-in that could turn up in a reason: the whole, and each text in it. */
+function keptTexts(kept: string | null): string[] {
+    const found = new Set<string>();
+    const add = (value: unknown): void => {
+        if (typeof value === 'string') { if (value.length >= 8) found.add(value); } else if (value !== null && typeof value === 'object') Object.values(value).forEach(add);
+    };
+    add(kept);
+    if (kept !== null) { try { add(JSON.parse(kept)); } catch { /* one plain key */ } }
+    return [...found];
+}
+
 function signInTexts(kept: string): string[] {
     let all: unknown;
     try { all = JSON.parse(kept); } catch { all = kept; }
@@ -325,6 +333,8 @@ export class ProviderSessions {
                 }
                 if (!reads && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');
                 const opened = request.ownRight ? null : await this.#signedIn(adapter, account, signal);
+                // What it was opened with, now that it is known: the keychain may not answer when a reason is cleaned.
+                if (opened !== null) for (const text of keptTexts(opened.kept)) seen.signs.add(text);
                 const answer = await this.#out(adapter, account, opened, request, signal, seen.signs, () => { if (!reads) seen.wrote = true; }, !reads);
                 if (step === null) answers.push(answer.text);
                 if (!adapter.hook) return answer;
@@ -378,16 +388,10 @@ export class ProviderSessions {
         return { ...(safe as typeof done), requestId: requestId ?? null, ...(done.stays ? { stays: done.stays.map(words) } : {}) };
     }
 
-    /** Every text of the sign-in that could turn up in a reason: the whole, and each text in it. */
+    /** Of the sign-in as it is kept now. What a call was signed in with is in `Seen` already, so a keychain that does not answer here hides nothing. */
     async #secrets(account: AccountHandle): Promise<string[]> {
-        const read = await account.kept.read().catch(() => null), kept = read?.ok ? read.kept : null;
-        const found = new Set<string>();
-        const add = (value: unknown): void => {
-            if (typeof value === 'string') { if (value.length >= 8) found.add(value); } else if (value !== null && typeof value === 'object') Object.values(value).forEach(add);
-        };
-        add(kept);
-        if (kept !== null) { try { add(JSON.parse(kept)); } catch { /* one plain key */ } }
-        return [...found];
+        const read = await account.kept.read().catch(() => null);
+        return read?.ok ? keptTexts(read.kept) : [];
     }
 
     async #signedIn(adapter: ProviderAdapter, account: AccountHandle, signal: AbortSignal): Promise<OpenSignIn> {
