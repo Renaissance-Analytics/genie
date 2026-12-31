@@ -327,7 +327,7 @@ try {
     await page.evaluate(`window.location.hash = '#genie://agent/${atlas.id}?tab=stream'; true`);
     /** The line in the stream: its words, and whether all of them are seen. */
     const limitLine = () => call((name) => {
-        const row = [...document.querySelectorAll('[data-row-main], [data-stream-row], [data-row-id]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
+        const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
         const at = row.sort((a, b) => a.textContent.length - b.textContent.length)[0];
         if (!at) return null;
         at.scrollIntoView({ block: 'center' });
