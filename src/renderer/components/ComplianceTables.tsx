@@ -147,7 +147,7 @@ function OneRow({ table, row, touch }: { readonly table: TableView; readonly row
                     })}
                 </div>
                 {row.left_out > 0 ? <p className={MUTED}>{`${row.left_out} ${row.left_out === 1 ? 'entry' : 'entries'} in the file ${row.left_out === 1 ? 'is' : 'are'} not Genie's and not shown.`}</p> : null}
-                {row.may_be_out_of_date ? <p className="flex items-center gap-1 text-xs text-[var(--warning)]"><Icon name="clock" size="xs" />{STALE}</p> : null}
+                {row.may_be_out_of_date ? <p className="flex items-center gap-1 text-xs text-[var(--warning-text)]"><Icon name="clock" size="xs" />{STALE}</p> : null}
             </div>
         </Card>
     );
