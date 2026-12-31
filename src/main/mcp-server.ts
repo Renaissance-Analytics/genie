@@ -37,8 +37,8 @@ export interface GenieMcpServerInput {
     readonly registrations: readonly Registration[];
     /** A call that was not begun, by its tool's name (Tynn #1629). */
     readonly log?: ((line: string) => void) | undefined;
-    /** What counts as a long hold of the loop (a test); absent = `LONG_HOLD_MS`. */
-    readonly longHoldMs?: number | undefined;
+    /** Whether the loop is at what came in during a long hold (a test: its own clock, or a shorter hold). */
+    readonly hold?: LoopHold | undefined;
     /** An in-memory transport for tests; absent = the real loopback. */
     readonly transport?: ServerTransport | undefined;
     /** How long the self-check waits for an answer (a test). */
@@ -130,7 +130,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
      * updated, disabled or removed builds a new one and swaps it in whole: there is no moment with half of each, the URL
      * and token do not move, and a call already running finishes on the Server it started on.
      */
-    const hold = new LoopHold({ longMs: input.longHoldMs });
+    const hold = input.hold ?? new LoopHold();
     const serving = (registrations: readonly Registration[]): Server => {
         const s = new Server({ server: 'genie', transport: NEVER_LISTENS });
         for (const r of registrations) {

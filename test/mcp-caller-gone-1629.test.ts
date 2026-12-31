@@ -47,7 +47,7 @@ async function held(calls: ReadonlyArray<{ name: string; leaves: Leaves; tool?: 
             return { text: `ran ${String(args.name)}`, isError: false };
         },
     });
-    server = genieMcpServer({ registrations: [tool('act'), tool('imDone')], port: 0, longHoldMs, log: (line: string) => { log.push(line); } });
+    server = genieMcpServer({ registrations: [tool('act'), tool('imDone')], port: 0, hold: new LoopHold({ longMs: longHoldMs }), log: (line: string) => { log.push(line); } });
     const { url, token } = await server.start(), at = new URL(url), flag = new Int32Array(new SharedArrayBuffer(4));
     const text = ({ name, tool: which = 'act', args = {}, headers = [] }: (typeof calls)[number], id: number): string => {
         const body = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: which, arguments: { name, ...args }, _meta: META } });
@@ -128,7 +128,7 @@ describe('what is looked at, and what is not', () => {
 
     it('WITHOUT A HOLD every call begins at once and is answered, however its caller ended its own side', async () => {
         const began: string[] = [];
-        server = genieMcpServer({ port: 0, longHoldMs: 500, registrations: [{ definition: new ToolDefinition('act', 'Does something', { type: 'object', properties: { name: { type: 'string' } } }), handler: (args: JsonObject) => { began.push(String(args.name)); return { text: `ran ${String(args.name)}`, isError: false }; } }] });
+        server = genieMcpServer({ port: 0, hold: new LoopHold({ longMs: 500 }), registrations: [{ definition: new ToolDefinition('act', 'Does something', { type: 'object', properties: { name: { type: 'string' } } }), handler: (args: JsonObject) => { began.push(String(args.name)); return { text: `ran ${String(args.name)}`, isError: false }; } }] });
         await server.start();
         expect(await apart(KINDS)).toEqual(NAMES);
         expect(began.sort()).toEqual(NAMES);
@@ -208,6 +208,55 @@ describe('whether the loop is still at what came in during a long hold', () => {
 
     it('a long hold is as long as the least patient known client waits: Claude Code, for its start', () => {
         expect(LONG_HOLD_MS).toBe(25_000);
+    });
+});
+
+describe('a caller that is still there gets its tool run, whatever the clock says', () => {
+    /** The clock is a hand's; as this host sees it, it never had a moment with nothing to do. */
+    async function clocked() {
+        let ahead = 0;
+        const began: string[] = [], log: string[] = [], hold = new LoopHold({ now: () => performance.now() + ahead, idle: () => 0 });
+        server = genieMcpServer({ port: 0, hold, log: (line) => { log.push(line); }, registrations: [{ definition: new ToolDefinition('act', 'Does something', { type: 'object', properties: { name: { type: 'string' } } }), handler: (args: JsonObject) => { began.push(String(args.name)); return { text: `ran ${String(args.name)}`, isError: false }; } }] });
+        const { url, token } = await server.start();
+        const call = async (name: string): Promise<boolean> => {
+            const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'act', arguments: { name }, _meta: META } }) });
+            return (await r.text()).includes(`ran ${name}`);
+        };
+        return { began, log, hold, call, passes: (ms: number) => { ahead += ms; } };
+    }
+
+    it('the computer slept for eight hours and woke: its callers slept too', async () => {
+        const c = await clocked();
+        c.passes(8 * 60 * 60_000);
+        expect(c.hold.catchingUp(), 'CONTROL: it reads like a long hold').toBe(true);
+        expect(await Promise.all(['one', 'two', 'three'].map(c.call))).toEqual([true, true, true]);
+        expect(c.began.sort()).toEqual(['one', 'three', 'two']);
+        expect(c.log).toEqual([]);
+    });
+
+    it('the host is busy for minutes, held again and again', async () => {
+        const c = await clocked(), names = Array.from({ length: 20 }, (_, i) => `call ${i}`), held: boolean[] = [];
+        for (const name of names) {
+            c.passes(30_000);
+            held.push(c.hold.catchingUp());
+            expect(await c.call(name)).toBe(true);
+        }
+        expect(held.every(Boolean), 'CONTROL: each of them waited through a long hold').toBe(true);
+        expect(c.began).toEqual(names);
+        expect(c.log).toEqual([]);
+    });
+
+    it('a sleep while it waited for something to do is no hold at all', () => {
+        vi.useFakeTimers();
+        let now = 0, idle = 0;
+        const hold = new LoopHold({ now: () => now, idle: () => idle });
+        hold.start();
+        now += 8 * 60 * 60_000; idle += 8 * 60 * 60_000 - 3;
+        expect(hold.catchingUp()).toBe(false);
+        hold.beat();
+        expect(hold.catchingUp()).toBe(false);
+        hold.stop();
+        vi.useRealTimers();
     });
 });
 
