@@ -89,6 +89,8 @@ export interface ChatMessage {
     queuedForBackground?: boolean;
     /** Tynn #1089: carried for the agent's next run while none is up: "Waiting · sent when <agent> is back". */
     queuedForReturn?: boolean;
+    /** Kept because the agent did not start, or was ended as it started (Tynn #1541): nothing brings it back but the person's start, which sends this. */
+    keptForStart?: boolean;
     /** Tynn #1089: held for the agent's move to this account (its label): "Waiting · moving to <account>". */
     movingTo?: string;
     /** The chat's last line names the switch it waits for (Tynn #1549): "Waiting" is enough here. */
@@ -491,7 +493,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(withdrawn ? { withdrawn: true } : {}),
             ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
             ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
-            ...(awaitsReturn ? { queuedForReturn: true }
+            ...(awaitsReturn ? (detail.session?.failure?.start ? { keptForStart: true } : { queuedForReturn: true })
                 : queued && detail.session?.waitsForUpdate === true ? { queuedForUpdate: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
                 : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }

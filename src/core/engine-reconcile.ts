@@ -28,14 +28,19 @@ export type DockerAvailability = { ok: true; version: string } | { ok: false; re
  * a timeout, the daemon refusing), with the words. Never read as absent: nothing is started, removed or advised on it.
  */
 export type ContainerState = 'running' | 'exited' | 'absent' | { readonly unknown: string };
-/** What the Services tab shows for an instance: Docker's state, or that Docker itself is not there to ask. */
-export type EngineStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running';
+/**
+ * What the Services tab shows for an instance: Docker's state, or that Docker itself is not there to ask. `reading`: what Docker
+ * said last is known to be over, and it has not answered since (Tynn #1629, feature-hosting.ts).
+ */
+export type EngineStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running' | 'reading';
 
 export interface EngineStatusView {
     readonly instance: ServiceInstance;
     readonly status: EngineStatus;
     /** Docker's own reason when it is not running (daemon down vs. not installed), or why the state is unknown (Tynn #922). */
     readonly note?: string;
+    /** With `reading`: what Docker said last. Its button stays the one that was pressed until Docker has answered. */
+    readonly before?: EngineStatus;
 }
 
 export interface EnginePorts {

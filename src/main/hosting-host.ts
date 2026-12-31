@@ -27,7 +27,7 @@ import type { SiteManager } from './site-manager.js';
 /** The site manager as a window uses it. */
 export type SitesApi = Pick<SiteManager, 'list' | 'get' | 'spec' | 'phpCgiFor' | 'restart' | 'movePhp' | 'serviceEnvChanged' | 'onChange'>;
 /** The engine registry as a window uses it. */
-export type EnginesApi = Pick<ServiceRegistry, 'list' | 'envFor' | 'choices' | 'add' | 'setActive' | 'use' | 'detach' | 'releaseSlice' | 'createDatabaseRefusal' | 'createDatabase' | 'logs' | 'onChange' | 'onStarted'>;
+export type EnginesApi = Pick<ServiceRegistry, 'list' | 'envFor' | 'choices' | 'add' | 'setActive' | 'use' | 'detach' | 'releaseSlice' | 'createDatabaseRefusal' | 'createDatabase' | 'logs' | 'onChange' | 'onStarted' | 'changeMark' | 'onChanging'>;
 /** The workspaces' declared sites as a window uses them. */
 export type EnvelopeSitesApi = Pick<EnvelopeSites, 'create' | 'update' | 'remove' | 'start' | 'stop' | 'restart' | 'workspaceName' | 'workspacePath' | 'declaredIn'>;
 
@@ -53,6 +53,8 @@ export interface HostingApi {
      * the plain ask, answered once Docker answers. `by` = `work` for an agent, which never opens a Docker the person closed.
      */
     startDocker(by?: DockerBy): Promise<DockerAvailability>;
+    /** Start pressed where Docker needs a password: `start` is the Toolchain's, and the Services tab says that Docker is starting (Tynn #1629). */
+    dockerStartedBy<T>(start: () => Promise<T>): Promise<T>;
     dockerView(): DockerView | null;
     onDockerChange(listener: () => void): () => void;
     stopEngine(id: string): Promise<void>;

@@ -1,4 +1,4 @@
-import { QUIT_BEFORE_ANSWER, startFailureWords, type DriverStartFailure } from './plugin-guard.js';
+import { canBeLeftOut, fromAccount, QUIT_BEFORE_ANSWER, startFailureWords, type DriverStartFailure, type GuardReport } from './plugin-guard.js';
 import { providerName } from './provider-health.js';
 
 /**
@@ -29,6 +29,8 @@ export interface StartFailure {
     readonly repair?: 'claude-config';
     /** A damaged entry of the workspace's .codex/config.toml: the button switches it off, after a yes (Tynn #1246). An older window offers Try again. */
     readonly switchOff?: 'codex-entry';
+    /** A Claude plugin ended it (Tynn #1541): the next start leaves that out. An older window offers Try again, which does the same. */
+    readonly without?: 'plugin';
     /** The CLI that is there and does not run at all: the button repairs it as the Toolchain page does (Tynn #1525). An older window offers Try again. */
     readonly broken?: InstallableCli;
 }
@@ -60,7 +62,7 @@ export function cliDoesNotRun(tool: InstallableCli, words: string): StartFailure
 
 /** A start that failed and nothing known explains: the CLI itself may be what does not run, which only a check of it can tell. */
 export const startUnexplained = (failure: string | null, card: StartFailure | null): boolean => (card === null ? failure !== null && LAUNCH_FAILED.test(failure)
-    : card.cause === 'unknown' && card.install === undefined && card.repair === undefined && card.switchOff === undefined && card.broken === undefined);
+    : card.cause === 'unknown' && card.install === undefined && card.repair === undefined && card.switchOff === undefined && card.without === undefined && card.broken === undefined);
 
 /** What is said until its last lines are read, a moment later. */
 export const QUIT_AT_START = 'Claude Code quit as it started.';
@@ -74,6 +76,13 @@ export function startProblemWords(problem: string): string {
 export function refusedStart(failure: DriverStartFailure | undefined, problem: string): StartFailure | null {
     const words = startFailureWords(failure, problem);
     return words === null ? null : { cause: failure?.code === 'unsupported_version' ? 'too-old' : 'unknown', words, said: [], ended: null };
+}
+
+/** The card of a session the driver ended over a plugin (Tynn #1541). One of the claude.ai account's is let in by a new start, which reads that folder again. */
+export function endedOverPlugin(report: GuardReport | null): StartFailure | null {
+    if (report?.kind !== 'ended' || report.plugin === undefined) return null;
+    const { words, plugin } = report;
+    return { cause: 'unknown', words, said: [], ended: null, ...(plugin !== null && canBeLeftOut(plugin.source) && !fromAccount(plugin.source) ? { without: 'plugin' as const } : {}) };
 }
 
 /**
@@ -132,6 +141,7 @@ export function startFixOf(failure: StartFailure): { readonly fix: StartFix; rea
     if (failure.install !== undefined) return { fix: `install-${failure.install}`, label: `Install ${providerName(CLI_PROVIDER[failure.install])}`, busy: 'Installing…' };
     if (failure.broken !== undefined) return { fix: `repair-${failure.broken}`, label: `Repair ${providerName(CLI_PROVIDER[failure.broken])}`, busy: 'Repairing…' };
     if (failure.switchOff !== undefined) return { fix: 'switch-off', label: 'Start without the damaged entry', busy: 'Looking…' };
+    if (failure.without !== undefined) return { fix: 'retry', label: 'Start without this plugin', busy: 'Starting…' };
     return failure.repair !== undefined ? { fix: 'repair', label: 'Repair it', busy: 'Looking…' } : START_FIXES[failure.cause];
 }
 

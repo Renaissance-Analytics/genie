@@ -40,7 +40,7 @@ const ABOVE = [
 ];
 /** How each message Genie sends by itself begins: it is Genie's, never the person's. */
 const GENIES = [
-    'Genie is about to ', 'Genie shut down while ', 'Genie stopped you to ', 'Genie moved you from ', 'Genie restarted you ', 'You were restarted (Restart in Genie)', 'You were signed out of your provider',
+    'Genie is about to ', 'Genie shut down while ', 'Genie stopped you ', 'This workstation stopped suddenly while ', 'Genie moved you from ', 'Genie restarted you ', 'You were restarted (Restart in Genie)', 'You were signed out of your provider',
     'Claude Design login was run on this machine.', 'The provider\'s rate limit has reset.', 'The provider was overloaded and ', 'Your turn has been silent for ', '<!-- Written by Genie 2 ',
 ];
 const KEEP_GOING = /^Your plan has \d+ of \d+ steps left, and you are in automated mode/;

@@ -17,6 +17,12 @@ export const RESUME_AFTER_RESTART =
     'Genie has started again and resumed this conversation. Continue the work you were doing, from where you left off. ' +
     'Check the state of anything you were changing before you carry on — the cancelled step may not have finished.';
 
+/** The same after a sudden end of a cloud workstation (Tynn #1618): it goes on by itself, so it is told what may have cut it off. */
+export const RESUME_AFTER_SUDDEN_END =
+    'This workstation stopped suddenly while you were in the middle of a turn, so that turn was cut off. It may have run out of memory. ' +
+    'Genie has started again and resumed this conversation. Continue the work you were doing, from where you left off. ' +
+    'Be careful with the step you were in: check what of it was done, and if it needs much memory, do it in smaller parts.';
+
 /**
  * The agents in the MIDDLE OF A TURN: a turn in flight by Genie's own record (`AgentSession.inTurn` — a prompt went in, or
  * the agent began a turn itself, and its end has not come). Not `turnState: 'working'`: a session that was only STARTED
