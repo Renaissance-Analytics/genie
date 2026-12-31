@@ -1,6 +1,6 @@
 import type { TaskEvent } from './background-tasks.js';
 import { cutWords, lastDid, LINE_REPORT, reportStart } from './helper-words.js';
-import type { StreamEvent } from './stream-event.js';
+import { turnIsOver, type StreamEvent } from './stream-event.js';
 
 /**
  * AN AGENT'S HELPERS, WHAT EACH IS DOING (Tynn #1426; the owner: "i do want status updates on what your helpers are doing
@@ -102,6 +102,8 @@ export class Helpers {
     readonly #jobs = new Map<string, Job>();
     /** Being brought back (Tynn #1119): what each had running for it was cut, so its finish is not told and not shown until it is known what becomes of it. */
     #held: ReadonlySet<string> = new Set();
+    /** Being brought back too: the account's limit ended these (Tynn #1542), so that failure is not told unless it stays. */
+    #heldFailed: ReadonlySet<string> = new Set();
     #set: ReadonlySet<string> = new Set();
     #setSeen = false;
     #dirty = false;
@@ -115,14 +117,15 @@ export class Helpers {
     }
 
     /** These waited for work of their own when the run before ended, and the agent is asked to start that again (core/bring-back.ts). */
-    hold(ids: ReadonlySet<string>): void {
+    hold(ids: ReadonlySet<string>, failed: ReadonlySet<string> = new Set()): void {
         this.#held = ids;
+        this.#heldFailed = failed;
         this.#changed(false);
     }
 
     /** The agent has had its turn for them: a finish they stay with is told, counted from now. */
     release(at: number): void {
-        if (this.#held.size === 0) return;
+        if (this.#held.size === 0 && this.#heldFailed.size === 0) return;
         for (const id of this.#held) { const h = this.#helpers.get(id); if (h) h.quietAt = at; }
         this.hold(new Set());
     }
@@ -136,7 +139,8 @@ export class Helpers {
         } else if (e.kind === 'message') {
             // The person has written, so they were here: a failure needs no more keeping.
             if (e.speaker === 'you' && e.recoveredFrom === undefined) for (const h of this.#helpers.values()) if (h.failedAt !== null) { h.failedAt = null; this.#changed(true); }
-        } else if (e.kind === 'finished' || e.kind === 'stopped') {
+        }
+        if (turnIsOver(e)) {
             // One the provider never listed ran inside the turn, and cannot outlive it. With no list at all, nobody can say.
             if (this.#setSeen) for (const h of this.#helpers.values()) if (h.running && !h.listed) this.#left(h, at);
         }
@@ -226,6 +230,8 @@ export class Helpers {
         if (!known) { this.#helpers.set(h.id, h); if (h.call !== null) this.#byCall.set(h.call, h.id); this.#forget(); }
         // Resumed before its end stood: the same piece of work goes on. Otherwise a new one begins.
         if (!h.running && h.ended === null) { h.since = at; h.last = null; h.own = false; }
+        // The limit's failure, and it goes on by Genie's asking: nothing for the person to be told of later.
+        if (this.#heldFailed.has(h.id) && h.ended?.outcome === 'failed' && h.failedAt === h.ended.at) h.failedAt = null;
         h.on = cutWords(call?.summary ?? (h.on || (t.description ?? '').trim()), WORKS_ON);
         h.running = true;
         h.listed = listed;
@@ -281,6 +287,7 @@ export class Helpers {
     /** When something is due for one that does not run: its end is told, or it leaves the list. */
     #dueAt(h: Helper): number | null {
         if (h.running) return null;
+        if (h.ended?.outcome === 'failed' && this.#heldFailed.has(h.id)) return null;
         // A failure waits for nothing it left running.
         if (h.ended?.outcome === 'failed') return h.ended.at + FAILED_AFTER_MS;
         if (this.#jobOf(h.id)) return null;
@@ -321,6 +328,7 @@ export class Helpers {
         for (const h of this.#helpers.values()) {
             const job = h.running ? undefined : this.#jobOf(h.id);
             if (!h.running && !job && h.ended?.outcome === 'finished' && this.#held.has(h.id)) continue;
+            if (!h.running && h.ended?.outcome === 'failed' && this.#heldFailed.has(h.id)) continue;
             // Told in the chat, it leaves the list with the same change; a failure told there is still said if it goes on.
             if (!h.running && !job && h.ended === null && h.stoppedAt === null) continue;
             const state = !alive ? 'stopped' : h.running ? 'working' : job ? 'waits' : 'stopped';
