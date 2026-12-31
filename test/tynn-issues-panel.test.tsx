@@ -4,6 +4,7 @@ import { parseIssueQueue, performIssueAction, type IssueOp } from '../src/core/t
 import { TRIAGE_LOOK, TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { ICON_NAMES } from '../src/renderer/icons.js';
 import { ISSUE_TYPE_LOOK } from '../src/core/tynn-issues.js';
+import { Button } from '@particle-academy/react-fancy';
 import { markupText } from './helpers/markup-text.js';
 
 /**
@@ -307,5 +308,23 @@ describe('the tab\'s nav', () => {
         const html = renderToStaticMarkup(<TynnTab workspaceId="w1" host={board as never} issues={issues} initialSection="issues" />);
         expect(html).toMatch(/data-tynn-issues-state="loading"/);
         expect(html).toMatch(/data-tynn-section="issues"[^>]*aria-current="page"|aria-current="page"[^>]*data-tynn-section="issues"/);
+    });
+});
+
+describe('a button that can be pressed looks like one (Tynn #1720)', () => {
+    /** The classes that paint: backgrounds, text colours and borders, at any state or look; sizes are left out. */
+    const paint = (html: string) => (html.match(/class="([^"]*)"/)?.[1] ?? '').split(/[ ]+/)
+        .filter((c) => /^(?:[a-z-]+:)*(?:bg|text|border)-/.test(c) && !/text-(?:[[][0-9]|xs|sm|base|left|center)/.test(c)).sort();
+    const violet = paint(renderToStaticMarkup(<Button color="violet" size="sm">send</Button>));
+
+    it.each([
+        ['Save', 'data-issue-action="save"', { open: 'i1' }],
+        ['Open Spike group', 'data-issue-confirm-triage="issue.spike"', { open: 'i1', triaging: 'issue.spike' }],
+        ['Discard', 'data-issue-confirm-triage="issue.discard"', { open: 'i1', triaging: 'issue.discard' }],
+        ['Raise issue', 'data-issue-action="create"', { open: 'new' }],
+        ['New issue', 'data-issues-new', {}],
+    ])('%s carries the paint of Genie’s main buttons, and nothing over it', (_word, attr, props) => {
+        expect(violet.length).toBeGreaterThan(0);
+        expect(paint(tag(render(props), attr))).toEqual(violet);
     });
 });
