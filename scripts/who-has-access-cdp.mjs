@@ -124,7 +124,8 @@ const letIn = async (g) => { await closeWhatsNew((expression) => g.host.page.eva
 const isIn = (p) => p.evaluate(() => window.genieTestRemote?.state()?.connected === true);
 const connected = (g, p) => until(async () => { if (await letIn(g)) say('  the person there let them in'); return isIn(p); }, 60_000, 700);
 const MENU_ROW = `[data-connect-menu] [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
-const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+/** As the app writes a day (src/renderer/day.ts), with the year when it is another one. */
+const day = (iso) => { const at = new Date(iso); return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }); };
 
 try {
     const g = live = await twoGenies({
