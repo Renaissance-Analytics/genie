@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
 import { CliReadings, FOLDER_KEPT_MS, FOLDER_WAIT_MS, FOLDER_WORDS, MESSAGE_WAIT_MS, READING_END_MS, StillThere, type CliReading } from '../src/core/cli-readings.js';
@@ -31,6 +32,9 @@ import { UsageLine, UsageReadAgain } from '../src/renderer/components/UsageFailu
  * before it says that its sign-in is over. Genie itself reads and changes no sign-in, here either: the stand-in's is a number.
  */
 const dirs: string[] = [];
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise waits for a program that reads who this
+// process is, 5 s and more on a busy machine.
+beforeAll(async () => { await warmLockIdentity(); }, 60_000);
 afterAll(() => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* the runner cleans up */ } } });
 afterEach(() => { vi.useRealTimers(); });
 const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'genie-1378-')); dirs.push(d); return d; };

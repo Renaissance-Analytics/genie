@@ -44,7 +44,7 @@ export interface AddressContext {
 
 const OS_WORKSPACE = '__genie__';
 /** The words after the workstation that are pages, not workspaces. */
-const PAGES = ['dashboard', 'mail', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
+export const PAGE_WORDS = ['dashboard', 'mail', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
 /**
  * A workspace's named views as address words: every view route.ts knows (`home` is written `dashboard`). Taken from
  * route.ts, never listed twice: a list kept here missed ArtBoard and Storage, and their tabs landed on the Dashboard.
@@ -86,7 +86,7 @@ export function addressed({ workspaces, hibernatedWorkspaces }: { readonly works
 
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
 export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, string> {
-    const taken = new Set<string>(PAGES);
+    const taken = new Set<string>(PAGE_WORDS);
     const out = new Map<string, string>();
     for (const w of workspaces) {
         const base = slugify(w.name ?? folderOf(w.path));
@@ -193,6 +193,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             if (r.at) params.set('at', r.at);
             if (r.layout === 'turns') params.set('layout', 'turns');
             if (r.helper) params.set('helper', r.helper);
+            if (r.section) params.set('section', r.section);
             const sub = r.tab === 'stream' ? '' : `/${r.tab}`;
             if (agent.workspaceId === OS_WORKSPACE) return withQuery(`${ws}/genie${sub}`, params);
             const slug = slugIn(ctx, agent.workspaceId);
@@ -265,7 +266,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
     const agentRoute = (agent: AddressAgent, tab: string | undefined): string | null => {
         if (tab !== undefined && !AGENT_TABS.includes(tab)) return null;
         const p = new URLSearchParams({ tab: tab ?? 'stream' });
-        for (const n of ['lane', 'range', 'at', 'layout', 'helper']) { const v = params.get(n); if (v !== null) p.set(n, v); }
+        for (const n of ['lane', 'range', 'at', 'layout', 'helper', 'section']) { const v = params.get(n); if (v !== null) p.set(n, v); }
         return `genie://agent/${agent.id}?${p.toString()}`;
     };
     if (second === undefined) return null;

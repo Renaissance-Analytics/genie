@@ -226,17 +226,25 @@ try {
 
     // T5: nobody is signed in to an account with room.
     setRoomy(null);
-    const nobody = await eventually('the signed-out line', async () => { const t = await text(LINE); return /not signed in/.test(t ?? '') ? t : null; }, 90_000);
-    check('T5a', /^No other signed-in Claude subscription has room: Spent is out until .+\. Away has room but is not signed in\./.test(nobody ?? ''), 'only a signed-out account and one paid per use have room: said so, and neither is offered', nobody ?? await text(LINE));
-    check('T5b', !(await there(`${LINE} [data-action="switch-account"]`)), 'no Switch to a signed-out account');
+    // No line in the title bar, which has nothing to decide: the panel says it (Tynn #1643), and the chat of the agent it holds.
+    const NEWS = `${POP} [data-accounts-news]`;
+    await openPopover();
+    const nobody = await eventually('the signed-out line', async () => { const t = await text(NEWS); return /not signed in/.test(t ?? '') ? t : null; }, 90_000);
+    check('T5a', /^No other signed-in Claude subscription has room: Spent is out until .+\. Away has room but is not signed in\./.test(nobody ?? ''), 'only a signed-out account and one paid per use have room: said so, and neither is offered', nobody ?? await text(NEWS));
+    check('T5b', !(await there(LINE)) && !(await there(`${NEWS} button`)) && /has room/.test((await text(`${CHAT} [data-chat-active-out]`)) ?? '') && !(await there(`${CHAT} [data-chat-active-out] [data-action="switch-account"]`)), 'no Switch to a signed-out account, so no line in the title bar; the chat says it');
+    check('T5d', await page.evaluate((s) => document.querySelector(s)?.getAttribute('data-level') === 'danger', CHIP), 'its pill is red');
     check('T5c', logins().length === signInsAsked && active() === SPENT && json(bookFile).accounts.length === 6, 'no sign-in was started, no account added, Spent still active');
     await shot('05-automatic-signed-out');
+    await closePopover();
 
     // T6: signed in again, Genie switches, and says so once it has.
     setRoomy(roomyIn);
     let activeWhenSaid = null;
     const switched = await eventually('the switch', async () => { const t = await text('body'); if (!/so Genie switched to Roomy/.test(t ?? '')) return null; activeWhenSaid = active(); return true; }, 90_000);
-    check('T6a', Boolean(switched), 'Roomy signed in again: Genie switched to it and says so', await text(LINE));
+    check('T6a', Boolean(switched), 'Roomy signed in again: Genie switched to it and says so');
+    await openPopover();
+    const switchedNews = await maybe('the panel', async () => { const t = await text(NEWS); return /so Genie switched to Roomy/.test(t ?? '') ? t : null; }, 15_000);
+    check('T6g', Boolean(switchedNews) && !(await there(LINE)), 'the panel says it, and the title bar does not', switchedNews);
     check('T6b', activeWhenSaid === ROOMY, 'the book already had Roomy active when it was said', activeWhenSaid);
     check('T6c', Boolean(await maybe('atlas told', () => page.evaluate(async (id) => { const d = await window.genieTest.agentDetail(id); return JSON.stringify(d?.rows ?? []).includes('so Genie switched to Roomy'); }, atlas.id), 20_000)), 'atlas, which it was made for, is told in its own stream');
     check('T6d', logins().length === signInsAsked, 'still with no sign-in started');
