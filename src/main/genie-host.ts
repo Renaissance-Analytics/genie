@@ -247,6 +247,7 @@ import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { HostContacts } from './host-contacts.js';
+import { startAssignedWorkspaces } from './assigned-workspaces-host.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -1790,7 +1791,7 @@ async function main(): Promise<void> {
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
-    void HostContacts.open({
+    const contactsOpening = HostContacts.open({
         home,
         tynnHost: TYNN_HOST,
         identity: () => workstationService.standing(TYNN_HOST),
@@ -1806,7 +1807,7 @@ async function main(): Promise<void> {
         onChange: () => { featureChanged(); contactMailNow?.changed(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
-    }).then((contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
+    }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -4373,6 +4374,15 @@ async function main(): Promise<void> {
             .then((report) => lifecycleLog(`clone ${workspace.id} restored: ${report.order.join(' > ')}${report.skipped.length > 0 ? `; skipped ${report.skipped.map((s) => `${s.step} (${s.reason})`).join(', ')}` : ''}${(report.flows?.waiting.length ?? 0) + (report.processes?.waiting.length ?? 0) > 0 ? '; waiting for the workspace to be trusted' : ''}`))
             .catch((error: unknown) => say(`clone ${workspace.id} could not be restored: ${error instanceof Error ? error.message : String(error)}`));
     };
+    /*
+     * A CLOUD WORKSTATION HAS THE WORKSPACES ITS OWNER GIVES IT ON TYNN.AI (Tynn #1569). It opens once the contacts have, so after
+     * the watch below: what a clone brings (its flows, processes and tabs) is restored as for any other.
+     */
+    const assignedNow = managed ? startAssignedWorkspaces({
+        home, tynnHost: TYNN_HOST, contacts: contactsOpening, registry: phoneRegistry,
+        defaultEnvFile: () => { const v = settings.snapshot().default_env_file; return typeof v === 'string' ? v : ''; },
+        menu: () => phoneApi, schedule: tynnTimer, log: (line) => { say(line); lifecycleLog(line); },
+    }) : null;
     watchNewWorkspaces({ workspaceStates: () => hostRegistry.workspaceStates(), subscribe: (listener) => phoneRegistry.subscribe(() => listener()) }, restoreWorkspaceClone);
     // The person's yes (Tynn #756, PR9b): what waited for it is restored now, by the same restore (it leaves what is already here alone).
     hostingStack?.trust.onTrusted?.((id) => restoreWorkspaceClone(id));
@@ -4736,6 +4746,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            assignedNow?.stop();
             contactMail.stop();
             hostContactsNow?.stop();
             await mcp?.stop();

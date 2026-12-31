@@ -2,6 +2,7 @@ import { Icon, Tooltip } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { ALLOW, KEEP_MINE, SOMEBODY } from '../../core/agent-arrivals.js';
 import { ASKS, COMES, NEVER_EMPTY, syncWords, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncKey, type SyncLine, type WaitChoice } from '../../core/agent-sync-state.js';
+import { momentDay } from '../day.js';
 import { Acts } from '../only-look.js';
 import { HostButton } from './HostButton.js';
 
@@ -46,18 +47,17 @@ export function TynnSyncStrip({ agentId, sync, onSettle, className = 'px-5 py-2'
     );
 }
 
-const DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 /** What somebody else let the agent do: in force here once the person says so (Tynn #1277). */
 function Waiting({ agentId, wait, onSettle, touch }: { readonly agentId: string; readonly wait: NonNullable<AgentSyncView['waits']>[number]; readonly onSettle: SettleSync | undefined; readonly touch: string }) {
     const [busy, setBusy] = useState<WaitChoice | null>(null);
-    const at = wait.at === null ? NaN : Date.parse(wait.at);
+    const day = momentDay(wait.at);
     const button = (choice: WaitChoice, words: string) => (
         <HostButton action="agent.tynn-setting" of={`${agentId} ${wait.token} ${choice}`} size="xs" type="button" data-action={`sync-${choice}`} disabled={busy !== null && busy !== choice} className={`whitespace-nowrap ${touch}`}
             run={() => { setBusy(choice); return onSettle!(choice, null, wait.token).finally(() => setBusy(null)); }}>{words}</HostButton>
     );
     return (
         <div data-sync-waits="" className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="min-w-0 flex-1 basis-64 break-words"><span className="font-semibold">{wait.by ?? SOMEBODY}</span>{Number.isFinite(at) ? `, ${DAY.format(at)}` : ''}: it {wait.words}.</p>
+            <p className="min-w-0 flex-1 basis-64 break-words"><span className="font-semibold">{wait.by ?? SOMEBODY}</span>{day === '' ? '' : `, ${day}`}: it {wait.words}.</p>
             {onSettle ? <Acts><span className="flex shrink-0 flex-wrap gap-2">{button('allow', ALLOW)}{button('keep', KEEP_MINE)}</span></Acts> : null}
         </div>
     );
