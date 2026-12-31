@@ -196,7 +196,9 @@ describe('the chat says once that its agent still switches', () => {
     it('CONTROL: an offer, a way back that was refused and no room at all keep a line of their own', async () => {
         for (const [name, [view, button]] of Object.entries(ASKS)) {
             await chat({ activeOut: view });
-            expect([row()?.textContent?.includes(view.words), row()?.querySelector('button')?.textContent], name).toEqual([true, button]);
+            // Its button is short; the whole of it is read aloud.
+            const switches = row()?.querySelector('button');
+            expect([row()?.textContent?.includes(view.words), switches?.getAttribute('aria-label'), switches?.textContent], name).toEqual([true, button, button.replace(/^Switch to .*/, 'Switch')]);
         }
         await chat({ activeOut: NO_ROOM });
         expect(row()!.textContent).toBe(NO_ROOM.words);
