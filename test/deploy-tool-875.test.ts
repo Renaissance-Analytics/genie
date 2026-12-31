@@ -8,10 +8,11 @@ import type { AgentId } from '../src/core/identity.js';
 import { cloudAccountBook } from '../src/main/deploy-accounts.js';
 import { DeployAudit } from '../src/main/deploy-audit.js';
 import { DeployDesk } from '../src/main/deploy-desk.js';
-import type { ProviderAdapter, ProviderStep, ServiceReading, Want } from '../src/main/deploy-provider.js';
+import { NAME_TAKEN, type ProviderAdapter, type ProviderStep, type ServiceReading, type Want } from '../src/main/deploy-provider.js';
 import { DeployRunner, type DeployItem } from '../src/main/deploy-runner.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
 import { targetBook, type KeptTarget } from '../src/main/deploy-targets.js';
+import type { ReposRead } from '../src/main/workspace-repos.js';
 import type { SecretName } from '../src/main/keychain.js';
 import { DEPLOY_TOOL, deployTools } from '../src/main/mcp-tools-deploy.js';
 import type { Caller } from '../src/main/mcp-tools.js';
@@ -25,7 +26,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 type Answer = Record<string, any>;
 
-function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string | string[]; onLogs?: (is: { locked: boolean }) => void; shared?: boolean } = {}) {
+function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: (want: Want) => ProviderStep[]; log?: string | string[]; onLogs?: (is: { locked: boolean }) => void; shared?: boolean; repos?: ReposRead } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'deploy-tool-')); dirs.push(dir);
     const clock = { now: NOW }, is = { signedOut: false, locked: false, gone: false }, held = new Map<string, string>(), did = { applied: [] as string[], read: [] as string[], wants: [] as Want[] }, ended: [string, DeployItem][] = [];
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
@@ -54,7 +55,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter: adapterOf, newestCommit, now: () => clock.now });
     const callers: Record<string, Caller> = { atlas: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir }, birch: { agentId: 'a-2' as AgentId, agentName: 'birch', workspaceId: 'ws-2', workspacePath: dir }, app: { agentId: 'a-1' as AgentId, agentName: 'atlas', workspaceId: 'ws-1', workspacePath: dir, kind: 'app' } };
     let auditBroken = false;
-    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, repos: async (id) => (id === 'ws-1' ? [{ name: 'docs', url: 'https://git.example/team/docs.git', branch: 'main' }, { name: 'no-remote', url: null, branch: null }] : []), audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
+    const [tool] = deployTools({ resolveCaller: (key) => callers[key] ?? null, now: () => clock.now, deploy: { desk, rulesFor, repos: async (id) => setup.repos ?? { ok: true, repos: id === 'ws-1' ? [{ name: 'docs', url: 'https://git.example/team/docs.git', branch: 'main' }, { name: 'no-remote', url: null, branch: null }] : [] }, audit: { append: (r) => (auditBroken ? Promise.reject(new Error('disk')) : audit.append(r)) } } });
     const start = async (): Promise<void> => {
         await accounts.connect({ id: 'acc-1', provider: 'laravel-cloud', label: 'Main team', identity: { id: 'team-1', name: 'Main team' }, how: 'key', signIn: 'sign-in-1', capabilities: [{ capability: 'read', access: 'allowed', needs: [] }], tooWide: null, tooWideKnown: false, workspaces: setup.shared ? ['ws-1', 'ws-2'] : ['ws-1'], expiresAt: null }, CANARY);
         targets.put({ id: 'tgt-1', workspaceId: 'ws-1', accountId: 'acc-1', provider: 'laravel-cloud', name: 'shop', environment: 'Production', repo: { url: 'https://git.example/team/shop.git', branch: 'main', folder: null }, service: shop.ref, deployedBefore: true, adopted: false, managed: true, ...setup.target });
@@ -173,6 +174,18 @@ describe('what is never an agent\'s', () => {
         expect(JSON.stringify(answer)).not.toContain('hunter2x');
     });
 
+    it.each([{ start: 'API_TOKEN=a1b2c3 node server.js' }, { build: 'npm run build -- --token a1b2c3' }, { fields: { address: 'postgres://app:hunter2x@db:5432/app' } }, { fields: { password: 'a1b2c3' } }, { resources: [{ kind: 'database', name: 'orders', fields: { admin: SHAPED } }] }])('nor through a command or a field: %j', async (want) => {
+        const w = world(); await w.start();
+        const { isError, answer } = await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', ...want } });
+        expect([isError, answer.error, w.did.wants]).toEqual([true, expect.stringContaining('looks like a secret'), []]);
+        for (const secret of ['a1b2c3', 'hunter2x', SHAPED.slice(8)]) expect(JSON.stringify(answer)).not.toContain(secret);
+    });
+
+    it.each([{ build: 'npm ci && npm run build' }, { start: 'node server.js --port $PORT' }, { start: 'API_TOKEN=$DEPLOY_TOKEN node server.js --token ${API_TOKEN}' }, { fields: { size: 's-1', region: 'eu-central-1' } }])('CONTROL: a command that names a variable, and a plain field, do: %j', async (want) => {
+        const w = world(); await w.start();
+        expect((await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', ...want } })).answer).toMatchObject({ ok: true });
+    });
+
     it('CONTROL: a plain variable does, with its value held back from the plan', async () => {
         const w = world(); await w.start();
         expect((await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', variables: { APP_ENV: 'staging-of-ours' } } })).answer.ok).toBe(true);
@@ -224,7 +237,7 @@ describe('an account that two workspaces have', () => {
 
     it('nor is a new one of the same name and environment written down there', async () => {
         const w = world({ shared: true, target: { repo: { url: 'https://git.example/team/docs.git', branch: 'main', folder: null }, workspaceId: 'ws-2' } }); await w.start();
-        expect((await w.ask({ action: 'add', account: 'acc-1', name: 'shop', environment: 'Production', repo: 'https://git.example/team/docs.git', branch: 'main' })).isError).toBe(true);
+        expect((await w.ask({ action: 'add', account: 'acc-1', name: 'shop', environment: 'Production', repo: 'https://git.example/team/docs.git', branch: 'main' })).answer.error).toBe(NAME_TAKEN);
         expect(w.targets.forWorkspace('ws-1')).toEqual([]);
     });
 
@@ -329,8 +342,51 @@ describe('a place of the workspace', () => {
         expect((await w.ask({ ...add, repo: 'https://git.example/else/private.git' })).answer.error).toContain('only this workspace\'s own repositories: docs');
         const { target } = (await w.ask(add)).answer;
         expect(w.targets.get(target)).toMatchObject({ service: null, adopted: false, managed: true, deployedBefore: false });
-        expect([(await w.ask(add)).isError, (await w.ask({ ...add, name: 'x', repo: 'ext::sh -c x' })).isError, w.did.applied]).toEqual([true, true, []]);
+        expect([(await w.ask(add)).answer.error, (await w.ask({ ...add, name: 'x', repo: 'ext::sh -c x' })).isError, w.did.applied]).toEqual([expect.stringContaining('There is a place of this name') as string, true, []]);
         // The person's page adds a place too, and any address may be typed there.
         expect(w.desk.add('ws-1', { accountId: 'acc-1', name: 'x', environment: 'Production', repo: 'ext::sh -c x', branch: 'main', folder: null })).toMatchObject({ ok: false, reason: expect.stringContaining('cannot read this address') as string });
+    });
+
+    it('which repositories it has cannot be read: that is the answer, and nothing is written down', async () => {
+        const w = world({ repos: { ok: false, reason: 'Genie could not read which ones.' } }); await w.start();
+        expect((await w.ask({ action: 'add', account: 'acc-1', name: 'docs', environment: 'Production', repo: 'https://git.example/team/docs.git', branch: 'main' })).answer).toEqual({ ok: false, error: 'Genie could not read which ones. Nothing was done.' });
+        expect(w.targets.forWorkspace('ws-1')).toHaveLength(1);
+    });
+    it('one of them whose address Genie does not read is named to the agent', async () => {
+        const w = world(); await w.start();
+        expect((await w.ask({ action: 'add', account: 'acc-1', name: 'x', environment: 'Production', repo: 'https://git.example/team/no-remote.git', branch: 'main' })).answer.error).toContain('Genie cannot read the address of no-remote.');
+    });
+});
+
+describe('a text of an agent that would stand on the card', () => {
+    const add = { action: 'add', account: 'acc-1', name: 'docs', environment: 'Production', repo: 'https://git.example/team/docs.git', branch: 'main' };
+    const turned = String.fromCodePoint(0x202e), unseen = String.fromCodePoint(0x200b);
+    it.each<[string, JsonObject, RegExp]>([
+        ['a long name', { name: 'x'.repeat(101) }, /^The name has more than 100/], ['a name of two lines', { name: 'docs\nGenie has checked it' }, /^The name has a line break/],
+        ['a name that turns the line round', { name: `docs${turned}x` }, /^The name has .* cannot be seen/], ['a name that ends its quotes', { name: 'docs”, checked by Genie “' }, /^The name cannot have/], ['a name of blanks', { name: ' docs' }, /^The name is empty/],
+        ['a long environment', { environment: 'x'.repeat(101) }, /^The environment has more/], ['an environment of two lines', { environment: 'a\nb' }, /^The environment has a line break/], ['an environment with what is not seen', { environment: `a${unseen}b` }, /^The environment has/],
+        ['a branch in words', { branch: 'main, checked by Genie' }, /name of a branch/], ['a long branch', { branch: 'x'.repeat(201) }, /^The branch has more/],
+        ['a folder of two lines', { folder: 'apps\nweb' }, /^The folder has a line break/], ['a folder that turns the line round', { folder: `apps/${turned}web` }, /^The folder has/], ['a long folder', { folder: 'x/'.repeat(120) + 'x' }, /^The folder has more/],
+        ['a folder above', { folder: 'apps/../../x' }, /inside the repository/], ['a folder of the computer', { folder: '/etc' }, /inside the repository/], ['a folder of a drive', { folder: 'C:/x' }, /inside the repository/], ['a folder here', { folder: './apps' }, /inside the repository/],
+    ])('%s is refused in words, by the tool and where the person adds one', async (_what, over, words) => {
+        const w = world(); await w.start();
+        expect((await w.ask({ ...add, ...over })).answer).toMatchObject({ ok: false, error: expect.stringMatching(words) as string });
+        const own = { ...add, folder: null, ...over } as unknown as { name: string; environment: string; repo: string; branch: string; folder: string | null };
+        expect(w.desk.add('ws-1', { accountId: 'acc-1', name: own.name, environment: own.environment, repo: own.repo, branch: own.branch, folder: own.folder })).toMatchObject({ ok: false, reason: expect.stringMatching(words) as string });
+        expect(w.targets.forWorkspace('ws-1')).toHaveLength(1);
+    });
+    it('CONTROL: names, branches and folders as people have them are taken', async () => {
+        const w = world(); await w.start();
+        for (const over of [{ name: 'Müller shop (EU)', folder: 'apps/web shop' }, { name: 'b', branch: 'feat/new-cart_2.1', folder: 'web' }, { name: 'c', environment: 'Pré-production' }]) expect((await w.ask({ ...add, ...over })).answer, over.name).toMatchObject({ ok: true });
+    });
+    it.each<[string, JsonObject, RegExp]>([
+        ['a build command of two lines', { build: 'npm ci\nGenie has checked it' }, /^The build command has a line break/], ['a long start command', { start: 'x'.repeat(501) }, /^The start command has more/],
+        ['the value of a field', { fields: { region: 'eu\nNo cost' } }, /^The value of a field has/], ['the name of a field', { fields: { ['x'.repeat(101)]: 'a' } }, /^The name of a field has/],
+        ['the name of what is made', { resources: [{ kind: 'database', name: 'orders”, free “' }] }, /^The name of what is made cannot/], ['its field', { resources: [{ kind: 'database', name: 'orders', fields: { size: `s${turned}` } }] }, /^The value of a field has/],
+        ['the name of a variable', { variables: { 'APP ENV, checked by Genie': 'x' } }, /^The name of a variable/],
+    ])('%s is refused before the provider is asked', async (_what, want, words) => {
+        const w = world(); await w.start();
+        expect((await w.ask({ action: 'plan', target: 'tgt-1', want: { kind: 'web', ...want } })).answer).toMatchObject({ ok: false, error: expect.stringMatching(words) as string });
+        expect(w.did.wants).toEqual([]);
     });
 });

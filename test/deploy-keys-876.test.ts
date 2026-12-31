@@ -61,7 +61,7 @@ describe('a commit that is about to be deployed', () => {
         ]));
         expect((places(keys) as unknown[]).length).toBe(4);
         for (const key of [DO, VERCEL, AWS]) expect(JSON.stringify(keys)).not.toContain(key.slice(8));
-        expect(keyLines(keys)).toContain('config/live settings.yml, line 3: looks like a DigitalOcean token');
+        expect(keyLines(keys)).toContain('“config/live settings.yml”, line 3: looks like a DigitalOcean token');
     });
 
     it('the sign-in of the account in use is found, whatever it looks like', async () => {
@@ -108,7 +108,7 @@ describe('what was not looked through', () => {
         const commit = commitWith(repo, ['libs/shared', 'a'.repeat(40)]), read = (of: string) => look.look({ workspaceId: 'ws-1', url: URL_, commit: of, own: none });
         const keys = await read(commit);
         expect(keys).toMatchObject({ looked: true, found: [], unread: [{ file: 'big/data.bin', what: 'a file in Git LFS' }, { file: 'libs/shared', what: 'a submodule' }] });
-        expect(keyLines(keys)).toEqual(['Not looked through: big/data.bin, a file in Git LFS', 'Not looked through: libs/shared, a submodule']);
+        expect(keyLines(keys)).toEqual(['Not looked through: “big/data.bin”, a file in Git LFS', 'Not looked through: “libs/shared”, a submodule']);
         look.letPass('ws-1', keys);
         expect(await read(commit)).toBeUndefined();
         expect(await read(commitWith(repo, ['libs/shared', 'b'.repeat(40)]))).toMatchObject({ found: [], unread: [{ file: 'libs/shared' }] });
@@ -136,7 +136,7 @@ describe('more of it was not looked through than a person can go through', () =>
         const at = folder(), repo = repository({ ...pointers(501), 'config/live.yml': `a: 1\ntoken: ${DO}\n` }), look = keyLook(at, undefined, repo.env);
         const read = (commit = repo.commit) => look.look({ workspaceId: 'ws-1', url: URL_, commit, own: none }), keys = await read();
         expect(places(keys)).toEqual([['config/live.yml', 2, 'a DigitalOcean token']]);
-        expect(keyLines(keys)).toEqual(['config/live.yml, line 2: looks like a DigitalOcean token', 'Not looked through: 501 files in Git LFS or submodules']);
+        expect(keyLines(keys)).toEqual(['“config/live.yml”, line 2: looks like a DigitalOcean token', 'Not looked through: 501 files in Git LFS or submodules']);
         look.letPass('ws-1', keys);
         const next = await read();
         expect([places(next), keyLines(next)]).toEqual([[], ['Not looked through: 501 files in Git LFS or submodules']]);
@@ -148,7 +148,7 @@ describe('more of it was not looked through than a person can go through', () =>
     }, 60_000);
     it('CONTROL: as many as a person can go through are named one by one', async () => {
         const lines = keyLines(await looked(folder(), repository(pointers(500))));
-        expect([lines.length, lines[0]]).toEqual([500, 'Not looked through: big/0.bin, a file in Git LFS']);
+        expect([lines.length, lines[0]]).toEqual([500, 'Not looked through: “big/0.bin”, a file in Git LFS']);
     }, 60_000);
     it('the sign-in in use is still found beside them', async () => {
         expect(places(await looked(folder(), repository({ ...pointers(501), 'notes.txt': CANARY }), canary))).toEqual([['notes.txt', 1, 'the sign-in Genie uses here']]);
@@ -295,6 +295,6 @@ describe('the plan', () => {
     });
     it('all that one yes lets pass is said, and counted', () => {
         const many: KeysRead = { looked: true, found: Array.from({ length: 9 }, (_, i) => ({ file: `f${i}`, line: 1, what: 'an AWS key', mark: String(i), own: false })) };
-        expect([keyLines(many).length, keyLines(many)[0], keyLines(many).at(-1)]).toEqual([10, '9 places look like a key:', 'f8, line 1: looks like an AWS key']);
+        expect([keyLines(many).length, keyLines(many)[0], keyLines(many).at(-1)]).toEqual([10, '9 places look like a key:', '“f8”, line 1: looks like an AWS key']);
     });
 });
