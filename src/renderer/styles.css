@@ -123,6 +123,32 @@
     white-space: normal;
 }
 
+/*
+ * The card of the changed files is as high as they are, and the column scrolls (Tynn #1719): with the package's `overflow: hidden` it shrinks to what
+ * is left and cuts off its own end, the buttons for the ticked files with it. `clip` keeps the round corners and does not let it shrink. Those
+ * buttons stay at the lower edge while the files go by under them, and a file reached with the keys stops above them.
+ */
+[data-repo-panel] [data-git-working-tree] {
+    overflow: clip;
+}
+[data-repo-panel] [data-git-working-tree] > footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    border-top: 1px solid var(--border-1);
+    background: var(--bg-0);
+}
+/* Beside the changes the list has a column of its own, which keeps its padding free under them: they go down by that much, or a file shows there. */
+@container (min-width: 42rem) {
+    [data-repo-panel] [data-git-working-tree] > footer {
+        bottom: -0.5rem;
+    }
+}
+[data-repo-body],
+[data-repo-body] > div:first-child {
+    scroll-padding-bottom: 4rem;
+}
+
 @layer components {
     :root button:focus-visible {
         outline: revert-layer;

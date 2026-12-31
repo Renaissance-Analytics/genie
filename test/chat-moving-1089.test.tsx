@@ -88,6 +88,20 @@ describe('carried while no run is up (the moment of a move, or a restart startin
     });
 });
 
+describe('kept because Claude Code did not start, or was ended over a plugin (Tynn #1541)', () => {
+    const over = { running: false, turnState: 'failed', failure: { reason: 'r', fixes: ['Restart'], start: { cause: 'unknown', words: 'w', said: [], ended: null, without: 'plugin' } } };
+    const html = (session: Record<string, unknown> | null) => renderToStaticMarkup(<ChatFlyout thread={chatThreadFrom({ ...detail(session ?? {}, 'carried'), ...(session === null ? { session: null } : {}) } as unknown as AgentDetail, 'a1', [], () => T0)} onSend={() => {}} onClose={() => {}} onRestartAndSend={() => {}} onSendAllKept={() => {}} onDiscardDraft={() => {}} onResolveQueued={() => Promise.resolve({ ok: true })} />);
+    it('the chat says that the start gives it to the agent, with one button to take it out; nothing to send, and nothing in red', () => {
+        const chat = html(over);
+        expect(chat).toContain('Kept. tynn gets it when you start it.');
+        expect(chat).toMatch(/data-action="remove-draft"[^>]*data-draft="r2"/);
+        for (const not of ['Not delivered', 'not delivered', 'Send all now', 'for you to send', 'data-chat-undelivered', 'withdraw-queued']) expect(chat).not.toContain(not);
+    });
+    it('after Genie itself was started anew it still waits, in the words of every such message', () => {
+        expect(html(null)).toContain('Waiting · sent when tynn is back');
+    });
+});
+
 describe('queued with no run up, its delivery row not here yet (the window in the moment of a move)', () => {
     it('waits — the next start delivers it — never "Not delivered"', () => {
         const d = { ...detail({}), session: null } as unknown as AgentDetail;

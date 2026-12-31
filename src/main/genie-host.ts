@@ -406,6 +406,9 @@ import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { PinStore, pinsOwnAnswers } from './pin-store.js';
+import { ModelServersHost, modelServersOwnAnswers } from './model-servers-host.js';
+import { ModelServers } from './model-servers.js';
+import { ServerRooms } from './server-rooms.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { contactsOwnAnswers, contactsPage } from './contacts-page.js';
 import { makeCouncil } from './council-maker.js';
@@ -722,6 +725,9 @@ async function main(): Promise<void> {
     // Before any agent comes back, and again while Genie runs (Tynn #1286).
     void chatDates.look();
     setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
+    const savedServers = new ModelServers({ file: join(runtime, 'model-servers.json'), secrets: keychain, backend: secrets.kind, log: say });
+    /** The model servers a person added (Tynn #1610): on this machine, whichever account is active. */
+    const modelServers = new ModelServersHost({ servers: savedServers, rooms: new ServerRooms({ servers: savedServers, folder: join(runtime, 'model-server-names'), log: say }) });
     // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
     const pins = await PinStore.open({
         home, log: say, agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
@@ -1983,6 +1989,8 @@ async function main(): Promise<void> {
                 ...councilsOwnAnswers(() => councilPageNow),
                 // What is pinned for the person (Tynn #1611).
                 ...pinsOwnAnswers(() => pins),
+                // The model servers a person added (Tynn #1610).
+                ...modelServersOwnAnswers(() => modelServers),
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
                 ...contactsOwnAnswers(() => contactsPort),
@@ -1994,6 +2002,7 @@ async function main(): Promise<void> {
             contacts: { onChange: (listener) => { contactChanges.add(listener); return () => { contactChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             pins: { onChange: (listener) => pins.onChange(listener) },
+            modelServers,
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
@@ -3035,6 +3044,7 @@ async function main(): Promise<void> {
             phase: (agentId, run, phase) => { lifecycleLog(`agent start owner=${agentId} run=${run} phase=${phase}`); },
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); kept.tell(); },
+            asks: (agentId, run, why) => { lifecycleLog(`agent start owner=${agentId} run=${run} asks under all tools: ${why}`); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
                 loadTold.agentEnded(agentId, run);
