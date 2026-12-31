@@ -1,5 +1,6 @@
 import { keyRefusedWords } from './account-key.js';
 import { restartingWords, type MoveAfter } from './account-move.js';
+import type { MoveHold } from './move-hold.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
 import { planSteps } from './agent-view.js';
@@ -22,7 +23,7 @@ import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
 import { outsideSender } from './outside-comms.js';
-import { continuesReply } from './whole-replies.js';
+import { continuesReply, joinThoughts } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
 import type { HelperEnd } from './helpers.js';
 import { isDeployCall, readRefusal, refusalLines, type DeployRefusal } from './deploy-refusal.js';
@@ -233,7 +234,7 @@ export interface ChatThreadView {
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string };
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -399,7 +400,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
-    const rows = joinCompactions(detail.rows), twice = saidTwice(rows), live = inTurnNow(detail.session);
+    const rows = joinThoughts(joinCompactions(detail.rows)), twice = saidTwice(rows), live = inTurnNow(detail.session);
     for (const row of rows) {
         const e = row.event;
         if (twice.has(row.id)) continue;
@@ -509,7 +510,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
                 : queued && detail.session?.turnState === 'idle' && detail.session.inTurn !== true ? { queuedForProvider: true } : {}),
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.
-            ...(queued && detail.session?.account?.movesTo && !detail.session.account.movesTo.whenQuiet && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
+            ...(queued && detail.session?.account?.movesTo && !detail.session.account.movesTo.whenQuiet && !detail.session.account.movesTo.holds && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
             ...(e.recoveredFrom ? { putBackFrom: e.recoveredFrom === 'codex' ? 'Codex' : 'Claude Code' } : {}),
             ...(e.attachments && e.attachments.length > 0 ? { attachments: e.attachments } : {}),
             ...(e.attachmentRefs && e.attachmentRefs.length > 0 ? { attachmentRefs: e.attachmentRefs } : {}), ...(waits ? { waiting: waits } : {}) });
@@ -660,7 +661,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}), ...(detail.session.account.movesTo.holds ? { holds: detail.session.account.movesTo.holds } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 
@@ -680,9 +681,9 @@ function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages:
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
     const said = lastAt(rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
     if (!works) {
-        // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this.
+        // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this. A move that its helpers hold is none yet: the message goes to the process it is in.
         if (account?.restarting === true) return { words: switchingTo(account.movesTo?.label ?? account.label), since: sent ?? said };
-        if (owed && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
+        if (owed && s.waitsForUpdate !== true && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet && !account.movesTo.holds) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
     }
     if (s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
     if (works) return { words: 'Working', since: lastAt(rows, (e) => e.kind === 'turn') };

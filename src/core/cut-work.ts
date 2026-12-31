@@ -23,7 +23,7 @@ import type { TimedEvent } from './stream-view.js';
  * Read from the run's own rows (this process's), nothing else; a subagent's own calls are not the agent's.
  */
 /** `owner`: the helper that started it, by id; absent = the agent itself. `known`: what an earlier asking saw of it, for the agent (core/bring-back.ts). */
-export interface CutSubagent { readonly id: string; readonly description: string | null; readonly owner?: string }
+export interface CutSubagent { readonly id: string; readonly description: string | null; readonly owner?: string; /** Its account's limit had ended it already: {@link limitedHelpers}. */ readonly limited?: true }
 export interface CutTask { readonly id: string; readonly kind: string; readonly description: string | null; readonly command: string | null; readonly owner?: string; readonly watch?: true; readonly known?: string }
 export interface CutJob { readonly id: string | null; readonly cron: string; readonly recurring: boolean; readonly prompt: string }
 export interface CutWork {
@@ -55,11 +55,33 @@ function oneShotFiresAt(cron: string, createdAt: number | null): number | null {
     return at;
 }
 
+/** How Claude Code words a helper's end whose own request the account refused (measured with 2.1.358, 2026-12-29). */
+const BY_LIMIT = /\berror type rate_limit\b|\bHTTP 429\b|\bhit your [^.\n]{0,40}\blimit\b/i;
+
+/**
+ * The helpers the account's limit ended, and nobody has dealt with (Tynn #1542): the refusal ends each one at its next request, as
+ * `failed`, a moment before the agent is moved for the same refusal. A turn of the agent's that went well after it ends that: it knew, and chose.
+ */
+export function limitedHelpers(rows: readonly TimedEvent[]): ReadonlySet<string> {
+    const out = new Set<string>();
+    for (const { event: e } of rows) {
+        if (e.kind === 'run' || e.kind === 'finished') out.clear();
+        if (e.kind !== 'notice' || !e.task || e.task.event === 'progress') continue;
+        const { taskId, event, status, summary } = e.task;
+        if (event !== 'started' && status === 'failed' && BY_LIMIT.test(summary ?? '')) out.add(taskId);
+        else if (event === 'started' || (status !== null && status !== 'failed')) out.delete(taskId);
+    }
+    return out;
+}
+
 export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
-    const shells = agentShells(rows);
+    const shells = agentShells(rows), refused = limitedHelpers(rows);
     const live = shells.running.filter((x) => !x.ambient && x.foreground !== true);
     const owner = (x: { owner?: string }): { owner?: string } => (x.owner === undefined ? {} : { owner: x.owner });
-    const subagents = live.filter((x) => x.kind === 'subagent').map((x) => ({ id: x.key, description: x.description, ...owner(x) }));
+    const subagents: CutSubagent[] = [
+        ...live.filter((x) => x.kind === 'subagent').map((x) => ({ id: x.key, description: x.description, ...owner(x) })),
+        ...shells.ended.filter((x) => x.kind === 'subagent' && x.state === 'failed' && !x.ambient && x.foreground !== true && refused.has(x.key)).map((x) => ({ id: x.key, description: x.description, ...owner(x), limited: true as const })),
+    ];
     const tasks = live.filter((x) => x.kind !== 'subagent').map((x) => ({ id: x.key, kind: x.kind, description: x.description, command: x.command, ...owner(x), ...(x.watch ? { watch: true as const } : {}) }));
     const owners = new Set(tasks.flatMap((t) => (t.owner !== undefined && !subagents.some((x) => x.id === t.owner) ? [t.owner] : [])));
     const over = [...owners].map((id) => ({ id, description: shells.ended.find((x) => x.key === id)?.description ?? null }));

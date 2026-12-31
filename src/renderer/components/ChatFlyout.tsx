@@ -1,6 +1,7 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { accountLine, type MoveAfter } from '../../core/account-move.js';
+import { accountLine, MOVE_NOW_TITLE, type MoveAfter } from '../../core/account-move.js';
+import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
 import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
@@ -94,7 +95,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
@@ -891,7 +892,7 @@ function ChatFlyoutBody({
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
                             <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
-                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
+                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account.holds ? { label: thread.account.label } : thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
                         </span>
                     ) : contextWords}
@@ -931,6 +932,13 @@ function ChatFlyoutBody({
                             Resume now
                         </HostButton>
                     ) : null}
+                </div>
+            ) : null}
+            {thread?.account?.holds && !thread.account.stays && !thread.account.restarting ? (
+                // The switch was taken, and what holds it (Tynn #1542): a row of its own, the words whole.
+                <div data-chat-account-holds="" role="status" title={accountLine(thread.account).title} className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-2)] px-4 py-1.5 text-[12px] text-[var(--fg-2)]">
+                    <span className="min-w-0 flex-1">{`${accountLine(thread.account).words}.`}</span>
+                    {onSwitchNow ? <HostButton action="accounts.move-now" of={thread.agentId} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={onSwitchNow}>Move now</HostButton> : null}
                 </div>
             ) : null}
             {thread?.activeOut ? (

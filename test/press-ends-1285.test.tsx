@@ -8,7 +8,8 @@ import { turnNamed } from '../src/core/agent-view.js';
 import { workspacePress } from '../src/core/feature-press.js';
 import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
 import { everyWorkspace, pressOver, type HostSays } from '../src/core/press-over.js';
-import type { LiveSession } from '../src/core/roster.js';
+import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { agentRowFor, type LiveSession } from '../src/core/roster.js';
 import { HostButton, hostSays, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { TurnStop } from '../src/renderer/components/TurnStop.js';
 
@@ -152,6 +153,31 @@ describe('a press the host never answered ends when the host shows its outcome',
         expect(pressOver(action, of('a'), now, now)).toBe(false);
         expect(pressOver(action, of('a'), before, {})).toBe(false);
         if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, of('b'), before, now)).toBe(false);
+    });
+
+    it('"Move now" refused because Genie is about to stop: that goes once it no longer is, and not before (Tynn #1542)', async () => {
+        const waits = (id: string, on: boolean) => ({ id, ...(on ? { waitsForUpdate: true as const } : {}) });
+        await says({ rows: [waits('x', true), waits('y', true)] });
+        await draw(<HostButton action="accounts.move-now" of={`t${n}`} run={() => Promise.resolve({ ok: false, reason: 'Genie is about to stop, so nothing was moved. Try again once it is back.' })}>Move now</HostButton>);
+        await press();
+        expect(refusals()).toHaveLength(1);
+        // One of them is stopped, the other still waits.
+        await says({ rows: [waits('x', false), waits('y', true)] });
+        await says({ accounts: [] });
+        expect(refusals()).toHaveLength(1);
+        await says({ rows: [waits('x', false), waits('y', false)] });
+        expect(refusals()).toHaveLength(0);
+        expect(button().disabled).toBe(false);
+        // Refused for another reason, with no update in sight: it stays until it is read.
+        await press();
+        await says({ rows: [waits('x', false)] });
+        expect(refusals()).toHaveLength(1);
+    });
+
+    it('and the row of each agent says that Genie waits to update', () => {
+        const live = { ...session({}), pendingApproval: null, waitsForUpdate: true } as LiveSession, agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
+        expect(agentRowFor(agent, live, () => 2_000).waitsForUpdate).toBe(true);
+        expect(agentRowFor(agent, { ...live, waitsForUpdate: undefined }, () => 2_000).waitsForUpdate).toBeUndefined();
     });
 
     it('what one part of the window passes on leaves what another said as it was', async () => {
