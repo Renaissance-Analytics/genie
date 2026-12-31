@@ -25,7 +25,7 @@ import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
 import { Flash } from './Flash.js';
-import { BAR_ACTION, TopBar } from './TopBar.js';
+import { BAR_ACTION, BAR_SQUARE, TopBar } from './TopBar.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import type { WorkspaceTabsProps } from './WorkspaceTabs.js';
 import { AgentPageTabs } from '../agent-tabs-context.js';
@@ -982,13 +982,12 @@ function AgentViewBody({
                             {/* RESTART — THE ONE (genie#1238): whenever it has a session, running or Broken; primary when Broken.
                                 It keeps the conversation, starts a Broken agent again and sends what it is owed. */}
                             {actions.restart ? (
-                                <HostButton action="agent.restart" of={agent.id} underWay={session?.starting === true || session?.account?.restarting === true} variant="ghost" size="xs" icon="rotate-ccw"
+                                <HostButton action="agent.restart" of={agent.id} underWay={session?.starting === true || session?.account?.restarting === true} variant={actions.openTerminal ? 'default' : 'ghost'} {...(actions.openTerminal ? { color: 'blue' as const } : {})} className={actions.openTerminal ? BAR_SQUARE : BAR_ACTION} size="xs" icon="rotate-ccw"
                                     type="button"
                                     data-action="restart"
                                     title="Restart — same conversation; anything not yet delivered to it is sent once it is up"
                                     run={() => ops.onRestart('graceful')}
                                     aria-label="Restart"
-                                    className={actions.openTerminal ? `${BAR_ACTION} bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)] hover:text-white` : BAR_ACTION}
                                 />
                             ) : null}
                             <HostMenu asks={[...menu.map((item) => askOf(item.id, agent.id, session?.startedAt)), ...(moveHeld && accountInMenu ? [{ action: 'accounts.move-now' as const, of: agent.id }] : [])]}>{({ busy }) => <Dropdown placement="bottom-end">
