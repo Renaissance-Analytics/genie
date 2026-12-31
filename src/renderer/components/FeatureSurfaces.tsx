@@ -281,7 +281,7 @@ export function FlowRow({ flow: f, workspaces, now, confirming, onAction, onAsk 
             </span></Acts>
             {f.inFlight?.pause ? (
                 <span data-flow-paused={f.id} className="flex basis-full items-center gap-2 pl-5 text-xs">
-                    <Badge color="amber" variant="soft" size="sm">{pausedWords(f.inFlight.pause.resumesAtMs, (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</Badge>
+                    <Badge color="amber" variant="soft" size="sm">{pausedWords(f.inFlight.pause.resumesAtMs)}</Badge>
                     <span className="text-[var(--fg-3)]">{f.inFlight.pause.agent} waits for its provider; the run keeps its place and goes on by itself.</span>
                     <Acts><ActButton size="xs" type="button" className="text-[13px]" ask={{ kind: 'flows.resumeLimit', flowId: f.id }} onAction={onAction}>Resume now</ActButton>
                     <Button size="xs" type="button" className="text-[13px]" disabled title="Switching the agent to another account comes with guided account switching">Switch account</Button></Acts>

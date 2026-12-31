@@ -1,5 +1,5 @@
 import { SOUND_CHOICES, soundFile, type AlertSound } from './alerts.js';
-import { clockAmPm } from './clock-words.js';
+import { timeOrDate } from './clock-words.js';
 import type { DeckItem } from './deck.js';
 import type { AccountHeadroom } from './headroom-board.js';
 
@@ -106,9 +106,9 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = { '5h': '5-hour', '7d': '
  * service gives none (Tynn issue #770: an account's label is often its email, and no address is drawn in Genie's UI) —
  * the provider rides on the notice as its logo instead.
  */
-export function limitAlertWords(f: LimitAlertFiring, accountName?: string): { title: string; body: string } {
+export function limitAlertWords(f: LimitAlertFiring, accountName?: string, nowMs: number = Date.now()): { title: string; body: string } {
     const window = WINDOW_WORDS[f.window] ?? f.window;
-    return { title: `${accountName ? `${accountName}: ` : ''}${f.usedPct}% of the ${window} window used`, body: `Passed your ${f.alert.thresholdPct}% alert. Resets ${clockAmPm(f.resetsAtMs)}.` };
+    return { title: `${accountName ? `${accountName}: ` : ''}${f.usedPct}% of the ${window} window used`, body: `Passed your ${f.alert.thresholdPct}% alert. Resets ${timeOrDate(f.resetsAtMs, nowMs)}.` };
 }
 
 /** What is armed: for each `account|window|alert`, the reset time of the window it fired in. */
@@ -208,7 +208,7 @@ export class LimitAlertService {
         const now = JSON.stringify(this.#watcher.snapshot());
         if (now !== this.#saved) { this.#saved = now; this.#o.save(this.#watcher.snapshot()); }
         for (const f of fired) {
-            const words = limitAlertWords(f);
+            const words = limitAlertWords(f, undefined, (this.#o.now ?? Date.now)());
             this.#o.emit({ kind: 'limit-alert', id: `${LIMIT_NOTICE_DECK_PREFIX}${f.alert.id}:${f.accountId}:${f.window}:${f.resetsAtMs}`, at: (this.#o.now ?? Date.now)(), expiresAtMs: f.resetsAtMs, alertId: f.alert.id, sound: f.alert.sound, provider: f.provider, ...words });
         }
     }

@@ -157,7 +157,7 @@ export const StreamRow = memo(function StreamRow({ row, selected, live = false, 
                     // worst reading experience in agent UIs.
                     // In a narrow column a line holds too few letters: two, once it has stopped growing (Tynn #1297).
                     // An edited file (Tynn #1306): the folder gives way to its end; the name does not, it takes a second line first.
-                    row.fileAt !== undefined ? 'flex' : row.clamp ? (live || expanded ? 'truncate' : 'truncate @max-[520px]/work:line-clamp-2 @max-[520px]/work:whitespace-normal @max-[520px]/work:[overflow-wrap:anywhere]') : 'whitespace-pre-wrap',
+                    row.fileAt !== undefined ? 'flex' : row.clamp ? (live || expanded ? 'truncate' : 'truncate @max-[520px]/work:line-clamp-2 @max-[520px]/work:whitespace-normal @max-[520px]/work:[overflow-wrap:anywhere]') : 'whitespace-pre-wrap [overflow-wrap:anywhere]',
                 ]
                     .filter(Boolean)
                     .join(' ')}
