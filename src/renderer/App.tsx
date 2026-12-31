@@ -2745,7 +2745,7 @@ function DesktopApp({ bridge }: AppProps) {
         // What a chip names (Tynn issue #771): read now, so an agent the roster learned after its cue was kept is named too.
         names: {
             agents: Object.fromEntries((snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents).map((a) => [a.id, a.name])),
-            workspaces: Object.fromEntries((snapshot.workspaces ?? []).map((w) => [w.id, w.name ?? w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.id])),
+            workspaces: Object.fromEntries([...(snapshot.hibernatedWorkspaces ?? []), ...(snapshot.workspaces ?? [])].map((w) => [w.id, w.name ?? w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.id])),
         },
         // Opening a chip goes to what it is about and clears NOTHING (Tynn #1118, the owner: a click that cleared the red shield
         // and showed nothing). Only its × clears it; arriving at a workspace still sees what happened there (seeRoute).
