@@ -2604,7 +2604,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             ) : null}
                             {active === 'keyboard' ? <GenieHotkeys values={values} onAction={onAction} /> : null}
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
-                            {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
+                            {active === 'tynn' ? <SetSection title="Tynn" desc={endedIn(data.integrations) ? 'Your Tynn account on this computer.' : 'Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.'} data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
@@ -3187,6 +3187,10 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
  * One button opens Tynn in the browser; the host is shown; the code comes back by itself (genie://) or is pasted. The
  * link stays on screen for a machine without a browser. There is no token to type. Signed in: who, and Sign out.
  */
+/** Tynn ended the sign-in here (Tynn #1587): "optional" beside that reads as if nothing were missing (Tynn #1574). */
+const endedIn = (integrations: FeatureData['integrations']): boolean => integrations != null && !integrations.tynn.user && Boolean(integrations.tynn.ended);
+const UNTIL_SIGNED_IN = 'Until you sign in again, your Tynn projects and issues are not shown here, and your other computers cannot be reached. Everything else works as before.';
+
 function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
     const tooOldView = useContext(TynnTooOldContext);
     const tooOld = tynn.tooOld ?? tooOldView.tooOld;
@@ -3206,7 +3210,7 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
                 </div>
             ) : (
                 <>
-                    <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
+                    <span className="text-[var(--fg-3)]">{tynn.ended ? UNTIL_SIGNED_IN : 'Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.'}</span>
                     {waits ? <span data-tynn-waiting="" role="status">{WAITS_FOR_BROWSER}</span> : null}
                     <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>{waits ? 'Open Tynn again' : 'Open Tynn in your browser'}</ActButton></div>
                     <TynnSignInByHand url={tynn.signInUrl} onAction={onAction} />
