@@ -82,7 +82,7 @@ describe('what an agent may do as the rules come', () => {
     });
     it('a redeploy that changes the bill, or whose price is not known, asks and says why', () => {
         expect(agent(doing('deploy', { bill: usd('0.01') }))).toEqual({ cls: 'approval', why: 'The rules here: ask before changing the bill by more than $0.00.' });
-        expect(agent(doing('deploy', { bill: { ...NOTHING, notKnown: true } }))).toEqual({ cls: 'approval', why: 'The rules here: ask before anything whose price is not known.' });
+        expect(agent(doing('deploy', { bill: { ...NOTHING, notKnown: true } }))).toEqual({ cls: 'approval', why: 'The rules here: ask before anything whose price is not known or may be stale.' });
     });
 });
 

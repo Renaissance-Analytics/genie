@@ -21,7 +21,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 
 const NOW = Date.UTC(2026, 11, 30), SECRET = 'postgres://shop:hunter-two@db';
 const person = { kind: 'person' } as const, atlas: AuditActor = { kind: 'agent', name: 'atlas', workspace: 'ws-1' };
-const free: StepPrice = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'the provider', asOf: '2026-12-30' };
+const free: StepPrice = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'the provider', asOf: '2026-12-30' };
 const APP: ProviderRef = { id: 'app-1', kind: 'app', name: 'shop' };
 const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
 const again = (commit: string): Want => ({ kind: 'deploy', commit });
@@ -108,6 +108,12 @@ async function waiting(w: ReturnType<typeof world>, want: Want = spec(), values?
 }
 
 describe('from a want to what waits', () => {
+    it.each([['of 61 days ago', new Date(NOW - 61 * 86_400_000).toISOString()], ['of a date nobody can read', 'spring'], ['of a date still to come', new Date(NOW + 2 * 86_400_000).toISOString()]])('a price of 0 %s lets nothing go alone: it asks, and says that it is about the price', async (_when, asOf) => {
+        const w = world({ steps: () => [step('deploy', { kind: 'app', name: 'shop' }, { price: { ...free, asOf } as StepPrice })] }), { item } = await waiting(w, again('c-2'));
+        expect(item()!.why).toBe('The rules here: ask before anything whose price is not known or may be stale.');
+        expect(w.cloud.sent).toEqual([]);
+    });
+
     it('CONTROL: an agent deploys again at no cost: it goes alone, and is written down as the agent\'s', async () => {
         const w = world(), runner = await w.start();
         expect((await runner.propose(ask(again('c-2')))).kind).toBe('running');

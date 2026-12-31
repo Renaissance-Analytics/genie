@@ -25,7 +25,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 const NOW = Date.UTC(2026, 11, 30);
-const costs = (monthly: string | null, over: Partial<Extract<StepPrice, { known: true }>> = {}): StepPrice => ({ known: true, monthly: monthly === null ? null : { amount: monthly, currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'The price list of DigitalOcean', asOf: '2026-12-30', ...over });
+const costs = (monthly: string | null, over: Partial<Extract<StepPrice, { known: true }>> = {}): StepPrice => ({ known: true, monthly: monthly === null ? null : { amount: monthly, currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'The price list of DigitalOcean', asOf: '2026-12-30', ...over });
 const open: StepPrice = { known: false, why: 'x', pricesUrl: 'https://cloud.example/prices' };
 const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], price: StepPrice, over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price, ...over });
 const STEPS = [
