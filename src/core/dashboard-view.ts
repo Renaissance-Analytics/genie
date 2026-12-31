@@ -77,6 +77,8 @@ export interface AgentRow {
     coming?: ComingAgent | null | undefined;
     /** The person stopped it (Tynn #1771): only the person starts it again. Absent = not so, or an older Genie does not say it. */
     stoppedByYou?: true | undefined;
+    /** It has had no run since Genie was opened (Tynn #1771), as its page and its chat say. Absent = it had one, or an older Genie does not say it. */
+    notStarted?: true | undefined;
     /** Its last run is not over yet, or left programs running, which `left` names (Tynn #1771). Absent = it is over, or an older Genie does not say it. */
     ending?: { readonly left?: string } | undefined;
     /** When the run it has now began (Tynn #1771): it runs, and can be stopped. Absent = no run, or an older Genie does not say it. */
@@ -247,10 +249,15 @@ export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'work
     return workingInBackground(row) ? 'working' : row.state;
 }
 
-/** The state whose colour a row has: its own, except that one the person stopped is grey (Tynn #1771): nothing went wrong there. */
+/** It does not work, and nothing went wrong (Tynn #1771): never started, or only its turn was stopped and it still runs. */
+const atRest = (row: AgentRow): boolean => row.notStarted === true || row.runSince !== undefined;
+
+/** The state whose colour a row has: its own, except that a stopped one is grey where nothing went wrong (Tynn #1771). Red is for one that ended by itself. */
 export function colourState(row: AgentRow): AgentState {
-    const phase = row.stoppedByYou === true ? standing(row)?.phase : undefined;
-    return phase === 'stopped-by-you' || phase === 'ending' ? 'sleeping' : shownState(row);
+    if (row.state !== 'stopped') return shownState(row);
+    const phase = standing(row)?.phase;
+    const calm = phase === undefined ? atRest(row) : phase === 'stopped-by-you' || (phase === 'ending' && row.stoppedByYou === true);
+    return calm ? 'sleeping' : shownState(row);
 }
 
 export interface StatusCell {
@@ -275,7 +282,7 @@ export function statusOf(row: AgentRow): StatusCell {
     // ABOUT TO START BY ITSELF, or could not (Tynn #1164): the host's own words, and no error for one that only waits.
     const stands = standing(row);
     if (stands) return comingStatus(stands).cell;
-    if (row.state === 'stopped') return { word: 'Stopped', detail: null, tone: 'bad' };
+    if (row.state === 'stopped') return { word: row.notStarted === true ? 'Not started' : 'Stopped', detail: null, tone: atRest(row) ? 'muted' : 'bad' };
     if (row.fidelity === 'remote') {
         return { word: 'Unreachable', detail: row.reason, tone: 'muted' };
     }

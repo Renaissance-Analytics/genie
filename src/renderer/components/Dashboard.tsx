@@ -309,7 +309,8 @@ const STOP_LOOK = 'size-6 shrink-0 p-0 [&_svg]:size-2.5 [&_svg]:fill-current [&_
 function StopCell({ row, running, onStop, onStart }: { row: AgentRow; running: boolean; onStop?: ((id: string) => unknown) | undefined; onStart?: ((id: string) => unknown) | undefined }) {
     const cell = useRef<HTMLDivElement>(null), here = useRef(false), since = useRef<number | null>(null);
     const stops = onStop !== undefined && (running || (row.state === 'stopped' && !row.coming && row.ending?.left !== undefined));
-    const starts = !stops && onStart !== undefined && row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && !row.ending;
+    // Whoever or whatever ended it. One that starts this moment needs none.
+    const starts = !running && !stops && onStart !== undefined && row.state === 'stopped' && row.coming?.now !== true && !row.ending;
     useLayoutEffect(() => {
         since.current = starts ? performance.now() : null;
         if (starts && here.current && (document.activeElement === document.body || document.activeElement === null)) cell.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -337,7 +338,7 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
-    /** Ends it (Tynn #1771); starts one the person stopped. Absent = this window may not. */
+    /** Ends it (Tynn #1771); starts one that does not run. Absent = this window may not. */
     onStop?: ((id: string) => unknown) | undefined;
     onStart?: ((id: string) => unknown) | undefined;
     workspaceName: string;
@@ -586,7 +587,7 @@ export interface DashboardProps {
     onFix?: ((route: FixRoute) => unknown) | undefined;
     /** Ends an agent, whatever it does (Tynn #1771). Absent = this window may not, and no row has a place for it. */
     onStopAgent?: ((agentId: string) => unknown) | undefined;
-    /** Starts one the person stopped, at the same place. */
+    /** Starts one that does not run, at the same place. */
     onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** Any other fix is on the agent's page. Absent = its chat. */
     onOpenAgentPage?: ((agentId: string) => void) | undefined;

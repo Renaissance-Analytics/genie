@@ -290,6 +290,7 @@ export function agentRowFor(
         signedOut: session?.signedOut === true,
         ...(session?.keyRefused ? { keyRefused: session.keyRefused } : {}),
         accountPaused: session?.accountPaused ?? null,
+        ...(session === null ? { notStarted: true as const } : {}),
         ...(session?.running && session.startedAt !== null ? { runSince: session.startedAt } : {}),
         ...(session?.waitsForUpdate ? { waitsForUpdate: true as const } : {}),
         ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(session.account.movesTo.withWork ? { withWork: true as const } : {}), ...(session.account.movesTo.holds ? { holds: session.account.movesTo.holds } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),

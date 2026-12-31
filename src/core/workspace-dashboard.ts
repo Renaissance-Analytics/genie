@@ -116,7 +116,7 @@ export function workspaceDashboard(input: {
             fidelity: row.fidelity,
             state: shownState(row),
             ...(colourState(row) !== shownState(row) ? { dot: colourState(row) } : {}),
-            word: stopped && row.stoppedByYou !== true ? 'Stopped' : status.word,
+            word: stopped && row.stoppedByYou !== true && row.notStarted !== true ? 'Stopped' : status.word,
             tone: stopped ? 'muted' : status.tone,
             stopped,
             inState: feed && feed.since !== null && !stopped ? ageOf(feed.since, now) : null,
