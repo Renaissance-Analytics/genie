@@ -61,7 +61,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
             // As the mail wake does: what lands starts its agent once, if it may, and reaches one that runs.
             send: async (mail) => { const had = inbox.keptAs(mail.key) !== null; await send(mail); if (!had) { if (world.up.has(mail.to)) await take(mail.to); else await start(mail.to); } },
             remove: async () => {}, log: (line) => { world.logs.push(line); },
-            asking: { receipt: (key) => inbox.keptAs(key), why, start, free: async (id) => (world.free ? world.free(id) : false) },
+            now: () => world.now, asking: { receipt: (key) => inbox.keptAs(key), why, start, free: async (id) => (world.free ? world.free(id) : false) },
         });
         const me = { councils, notices, stop: () => { notices.stop(); councils.close(); } };
         running.push(me);
