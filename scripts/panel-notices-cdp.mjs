@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
 const WIN = process.platform === 'win32', WIDTH = Number(process.argv[2]), OUT = resolve('ci-out/panel-notices-1643', String(WIDTH)), PORT = 9603, INSPECT = 9604, sessions = [], checks = [];
@@ -105,6 +105,7 @@ try {
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: genie, GENIE_PAGE_PROBE: '1', GENIE2_CLAUDE_BINARY: stub };
     for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[key];
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
+    seedWhatsNewSeen(genie); // it would open late, over the page
     const seeded = json(join(runtime, 'agents.json')) ?? [], first = seeded.find((a) => a.name === 'atlas' && a.provider === 'claude');
     demand(first, 'the seeded claude agent');
     const agents = NAMES.map((name, i) => ({ ...first, id: `agent_${`a1b2c3e${i}`.repeat(4)}`, name, threadId: THREADS[i] })), lyra = agents[1];
