@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ALIVE_FILE, CRASH_LOOP_MS } from '../src/core/safe-mode.js';
 import { bannerWords } from '../src/core/safe-mode-start.js';
 import { RESUME_AFTER_SUDDEN_END } from '../src/core/upgrade-drain.js';
-import { MachineReport } from '../src/main/managed-machine.js';
+import { MachineReport, machineTynnCalls } from '../src/main/managed-machine.js';
 import { startBeat } from '../src/main/safe-mode-beat.js';
 import { SafeMode } from '../src/main/safe-mode-host.js';
 import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
@@ -214,6 +214,66 @@ describe('what Tynn is told (Tynn #1650)', () => {
         killed(dir, T0 + MIN, ['a'], []);
         expect(open(dir, T0 + 2 * MIN).suddenEnds()!.order).toBe(T0 + 2 * MIN);
     });
+    /** Tynn as it takes them: no order and no time from more than 5 minutes ahead of its own clock, and what is not later than what it has is answered as taken and dropped. */
+    const tynn = (clock: { tynn: number }) => {
+        const has: { order: number; safeMode: boolean; ends: readonly number[] }[] = [], waits: Array<() => void> = [];
+        const report = (mode: SafeMode, beforeAnswer = () => {}) => new MachineReport({
+            workstationId: () => 'w', what: () => mode.suddenEnds()!, schedule: (_ms, fn) => { waits.push(fn); return () => { waits.splice(waits.indexOf(fn), 1); }; },
+            say: async (_id, ends) => {
+                if (Math.max(ends.order, ...ends.ends) > clock.tynn + 5 * MIN) return false;
+                if (ends.order > (has.at(-1)?.order ?? 0)) has.push(ends);
+                beforeAnswer();
+                mode.told(ends.order);
+                return true;
+            },
+        });
+        return { has, waits, report };
+    };
+    /** A cloud workstation in safe mode whose clock can be set. */
+    const inSafeMode = (clock: { here: number }) => {
+        const dir = folder();
+        killed(dir, clock.here - 3 * MIN, ['a'], []); killed(dir, clock.here - 2 * MIN, ['a'], []);
+        return { dir, mode: SafeMode.open(dir, { now: () => clock.here, pid: 1, unattended: true }) };
+    };
+    it('its clock was ahead, Tynn took that, and the clock is set back behind Tynn’s: leaving safe mode still reaches the owner, after a restart too', async () => {
+        for (const restart of [false, true]) {
+            const clock = { tynn: T0, here: T0 + 4 * MIN }, t = tynn(clock), { dir, mode } = inSafeMode(clock);
+            t.report(mode).check(); await settle();
+            expect(t.has.map((e) => [e.order, e.safeMode])).toEqual([[T0 + 4 * MIN, true]]); // CONTROL: it was taken
+            clock.here = T0 - 2 * MIN;
+            if (restart) mode.writeCleanExit('SIGTERM');
+            const now = restart ? SafeMode.open(dir, { now: () => clock.here, pid: 1, unattended: true }) : mode;
+            now.leave(); t.report(now).check(); await settle();
+            expect(t.has.at(-1)).toMatchObject({ order: T0 + 4 * MIN + 1, safeMode: false });
+            expect(t.waits).toEqual([]);
+        }
+    });
+    it('its clock was so far ahead that Tynn took nothing: once it is set right the same thing is said with an order and times of now, and what comes after it too', async () => {
+        const clock = { tynn: T0, here: T0 + 60 * MIN }, t = tynn(clock), { dir, mode } = inSafeMode(clock);
+        t.report(mode).check(); await settle();
+        expect([t.has, t.waits.length]).toEqual([[], 1]); // CONTROL: it was refused
+        clock.tynn = clock.here = T0 + MIN;
+        t.waits.shift()!(); await settle();
+        expect(t.has.map((e) => [e.order, e.safeMode])).toEqual([[T0 + MIN, true]]);
+        expect(JSON.parse(readFileSync(join(dir, 'safe-mode.json'), 'utf8'))).toMatchObject({ changedAt: T0 + MIN, toldOrder: T0 + MIN });
+        expect(t.has.at(-1)!.ends).toEqual([T0 + MIN, T0 + MIN]);
+        mode.leave(); t.report(mode).check(); await settle();
+        expect(t.has.at(-1)).toMatchObject({ order: T0 + MIN + 1, safeMode: false });
+    });
+    it('it changed, and its clock was set back, while Tynn was still answering: the change is said with an order after the one Tynn took', async () => {
+        const clock = { tynn: T0, here: T0 + 4 * MIN }, t = tynn(clock), { mode } = inSafeMode(clock);
+        t.report(mode, () => { clock.here = T0 - 2 * MIN; mode.leave(); }).check(); await settle();
+        expect(t.has.map((e) => [e.order, e.safeMode])).toEqual([[T0 + 4 * MIN, true], [T0 + 4 * MIN + 1, false]]);
+    });
+    it('only what Tynn really took counts as told: not a Tynn that does not know this machine, nor one that refused it', async () => {
+        const told = async (status: number) => {
+            let took = false;
+            const calls = machineTynnCalls({ tynnHost: 'https://tynn.test', workstationId: 'w', authHeader: () => 'x', fetch: async () => new Response(null, { status }) });
+            await calls.suddenEnds({ order: 1, safeMode: false, ends: [] }, () => { took = true; });
+            return took;
+        };
+        expect([await told(204), await told(404), await told(422)]).toEqual([true, false, false]);
+    });
     it('a person’s own computer tells nothing, and its record is as before', () => {
         const dir = folder();
         const mode = killed(dir, T0, ['a'], [], false);
@@ -260,7 +320,7 @@ describe('wired in genie-host', () => {
         expect(start).toContain("resume ? { text: goOn, by: 'genie' } : undefined");
     });
     it('Tynn is told by a cloud workstation only, at its start and at each change', () => {
-        expect(host).toMatch(/if \(managed\) \{\n\s+const endsReport = new MachineReport\([^\n]*safeMode\.suddenEnds\(\)[^\n]*\.suddenEnds\(ends\)[^\n]*\n\s+safeMode\.onChange\(\(\) => \{ endsReport\.check\(\); \}\);\n\s+endsReport\.check\(\);/);
+        expect(host).toMatch(/if \(managed\) \{\n\s+const endsReport = new MachineReport\([^\n]*safeMode\.suddenEnds\(\)[^\n]*\.suddenEnds\(ends, \(\) => \{ safeMode\.told\(ends\.order\); \}\)[^\n]*\n\s+safeMode\.onChange\(\(\) => \{ endsReport\.check\(\); \}\);\n\s+endsReport\.check\(\);/);
     });
     it('the window tells the banner which machine it is on', () => {
         expect(readFileSync('src/renderer/Shell.tsx', 'utf8')).toMatch(/<SafeModeBanner\n\s+view=\{snapshot\.safeMode\}\n\s+machine=\{remote\?\.host\}/);
