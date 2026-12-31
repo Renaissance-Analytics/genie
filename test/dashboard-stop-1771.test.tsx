@@ -184,8 +184,7 @@ describe('Stopped by you', () => {
 
     it('one that ended by itself, or never started, has the same Start, with the same guard; not one that runs, is starting now or still ends', async () => {
         const h = held(), all = [stoppedRow('ended'), stoppedRow('fresh', { notStarted: true }), stoppedRow('soon', { coming: { phase: 'starting', words: 'Soon.' } }), stoppedRow('now', { coming: { phase: 'starting', words: 'Now.', now: true } }), stoppedRow('ending', { ending: {} }), row('turn', { state: 'stopped' })];
-        // With no Stop to press either: a window that may only start.
-        everyRow(); await board(all, { onStartAgent: h.ask });
+        everyRow(); await board(all, { onStopAgent: () => undefined, onStartAgent: h.ask });
         expect(all.map((r) => start(r.id) !== null)).toEqual([true, true, true, false, false, false]);
         // It ends under the pointer that was on its Stop: that click is not for Start.
         await board([row('dies')], { onStopAgent: () => undefined, onStartAgent: h.ask });

@@ -548,6 +548,8 @@ try {
     }
     // THE ONE THAT ENDED BY ITSELF IS STARTED FROM ITS ROW (Tynn #1771), with a real click.
     await sizeBoard(1130);
+    // A Start that has just come takes no click for half a second (the one meant for the Stop in its place); a person is slower than that.
+    await sleep(700);
     const again = await ev([(id) => { const r = document.querySelector(`[data-start-agent="${id}"]`)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, fell.id]);
     if (again) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: again.x, y: again.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
     const upAgain = await waitFor(`${fell.name} runs again`, [(id) => document.querySelector(`[data-stop-agent="${id}"]`) !== null, fell.id], 30_000), itsPrograms = programsOf(fell.id);
