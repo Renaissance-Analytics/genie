@@ -100,6 +100,17 @@ describe('the other lockfiles of the three', () => {
     it('a package under another name is the package it is', () => {
         expect(uses(folder({ 'package.json': { name: 'shop', dependencies: { knob: 'npm:@kit/button@^2', plain: 'npm:tiny-colour' } } }))).toMatchObject({ 'npm:@kit/button': 'app/package.json', 'npm:tiny-colour': 'app/package.json' });
     });
+    it.each([
+        ['package-lock.json', { lockfileVersion: 3, packages: { 'node_modules/@kit/dialog': { dependencies: { knob: 'npm:@kit/button@^2', chip: '1' } }, 'node_modules/knob': { name: '@kit/button', version: '2.0.0' }, 'node_modules/chip': { version: '1.0.0' } } }],
+        ['package-lock.json', { lockfileVersion: 1, dependencies: { '@kit/dialog': { version: '1.0.0', requires: { knob: 'npm:@kit/button@^2', chip: '1' } }, knob: { version: 'npm:@kit/button@2.0.0' }, chip: { version: '1.0.0' } } }],
+        ['yarn.lock', '"@kit/dialog@^1":\n  version "1.0.0"\n  dependencies:\n    knob "npm:@kit/button@^2"\n    chip "1"\n\nchip@1:\n  version "1.0.0"\n\n"knob@npm:@kit/button@^2":\n  version "2.0.0"\n'],
+        ['yarn.lock', '"@kit/dialog@npm:^1":\n  version: 1.0.0\n  dependencies:\n    knob: "npm:@kit/button@^2"\n    chip: "npm:1"\n\n"chip@npm:1":\n  version: 1.0.0\n\n"knob@npm:@kit/button@^2":\n  version: 2.0.0\n  resolution: "@kit/button@npm:2.0.0"\n'],
+        ['pnpm-lock.yaml', "lockfileVersion: '9.0'\nsnapshots:\n  '@kit/dialog@1.0.0':\n    dependencies:\n      knob: '@kit/button@2.0.0'\n      chip: 1.0.0(@kit/theme@1.0.0)\n  chip@1.0.0(@kit/theme@1.0.0): {}\n  '@kit/button@2.0.0': {}\n"],
+        ['pnpm-lock.yaml', "lockfileVersion: 5.4\npackages:\n  /@kit/dialog/1.0.0:\n    dependencies:\n      knob: /@kit/button/2.0.0\n      chip: 1.0.0\n  /chip/1.0.0: {}\n  /@kit/button/2.0.0: {}\n"],
+        ['bun.lock', '{ "packages": { "@kit/dialog": ["@kit/dialog@1.0.0", "", { "dependencies": { "knob": "npm:@kit/button@^2", "chip": "1" } }, "x"], "knob": ["@kit/button@2.0.0", "", {}, "x"], "chip": ["chip@1.0.0", "", {}, "x"] } }'],
+    ] as const)('%s: one that came with another under another name is the package it is (CONTROL: chip has its own)', (file, lock) => {
+        expect(uses(folder({ 'package.json': manifest, [file]: lock }))).toEqual({ 'npm:@kit/dialog': 'app/package.json', 'npm:@kit/button': `app/${file} through @kit/dialog`, 'npm:chip': `app/${file} through @kit/dialog` });
+    });
     it('lists of requirements in a folder of that name, and no other text there or elsewhere', async () => {
         const r = await readUses(workspace({ 'requirements/base.txt': 'kit-mail\n', 'requirements/README.md': 'kit-docs\n', 'notes/base.txt': 'kit-notes\n' }));
         expect(uses(r)).toEqual({ 'pypi:kit-mail': 'requirements/base.txt' });
@@ -146,6 +157,12 @@ describe('a workspace', () => {
         expect(uses(r)).toEqual({ 'npm:@kit/button': 'repos/site/package.json', 'npm:@kit/table': 'repos/site/packages/admin/package.json', 'pypi:kit-mail': 'code/jobs/requirements.txt', 'composer:kit/queue': 'repos/extra/composer.json' });
         expect(r.makes.map((m) => m.name).sort()).toEqual(['admin', 'shop/extra', 'site']);
         expect(r.unread).toEqual([]);
+    });
+
+    it('a package in a folder called build, dist or vendor is one of the repository’s; what was built or installed beside a manifest is not', async () => {
+        const made = Object.fromEntries(['build', 'dist', 'vendor'].flatMap((n) => [[`packages/${n}/package.json`, { name: `@kit/${n}` }], [`site/${n}/package.json`, { name: `copy-${n}` }]]));
+        const r = await readUses(workspace({ ...made, 'site/package.json': { name: 'site' }, 'packages/node_modules/x/package.json': { name: 'x' } }));
+        expect(r.makes.map((m) => m.name).sort()).toEqual(['@kit/build', '@kit/dist', '@kit/vendor', 'site']);
     });
 
     it('one that is a repository itself', async () => {

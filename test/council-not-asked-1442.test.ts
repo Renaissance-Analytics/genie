@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PRESETS } from '../src/core/council/index.js';
 import { notAskedWords, type Unasked } from '../src/core/council-unasked.js';
@@ -9,6 +10,7 @@ import { CouncilNotices, councilMailer } from '../src/main/council-notices.js';
 import type { CouncilOwner, NewWorkflow } from '../src/main/council-store.js';
 import { HostCouncils } from '../src/main/host-councils.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { runtimeDir } from '../src/main/paths.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
 import { caller, charter, councilPageRig, endCouncilRigs, PERSON, PROPOSAL } from './helpers/council-page-rig.js';
 import { rmHomeSync } from './helpers/mail.js';
@@ -63,6 +65,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
             remove: async () => {}, log: (line) => { world.logs.push(line); },
             now: () => world.now, asking: { receipt: (key) => inbox.keptAs(key), why, start, free: async (id) => (world.free ? world.free(id) : false) },
         });
+        councils.looks = (id, ref) => notices.look(id, ref);
         const me = { councils, notices, stop: () => { notices.stop(); councils.close(); } };
         running.push(me);
         return me;
@@ -75,7 +78,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
     const as = (n: string) => ({ agent: `agent-${n}`, workspaceId: `ws-${n}` });
     const pass = async (after = 0): Promise<void> => { world.now += after; await genie.notices.tick(); };
     return {
-        world, inbox, council, store, pass,
+        home, world, inbox, council, store, pass,
         propose: async () => { const { ref } = await genie.councils.forAgents.propose(as('a'), council.id, PROPOSAL as never); await pass(); return ref; },
         vote: async (n: string, ref: string, more: object = {}) => {
             const { number: round, digest } = store().round(council.id, ref)!;
@@ -90,8 +93,15 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
         restart: () => { genie.stop(); genie = open(); },
         close: (n: string) => { world.up.delete(`agent-${n}`); },
         verify: () => store().verify(),
+        /** The councils' own file, read or changed while no Genie has it open. */
+        file: <T>(run: (db: DatabaseSync) => T): T => { genie.stop(); const db = new DatabaseSync(join(runtimeDir(home), 'councils.db')); try { return run(db); } finally { db.close(); genie = open(); } },
     };
 }
+type Kept = { type: string; body: Record<string, any> };
+const events = (db: DatabaseSync): Kept[] => (db.prepare('SELECT text FROM events ORDER BY seq').all() as { text: string }[]).map((r) => JSON.parse(r.text) as Kept);
+/** Every event Genie 2 beta.70 can read: with any other in the log it stops all councils of the computer. */
+const KNOWN_TO_BETA_70 = ['council.created', 'council.steward', 'charter.set', 'workflow.set', 'member.admitted', 'member.updated', 'member.suspended', 'member.restored', 'member.removed', 'proposal.created', 'proposal.awaiting_owner',
+    'proposal.withdrawn', 'ruling.recorded', 'proposal.decided', 'owner.noted', 'round.opened', 'round.extended', 'round.closed', 'ballot.recorded'];
 
 const text = (item: DeckItem): string => [item.title, ...(item.lines ?? []).map((l) => `${l.label ?? ''}: ${l.text}`), item.why ?? ''].join('\n');
 
@@ -307,6 +317,95 @@ describe('members who wait for a free place', () => {
         for (let i = 0; i < 6; i += 1) await r.pass(30_000);
         expect(r.store().told()).toBe(before);
         expect(r.deadline(ref)).toBe('2026-12-04T10:00:00Z');
+    });
+});
+
+describe('what is kept of who was not asked', () => {
+    it('AN OLDER GENIE CAN READ IT: no event it does not know, and the round as it was opened', async () => {
+        const r = await rig({ places: 4 });
+        const ref = await r.propose();
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 5;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+        await r.pass(2 * HOUR);
+        expect(r.reason(ref)).toBe('not_asked');
+        const { types, round } = r.file((db) => ({ types: events(db).map((e) => e.type), round: db.prepare('SELECT opened_at, closes_at, result FROM rounds').get() as { opened_at: string; closes_at: string; result: string } }));
+        expect(types.filter((t) => !KNOWN_TO_BETA_70.includes(t))).toEqual([]);
+        expect(Date.parse(round.closes_at) - Date.parse(round.opened_at)).toBe(72 * HOUR);
+        // Its page and its mail have words for this one, and none for `not_asked`.
+        expect(JSON.parse(round.result)).toMatchObject({ state: 'escalated', reason: 'no_quorum' });
+        expect([r.reason(ref), await r.verify()]).toEqual(['not_asked', { ok: true }]);
+    });
+
+    it('THE SIGNED END OF THE ROUND says who was not asked and why, who was asked late and until when it could answer, and when it really closed', async () => {
+        const r = await rig({ places: 4 });
+        const ref = await r.propose();
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 5;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        await r.pass(2 * HOUR);
+        const { body } = r.file((db) => events(db).find((e) => e.type === 'round.closed')!), asked = START + 70 * HOUR + 3 * MINUTE;
+        const at = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z');
+        expect(body.asked).toEqual({
+            reason: 'not_asked', ask_by: at(START + 72 * HOUR), closes_at: at(asked + 72 * HOUR), late: [{ member: 'agent-e', at: at(asked), until: at(asked + 72 * HOUR) }], not_asked: [{ member: 'agent-f', because: 'places' }],
+        });
+        expect(body.result.closed_at).toBe(at(START + 72 * HOUR + 4 * MINUTE));
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+    });
+
+    it('a round everybody was asked about in time says nothing more than it did (CONTROL)', async () => {
+        const r = await rig();
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) await r.vote(n, ref);
+        await r.pass();
+        expect(Object.keys(r.file((db) => events(db).find((e) => e.type === 'round.closed')!).body).sort()).toEqual(['number', 'ref', 'result']);
+    });
+
+    it('LOST, as after an older Genie: who waits is found again in the inbox, and nobody is taken for silent', async () => {
+        const r = await rig({ policy: 'proceed_and_notify', places: 5, workflow: preset('majority') });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        expect(r.waits(ref)).toEqual({ f: 'places' });
+        expect(r.file((db) => db.prepare('DELETE FROM asking').run().changes)).toBe(1);
+        expect(r.waits(ref)).toEqual({});
+        r.world.now = START + 72 * HOUR;
+        // Closed by whoever comes first after its end, here a member that votes too late: Genie looks before it is closed.
+        await r.vote('e', ref);
+        expect([r.state(ref), r.reason(ref), r.waits(ref)]).toEqual(['escalated', 'not_asked', { f: 'places' }]);
+        expect(await r.verify()).toEqual({ ok: true });
+    });
+
+    it.each(['before the first end', 'after it', 'after its vote'])('LOST %s: the time of one that was asked late is found again too, and its vote in that time counts', async (when) => {
+        const r = await rig({ places: 5 }), lose = () => { r.file((db) => { db.exec('DELETE FROM asking'); }); };
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 6;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        const until = r.deadline(ref);
+        expect(until).toBe('2026-12-07T08:03:00Z');
+        if (when === 'before the first end') lose();
+        r.world.now = START + 72 * HOUR + MINUTE;
+        await r.pass();
+        expect([r.state(ref), r.deadline(ref)]).toEqual(['round_open', until]);
+        if (when === 'after it') lose();
+        // The end that really applies is signed as soon as the first one has passed, in an event an older Genie follows too.
+        expect(r.file((db) => events(db).filter((e) => e.type === 'round.extended').map((e) => [e.body.until, e.body.silent]))).toEqual([[until, []]]);
+        expect(r.mail('vote_missing')).toEqual([]);
+        r.world.now = START + 100 * HOUR;
+        await r.vote('f', ref);
+        if (when === 'after its vote') lose();
+        await r.pass();
+        expect([r.state(ref), (await r.store().ruling(r.council.id, ref))?.fault]).toEqual(['approved', null]);
+        expect(await r.verify()).toEqual({ ok: true });
     });
 });
 

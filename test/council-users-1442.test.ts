@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PRESETS } from '../src/core/council/index.js';
+import { PRESETS, recordDigest, verifyRecord } from '../src/core/council/index.js';
 import { rulesFor } from '../src/core/council-page.js';
 import { askedRules, councilAskOf } from '../src/core/council-request.js';
 import type { AgentId } from '../src/core/identity.js';
@@ -12,6 +13,7 @@ import type { CouncilOwner, NewCharter, NewMember, NewWorkflow } from '../src/ma
 import { councilUses } from '../src/main/council-uses-host.js';
 import { HostCouncils } from '../src/main/host-councils.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+import { runtimeDir } from '../src/main/paths.js';
 import { councilTools } from '../src/main/mcp-tools-council.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 
@@ -73,7 +75,7 @@ async function rig(over: { workflow?: Partial<NewWorkflow>; charter?: Partial<Ne
     const propose = (more: Record<string, unknown> = { packages: ['@kit/button'] }, by: Name = 'button') => as(by, { action: 'propose', project: 'kit', kind: 'api', title: 'Rename a prop', summary: 'size becomes scale', approach: 'Rename it.', subjects: ['buttons'], ...more });
     const vote = async (n: Name, ref: string) => { const { proposal } = await as(n, { action: 'get', ref }); return as(n, { action: 'vote', ref, round: proposal.round, digest: proposal.digest, verdict: 'approve' }); };
     const told = async (event: string) => { await genie.notices.tick(); return sent.filter((m) => m.body.event === event); };
-    return { ...genie, store, council, world, sent, write, at, start, as, propose, vote, told, base, charter };
+    return { ...genie, home, store, council, world, sent, write, at, start, as, propose, vote, told, base, charter };
 }
 
 describe('a proposal that names a package', () => {
@@ -307,5 +309,35 @@ describe('a new council', () => {
         const plan = (rules: Record<string, unknown>) => askedRules(councilAskOf({ name: 'Kit', decides: 'x', subjects: ['type'], kind: 'api', members: ['button'], preset: 'consent', start: 'all_members', rules }, 'kit', (n) => ({ id: id(n), name: n })), PERSON).workflow;
         expect(plan({}).asks).toBe('subject');
         expect(plan({ asks: 'users' }).asks).toBe('users');
+    });
+});
+
+describe('AN OLDER GENIE over a council of now', () => {
+    const kept = (home: string, sql: string) => { const db = new DatabaseSync(join(runtimeDir(home), 'councils.db'), { readOnly: true }); try { return db.prepare(sql).all() as Record<string, string>[]; } finally { db.close(); } };
+    it('finds rules it knows, signed, for the same council: it asks by subject', async () => {
+        const r = await rig(), { ref } = await r.propose();
+        const set = kept(r.home, "SELECT text FROM events WHERE json_extract(text, '$.type') = 'workflow.set'").map((e) => JSON.parse(e.text!).body), key = await r.store.publicKey();
+        expect(set.length).toBeGreaterThan(0);
+        for (const { record, second } of set) {
+            expect([record.schema, second?.schema, second?.asks]).toEqual(['council/workflow.v1', 'council/workflow.v2', 'users']);
+            for (const one of [record, second]) expect(verifyRecord('workflow', one, [key!]).ok).toBe(true);
+            // The same rules in both, but for the six it does not know.
+            const rules = ({ schema: _s, signature: _g, needs: _n, asks: _a, others: _o, delivery: _d, closes: _c, tells: _t, ...more }: Record<string, unknown>) => more;
+            expect(rules(record)).toEqual(rules(second));
+        }
+        expect(kept(r.home, 'SELECT record FROM workflows').map((w) => JSON.parse(w.record!).schema)).toEqual(set.map(() => 'council/workflow.v1'));
+        for (const n of ['button', 'dialog', 'shop']) await r.vote(n, ref);
+        await r.notices.tick();
+        const { ruling, fault } = (await r.store.ruling(r.council.id, ref))!;
+        expect([fault, ruling.workflow.digest, ruling.workflow.second]).toEqual([null, recordDigest(set[0].record), recordDigest(set[0].second)]);
+    });
+    it('rules it changed are the rules', async () => {
+        const r = await rig(), { schema: _s, version, key_id: _k, signature: _g, needs: _n, asks: _a, others: _o, delivery: _d, closes: _c, tells: _t, ...rules } = r.store.workflow(r.council.id, 'kit', 'api')!;
+        await r.store.setWorkflow(r.council.id, { ...rules, extension_hours: 5 } as never);
+        expect(r.store.workflow(r.council.id, 'kit', 'api')).toMatchObject({ schema: 'council/workflow.v1', version: version + 1, extension_hours: 5 });
+        expect(r.store.workflow(r.council.id, 'kit', 'api')!.asks).toBeUndefined();
+        expect(r.store.workflow(r.council.id, 'kit', 'api', version)!.asks).toBe('users');
+        expect((await r.propose({})).must_vote).toHaveLength(12);
+        expect(await r.store.verify()).toEqual({ ok: true });
     });
 });
