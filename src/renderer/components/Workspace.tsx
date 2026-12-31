@@ -22,6 +22,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type ComponentTyp
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
+import type { Bounds } from '../../core/site-panel-views.js';
 import { popBackInto, popOutOf, siteWebviewLayerFor, tabsChanged, type SeenTabs } from '../site-webview-layer.js';
 import { TerminalCell } from './TerminalCell.js';
 import { TrustStep } from './TrustStep.js';
@@ -1099,7 +1100,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                             const at = tab.cells.indexOf(p);
                             const live = sitePanels && at >= 0 ? {
                                 panelKey: panelKey(workspace.id, tab.id, at),
-                                onBounds: (key: string, host: string, bounds: { x: number; y: number; width: number; height: number }) => { void siteWebviewLayerFor(sitePanels).show(key, host, bounds); },
+                                onBounds: (key: string, host: string, bounds: Bounds, moved: boolean) => { const layer = siteWebviewLayerFor(sitePanels); if (moved) layer.move(key, bounds); else void layer.show(key, host, bounds); },
                                 onHide: (key: string) => { siteWebviewLayerFor(sitePanels).hide(key); },
                                 onReload: (key: string) => { siteWebviewLayerFor(sitePanels).reload(key); },
                                 onBack: (key: string) => { siteWebviewLayerFor(sitePanels).back(key); },
