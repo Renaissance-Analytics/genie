@@ -1842,6 +1842,8 @@ export class SessionHost {
 
     start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | StartRefused {
         const started = this.#startNow(record, cwd, how);
+        // Up, so a Stop of before is over; a try that is still under way knows by itself that it was not wanted (`AgainTry.wanted`).
+        if (this.#running.has(record.id)) this.#stoppedTries.delete(record.id);
         // Up again. Refused, it is over with the try it belongs to (`againTry`), or now, when that one was over and this start only waited.
         if (this.#running.has(record.id) || (!started.ok && !this.#blockedStarts.has(record.id) && this.#startsAgain.get(record.id)?.tries === 0)) this.#startsAgain.delete(record.id);
         return started;
