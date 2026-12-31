@@ -79,7 +79,7 @@ export class DeployPageHost {
     /* ---------- what is there ---------- */
 
     async page(workspaceId: string): Promise<Said<{ readonly page: DeployPage }>> {
-        const { deployment, adapters, workspaces } = this.#ports, { accounts, targets, rules, runner } = deployment, now = this.#now();
+        const { deployment, adapters, workspaces } = this.#ports, { accounts, targets, rules, runner, desk } = deployment, now = this.#now();
         const repos = await this.#ports.repos(workspaceId), mine = targets.forWorkspace(workspaceId), items = runner.items(workspaceId);
         const connecting = this.#connecting?.workspaceId === workspaceId && (this.#connecting.now.state === 'waiting' || now - this.#connecting.at < CONNECTED_FOR_MS) ? this.#connecting.now : null;
         const ended = mine.flatMap((t): PageEnded[] => {
@@ -103,7 +103,7 @@ export class DeployPageHost {
                 }),
                 ended,
                 providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })), variables: a.variables ?? null })),
-                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine), problem: accounts.problem(),
+                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine), problem: desk.problem() ?? runner.problem(),
             },
         };
     }
