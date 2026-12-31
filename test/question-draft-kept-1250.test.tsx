@@ -338,7 +338,11 @@ for (const [where, Surface] of [['the Deck', Deck], ['the phone', Phone]] as con
             clearField(field);
             expect(says()).toMatch(/no longer asked.*It stays until you close it\.$/);
             expect(says()).not.toContain('What you wrote');
+            // Each keeps the room of the other, unseen and unread: the field under it stays where it is when one gives way to the other.
+            const room = () => document.querySelector('[data-question-left]')?.getAttribute('data-room') ?? '';
+            expect(room()).toMatch(/^This question is no longer asked.*What you wrote is still here[.]$/);
             typeKeys(field, 'n');
+            expect(room()).toMatch(/^This question is no longer asked.*It stays until you close it[.]$/);
             expect(says()).toMatch(/What you wrote is still here\.$/);
             // A pick is something of theirs too, with the note empty.
             clearField(field);

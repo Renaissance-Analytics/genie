@@ -435,6 +435,14 @@ try {
     const REGION_NOTE = `${REGION_ROW} [data-question-note="0"]`;
     const noteTop = () => main.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top), REGION_NOTE);
     const topWritten = await noteTop();
+    // At every width it can have, not only this window's: where a sentence breaks is another place in another font (gate 1231-151042).
+    const leftHeights = () => main.evaluate((sel) => {
+        const said = document.querySelector(sel + ' [data-question-left]'), form = said.closest('form'), was = form.style.width, all = {};
+        for (let w = 240; w <= 760; w += 4) { form.style.width = w + 'px'; all[w] = Math.round(said.getBoundingClientRect().height); }
+        form.style.width = was;
+        return all;
+    }, REGION_ROW);
+    const heightsWritten = await leftHeights();
     await main.evaluate((sel) => { document.querySelector(sel).select(); return true; }, REGION_NOTE);
     await press(main, { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
     await sleep(500);
@@ -443,6 +451,8 @@ try {
     // IT SAYS WHAT IS TRUE (Tynn #1266): nothing is written now, so nothing that was is "still here"; and the note stays where it is.
     const topEmptied = await noteTop();
     check('22b2. emptied, it no longer says that what was written is still here, and the note did not move', /no longer asked/.test(emptied.left ?? '') && !/What you wrote/.test(emptied.left ?? '') && /It stays until you close it\.$/.test(emptied.left ?? '') && topEmptied === topWritten, { says: emptied.left, topWritten, topEmptied });
+    const heightsEmptied = await leftHeights(), other = Object.keys(heightsWritten).filter((w) => heightsWritten[w] !== heightsEmptied[w]);
+    check('22b3. and at no width between 240 and 760 px would it move', other.length === 0 && new Set(Object.values(heightsWritten)).size > 1, { heights: [...new Set(Object.values(heightsWritten))], movesAt: other.map((w) => w + ': ' + heightsWritten[w] + ' to ' + heightsEmptied[w]) });
     await shot(main, '05b-deck-withdrawn-emptied');
     await type(main, 'the east one');
     const anew = proof.seen.anew = await seen(main, REGION_ROW);
