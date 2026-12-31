@@ -212,7 +212,7 @@ describe('the control', () => {
 
     it('the model IN USE is the running session’s own (modelState), marked in the list', () => {
         const html = render('claude', ops({ model: 'fable', models: claudeList({ source: 'session', current: 'fable' }) }), session(null));
-        expect(html).toMatch(/Model <span class="font-mono[^"]*">Fable → claude-fable-5-1<\/span>/);
+        expect(html).toMatch(/Model <span class="font-mono[^"]*">claude-fable-5-1<\/span>/);
         expect(html).toMatch(/>Fable → claude-fable-5-1 · in use<\/option>/);
         // CONTROL: the provider's list for no session marks nothing in use — its `current` is only the provider default.
         expect(render('claude', ops({ models: claudeList() }), session(null))).not.toContain('· in use');

@@ -246,9 +246,8 @@ try {
         check(n, pressed && left > 0 && names.at(-1) === end && !names.slice(left).includes(was) && docker('container', 'inspect', '--format', '{{.State.Status}}', GENIE1).out === end,
             `${label}: the row ends as Docker has it, and never goes back`, seen.states);
         check(`${n}b`, seen.frames > 30 && seen.tops.length === 1 && seen.tops[0] !== '', `${label}: the next service's buttons stay where they are in every frame`, { frames: seen.frames, tops: seen.tops });
-        // At 480 this list is wider than the page, as it was before: scrolled sideways.
         const over = await page.evaluate(() => [...document.querySelectorAll('[data-service]')].map((row) => Math.round(Math.max(...[...row.querySelectorAll('button')].map((b) => b.getBoundingClientRect().right)) - (row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight)))));
-        if (width > 480) check(`${n}c`, over.length === 2 && over.every((px) => px <= 1), `${label}: at ${width} every row ends inside its list`, over);
+        check(`${n}c`, over.length === 2 && over.every((px) => px <= 1), `${label}: at ${width} every row ends inside its list`, over);
     }
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
     writeFileSync(join(bin, 'docker'), quick);
