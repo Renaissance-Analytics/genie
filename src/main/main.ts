@@ -1208,6 +1208,7 @@ async function boot(): Promise<void> {
      * host split, phase 1 — main/genie-host.ts, the default) or, as the fallback, in this process.
      */
     const engineCallbacks = {
+        // What a session tells of its agent's record is told by an older genie-host only: today's writes it itself (Tynn #1685).
         // Each turn's number is kept on the agent's record as the turn starts, so its next session numbers on at once.
         onTurnNumbered: (agentId: AgentId, n: number) => { void registry?.setLastTurn(agentId, n); },
         // Each plan is kept on the agent's record as it arrives, so its next run (after a relaunch too) shows it at once.
