@@ -267,10 +267,15 @@ export class ProviderSessions {
         });
     }
 
-    /** A text, or each text of an answer, without the account's own sign-in, and without what is shaped like one. */
-    async without<T>(account: AccountHandle, answer: T): Promise<T> {
-        const read = await account.kept.read().catch(() => null);
-        return withoutSecretTexts(answer, read?.ok && read.kept !== null ? signInTexts(read.kept) : []);
+    /**
+     * A text, or each text of an answer, without the account's own sign-in, and without what is shaped like one. False: the sign-in could not be read,
+     * so nobody can say that it is not in there. Where there is none any more, or the provider's own program keeps it, only the form of a key is looked for.
+     */
+    async without<T>(account: AccountHandle, answer: T): Promise<{ readonly ok: true; readonly answer: T } | { readonly ok: false }> {
+        const read = await account.kept.read().catch(() => null), none = read !== null && !read.ok && read.why === 'sign-in-again';
+        if (read === null || (!read.ok && !none)) return { ok: false };
+        const kept = read.ok ? read.kept : null, own = kept === null ? [] : signInTexts(kept);
+        return kept !== null && own.length === 0 ? { ok: false } : { ok: true, answer: withoutSecretTexts(answer, own) };
     }
 
     /** As `forget`, and what is being opened for it is stopped: the account is gone, or has another sign-in now. */

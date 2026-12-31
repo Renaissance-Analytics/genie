@@ -16,6 +16,7 @@ import { ProviderSessions } from './deploy-session.js';
 import { targetBook, type TargetBook } from './deploy-targets.js';
 import type { DeployForAgents } from './mcp-tools-deploy.js';
 import type { Keychain } from './keychain.js';
+import type { WorkspaceRepo } from './workspace-repos.js';
 
 /** DEPLOYMENT ON THIS HOST (Tynn #874): its accounts, places, rules, record and plans, put together once. All of its files are in one folder. */
 export interface DeployHostPorts {
@@ -25,6 +26,8 @@ export interface DeployHostPorts {
     readonly adapters: readonly ProviderAdapter[];
     /** The way to them: deploy-fetch.ts. */
     readonly fetch: typeof fetch;
+    /** The repositories of a workspace: workspace-repos.ts. */
+    repos(workspaceId: string): Promise<readonly WorkspaceRepo[]>;
     agentId(name: string, workspaceId: string): string | null;
     /** To the agent that asked: how its plan ended. */
     tell(agentId: string, mail: { readonly key: string; readonly subject: string; readonly level: AppLevel; readonly text: string }): Promise<void>;
@@ -77,7 +80,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     });
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter, newestCommit });
     return {
-        desk, forAgents: { desk, audit, rulesFor: (target) => rules.rulesFor(target) },
+        desk, forAgents: { desk, audit, repos: (id) => ports.repos(id), rulesFor: (target) => rules.rulesFor(target) },
         accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, rulesFor: (target) => rules.rulesFor(target), agentId: ports.agentId }),
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
         stop: () => runner.close(),

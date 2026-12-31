@@ -4,12 +4,13 @@ import { sumMoney } from '../core/deploy-estimate.js';
 import { CLOUD_NAMES, deployPlanView } from '../core/deploy-view.js';
 import { secretIn } from '../core/secret-scan.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
-import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
+import { redactSecrets, withoutKeyBlocks, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import type { DeployDesk, Said } from './deploy-desk.js';
 import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
 import type { KeptTarget } from './deploy-targets.js';
 import { callerFrom } from './mcp-callers.js';
+import { repoAt, type WorkspaceRepo } from './workspace-repos.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
 
 /**
@@ -22,12 +23,14 @@ import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tool
  * answered in words. Nothing secret comes in either: a variable that is one is typed by the person.
  *
  * EVERY CALL IS WRITTEN DOWN before it is answered, and every answer is read once more for the sign-ins of the workspace's accounts and for
- * what is shaped like a key: a log can hold anything.
+ * what is shaped like a key: a log can hold anything. While one of those sign-ins cannot be read there is no answer, and nothing is begun.
  */
 export interface DeployForAgents {
-    readonly desk: Pick<DeployDesk, 'problem' | 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
+    readonly desk: Pick<DeployDesk, 'problem' | 'accounts' | 'targets' | 'target' | 'found' | 'adopt' | 'add' | 'deploys' | 'health' | 'logs' | 'costs' | 'fields' | 'choices' | 'deployWant' | 'backWant' | 'beWant' | 'destroyWant' | 'look' | 'propose' | 'withoutSecrets' | 'plans'>;
     readonly audit: Pick<DeployAudit, 'append'>;
     rulesFor(target: KeptTarget): DeployRules;
+    /** The workspace's own repositories: an agent brings no other, for Genie reads it with the person's sign-in. */
+    repos(workspaceId: string): Promise<readonly WorkspaceRepo[]>;
 }
 export interface DeployToolDeps {
     readonly resolveCaller: (terminalId: string) => Caller | null;
@@ -93,12 +96,12 @@ async function wanted(desk: DeployForAgents['desk'], ws: string, target: string,
 }
 
 const MAIL = 'A mail in your inbox says how it ended: do not ask again.';
-function ended(done: Proposed): object {
+function ended(done: Proposed): Said<Record<string, unknown>> {
     switch (done.kind) {
-        case 'nothing': return { state: 'nothing-to-do', says: 'It is so already. Nothing was changed.' };
-        case 'refused': return { state: 'refused', says: `${done.reason} Nothing was done.` };
-        case 'waiting': return { state: 'pending', approval: done.itemId, says: `It waits for the person, who sees each step and its price. ${MAIL}` };
-        case 'running': return { state: 'running', approval: null, says: `The person's rules let this go. It runs now. ${MAIL}` };
+        case 'nothing': return { ok: true, state: 'nothing-to-do', says: 'It is so already. Nothing was changed.' };
+        case 'refused': return { ok: false, reason: `${done.reason} Nothing was done.` };
+        case 'waiting': return { ok: true, state: 'pending', approval: done.itemId, says: `It waits for the person, who sees each step and its price. ${MAIL}` };
+        case 'running': return { ok: true, state: 'running', approval: null, says: `The person's rules let this go. It runs now. ${MAIL}` };
     }
 }
 
@@ -112,7 +115,7 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
 
     const planAnswer = (ws: string, target: KeptTarget, looked: Extract<Looked, { ok: true }>): object => {
         const { plan, first, trial, why, cls } = looked;
-        const view = deployPlanView({ target: { provider: target.provider, account: label(ws, target.accountId), service: target.name, environment: target.environment, deployedBefore: target.deployedBefore }, steps: plan.steps, first, trial, why, type: [], keys: plan.keys }, now());
+        const view = deployPlanView({ target: { provider: target.provider, account: label(ws, target.accountId), service: target.name, environment: target.environment, repo: target.repo, deployedBefore: target.deployedBefore }, steps: plan.steps, first, trial, why, type: [], keys: plan.keys }, now());
         return {
             plan: cls === 'free' ? null : plan.hash, steps: view.steps.map(({ does, name, detail, also, price }) => ({ does, name, ...(detail === null ? {} : { detail }), ...(also.length === 0 ? {} : { also }), price })),
             price: view.price, prices_from: view.sources, ...(view.pricesUrls.length === 0 ? {} : { prices_at: view.pricesUrls }), ...(view.keys === null ? {} : { keys: view.keys.lines }), ...(first.length === 0 ? {} : { person_first: first.map((f) => f.what) }), ...(trial === null ? {} : { trial }),
@@ -122,7 +125,7 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
 
     async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<Record<string, unknown>>> {
         const ws = caller.workspaceId;
-        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<Record<string, unknown>>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
+        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<Record<string, unknown>>> => ended(await desk.propose(ws, target, want, by, values, hash));
         const unread = desk.problem();
         if (unread !== null) return { ok: false, reason: unread };
         switch (action) {
@@ -135,13 +138,17 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             }) };
             case 'found': { const read = await desk.found(ws, args.account); return read.ok ? { ok: true, services: read.services.map((s) => ({ service: s.ref.id, kind: s.ref.kind, name: s.ref.name, environment: s.environment, repo: s.repo, url: s.url })) } : read; }
             case 'adopt': { const done = await desk.adopt(ws, args.account, args.service); return done.ok ? { ok: true, target: done.target.id, says: 'It is a place of this workspace now. Nothing was changed there. Each change to it asks the person, until they let Genie manage it.' } : done; }
-            case 'add': { const done = desk.add(ws, { accountId: args.account, name: args.name, environment: args.environment, repo: args.repo, branch: args.branch, folder: args.folder ?? null }); return done.ok ? { ok: true, target: done.target.id, says: 'Nothing is made yet: `plan` it.' } : done; }
+            case 'add': {
+                const all = await deps.deploy.repos(ws), mine = repoAt(all, args.repo);
+                if (mine === null || mine.url === null) return { ok: false, reason: `An agent deploys only this workspace's own repositories: ${all.filter((r) => r.url !== null).map((r) => r.name).join(', ') || 'none here has a remote'}. The person can add another one on the Deployment tab.` };
+                const done = desk.add(ws, { accountId: args.account, name: args.name, environment: args.environment, repo: mine.url, branch: args.branch, folder: args.folder ?? null }); return done.ok ? { ok: true, target: done.target.id, says: 'Nothing is made yet: `plan` it.' } : done;
+            }
             case 'status': {
                 const [deploys, health] = await Promise.all([desk.deploys(ws, args.target), desk.health(ws, args.target)]);
                 if (!deploys.ok && !health.ok) return deploys;
                 return { ok: true, health: health.ok ? health.health : { state: 'grey', why: health.reason }, deploys: deploys.ok ? deploys.deploys.slice(0, 10) : deploys.reason, plans: desk.plans(ws, args.target).map((p) => ({ approval: p.id, state: p.state, ...(p.said === null ? {} : { says: p.said }) })) };
             }
-            case 'logs': { const read = await desk.logs(ws, args.target, args.deploy ?? null, args.after ?? null); return read.ok ? { ok: true, lines: read.page.lines.map((l) => (l.at === null ? l.text : `${new Date(l.at).toISOString()} ${l.text}`)), after: read.page.next } : read; }
+            case 'logs': { const read = await desk.logs(ws, args.target, args.deploy ?? null, args.after ?? null); return read.ok ? { ok: true, lines: withoutKeyBlocks(read.page.lines.map((l) => (l.at === null ? l.text : `${new Date(l.at).toISOString()} ${l.text}`))), after: read.page.next } : read; }
             case 'costs': {
                 const read = await desk.costs(ws, args.account);
                 if (!read.ok) return read;
@@ -165,7 +172,7 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             }
             case 'apply': { const had = planned.get(`${ws}/${args.plan}`); return had && now() - had.at <= KEEP_MS ? propose(had.target, had, args.plan) : { ok: false, reason: 'Genie does not have this plan any more. Plan it again.' }; }
             case 'deploy': { const want = await desk.deployWant(ws, args.target, args.commit ?? null); return want.ok ? propose(args.target, { want: want.want, values: {} }) : want; }
-            case 'go_back': return desk.target(ws, args.target) === null ? { ok: false, reason: 'There is no such place to deploy to in this workspace.' } : propose(args.target, { want: { kind: 'go-back', deployId: args.deploy }, values: {} });
+            case 'go_back': { const want = await desk.backWant(ws, args.target, args.deploy); return want.ok ? propose(args.target, { want: want.want, values: {} }) : want; }
         }
     }
 
@@ -186,9 +193,11 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
             }
             if (refused !== null || !action) return err(refused ?? 'There is no such action.');
             try {
-                const done = await act(caller, by, action, args);
-                const text = JSON.stringify(await desk.withoutSecrets<object>(caller.workspaceId, done.ok ? done : { ok: false, error: done.reason }));
-                return { text, isError: !done.ok };
+                // Before anything is begun: what cannot be cleaned cannot be answered.
+                const can = desk.problem() === null ? await desk.withoutSecrets(caller.workspaceId, null) : null;
+                if (can !== null && !can.ok) return err(`${can.reason} Nothing was done.`);
+                const done = await act(caller, by, action, args), clean = await desk.withoutSecrets<object>(caller.workspaceId, done.ok ? done : { ok: false, error: done.reason });
+                return clean.ok ? { text: JSON.stringify(clean.answer), isError: !done.ok } : err(`${clean.reason} What was asked may be done: look at \`targets\` and \`status\` before you ask again.`);
             } catch (error) {
                 deps.log?.(`deploy ${action} failed: ${error instanceof Error ? error.name : typeof error}`);
                 return err('Genie could not do this. That says nothing about the service: look at its status before you try again.');
@@ -215,11 +224,11 @@ export const DEPLOY_TOOL: BuiltinTool = declareBuiltinTool(
             target: { type: 'string', description: 'A place\'s id, from `targets`.' },
             account: { type: 'string', description: 'An account\'s id, from `accounts`.' },
             service: { type: 'string', description: 'adopt: a service\'s id, from `found`.' },
-            deploy: { type: 'string', description: 'logs, go_back: a deploy\'s id, from `status`.' },
+            deploy: { type: 'string', description: 'logs, go_back: a deploy\'s id, from this target\'s `status`.' },
             after: { type: 'string', description: 'logs: the `after` of the page before.' },
             commit: { type: 'string', description: 'deploy: a commit, its whole name.' },
             name: { type: 'string' }, environment: { type: 'string' },
-            repo: { type: 'string', description: 'add: the repository\'s address.' },
+            repo: { type: 'string', description: 'add: the address of one of this workspace\'s own repositories.' },
             branch: { type: 'string' }, folder: { type: 'string', description: 'add: when it is not the whole repository.' },
             kind: { type: 'string', description: `fields: ${KINDS.join(', ')}.` },
             field: { type: 'string', description: 'choices: a field, from `fields`.' },

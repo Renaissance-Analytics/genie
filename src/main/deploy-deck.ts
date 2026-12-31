@@ -34,7 +34,7 @@ export function planRead(item: DeployItem, { accounts, targets, rulesFor }: Pick
     // Of one that is destroyed there is nothing left to manage.
     const unmanaged = target !== null && target.adopted && !target.managed && !item.plan.steps.some((s) => s.kind === 'destroy' && s.resource.providerId === target.service?.id);
     return {
-        target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, deployedBefore },
+        target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, repo: target?.repo ?? null, deployedBefore },
         steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan),
         ...(unmanaged ? { unmanaged: { means: managedWords(rulesFor(target)), commit: item.want.kind === 'deploy' ? item.want.commit : null } } : {}),
     };
@@ -47,7 +47,7 @@ export function deployDeck(ports: DeployDeckPorts): DeployDeck {
         return {
             id: `${DEPLOY_DECK_PREFIX}${item.id}`, source: 'agent-question', agentId: by.kind === 'agent' ? ports.agentId(by.name, by.workspace) : null, agentName: who, workspaceId: item.workspaceId,
             title: deployTitle(read, who, item.cleans !== null && (item.unsure ? 'unknown' : true)), blocking: false, priority: 'high', at: item.at, forwardedFrom: null, noNote: true,
-            answer: { kind: 'inline', options: [...(view.manage === null ? [{ id: DEPLOY_APPROVE, label: 'Approve', tone: 'ok' as const }] : [{ id: DEPLOY_APPROVE_MANAGE, label: 'Approve and manage', tone: 'ok' as const }, { id: DEPLOY_APPROVE, label: 'Approve once', tone: 'ok' as const }]), { id: DEPLOY_REJECT, label: 'Reject', tone: 'bad' }] },
+            answer: { kind: 'inline', options: [...(view.manage === null ? [{ id: DEPLOY_APPROVE, label: 'Approve', tone: 'ok' as const }] : [{ id: DEPLOY_APPROVE, label: 'Approve once', tone: 'ok' as const }, { id: DEPLOY_APPROVE_MANAGE, label: 'Approve and manage', tone: 'ok' as const }]), { id: DEPLOY_REJECT, label: 'Reject', tone: 'bad' }] },
             lines: deployLines(view), deploy: view, ...(item.said === null ? {} : { why: item.said }),
         };
     };

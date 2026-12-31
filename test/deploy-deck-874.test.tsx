@@ -324,7 +324,7 @@ describe('on the host', () => {
     it('starts with nothing connected, writes no file until there is something, and refuses in words', async () => {
         const home = mkdtempSync(join(tmpdir(), 'deploy-host-'));
         dirs.push(home);
-        const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+        const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, repos: async () => [], agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
         expect([host.deck.items(), host.accounts.list(), existsSync(join(home, 'deploy'))]).toEqual([[], [], false]);
         expect(await host.runner.propose({ workspaceId: 'ws-1', targetId: 'none', want: { kind: 'deploy', commit: 'c' }, by: { kind: 'person' } })).toMatchObject({ kind: 'refused' });
         host.stop();

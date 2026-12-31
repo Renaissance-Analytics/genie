@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { KEY_SHAPES, PRIVATE_KEY } from '../core/deploy-keys.js';
 import { canonicalJson, sha256Hex } from './deploy-plan.js';
 
 /**
@@ -12,7 +13,7 @@ import { canonicalJson, sha256Hex } from './deploy-plan.js';
  * SECRETS ARE TAKEN OUT BEFORE A LINE IS WRITTEN: those Genie knows, and those whose shape or name says so. `redactSecrets` removes:
  * - every token Genie holds for a cloud account, wherever it appears (`knownSecrets`), whatever its shape;
  * - the value behind a name that says it is secret, in any text: in an address, JSON or a header line, whatever the value looks like;
- * - known key formats: DigitalOcean `dop_v1_`, `doo_v1_`, `dor_v1_`, Vercel `vcp_`, AWS access key ids, `Bearer …`;
+ * - what has the form of a key: the one list of core/deploy-keys.ts, and `Bearer …`;
  * - the value of any secret-named field (token, secret, password, api key, authorization, value);
  * - the values of env vars (the names stay: "set DB_PASSWORD" is the record, its value is not).
  */
@@ -36,12 +37,7 @@ export type AuditVerdict = { readonly ok: true; readonly records: number } | { r
 export const REDACTED = '[redacted]';
 const GENESIS = '0'.repeat(64);
 
-const KEY_FORMATS: readonly RegExp[] = [
-    /do[opr]_v1_[A-Za-z0-9]{16,}/g,
-    /\bvcp_[A-Za-z0-9]{16,}/g,
-    /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
-    /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-];
+const KEY_FORMATS: readonly RegExp[] = [...KEY_SHAPES.map(([, shape]) => shape), /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi];
 const SECRET_FIELD = /^(?:token|access_?token|refresh_?token|secret|client_?secret|password|passphrase|api_?key|access_?key|secret_?access_?key|private_?key|authorization|value)$/i;
 const ENV_FIELD = /^(?:env|env_?vars|environment_?variables|variables|secrets)$/i;
 
@@ -76,6 +72,14 @@ export function withoutSecretTexts<T>(value: T, known: readonly string[]): T {
     const clean = (now: unknown): unknown => (typeof now === 'string' ? redactText(now, known) : Array.isArray(now) ? now.map(clean)
         : now !== null && typeof now === 'object' ? Object.fromEntries(Object.entries(now).map(([name, one]) => [redactText(name, known), clean(one)])) : now);
     return clean(value) as T;
+}
+
+/** A line that is nothing but the inside of a key, with or without the time before it; what ends one, for a page may begin in the middle of it. */
+const KEY_LINE = /^(?:[0-9T:.Z+-]{10,40} )?(?:[A-Za-z0-9+/=]{60,}|-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)\r?$/;
+/** The lines of a log without the private keys that stand over several of them: cleaned one by one, only the first line of each would be found. */
+export function withoutKeyBlocks(lines: readonly string[]): string[] {
+    const now = lines.join('\n').replace(PRIVATE_KEY, REDACTED).split('\n');
+    return now.map((line, i) => (KEY_LINE.test(line) || (/^(?:[0-9T:.Z+-]{10,40} )?[A-Za-z0-9+/=]+\r?$/.test(line) && /^(?:[0-9T:.Z+-]{10,40} )?-----END [A-Z0-9 ]{0,40}PRIVATE KEY/.test(now[i + 1] ?? '')) ? REDACTED : line));
 }
 
 /** The value with every secret removed (a new value; the input is not changed). */

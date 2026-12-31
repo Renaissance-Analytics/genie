@@ -21,6 +21,8 @@ export interface KeptTarget extends DeployTarget {
 
 export interface TargetBook {
     forWorkspace(workspaceId: string): KeptTarget[];
+    /** Of every workspace: several can have one account, and a service is a place of one of them. */
+    atAccount(accountId: string): KeptTarget[];
     get(id: string): KeptTarget | null;
     /** Refused, with why, while the list cannot be read. */
     put(target: KeptTarget): { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -55,6 +57,7 @@ export function targetBook(file: string): TargetBook {
     };
     return {
         forWorkspace: (workspaceId) => (kept.get() ?? []).filter((t) => t.workspaceId === workspaceId),
+        atAccount: (accountId) => (kept.get() ?? []).filter((t) => t.accountId === accountId),
         get, put,
         update: (id, now) => {
             const found = get(id);

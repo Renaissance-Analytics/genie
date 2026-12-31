@@ -3,22 +3,25 @@
  *
  * Only shapes that are a key by themselves: a line like "password = x" stands in every test and example, and a warning that is
  * mostly wrong is one nobody reads. Public ones (Stripe's `pk_`) are none.
+ *
+ * It is the one list: what an agent reads and what is written down are cleaned by it too (main/deploy-audit.ts).
  */
+/** All of it, for every one of a kind begins with the same line; one without its end is all that follows. */
+export const PRIVATE_KEY = /-----BEGIN ((?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----(?:[^]*?-----END \1-----|[^]*)/g;
 export const KEY_SHAPES: readonly (readonly [what: string, shape: RegExp])[] = [
-    // All of it, for every one of a kind begins with the same line; one without its end is all that follows.
-    ['a private key', /-----BEGIN ((?:[A-Z0-9]+ ){0,4}PRIVATE KEY(?: BLOCK)?)-----(?:[^]*?-----END \1-----|[^]*)/g],
-    ['a DigitalOcean token', /\bdo[opr]_v1_[A-Za-z0-9]{16,}/g],
-    ['a Vercel token', /\bvc[pkir]_[A-Za-z0-9]{16,}/g],
-    ['a Render key', /\brnd_[A-Za-z0-9]{20,}/g],
-    ['an AWS key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
+    ['a private key', PRIVATE_KEY],
+    ['a DigitalOcean token', /do[opr]_v1_[A-Za-z0-9]{16,}/g],
+    ['a Vercel token', /(?<![A-Za-z0-9])vc[pkir]_[A-Za-z0-9]{16,}/g],
+    ['a Render key', /(?<![A-Za-z0-9])rnd_[A-Za-z0-9]{20,}/g],
+    ['an AWS key', /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/g],
     ['an Azure secret', /(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])/g],
-    ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g],
-    ['a GitLab token', /\bglpat-[A-Za-z0-9_-]{16,}/g],
-    ['a Slack token', /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g],
-    ['a Stripe key', /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/g],
-    ['an AI provider’s key', /\bsk-(?:ant|proj|svcacct|or)-[A-Za-z0-9_-]{16,}/g],
-    ['a Google API key', /\bAIza[A-Za-z0-9_-]{30,}/g],
-    ['an npm token', /\bnpm_[A-Za-z0-9]{30,}/g],
+    ['a GitHub token', /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g],
+    ['a GitLab token', /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}/g],
+    ['a Slack token', /(?<![A-Za-z0-9])xox[abeoprs]-[A-Za-z0-9-]{10,}/g],
+    ['a Stripe key', /(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{20,}/g],
+    ['an AI provider’s key', /(?<![A-Za-z0-9])sk-(?:ant|proj|svcacct|or)-[A-Za-z0-9_-]{16,}/g],
+    ['a Google API key', /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{30,}/g],
+    ['an npm token', /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}/g],
 ];
 
 export interface KeyInText { readonly what: string; readonly at: number; readonly text: string }

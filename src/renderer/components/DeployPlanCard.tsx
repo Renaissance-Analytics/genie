@@ -60,7 +60,7 @@ function toTheName(from: Element, name: string | undefined): void {
 
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
-    const [manage, setManage] = useState(true);
+    const [manage, setManage] = useState(false);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
     return <DeployPlanCardView {...props} typed={typed} manage={manage} onManage={setManage} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;
@@ -108,7 +108,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Part>
                 <div className="flex items-center gap-3">
                     <CloudMark of={plan.provider} />
-                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p></div>
+                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]">{personLine(item.title)}</p><p className={MUTED}>{[CLOUD_NAMES[plan.provider], plan.account, plan.environment].filter((part) => part !== null).join(', ')}</p>{plan.from ? <p data-deploy-from="" className={`${MUTED} [overflow-wrap:anywhere]`}>{plan.from}</p> : null}</div>
                 </div>
                 {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]">{item.why}</p> : null}
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}

@@ -34,6 +34,8 @@ export interface DeployPlanView {
     readonly account: string;
     readonly service: string;
     readonly environment: string | null;
+    /** Whose code runs there: repository, branch and folder. Null: it is not known, or nothing of it runs. An older host sends none. */
+    readonly from?: string | null;
     readonly steps: readonly DeployStepView[];
     /** All of it on the bill. */
     readonly price: string;
@@ -64,7 +66,7 @@ interface StepRead {
     readonly price: StepPrice;
 }
 export interface DeployPlanRead {
-    readonly target: { readonly provider: CloudName; readonly account: string; readonly service: string; readonly environment: string | null; readonly deployedBefore: boolean };
+    readonly target: { readonly provider: CloudName; readonly account: string; readonly service: string; readonly environment: string | null; readonly repo: { readonly url: string; readonly branch: string; readonly folder: string | null } | null; readonly deployedBefore: boolean };
     readonly steps: readonly StepRead[];
     readonly first: DeployPlanView['first'];
     readonly trial: string | null;
@@ -82,10 +84,17 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
 /** A deploy and a variable say what they are by themselves. */
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 
+/** The address as it is read: without how it is reached, and never cut. */
+function fromWords({ url, branch, folder }: NonNullable<DeployPlanRead['target']['repo']>): string {
+    const at = url.replace(/^[a-z]+:[/][/]/i, '').replace(/^[^@/]*@/, '').replace(/^([^/:]+):(?![0-9]+[/])/, '$1/').replace(/[.]git$/, '');
+    return `From ${at}, branch ${branch}${folder === null || folder === '' ? '' : `, folder ${folder}`}`;
+}
+
 export function deployPlanView({ target, steps, first, trial, why, type, keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
     const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys);
     return {
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
+        from: target.repo === null || steps.every((step) => step.kind === 'destroy') ? null : fromWords(target.repo),
         steps: steps.map(({ kind, resource, detail, loses, alsoMeans, price }) => ({
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
@@ -96,7 +105,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys, u
 }
 
 /** One line for all of it. `who`: null is the person. `cleansUp`: 'unknown' when nobody knows how that deploy ended. */
-export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | 'steps'>, who: string | null, cleansUp: boolean | 'unknown'): string {
+export function deployTitle({ target, steps }: { readonly target: Pick<DeployPlanRead['target'], 'service' | 'environment' | 'deployedBefore'>; readonly steps: DeployPlanRead['steps'] }, who: string | null, cleansUp: boolean | 'unknown'): string {
     const { service, environment, deployedBefore } = target, [only] = steps, one = steps.length === 1 && only ? only.kind : null;
     if (cleansUp) return `Clean up after the ${cleansUp === 'unknown' ? '' : 'failed '}deploy of ${service}`;
     const does = steps.every((step) => step.kind === 'destroy') ? `destroy ${steps.map((step) => step.resource.name).join(', ')}`
@@ -110,6 +119,7 @@ export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | '
 export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
     ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
     { text: [view.price, ...view.sources].join('. ') },
+    ...(view.from ? [{ text: view.from }] : []),
     ...(view.keys?.lines ?? []).map((text) => ({ text })),
     { text: view.why },
     ...(view.manage ? [{ text: view.manage.now }, { text: `${view.manage.on}. ${view.manage.means}` }] : []),

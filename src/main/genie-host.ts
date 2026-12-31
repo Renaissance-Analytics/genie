@@ -248,6 +248,7 @@ import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
 import { deployFetch } from './deploy-fetch.js';
 import { deployHost } from './deploy-host.js';
+import { workspaceRepos } from './workspace-repos.js';
 import { hostLegacyAdopt } from './host-legacy-adopt.js';
 import { fileMigrationBook, hostVault } from './keychain-migration.js';
 import { podApproval, startProofOfDone } from './proof-of-done-host.js';
@@ -3333,6 +3334,7 @@ async function main(): Promise<void> {
     const toProviders = proxyMemory.then((memory) => deployFetch({ proxyRoutes: (url) => memory.routesFor(url), log: say }));
     const deployment = deployHost({
         home, keychain, adapters: [], log: say, fetch: async (...all) => (await toProviders)(...all),
+        repos: async (id) => { const at = hostRegistry.workspace(id)?.path; return at === undefined ? [] : workspaceRepos(at); },
         agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
         tell: async (to, { key, subject, level, text }) => {
             const source = { kind: 'genie', id: 'deployment', name: 'Deployment', workspaceId: hostRegistry.anyAgent(to)?.workspaceId ?? '' } as const;

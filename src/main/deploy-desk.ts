@@ -59,13 +59,13 @@ export class DeployDesk {
     targets(workspaceId: string): KeptTarget[] { return this.#ports.targets.forWorkspace(workspaceId); }
     target(workspaceId: string, targetId: string): KeptTarget | null { return this.targets(workspaceId).find((t) => t.id === targetId) ?? null; }
 
-    /** What is at the account and is no place of this workspace yet. */
+    /** What is at the account and is a place of no workspace yet: what another one has is not offered, nor taken from it. */
     async found(workspaceId: string, accountId: string): Promise<Said<{ readonly services: readonly ServiceReading[] }>> {
         const at = this.#reach(workspaceId, accountId);
         if (!at.ok) return at;
         const read = await this.#fresh(`services/${accountId}`, FRESH_MS, () => at.call((s) => at.adapter.services(s)));
         if (!read.ok) return no(read.reason);
-        const known = new Set(this.targets(workspaceId).filter((t) => t.accountId === accountId).map((t) => t.service?.id));
+        const known = new Set(this.#ports.targets.atAccount(accountId).map((t) => t.service?.id));
         return { ok: true, services: read.services.filter((s) => !known.has(s.ref.id)) };
     }
 
@@ -75,7 +75,7 @@ export class DeployDesk {
         if (!found.ok) return found;
         const service = found.services.find((s) => s.ref.id === serviceId), at = this.#reach(workspaceId, accountId);
         if (!at.ok) return at;
-        if (!service) return no('There is no such service at this account, or it is a place of this workspace already.');
+        if (!service) return no('There is no such service at this account, or it is a place of a workspace already.');
         const url = service.repo === null ? null : repositoryAt(service.repo.url);
         return this.#put({
             id: randomUUID(), workspaceId, accountId, provider: at.account.provider, name: service.ref.name, environment: service.environment, service: service.ref, deployedBefore: service.lastDeploy !== null, adopted: true, managed: false,
@@ -88,8 +88,8 @@ export class DeployDesk {
         const at = this.#reach(workspaceId, given.accountId), url = repositoryAt(given.repo);
         if (!at.ok) return at;
         if (url === null) return no('Genie cannot read this address of the repository. It is https, or git@ with a key.');
-        const same = this.targets(workspaceId).some((t) => t.accountId === given.accountId && t.name === given.name && t.environment === given.environment);
-        if (same) return no('This workspace has a place of this name and environment at this account already.');
+        const same = this.#ports.targets.atAccount(given.accountId).some((t) => t.name === given.name && t.environment === given.environment);
+        if (same) return no('There is a place of this name and environment at this account already.');
         return this.#put({ id: randomUUID(), workspaceId, accountId: given.accountId, provider: at.account.provider, name: given.name, environment: given.environment, repo: { url, branch: given.branch, folder: given.folder }, service: null, deployedBefore: false, adopted: false, managed: true });
     }
 
@@ -100,7 +100,8 @@ export class DeployDesk {
     async health(workspaceId: string, targetId: string): Promise<Said<{ readonly health: HealthReading }>> { return this.#ofService(workspaceId, targetId, 'health', (a, s, ref) => a.health(s, ref)); }
     /** `deployId` null: what it writes while it runs. */
     async logs(workspaceId: string, targetId: string, deployId: string | null, after: string | null): Promise<Said<{ readonly page: LogPage }>> {
-        const of = deployId === null ? 'running' as const : { deployId };
+        const of = deployId === null ? 'running' as const : { deployId }, its = deployId === null ? null : await this.#ownDeploy(workspaceId, targetId, deployId);
+        if (its !== null && !its.ok) return its;
         return this.#ofService(workspaceId, targetId, `logs/${JSON.stringify([deployId, after])}`, (a, s, ref) => a.logs(s, ref, of, after), (a) => (deployId === null ? a.can.runLogs : a.can.buildLogs) ? null : 'This provider gives no such log to Genie.');
     }
     /** The month so far. It is the account's: it can hold what other workspaces run there. */
@@ -135,6 +136,11 @@ export class DeployDesk {
         const now = await this.#ports.newestCommit(target.repo);
         return now.ok ? { ok: true, want: { kind: 'deploy', commit: now.commit } } : no(now.reason);
     }
+    /** Only to a deploy of this very service. */
+    async backWant(workspaceId: string, targetId: string, deployId: string): Promise<Said<{ readonly want: Want }>> {
+        const its = await this.#ownDeploy(workspaceId, targetId, deployId);
+        return its.ok ? { ok: true, want: { kind: 'go-back', deployId } } : its;
+    }
     beWant(workspaceId: string, targetId: string, asked: Asked): Said<{ readonly want: Want }> {
         const target = this.target(workspaceId, targetId);
         if (!target) return this.#noTarget();
@@ -158,11 +164,15 @@ export class DeployDesk {
         return done;
     }
 
-    /** No sign-in of this workspace's accounts and nothing shaped like one stands in it any more. For what an agent reads. */
-    async withoutSecrets<T>(workspaceId: string, answer: T): Promise<T> {
+    /** No sign-in of this workspace's accounts and nothing shaped like one stands in it any more. For what an agent reads: refused while one of them cannot be read. */
+    async withoutSecrets<T>(workspaceId: string, answer: T): Promise<Said<{ readonly answer: T }>> {
         let out = answer;
-        for (const account of this.#ports.accounts.forWorkspace(workspaceId)) out = await this.#ports.sessions.without(handleOf(this.#ports.accounts, account), out);
-        return out;
+        for (const account of this.#ports.accounts.forWorkspace(workspaceId)) {
+            const clean = await this.#ports.sessions.without(handleOf(this.#ports.accounts, account), out);
+            if (!clean.ok) return no(`Genie could not read the sign-in of ${account.label} on this computer, so it cannot be sure that it does not stand in the answer.`);
+            out = clean.answer;
+        }
+        return { ok: true, answer: out };
     }
 
     /* ---------- */
@@ -200,6 +210,12 @@ export class DeployDesk {
         if (refused !== null) return no(refused);
         const read = await this.#fresh(`of/${targetId}/${what}`, FRESH_MS, () => at.call((s) => ask(at.adapter, s, service)));
         return read.ok ? read : no(read.reason);
+    }
+
+    /** An id is what an agent typed: the provider would answer for any deploy of the account, another workspace's too. */
+    async #ownDeploy(workspaceId: string, targetId: string, deployId: string): Promise<Said<object>> {
+        const read = await this.deploys(workspaceId, targetId);
+        return !read.ok || read.deploys.some((d) => d.id === deployId) ? read : no('There is no such deploy of this service.');
     }
 
     /** Only an answer is used again: after a failure the next one asks anew. */
