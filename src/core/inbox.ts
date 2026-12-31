@@ -44,7 +44,7 @@ export type Participant = AgentId | typeof HUMAN | `app:${string}` | `peer:${str
 export const HUMAN = 'human' as const;
 
 /** Read-only availability, late-bound so a provider pause or recovery applies to the next message. */
-export type InboxSessionProbe = (agentId: AgentId) => Pick<LiveSession, 'limit' | 'accountPaused'> | null;
+export type InboxSessionProbe = (agentId: AgentId) => (Pick<LiveSession, 'limit' | 'accountPaused'> & { /** The person stopped it (Tynn #1771). */ readonly stoppedByPerson?: true }) | null;
 
 /** A reported provider pause, never inferred from being idle, busy, stopped or signed out. */
 export function inboxAgentPaused(session: ReturnType<InboxSessionProbe>): boolean {

@@ -70,6 +70,7 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #stoppedByPerson: (id: AgentId) => boolean = () => false;
     #waiting: (id: AgentId) => string | null = () => null;
     #tynnMissing: (id: AgentId) => string | null = () => null;
     #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
@@ -291,6 +292,9 @@ export class Registry {
     setComing(coming: (id: AgentId) => ComingAgent | null): void {
         this.#coming = coming;
     }
+
+    /** Whether the person stopped it (Tynn #1771): part of its stopped row, in every snapshot. */
+    setStoppedByPerson(stopped: (id: AgentId) => boolean): void { this.#stoppedByPerson = stopped; }
 
     /** What an agent is missing of Tynn here, in words (Tynn #1016): part of its row, so a window draws it again when only that changed. */
     setTynnMissing(missing: (id: AgentId) => string | null): void {

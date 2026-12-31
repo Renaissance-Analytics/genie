@@ -75,6 +75,10 @@ export interface Delivery {
 export interface AgentRow {
     /** What the host will do with it while it does not run (Tynn #1164). Absent = nothing: a stopped agent is stopped. */
     coming?: ComingAgent | null | undefined;
+    /** The person stopped it (Tynn #1771): only the person starts it again. Absent = not so, or an older Genie does not say it. */
+    stoppedByYou?: true | undefined;
+    /** When the run it has now began (Tynn #1771): it runs, and can be stopped. Absent = no run, or an older Genie does not say it. */
+    runSince?: number | undefined;
     /** What it waits for, in words, while its turn is over (Tynn #1377): `Waiting for crank`. Absent = nothing. */
     waiting?: string | undefined;
     /** Its provider login's rate-limit gate (Tynn #794); absent/`null` = not reported. */
@@ -387,7 +391,7 @@ export const COLUMN_LABEL: Readonly<Record<DashboardColumn, string>> = {
  * goes to the columns that have something to say. Agent, Workspace and Status always have something. `windows` is whether
  * any row may open windows (a renderer fact: its openers and the window's scope).
  */
-export function dashboardColumns(rows: readonly AgentRow[], has: { windows: boolean }): readonly DashboardColumn[] {
+export function dashboardColumns(rows: readonly AgentRow[], has: { windows: boolean; /** This window may stop agents (Tynn #1771). */ stop?: boolean }): readonly DashboardColumn[] {
     const columns: DashboardColumn[] = ['agent', 'workspace', 'status'];
     if (rows.some((row) => targetOf(row) !== null)) columns.push('target');
     if (rows.some((row) => row.delivery !== null)) columns.push('delivery');

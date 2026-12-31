@@ -25,6 +25,8 @@ export interface StartOnDemandPorts {
     probe(agentId: AgentRecord['id']): { readonly running: boolean } | null;
     start(record: AgentRecord, cwd: string): StartAnswer | Promise<StartAnswer>;
     cwdFor(record: AgentRecord): string;
+    /** The person stopped it (Tynn #1771): given by whoever is not the person. Absent = it is started. */
+    stoppedByPerson?(id: AgentRecord['id']): boolean;
     /** An asleep workspace or the agent cap (workspace-ops-host `startRefusal`); `null` = may start. */
     startRefusal(record: AgentRecord): string | null;
 }

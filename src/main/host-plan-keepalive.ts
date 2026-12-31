@@ -54,6 +54,8 @@ export function helperAt(p: {
     readonly asked: (agentId: AgentId) => boolean;
     /** Something is on its way to it: mail it has not taken, or a nudge. */
     readonly toCome: (agentId: AgentId) => boolean;
+    /** The person stopped it (Tynn #1771): what is on its way to it waits. */
+    readonly stoppedByPerson?: ((agentId: AgentId) => boolean) | undefined;
 }, id: AgentId): HelperAt {
     const known = p.known(id);
     if (known !== 'here') return known;

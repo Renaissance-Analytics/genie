@@ -3,6 +3,7 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { StartRefused } from '../core/start-refused.js';
 import { askedFor, type StartWhy } from '../core/start-why.js';
 import type { SessionHost } from './session-host.js';
+import type { StoppedByPerson } from './stopped-by-person.js';
 import type { Store } from './store.js';
 
 /**
@@ -21,6 +22,8 @@ export interface ComesBackPorts {
     readonly say: (line: string) => void;
     readonly log: (line: string) => void;
     readonly changed: () => void;
+    /** Who the person stopped (Tynn #1771). */
+    readonly marks?: Pick<StoppedByPerson, 'has' | 'mark' | 'clear'>;
     /** Told of each Stop of the person's. */
     readonly stopped?: (id: AgentId) => void;
 }

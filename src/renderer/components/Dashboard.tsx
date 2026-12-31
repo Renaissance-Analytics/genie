@@ -531,6 +531,10 @@ export interface DashboardProps {
     onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     /** A broken row's fix button that Genie does itself (`core/dashboard-view.ts` `fixRoute`): Restart, or the agent's terminal. */
     onFix?: ((route: FixRoute) => unknown) | undefined;
+    /** Ends an agent, whatever it does (Tynn #1771). Absent = this window may not, and no row has a place for it. */
+    onStopAgent?: ((agentId: string) => unknown) | undefined;
+    /** Starts one the person stopped, at the same place. */
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** Any other fix is on the agent's page. Absent = its chat. */
     onOpenAgentPage?: ((agentId: string) => void) | undefined;
     /** The agents whose terminal is being opened. */

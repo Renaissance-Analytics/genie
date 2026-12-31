@@ -25,8 +25,14 @@ export interface NudgeOnRosterDeps {
      * for the nudge as for its mail, refused by name in safe mode, a hibernating workspace or at the agent cap. Absent =
      * the nudge only reaches an agent already running.
      */
+    /** Kept for its next run: the person stopped it (Tynn #1771), and gets it when the person starts it. The newest of a task takes the place of the one before. */
+    readonly keep?: (id: AgentId, text: string, from: string) => Promise<void>;
     readonly wake?: (id: AgentId) => Promise<import('./host-mail-wake.js').HostWake>;
 }
+
+/** What a nudge says it is from. */
+export const nudgeSender = (task: string): string => `scheduled task "${task}"`;
+export const isNudgeSender = (_by: string | null): boolean => false;
 
 export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, text: string, task: string): Promise<NudgeOutcome> {
     const found = deps.resolve(address);
@@ -39,7 +45,7 @@ export async function nudgeOnRoster(deps: NudgeOnRosterDeps, address: string, te
             const woke = await deps.wake(found.id);
             if (!woke.ok) return { ok: false, reason: `${address} could not be started for the nudge: ${woke.reason}` };
         }
-        const delivered = await deps.deliver(found.id, text, `scheduled task "${task}"`);
+        const delivered = await deps.deliver(found.id, text, nudgeSender(task));
         return delivered ? { ok: true } : { ok: false, reason: `${address} is not running: Genie has no session for it to take the nudge (start the agent, or send it a message)` };
     } catch (error) {
         return { ok: false, reason: `the delivery to ${address} failed: ${error instanceof Error ? error.message : String(error)}` };

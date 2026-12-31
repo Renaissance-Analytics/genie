@@ -26,7 +26,7 @@ import type { HeldWakes } from './update-hold.js';
  * since the host began, a woken agent has the host's environment only.
  */
 /** What the host's wake did for one agent (Tynn #860): started it, found it running, or why it would not. */
-export type HostWake = { readonly ok: true; readonly started: boolean } | { readonly ok: false; readonly reason: string; readonly name?: string };
+export type HostWake = { readonly ok: true; readonly started: boolean } | { readonly ok: false; readonly reason: string; readonly name?: string; /** Only the person starts it again (Tynn #1771): what came waits for that. */ readonly stoppedByPerson?: true };
 
 /** The ports the host's one wake needs. */
 export interface HostWakePorts {
@@ -35,6 +35,8 @@ export interface HostWakePorts {
     readonly settings: Pick<SettingsStore, 'snapshotFor'>;
     readonly osaDir: string;
     readonly safeMode?: () => boolean;
+    /** The person stopped it (Tynn #1771): nothing but the person starts it. */
+    readonly stoppedByPerson?: (agentId: string) => boolean;
     /** About to start: it holds a place under the workspace's limit too (Tynn #1277). */
     readonly starting?: (agentId: string) => boolean;
 }
@@ -87,6 +89,8 @@ export function wireHostMailWake(p: {
     readonly issueWatch?: IssueWatchQueue;
     /** SAFE MODE (Tynn #386): while on, no stopped agent is started for its mail or IssueWatch's push; the notice waits. */
     readonly safeMode?: () => boolean;
+    /** The person stopped it (Tynn #1771): its mail waits until the person starts it. */
+    readonly stoppedByPerson?: (agentId: string) => boolean;
     /** An update waits: nothing is started for mail, and who it came for is started after it (Tynn #1535). */
     readonly held?: HeldWakes;
 }): () => void {
