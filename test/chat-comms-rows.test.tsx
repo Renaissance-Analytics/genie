@@ -5,6 +5,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import { chatCommsOf, chatThreadFrom, mailSubject, type MailLike } from '../src/core/chat-view.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
+import { ChatMailRow } from '../src/renderer/components/ChatMail.js';
 
 /**
  * AGENTINBOX MAIL IN THE CHAT, WITH ITS CONTEXT (beta.33 items 7 + 18).
@@ -135,7 +136,7 @@ describe('the rows', () => {
         const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onOpenMail={() => {}} />);
         expect(html).toMatch(/data-chat-message="m2" data-who="mail"[\s\S]*you[\s\S]*Deploy: Yes\nafter the backup/);
         const opened: string[] = [];
-        const row = ChatMailRow({ m: thread.messages.find((m) => m.id === 'm2')!, onOpenMail: (id) => opened.push(id) });
+        const row = ChatMailRow({ m: thread.messages.find((m) => m.id === 'm2')!, onOpenMail: (id: string) => { opened.push(id); } });
         const buttons = findAll(row, (p) => p['data-open-mail'] !== undefined);
         expect(buttons).toHaveLength(1);
         (buttons[0]!.onClick as () => void)();

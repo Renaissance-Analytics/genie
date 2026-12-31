@@ -123,6 +123,9 @@ try {
         await sleep(1_500);
         if (!(await p.evaluate((sel) => (document.querySelector(sel)?.getBoundingClientRect().width ?? 0) > 0, CHAT))) await p.evaluate((id) => { window.location.hash = `#genie://dashboard?group=workspace&chat=${id}`; }, ATLAS);
         await until(() => p.evaluate((sel) => (document.querySelector(sel)?.getBoundingClientRect().width ?? 0) > 0, CHAT), 10_000);
+        // In a narrow window the chat is folded to its strip, still drawn and out of sight: it is opened as the person opens it.
+        const there = await until(() => p.evaluate((sel) => { const c = document.querySelector(sel); if (c && ['docked', 'over'].includes(c.dataset.chatPlace)) return c.dataset.chatPlace; document.querySelector('[data-chat-strip]')?.click(); return null; }, CHAT), 15_000);
+        check(Boolean(there), `1-${width}-CONTROL-the-chat-is-open`, there);
         await sleep(500);
         await picture(`1-conversation-${width}`);
         if (ONLY_PICTURES) continue;

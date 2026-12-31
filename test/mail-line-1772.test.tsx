@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chatCommsOf, chatThreadFrom, observedMail, type MailLike } from '../src/core/chat-view.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
-import { ChatMessages } from '../src/renderer/components/ChatFlyout.js';
+import { ChatFlyout, ChatMessages } from '../src/renderer/components/ChatFlyout.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
@@ -85,6 +85,37 @@ describe('the list', () => {
     it('with nowhere to open mail the entries are words, no dead buttons', async () => {
         await draw([], FIVE, false); await press(toggle());
         expect([entries().length, all('[data-open-mail]').length]).toEqual([5, 0]);
+    });
+});
+
+describe('a press on the line of a chat at its end', () => {
+    /** A box of 400 px; a message is 100 px high, a line 20 and an entry of its list 26, and nothing is scrolled past the end. */
+    const VIEW = 400, high = () => all('[data-chat-message]').reduce((sum, m) => sum + (m.dataset['mailLine'] === undefined ? 100 : 20), 26 * all('[data-mail-entry]').length);
+    const box400 = (el: HTMLElement) => {
+        let top = 0;
+        const within = (to: number) => Math.min(Math.max(0, to), Math.max(0, high() - VIEW));
+        Object.defineProperties(el, { scrollHeight: { configurable: true, get: () => Math.max(VIEW, high()) }, clientHeight: { configurable: true, value: VIEW }, scrollTop: { configurable: true, get: () => (top = within(top)), set: (to: number) => { top = within(to); } } });
+        el.scrollTop = high();
+        return el;
+    };
+    const ROWS7 = Array.from({ length: 7 }, (_, i) => said(`r${i}`, T - 60_000 + i, 'agent'));
+    const drawings: [string, string, (rows: readonly unknown[]) => Promise<void>][] = [
+        ['the window', '[data-chat-scroll]', (rows) => act(async () => { root.render(<ChatFlyout thread={{ ...chatThreadFrom(detail(rows, chatCommsOf(FIVE)), 'a1', ROWS, () => T), loaded: true }} onSend={() => {}} onClose={() => {}} />); })],
+        ['the phone', '[data-mobile-panel="chat"]', (rows) => act(async () => { root.render(<MobileAgent {...({ detail: detail(rows, chatCommsOf(FIVE)), sending: false, onBack: () => {}, onSend: () => {}, onStart: () => {} } as unknown as Parameters<typeof MobileAgent>[0])} />); })],
+    ];
+    it.each(drawings)('%s: the list opens below it and what is read stays where it is, also when more is said; closed again, the chat follows as before', async (_, scroller, show) => {
+        await show(ROWS7);
+        const el = box400(document.querySelector<HTMLElement>(scroller)!);
+        await act(async () => { el.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        expect(el.scrollTop, 'CONTROL: at its end').toBe(320);
+        await press(toggle());
+        const more = [...ROWS7, said('later', at(12, 50), 'agent')];
+        await show(more);
+        expect([entries().length, el.scrollTop]).toEqual([5, 320]);
+        await show(ROWS7);
+        await press(toggle());
+        await show(more);
+        expect([entries().length, el.scrollTop]).toEqual([0, 420]);
     });
 });
 
