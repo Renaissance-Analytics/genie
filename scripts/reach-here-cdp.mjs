@@ -144,7 +144,7 @@ try {
 
     // ── TYNN HAS ENDED ITS SIGN-IN ── refused twice, half a minute apart, before it is said.
     g.state.signInEnded = true;
-    p = await g.host.restart({ signedIn: false });
+    p = await g.host.restart(undefined, { signedIn: false });
     await uncover(g.host);
     await closeWhatsNew((e) => p.evaluate(e));
     check(await until(async () => (await text(p, HEAD)) === 'Not reachable', 90_000, 500) && !g.relay.hosts.has(HOST_WORKSTATION), '8-signed-out-by-tynn-the-header-says-not-reachable-and-that-is-so');
