@@ -112,7 +112,7 @@ function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string;
         case 'start': return {
             title: `${agent.name} asks to put ${ref} to the council ${council}`,
             says: [say('What you decide', 'Approve opens the vote now; the members decide what comes of it. Reject ends it.'),
-                ...(ask.voters ? [say('Who would be asked', `${ask.voters.names.join(', ') || 'Nobody'}${ask.voters.others ? `; ${ask.voters.others} not` : ''}`)] : [])],
+                ...(ask.voters ? [say('Who would be asked', `${ask.voters.names.join(', ') || 'Nobody'}${ask.voters.others ? `; ${ask.voters.others === 1 ? '1 other is' : `${ask.voters.others} others are`} not asked` : ''}`)] : [])],
             options: [approve, reject],
         };
         case 'escalated': return {

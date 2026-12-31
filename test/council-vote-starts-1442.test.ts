@@ -182,12 +182,12 @@ async function real() {
     const inbox = await InboxStore.open(dir), settings = await SettingsStore.open(dir);
     await settings.setFor('ws', 'agent_cap', '1');
     let gate: Promise<void> = Promise.resolve(), letGo = (): void => {};
-    const tree: ProcessTree = { snapshot: () => [], killTree: (t) => ({ killed: t.length, refused: false }), read: async () => { await gate; return []; }, reap: async (t) => ({ killed: t.length, refused: false }) };
+    const tree: ProcessTree = { snapshot: () => [], killTree: (t) => ({ killed: t.length, refused: false }), read: async () => [], reap: async (t) => ({ killed: t.length, refused: false }) };
     const drivers: { id: string; prompts: string[]; events: DriverEvents }[] = [], sounds: string[] = [];
     const host = new SessionHost({ userData: dir, processTree: tree, onAction: (_, kind) => { sounds.push(kind); }, driverFor: (record) => (options) => {
         const mine = { id: record.id as string, prompts: [] as string[], events: options.events };
         drivers.push(mine);
-        return { start: () => {}, prompt: (content) => { mine.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, kill: () => {}, cliSessionId: null };
+        return { start: () => {}, prompt: (content) => { mine.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, kill: () => {}, stop: async () => { await gate; }, cliSessionId: null };
     } });
     const councils = votes();
     const activity = await ActivityLogStore.open(join(dir, 'activity-log.json'));

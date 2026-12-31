@@ -619,6 +619,7 @@ describe('what the person decides', () => {
         expect(item).toMatchObject({ id: `council_ui-kit/${ref}/start`, title: `name-a asks to put ${ref} to the council UI kit`, agentId: 'agent-a', link: `genie://councils/ui-kit/${ref}`, workspaceId: null });
         expect(item!.lines).toEqual([
             { label: 'What you decide', text: 'Approve opens the vote now; the members decide what comes of it. Reject ends it.' },
+            { label: 'Who would be asked', text: 'name-a, name-b, name-c; 2 others are not asked' },
             { label: 'name-a wrote, title', text: 'Use tabs' },
         ]);
         expect(readsOnPage(item!)).toBe(true);

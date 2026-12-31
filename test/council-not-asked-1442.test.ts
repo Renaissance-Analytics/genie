@@ -359,7 +359,7 @@ describe('the page', () => {
         const ref = await r.propose();
         await r.store().noteAsking(r.council.id, ref, [{ member: 'agent-b', because: 'places' }]);
         expect((await r.see(ref)).votes.some((v) => v.waits !== undefined)).toBe(true);
-        const seen = await r.see(ref, caller({ isOwner: false }));
+        const seen = await r.see(ref, caller({ isOwner: false, workspaceId: 'ui' }));
         expect(seen.hidden).toBe(true);
         expect(seen.votes.every((v) => v.waits === undefined)).toBe(true);
     });

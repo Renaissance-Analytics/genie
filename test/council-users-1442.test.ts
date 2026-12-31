@@ -175,7 +175,7 @@ describe('what is kept', () => {
         expect(p).toMatchObject({ state: 'awaiting_owner', must_vote: ids('button', 'dialog', 'shop') });
         r.write('shop', { 'package.json': { name: 'shop' }, 'package-lock.json': { lockfileVersion: 3, packages: {} } });
         await r.notices.tick();
-        expect(r.notices.items().find((i) => i.title.includes(p.ref))!.lines!.find((l) => l.label === 'Who would be asked')!.text).toBe('button, dialog, shop; 9 not');
+        expect(r.notices.items().find((i) => i.title.includes(p.ref))!.lines!.find((l) => l.label === 'Who would be asked')!.text).toBe('button, dialog, shop; 9 others are not asked');
         await r.store.letStart(r.council.id, p.ref);
         expect(r.store.putTo(r.council.id, p.ref).must_vote).toEqual(ids('button', 'dialog'));
     });
@@ -223,8 +223,7 @@ describe('an existing council', () => {
         await ask(r);
         await r.changes.answer(r.changes.items()[0]!.id, 'decline', '');
         expect(r.store.workflow(r.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');
-        const strict = await rig({ workflow: old });
-        await strict.store.amendCharter(strict.council.id, { ...strict.charter, owner_step_up: { ...strict.charter.owner_step_up, rules_change: 'required' } });
+        const strict = await rig({ workflow: old, charter: { owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'required', member_change: 'not_required' } } });
         expect(await ask(strict)).toMatchObject({ ok: false, error: expect.stringContaining('second check') });
         expect(strict.changes.items()).toEqual([]);
         expect(strict.store.workflow(strict.council.id, 'kit', 'api')!.schema).toBe('council/workflow.v1');

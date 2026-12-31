@@ -778,7 +778,7 @@ try {
     check(Boolean(await seen('[data-council-workflow="new"]')) && await off('[data-council-save="workflow"]') && !(await has('[data-council-workflow] [aria-checked="true"]')), '10d-a-new-kind-starts-with-nothing-chosen', await textOf('[data-council-missing]'));
     await top(true);
     await shot('18-settings-new-kind');
-    await press('[data-council-from="unanimous"]'); await press('[data-council-pick="start/owner_gate"]'); await fill('input[name="workflow-kind"]', 'icon');
+    await press('[data-council-from="unanimous"]'); await press('[data-council-pick="start/owner_gate"]'); await fill('input[name="workflow-kind"]', 'icon'); await press('[data-council-pick="asks/subject"]');
     check(await press('[data-council-save="workflow"]') && Boolean(await seen(`[data-council-part="${project}/icon"]`)), '10e-and-it-is-kept', await textOf('[data-council-missing]'));
 
     // 10g. A SECOND CHECK OF WHO THE OWNER IS (Tynn #1193), with this machine's own password helper. The account of the test

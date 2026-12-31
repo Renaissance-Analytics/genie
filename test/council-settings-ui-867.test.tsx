@@ -120,8 +120,11 @@ describe('a council’s settings', () => {
         await type('input[name="workflow-kind"]', 'convention');
         expect(at('[data-council-missing]').textContent).toContain('already');
         await type('input[name="workflow-kind"]', 'icon');
+        // Who must vote is chosen too (Tynn #1442).
+        expect(at('[data-council-missing]').textContent).toBe('Choose who must vote');
+        await press('[data-council-pick="asks/subject"]');
         await press('[data-council-save="workflow"]');
-        expect(s.sent).toMatchObject([{ kind: 'set-workflow', version: 0, workflow: { kind: 'icon', initiation: { members: ['agent_birch'] }, decision_method: 'unanimous' } }]);
+        expect(s.sent).toMatchObject([{ kind: 'set-workflow', version: 0, workflow: { kind: 'icon', initiation: { members: ['agent_birch'] }, decision_method: 'unanimous', asks: 'subject' } }]);
     });
 
     it('refused: what was typed stays, and why is said', async () => {
