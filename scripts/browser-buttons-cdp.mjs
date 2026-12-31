@@ -161,7 +161,7 @@ try {
     });
     check(await drawn(p, WHY) && await is(p, YOURS, free) !== null, '2-why-not-is-said-at-its-button', await text(p, WHY));
     const why = await fits(p, WHY);
-    check(why?.fits && /Caddy/.test(why.says), '2b-whole', words(why));
+    check(why?.fits && /a part of Genie is missing/i.test(why.says), '2b-whole', words(why));
     await p.shot(join(OUT, '2-why-it-was-not.png')); snap('2-the-whole-screen.png');
     check(await click(p, `${WHY} [data-action="refusal-dismiss"]`) && await gone(p, WHY), '2c-put-away');
 
@@ -195,7 +195,7 @@ try {
     check(await is(own, YOURS, free) !== null && !(await has(own, LINE, 500)), '7b-and-only-where-it-was-asked', words(await at(own, YOURS)));
     await reveal(browser);
     const line = await atBoth(browser, '7-why-not-in-the-window', () => fits(browser, LINE));
-    check(line.every((s) => s?.fits && s.above && /Caddy/.test(s.says)), '7c-whole-and-over-the-page-at-both-widths', words(line));
+    check(line.every((s) => s?.fits && s.above && /a part of Genie is missing/i.test(s.says)), '7c-whole-and-over-the-page-at-both-widths', words(line));
     await browser.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_500);
     const real = await fits(browser, LINE);
     check(real?.fits && real.above, '7d-and-in-the-window-as-it-is', words(real));

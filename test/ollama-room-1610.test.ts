@@ -16,6 +16,9 @@ class Ollama {
     loaded = new Map<string, number>();
     calls: string[] = [];
     down = false; most = Infinity; refuse = '';
+    /** More than this does not fit its memory. */
+    fits = Infinity;
+    auth = new Set<string | undefined>();
     /** It says yes to a load, and nothing stays loaded. */
     vanish = false;
     /** Called before each answer: what happens in between. */
@@ -24,19 +27,20 @@ class Ollama {
     async start(): Promise<void> {
         this.server = createServer((req, res) => {
             let body = ''; req.on('data', (c) => { body += String(c); }); req.on('end', () => {
-                const call = `${req.method} ${req.url}`, b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx?: number } }, say = (status: number, x: unknown = {}) => { res.writeHead(status); res.end(JSON.stringify(x)); };
-                this.before(call);
+                const call = `${req.method} ${req.url}`, b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx?: number }; options?: { num_ctx?: number } }, say = (status: number, x: unknown = {}) => { res.writeHead(status); res.end(JSON.stringify(x)); };
+                this.before(call); this.auth.add(req.headers.authorization);
                 this.calls.push(b.model === undefined ? call : `${call} ${b.model}`);
                 if (this.down) { say(503, { error: 'loading' }); return; }
                 if (this.refuse !== '' && call.includes(this.refuse)) { say(500, { error: 'no' }); return; }
                 if (call === 'GET /api/tags') say(200, { models: [...this.models].map(([name, m]) => ({ name, digest: m.digest, details: { parent_model: m.parent } })) });
-                else if (call === 'GET /api/ps') say(200, { models: [...this.loaded].map(([name, context_length]) => ({ name, context_length })) });
+                else if (call === 'GET /api/ps') say(200, { models: [...this.loaded].map(([name, context_length]) => ({ name, context_length, size: 9_000, size_vram: 6_000 })) });
                 else if (call === 'POST /api/create') { const from = this.models.get(b.from!)!, ctx = b.parameters!.num_ctx!; this.models.set(b.model!, { digest: `${from.digest}+${ctx}`, parent: b.from!, context: ctx }); say(200, { status: 'success' }); }
                 else if (call === 'POST /api/generate') { const m = this.models.get(b.model!); if (!m) { say(404); return; }
                     // Two names with the same weights and the same context are loaded once, and only the first of them is listed.
-                    const weights = (x: string) => this.models.get(x)?.digest.split('+')[0], context = Math.min(m.context ?? 4_096, this.most);
+                    const weights = (x: string) => this.models.get(x)?.digest.split('+')[0], context = Math.min(b.options?.num_ctx ?? m.context ?? 4_096, this.most);
+                    if (context > this.fits) { say(500, { error: 'model requires more system memory (24.5 GiB) than is available (11.0 GiB)' }); return; }
                     if (this.vanish || [...this.loaded].some(([n, c]) => n !== b.model && c === context && weights(n) === weights(b.model!))) { say(200, { done: true }); return; }
-                    this.loaded.set(b.model!, Math.min(m.context ?? 4_096, this.most)); say(200, { done: true }); }
+                    this.loaded.set(b.model!, context); say(200, { done: true }); }
                 else if (call === 'DELETE /api/delete') { say(this.models.delete(b.model!) ? 200 : 404); }
                 else say(404);
             });
@@ -215,5 +219,68 @@ describe('taking it away again', () => {
         await r.tidy(); time += APART_MS; await r.tidy(); ollama.models = all; await r.tidy();
         expect(ollama.did('delete')).toEqual([]);
         expect(written()).toHaveLength(1);
+    });
+});
+
+describe('an Ollama on another computer, that the person added', () => {
+    const far = (mark = 'this machine', key?: string): OllamaRoom => new OllamaRoom({ address: ollama.address, file: join(folder, `${mark}.json`), busy: () => busy, now: () => time, elsewhere: { mark, ...(key === undefined ? {} : { key }) } });
+
+    it('is taken only as such', () => {
+        const at = { address: 'http://192.168.1.20:11434', file, busy: () => busy };
+        expect(() => new OllamaRoom(at)).toThrow(/another computer/);
+        expect(() => new OllamaRoom({ ...at, elsewhere: { mark: 'this machine' } })).not.toThrow();
+    });
+
+    it('each computer has a name of its own there, that does not say which computer it is, and takes away only its own', async () => {
+        const mine = far('mine'), other = far('other'), a = await mine.prepare(PLAIN, WANT), b = await other.prepare(PLAIN, WANT);
+        if (!a.ok || !b.ok) throw new Error('no name');
+        expect(new Set([a.name, b.name, OWN]).size).toBe(3);
+        expect(a.name).toBe(ownNameOf(PLAIN, WANT, 'mine'));
+        expect(a.name).not.toContain('mine');
+        await mine.release(a.name);
+        expect([...ollama.models.keys()]).toEqual([PLAIN, b.name]);
+    });
+
+    it('its key goes with every request', async () => {
+        const key = ['made', 'up', 'key'].join('-'), r = far('mine', key), a = await r.prepare(PLAIN, WANT);
+        if (!a.ok) throw new Error('no name');
+        await r.beforeTurn(a.name); await r.release(a.name);
+        expect([...ollama.auth]).toEqual([`Bearer ${key}`]);
+    });
+});
+
+describe('"Load and check"', () => {
+    it('it is loaded, with what it takes and how much of that is on the graphics card', async () => {
+        expect(await room().check(PLAIN, WANT)).toEqual({ ok: true, name: OWN, context: WANT, sizeBytes: 9_000, cardBytes: 6_000, others: [] });
+    });
+
+    it('too little memory there: both figures, and the largest that did load', async () => {
+        ollama.fits = 40_000;
+        expect(await room().check(PLAIN, WANT)).toEqual({ ok: false, why: 'room', want: WANT, needsBytes: 24.5 * 1_024 ** 3, freeBytes: 11 * 1_024 ** 3, fits: 36_864, others: [] });
+        // Looking for it makes no name.
+        expect(ollama.did('create')).toHaveLength(1);
+    });
+
+    it('not even a small one fits: no number, and it ends', async () => {
+        ollama.fits = 0;
+        expect(await room().check(PLAIN, WANT)).toMatchObject({ ok: false, why: 'room', fits: null });
+        expect(ollama.did('generate').length).toBeLessThan(20);
+    });
+
+    it('before a turn too little memory is said too, and nothing smaller is looked for', async () => {
+        const r = room(); await r.prepare(PLAIN, WANT); ollama.fits = 40_000;
+        expect(await r.beforeTurn(OWN)).toMatchObject({ ok: false, why: 'room', want: WANT, fits: null });
+        expect(ollama.did('generate')).toHaveLength(1);
+    });
+
+    it('a failure of another kind is no reason to try smaller ones', async () => {
+        ollama.refuse = 'generate';
+        expect(await room().check(PLAIN, WANT)).toMatchObject({ ok: false, why: 'failed' });
+        expect(ollama.did('generate')).toHaveLength(1);
+    });
+
+    it('what other Genies use this model with is said, smallest first and each once; its own names and other models are not', async () => {
+        for (const [name, parent] of [[ownNameOf(PLAIN, 131_072, 'b'), PLAIN], [ownNameOf(PLAIN, 32_768, 'c'), PLAIN], [ownNameOf(PLAIN, 32_768, 'd'), PLAIN], [ownNameOf('other:1b', 9_999, 'b'), 'other:1b'], ['theirs:latest', PLAIN]] as const) ollama.models.set(name, { digest: `one+${name}`, parent, context: 1 });
+        expect(await room().check(PLAIN, WANT)).toMatchObject({ ok: true, others: [32_768, 131_072] });
     });
 });

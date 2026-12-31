@@ -138,8 +138,11 @@ try {
     await there.shot(join(OUT, '8-a-package-downloads.png'));
     letGo();
     const RETRY = '[data-marketplace-action="retry"]';
-    const why = await is(there, RETRY, (s) => s !== null, 30_000), free = await at(there, INSTALL);
-    check(why !== null && !why.busy && free !== null && !free.busy && !free.off, '9-it-says-why-and-can-be-tried-again', words({ why, free, says: await text(there, '[data-plugins-tab="marketplace"]') }));
+    const why = await is(there, RETRY, (s) => s !== null, 30_000);
+    // The error comes with the answer, and the host's list without this download a moment after it: until then both buttons still
+    // work. Measured after a held download: 10 to 44 ms, and up to 94 ms on a machine slowed four times. After a second it is a fault.
+    const free = await until(async () => { const both = [await at(there, RETRY), await at(there, INSTALL)]; return both.every((s) => s !== null && !s.busy && !s.off) ? both : null; }, 1_000, 25);
+    check(why !== null && free !== null, '9-it-says-why-and-can-be-tried-again', words({ first: why, after: free ?? [await at(there, RETRY), await at(there, INSTALL)], says: await text(there, '[data-plugins-tab="marketplace"]') }));
     await inView(there, RETRY);
     await there.shot(join(OUT, '9-the-download-failed.png'));
 
