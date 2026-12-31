@@ -283,7 +283,7 @@ describe('rules that Genie cannot tell the person set', () => {
     it('that could not be gone through says why, and nothing is offered', async () => {
         world(doubted, WORKSPACE, { no: 'The keychain is locked.' });
         await click(button('rules-again'));
-        expect([host.querySelector('[role="alert"]')!.textContent, again().length]).toEqual(['Not saved. The keychain is locked.', 0]);
+        expect([host.querySelector('p[role="alert"]')!.textContent, again().length]).toEqual(['Not saved. The keychain is locked.', 0]);
     });
     it('a window that only looks has nothing to press', () => { world(doubted, WORKSPACE, { looking: true }); expect(host.querySelectorAll('button').length).toBe(0); });
 });
