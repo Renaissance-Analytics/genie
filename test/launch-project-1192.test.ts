@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentId, type AgentPermissions, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { promptDeliveries } from '../src/core/prompt-delivery.js';
@@ -27,6 +28,9 @@ import { rmHomeSync } from './helpers/mail.js';
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 const roots: string[] = [];
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise waits for a program that reads who this
+// process is, 5 s and more on a busy machine.
+beforeAll(async () => { await warmLockIdentity(); }, 60_000);
 afterAll(() => { for (const d of roots) rmHomeSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 let root = '', ws = '', account = '';
 const THREAD = '11111111-2222-4333-8444-555555555555';
@@ -920,9 +924,14 @@ describe('a Claude agent in a project that brings a plugin', () => {
         };
         const gaveNow = async (text: string) => { host.prompt(record.id, text, 'you'); await vi.waitFor(() => { expect(got(0)).toContain(text); }); };
         const gave = async () => { await start('ask'); await gaveNow('first'); };
-        const byThePerson = async () => {
+        /** How often `first` reaches the run the person starts. It is waited for; and where it is not to come, for a later message, before which it would be. */
+        const byThePerson = async (comes = true) => {
             await restarted();
-            await tick(50); await host.deliverOwed(record.id); await tick(50);
+            await host.deliverOwed(record.id);
+            if (!comes) host.prompt(record.id, 'one after it', 'you');
+            await vi.waitFor(() => { expect(got(1)).toContain(comes ? 'first' : 'one after it'); }, slow);
+            // A second time would come now.
+            await tick(50);
             return got(1).split('first').length - 1;
         };
 
@@ -947,7 +956,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             expect(failure()).toContain(words);
             expect(failure()).not.toContain('raw');
             expect(await byThePerson()).toBe(1);
-        });
+        }, 40_000);
 
         const endedUnused = () => {
             const pluginGuard = { code: NOT_EFFECTIVE, reason: 'guard_absent' };
@@ -992,8 +1001,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
             await tick(100);
             expect([said(KEPT), said(UNSURE)]).toEqual([0, 1]);
             expect(failure()).toContain('“odd”');
-            expect(await byThePerson()).toBe(0);
-        });
+            expect(await byThePerson(false)).toBe(0);
+        }, 40_000);
 
         it.each([{ code: 'something_new' }, { code: NOT_EFFECTIVE, reason: 'something_new' }, { code: NOT_EFFECTIVE }, {}])('a report Genie does not know, %o, ends the session, also when the driver goes on', async (pluginGuard) => {
             await start('ask');
@@ -1021,7 +1030,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             expect([got(0), said(KEPT), said(UNSURE)]).toEqual(['[]', 0, 0]);
             refuse = null;
             expect(await byThePerson()).toBe(1);
-        });
+        }, 40_000);
 
         describe('an administrator’s settings on commands in the files of skills', () => {
             const AT = '/etc/claude-code/managed-settings.json', LET = 'commands in the files of skills', UNREAD = 'could not read';
@@ -1161,7 +1170,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(got(1).indexOf('first')).toBeLessThan(got(1).indexOf('second'));
                 expect(runs[1]).toMatchObject({ without: false, plugins: { marketplaces: HUB } });
                 expect(() => readFileSync(book())).toThrow();
-            });
+            }, 40_000);
 
             it.each(['ask', 'all'] as const)('its program could not be started, under "%s": what the agent was given is kept, and the words of the driver are the reason until Genie knows a better one', async (setting) => {
                 // Genie knows a better one where no Claude Code is installed, so this does not depend on the machine it runs on.

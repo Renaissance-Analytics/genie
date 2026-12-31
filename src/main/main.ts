@@ -4,6 +4,7 @@ import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { HOST_ERROR_DECK_PREFIX } from '../core/host-errors.js';
+import { isKeptMail } from '../core/mail-lost.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
@@ -1977,6 +1978,13 @@ async function boot(): Promise<void> {
                 if (id && !mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return Promise.resolve('This error is no longer available.');
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');
                 return shell.openPath(path).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
+            },
+            // The damaged mail database genie-host kept (Tynn #1684), in its folder; only a file of that kind, whatever is asked for.
+            showKeptMail: async (name) => {
+                const file = join(runtimeDir(genieRoot()), 'inbox', name);
+                if (!isKeptMail(name) || !existsSync(file)) return 'The old file is not there any more.';
+                shell.showItemInFolder(file);
+                return null;
             },
             report: async (id) => {
                 if (!mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return 'This error is no longer available.';
