@@ -11,8 +11,8 @@ export const TITLE_GAP = 12;
 export const TITLE_PADDING = 20;
 /** An address with less room than this says nothing. */
 export const ADDRESS_LEAST = 64;
-/** From this much room beside the window's own buttons, one row. */
-export const ONE_ROW = 880;
+/** From this much room beside the window's own buttons, one row: a window of 1024 has 867 px of it on Windows. */
+export const ONE_ROW = 860;
 /** What the workspace's name is left with, at least. */
 export const PLACE_LEAST = 130;
 /** On one row, what stays free for the place and the right end before the version may stand there: it does not come and go with them. */

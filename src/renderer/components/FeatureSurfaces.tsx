@@ -23,6 +23,7 @@ import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
+import { TynnSignInByHand, WAITS_FOR_BROWSER } from './TynnSignInByHand.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
 import { Avatar, Badge, Button, Card, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
@@ -723,7 +724,12 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
                 </div>
             );
         }
-        return <p data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">{frontDoor.reason}</p>;
+        return (
+            <div data-frontdoor-line="off" className="px-5 py-2 text-sm text-[var(--fg-3)]">
+                {frontDoor.reason}
+                {frontDoor.detail ? <details className="text-xs"><summary className="cursor-pointer">Details</summary><p className="break-all font-mono">{frontDoor.detail}</p></details> : null}
+            </div>
+        );
     }
     const hosts = frontDoor.hosts;
     // ONE notice for opening sites in the person's own browser (Tynn #1103): Set up (runReachSetup) trusts the certificate
@@ -1086,13 +1092,15 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                 <Empty>No service engines yet.<Acts> Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Acts></Empty>
             ) : (
                 <ul className="divide-y divide-[var(--border-1)]">
-                    {services.instances.map(({ instance: i, status, note }) => {
+                    {services.instances.map(({ instance: i, status, note, before }) => {
                         const activeSibling = services.instances.find((o) => o.instance.engine === i.engine && o.instance.active && sameScope(o.instance, i))?.instance;
                         const warning = !i.active && activeSibling ? activeWarning(i, activeSibling) : null;
                         const scope = i.scope;
                         const inbox = inboxUrlOf(i);
                         const myLog = logs?.serviceId === i.id ? logs : null;
-                        const acts = serviceActions(i, status, { warning: warning !== null, logsOpen: myLog !== null });
+                        const reading = status === 'reading';
+                        // Its button stays the one it was, working, until Docker has said what it is now (Tynn #1629).
+                        const acts = serviceActions(i, reading ? before ?? status : status, { warning: warning !== null, logsOpen: myLog !== null });
                         // Navigate first (Open inbox shows Genie's browser), then send; "delete data" opens ITS OWN confirmation on the row.
                         const run = (a: RowAction) => {
                             if (a.confirm === 'inline') { setConfirming(confirming === i.id ? null : i.id); return undefined; }
@@ -1101,16 +1109,20 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                         };
                         return (
                             <li key={i.id} data-service={i.id} data-service-status={status} data-active={i.active ? 'true' : 'false'} className="flex flex-col gap-1 px-5 py-2">
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2.5">
                                     <span className="text-sm font-medium">{engineName(i)}</span>
                                     <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
-                                    <Badge variant="soft" size="sm">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>
+                                    {/* Said on the badge, not on a line of its own, and in one word, no wider than what stood there: the rows below must
+                                        not move while it is read (Tynn #1629). */}
+                                    {reading
+                                        ? <Badge variant="soft" size="sm" className="relative min-w-16 justify-center" title={note}>checking{note ? <span className="sr-only">. {note}</span> : null}</Badge>
+                                        : <Badge variant="soft" size="sm" className="min-w-16 justify-center">{status === 'docker-not-running' ? 'Docker is not running' : status === 'unknown' ? 'state unknown' : status}</Badge>}
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
-                                    <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
+                                    <HeldLine className="-ml-2.5 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
-                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
+                                        {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} loading={reading && (a.id === 'start' || a.id === 'stop')} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
                                         <RowMenu items={acts.menu} onRun={run} />
                                     </span></Acts>
                                 </div>
@@ -3201,10 +3213,9 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
  * link stays on screen for a machine without a browser. There is no token to type. Signed in: who, and Sign out.
  */
 function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction']; bySelf: boolean }) {
-    // Copied through main's clipboard, and it says whether it landed (CopyText).
-    const link = useCopyText();
     const tooOldView = useContext(TynnTooOldContext);
     const tooOld = tynn.tooOld ?? tooOldView.tooOld;
+    const waits = tynn.signInUrl !== null;
     return (
         <div data-tynn-sign-in="" className="flex flex-col gap-2 text-sm">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -3223,21 +3234,9 @@ function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData[
             ) : (
                 <>
                     <span className="text-[var(--fg-3)]">Sign in to see your Tynn projects and issues here, and to reach your other computers.</span>
-                    <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
-                    {tynn.signInUrl ? (
-                        <div data-tynn-sign-in-url={tynn.signInUrl} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2.5">
-                            <span className="text-xs text-[var(--fg-3)]">No browser on this machine? Copy this link, open it on any device, sign in, then paste the code below.</span>
-                            <div className="flex min-w-0 items-center gap-1.5">
-                                <span className="flex-1 truncate font-mono text-xs text-[var(--fg-3)]" title={tynn.signInUrl}>{tynn.signInUrl}</span>
-                                <Button type="button" data-action="tynn-copy-sign-in-url" variant="ghost" size="xs" onClick={() => { void link.copy(tynn.signInUrl ?? ''); }}>{copyWords(link.state, 'Copy')}</Button>
-                                <CopyAnnounce state={link.state} />
-                            </div>
-                        </div>
-                    ) : null}
-                    <ActForm data-form="tynn-code" as="integrations.tynnCode" onAction={onAction} className="flex flex-wrap items-end gap-2" onDone={(form) => form.reset()}
-                        ask={(form) => ({ kind: 'integrations.tynnCode', code: String(new FormData(form).get('code') ?? '') })} send={{ size: 'sm', children: 'I have a code' }}>
-                        <Input name="code" autoComplete="off" spellCheck={false} placeholder="Paste sign-in code from Tynn" aria-label="Sign-in code" />
-                    </ActForm>
+                    {waits ? <span data-tynn-waiting="" role="status">{WAITS_FOR_BROWSER}</span> : null}
+                    <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>{waits ? 'Open Tynn again' : 'Open Tynn in your browser'}</ActButton></div>
+                    <TynnSignInByHand url={tynn.signInUrl} onAction={onAction} />
                 </>
             )}
             {bySelf ? <span data-tynn-by-itself="" className="text-xs text-[var(--fg-3)]">{SIGNS_IN_BY_ITSELF}</span> : null}
