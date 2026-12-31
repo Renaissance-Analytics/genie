@@ -319,5 +319,5 @@ export function putBackUndone(
  * is not: the host has it, or may.
  */
 export function keepRefused(grace: Pick<SendGrace, 'held'>, keep: { initial: (chat: string) => ChatDraft | null | undefined; change: (chat: string, draft: ChatDraft) => void }): void {
-    for (const h of [...grace.held()].reverse()) if (h.stage === 'refused') putBackUndone(new Map(), h.chat, h.draft ?? h.text, false, { initial: (c) => keep.initial(c) ?? null, change: keep.change });
+    for (const h of [...grace.held()].reverse()) if (h.stage === 'refused') putBackUndone(new Map(), h.chat, h.draft ?? h.text, false, { initial: (c) => keep.initial(c) ?? null, change: (c, d) => { keep.change(c, d); } });
 }

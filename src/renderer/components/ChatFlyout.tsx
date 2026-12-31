@@ -645,7 +645,7 @@ function ChatFlyoutBody({
     // What the end of the thread IS: its agent, how many messages, and how long the last one is — a reply is one row that
     // GROWS as the agent writes (beta.33 item 6), and keyed on the count alone its words were written below a chat that
     // did not move until the next message arrived.
-    const drawn = thread ? withSends<ChatThreadMessage>(thread, mine) : NO_MESSAGES;
+    const drawn = thread?.messages ? withSends<ChatThreadMessage>(thread, mine) : NO_MESSAGES;
     const followKey = chatFollowKey(thread?.agentId ?? null, drawn);
     /**
      * FOLLOWING LIVE = THE LAST 500 LINES (the owner, 2026-10-22; core/chat-window.ts). Only the messages holding the
