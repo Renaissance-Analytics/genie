@@ -71,14 +71,14 @@ export function DeployRules({ page, start, act, touch = false }: { page: DeployP
     if (layers === null && page.rulesFound !== null) return (
         <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-doubted="">
             <div className="flex flex-col gap-3 text-[13px]">
-                <p>Rules are changed on this page, and these were not, so none of them counts. Until you have gone through them again, agents ask you for everything.</p>
+                <p>{page.rulesWhy === 'stopped' ? 'Genie ended while it was saving a change to these rules, so none of them counts just now.' : 'Genie cannot tell that you set these rules here, so none of them counts.'} Until you have gone through them again, agents ask you for everything.</p>
                 {looking ? null : <span><Button type="button" size={size} icon="list-checks" data-action="rules-again" loading={waiting} disabled={waiting} className={thumb} onClick={() => { void ask(null, { do: 'rules-again' }); }}>Go through them again</Button></span>}
                 {notSaved(null)}
             </div>
         </Callout></Frame>
     );
     if (layers === null) return (
-        <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-unread=""><p className="text-[13px]">Genie cannot read your rules just now, so they cannot be changed. Until it can, agents ask you for everything.</p></Callout></Frame>
+        <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-unread=""><p className="text-[13px]">{page.rulesWhy === 'keychain' ? 'The keychain does not answer on the computer Genie runs on, so the rules do not count and cannot be changed. Until it does,' : 'Genie cannot read your rules just now, so they cannot be changed. Until it can,'} agents ask you for everything.</p></Callout></Frame>
     );
 
     const own = layers.at(-1)!.own, said = refused !== null && sameRulesOf(refused.at, of) ? refused : null;

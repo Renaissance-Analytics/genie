@@ -105,7 +105,7 @@ export class DeployPageHost {
                 }),
                 ended,
                 providers: adapters.map((a) => ({ provider: a.provider, ways: a.ways.map((w) => (w.how === 'key' ? { how: 'key' as const, allows: w.allows, pageUrl: w.pageUrl, scopes: w.scopes } : { how: w.how, allows: w.allows })), variables: a.variables ?? null })),
-                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine, (place) => rules.own(place)), rulesFound: this.#rules(workspaceId, repos, mine, (place) => rules.found(place)), problem: desk.problem() ?? runner.problem(),
+                workspaces: [...workspaces()], connecting, rules: this.#rules(workspaceId, repos, mine, (place) => rules.own(place)), rulesWhy: rules.doubt(workspaceId), rulesFound: this.#rules(workspaceId, repos, mine, (place) => rules.found(place)), problem: desk.problem() ?? runner.problem(),
             },
         };
     }

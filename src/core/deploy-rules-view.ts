@@ -109,7 +109,7 @@ export function rulesAgain(page: Pick<DeployPage, 'repos' | 'places'>, found: Pa
     return [
         ...each({ of: 'workspace' }, 'The whole workspace', found.workspace),
         ...ruleRepos(page).flatMap(({ url, name }) => each({ of: 'repo', repo: url }, name, found.repos[url])),
-        ...page.places.flatMap((place) => each({ of: 'place', placeId: place.id }, placeName(place), found.places[place.id])),
+        ...page.places.flatMap((place) => each({ of: 'place', placeId: place.id }, place.repo === null ? placeName(place) : `${place.repo.name}: ${placeName(place)}`, found.places[place.id])),
     ];
 }
 

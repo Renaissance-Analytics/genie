@@ -78,6 +78,8 @@ export interface DeployPage {
     readonly workspaces: readonly { readonly id: string; readonly name: string }[];
     readonly connecting: PageConnecting | null;
     readonly rules: PageRules | null;
+    /** Why none of them counts. Null: they do. */
+    readonly rulesWhy: 'stopped' | 'elsewhere' | 'keychain' | 'file' | null;
     /** What stands there and does not count, until the person has gone through it again. Null: nothing of the kind. */
     readonly rulesFound: PageRules | null;
     /** The accounts cannot be read just now: why. */

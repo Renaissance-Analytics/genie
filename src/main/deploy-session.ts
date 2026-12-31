@@ -224,9 +224,9 @@ export class ProviderSessions {
     readonly #now: () => number;
     readonly #open = new Map<string, { readonly signIn: string; readonly opened: OpenSignIn }>();
     readonly #opening = new Map<string, Opening>();
-    /** Counts what was forgotten: one that was being opened then is not used after. */
     #markKey: string | null = null;
     #askedKey: Promise<string> | null = null;
+    /** Counts what was forgotten: one that was being opened then is not used after. */
     readonly #forgotten = new Map<string, number>();
 
     constructor(ports: SessionPorts) {
