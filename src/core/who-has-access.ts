@@ -128,14 +128,6 @@ export function authenticatorUrl(tynnUrl: string): string {
     try { return `${new URL(tynnUrl).origin}/account/security`; } catch { return tynnUrl; }
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
-/** "12 Sep", with the year when it is another one. */
-export function dayWords(iso: string | null, now: number): string | null {
-    const d = iso === null ? null : new Date(iso);
-    if (!d || Number.isNaN(d.getTime())) return null;
-    return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`}`;
-}
-
 export const nameOfPerson = (p: PersonWithAccess): string => p.name ?? p.email ?? 'Somebody Tynn does not name';
 
 /** The line under a person's name: only what Tynn knows. `since` is the day in words, which the window makes (renderer/day.ts). */

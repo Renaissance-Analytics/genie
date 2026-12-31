@@ -7,6 +7,8 @@
  * - `momentDay`: a full time (shipped, signed, made). It is the day it was for the person who reads it, which its first ten
  *   characters, the day in UTC, are not. Made in the window: the host may be a computer in another time zone.
  *
+ * What a date field gives is a day alone. Where Tynn wants a moment (the end of a Spike's time-box) it is sent as `endOfDay`.
+ *
  * Both give "Nov 28", with the year when it is asked for or is another one than now, and "" for what is no day.
  */
 export interface DayWords { readonly year?: boolean | undefined; readonly now?: Date | undefined }
@@ -19,16 +21,22 @@ function words(at: Date, { year = false, now = new Date() }: DayWords): string {
     return at.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' as const } : {}) });
 }
 
-export function plainDay(value: string | null | undefined, options: DayWords = {}): string {
-    const m = PLAIN.exec(value ?? '');
-    if (!m) return '';
-    const month = Number(m[2]) - 1, day = Number(m[3]), at = new Date(Number(m[1]), month, day);
-    return at.getMonth() === month && at.getDate() === day ? words(at, options) : '';
+/** That day here, at this time of it; null for what is no day. */
+function on(value: string, hour = 0, minute = 0): Date | null {
+    const m = PLAIN.exec(value);
+    if (!m) return null;
+    const month = Number(m[2]) - 1, day = Number(m[3]), at = new Date(Number(m[1]), month, day, hour, minute);
+    return at.getMonth() === month && at.getDate() === day ? at : null;
 }
 
-/** The end of a picked day ("2026-12-20", what a date field gives), as a full time: what Tynn is sent. */
+export function plainDay(value: string | null | undefined, options: DayWords = {}): string {
+    const at = on(value ?? '');
+    return at === null ? '' : words(at, options);
+}
+
+/** The last minute of a picked day ("2026-12-20", what a date field gives) for the person here, as a full time. A day sent alone is midnight in UTC to Tynn. What is no day goes on as it is, for Tynn to refuse. */
 export function endOfDay(day: string): string {
-    return day;
+    return (day.length === 10 ? on(day, 23, 59)?.toISOString() : undefined) ?? day;
 }
 
 export function momentDay(value: string | number | null | undefined, options: DayWords = {}): string {
