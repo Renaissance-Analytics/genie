@@ -1411,6 +1411,7 @@ function ShellBody({
                                 loadToolOutput={loadToolOutput}
                                 at={parsed.at}
                                 helper={parsed.helper ?? null}
+                                settingsSection={parsed.section}
                                 layout={parsed.layout}
                                 selectedId={selectedRowId}
                                 turns={agentDetail.turns}
