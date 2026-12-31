@@ -256,6 +256,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
     const open = async (otherPort: boolean): Promise<{ url: string }> => {
         server ??= (ports.makeServer ?? genieMcpServer)({
             registrations: build(),
+            log: (line) => ports.log(`mcp: ${line}`),
             remember: {
                 read: () => {
                     try {

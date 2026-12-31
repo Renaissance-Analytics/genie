@@ -107,7 +107,7 @@ import { fromBase64 } from '../core/mobile-wire.js';
 import type { AgentReadProblem } from './components/AgentReadState.js';
 import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { afterAccessChange, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { afterAccessChange, asksSignIn, connectEnded, dialsOnSignIn, endedView, noAnswer, NOT_ALLOWED, overForGood, saysRestart, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
@@ -141,6 +141,7 @@ import { hostBehind, hostUpdatesFromHere, hostUpdateOffered, hostUpdateRunning, 
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
 import { DEPLOY_NOTICE_OPEN, deployNoticeAt } from '../core/deploy-notices.js';
+import { useOwnTynnSignIn } from './own-tynn-sign-in.js';
 import { KEPT_DISK_DECK_ID, KEPT_DISK_OPEN_OPTION, STORAGE_ROUTE } from '../core/kept-files.js';
 import { webSocketTransport } from './ws-transport.js';
 import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobileEntry, mobileHash, mobilePhase, mobileView, previewKind, previewMime, reconnectDelay, type MobileEntry } from '../core/mobile.js';
@@ -571,7 +572,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                         tynnSilent.current = noAnswer(opened);
                         wayInOver.current = opened.over === true;
                         if (overForGood(reason)) wayInOver.current = true;
-                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
+                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}), ...(opened.signIn === true && reason === opened.reason ? { signIn: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         return false;
                     }
@@ -596,7 +597,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                             const reason = transport.closedBecause() ?? r.reason;
                             tynnSilent.current = noAnswer({ reason });
                             if (overForGood(reason)) wayInOver.current = true;
-                            setRelayConnect({ kind: 'failed', step: 'host', reason });
+                            setRelayConnect(connectEnded(reason));
                             setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         }
                         return r.ok;
@@ -796,7 +797,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         // A call it refused as not a bridge method, after the welcome: the same skew (remote-bridge.ts `minBuild`).
         if (state?.skew) { hostSkewed(state.skew.build, 'that machine runs an older Genie'); return; }
         const why = endedBecause.current ?? state?.lastRefusal ?? 'The connection dropped.';
-        setRelayConnect({ kind: 'failed', step: 'host', reason: why });
+        setRelayConnect(connectEnded(why));
         if (leaving.current || companionTicket.current !== null) return;
         // Tynn's no may be a changed role: asked once for a new way in (Tynn #1587). Over for good is said; anything else is dialled again, and only a lost line is called a restart.
         if (why === NOT_ALLOWED) { hostRedial.accessChanged(); return; }
@@ -1362,6 +1363,8 @@ function DesktopApp({ bridge }: AppProps) {
     // works in internal routes. Derived on every render, so an address resolves as soon as the snapshot can name it.
     const [address, writeAddress] = useRoute();
     const remote = useRemote();
+    // The page of a connection that ended for want of a sign-in HERE starts it (Tynn #1654).
+    const signInHere = useOwnTynnSignIn(ownWindowBridge(), remote.bound !== null && remote.state?.connected !== true && asksSignIn(remote.relayConnect), { open: (url) => { window.open(url, '_blank', 'noopener'); }, connect: remote.reconnect });
     // This window may only look at the machine it shows (Tynn #1265): the pages take it from Shell, what is over them from here.
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, remote.state?.host ?? null);
@@ -2733,7 +2736,7 @@ function DesktopApp({ bridge }: AppProps) {
                     </div>
                 ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
-                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} />
+                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} signIn={signInHere} />
                 ) : remote.lockedOut ? (
                     <LockedOutPanel lockedOut={remote.lockedOut} device="computer" />
                 ) : (

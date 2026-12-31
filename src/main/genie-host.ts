@@ -2522,7 +2522,7 @@ async function main(): Promise<void> {
             keypair: () => PopKeypair.generate(),
             mint: (workstationId, jwk) => (tynnAccountNow
                 ? mintConnectGrant((path, init) => tynnAccountNow!.request(path, init), workstationId, jwk)
-                : Promise.resolve({ ok: false as const, reason: 'sign in to Tynn to connect to a Tynn workstation' })),
+                : Promise.resolve({ ok: false as const, reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true as const })),
             // Through the one socket this host dials with (device-socket.ts): the machine's roots, no redirects.
             open: (input) => openRelayMember({ socket: (url) => deviceSocket(url), ...input }),
             // The machine's name as Tynn lists it, for the words a refusal is said in (relay-e2e.ts `e2eWords`).
