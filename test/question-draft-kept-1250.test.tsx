@@ -341,6 +341,10 @@ for (const [where, Surface] of [['the Deck', Deck], ['the phone', Phone]] as con
             // Each keeps the room of the other, unseen and unread: the field under it stays where it is when one gives way to the other.
             const room = () => document.querySelector('[data-question-left]')?.getAttribute('data-room') ?? '';
             expect(room()).toMatch(/^This question is no longer asked.*What you wrote is still here[.]$/);
+            // In the page's own text it is not there at all: only drawn, and unseen.
+            const said = document.querySelector('[data-question-left]')!;
+            expect([said.textContent, said.className.includes('before:invisible'), said.querySelector('[tabindex], a, button')]).toEqual([says(), true, null]);
+            expect(document.body.textContent).not.toContain('What you wrote is still here');
             typeKeys(field, 'n');
             expect(room()).toMatch(/^This question is no longer asked.*It stays until you close it[.]$/);
             expect(says()).toMatch(/What you wrote is still here\.$/);
