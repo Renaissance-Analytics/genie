@@ -1,0 +1,248 @@
+// @vitest-environment happy-dom
+import { act, forwardRef, type ComponentType } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatSendOutcome } from '../src/core/chat-send.js';
+
+/**
+ * A MESSAGE THE PERSON SENT STAYS IN THE CHAT (Tynn #1718; the owner: "why does my msg keep disappearing for a minute when agents are
+ * communicating via the AgentInbox?"). The window drew it until the host's bare answer; the host's own row came with the next picture of
+ * the agent, which busy mail held up. Between the two it was nowhere. To an idle agent it was in no chat at all until that picture. Now it
+ * is one row from the press on: this window's copy, until the host's row with the same id is there and takes its place.
+ */
+const seen = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock('@particle-academy/react-fancy', async (original) => ({
+    ...(await original<typeof import('@particle-academy/react-fancy')>()),
+    PromptInput: forwardRef((props: Record<string, unknown>, _ref) => { seen.push(props); return null; }),
+}));
+const { ChatFlyout: Flyout } = await import('../src/renderer/components/ChatFlyout.js');
+const { MobileAgent: Mobile } = await import('../src/renderer/components/MobileShell.js');
+const { SendGrace, UNDO_SEND_MS } = await import('../src/core/send-grace.js');
+const ChatFlyout = Flyout as unknown as ComponentType<Record<string, unknown>>;
+const MobileAgent = Mobile as unknown as ComponentType<Record<string, unknown>>;
+
+type Row = Record<string, unknown> & { id: string; text: string };
+type Outcome = ChatSendOutcome | { kind: 'waiting'; reason: string };
+const TEXT = 'please look at the header';
+const agentRow = (n: number): Row => ({ id: `r${n}`, who: 'agent', from: 'atlas', text: `reply ${n}`, delivered: true, at: 1_000 * n });
+const mailRow = (n: number): Row => ({ id: `mail-${n}`, who: 'mail', from: 'wren → atlas', text: `mail ${n}`, delivered: true, at: 1_000 * n, mailId: `mail-${n}` });
+/** The host's own row of what was sent. An older host writes no `sendId`. */
+const hostRow = (n: number, sendId?: string, text = TEXT): Row => ({ id: `r${n}`, who: 'you', from: 'you', text, delivered: true, at: 1_000 * n, ...(sendId === undefined ? {} : { sendId }) });
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let box: HTMLDivElement, root: Root, messages: Row[], sent: unknown[][], answer: (o: Outcome) => void, over: Record<string, unknown>;
+beforeEach(() => {
+    g.IS_REACT_ACT_ENVIRONMENT = true; seen.length = 0; sent = []; over = {}; messages = [agentRow(1), agentRow(2)];
+    box = document.createElement('div'); document.body.appendChild(box); root = createRoot(box);
+});
+afterEach(() => { act(() => root.unmount()); box.remove(); vi.useRealTimers(); });
+
+const onSend = (...args: unknown[]): Promise<Outcome> => { sent.push(args); return new Promise((resolve) => { answer = resolve; }); };
+const desktop = {
+    show: () => act(() => root.render(<ChatFlyout thread={{ agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true }} onSend={onSend} onClose={() => {}} {...over} />)),
+    /** One send as react-fancy makes it. What the composer hears back empties it, or keeps the draft. */
+    press: async (text = TEXT) => { let told: unknown = 'waits'; await act(async () => { void Promise.resolve((seen.at(-1)!['onSubmit'] as (t: string, f: unknown[]) => unknown)(text, [])).then((r) => { told = r; }); await new Promise((r) => setTimeout(r, 5)); }); return told; },
+    id: () => sent.at(-1)![3] as string,
+};
+const tell = (o: Outcome) => act(async () => { answer(o); await new Promise((r) => setTimeout(r, 5)); });
+const mine = (text = TEXT) => [...box.querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === text);
+const order = () => [...box.querySelectorAll<HTMLElement>('[data-chat-log] > [data-who], [data-chat-log] > [data-chat-message]')].map((el) => el.textContent ?? '');
+const click = (action: string) => act(async () => { box.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click(); await new Promise((r) => setTimeout(r, 5)); });
+
+describe('the chat: one row from the press to the end', () => {
+    it('to an idle agent: there from the press, past the bare answer and past mail, until the host’s row takes its place', async () => {
+        desktop.show();
+        expect(await desktop.press(), 'the composer is empty at once: the message is in one place').toBeUndefined();
+        expect(mine(), 'as soon as it was pressed').toHaveLength(1);
+        const element = mine()[0];
+        await tell({ kind: 'sent' });
+        expect(mine(), 'after the answer, before the picture').toHaveLength(1);
+        messages = [...messages, mailRow(3), mailRow(4)];
+        desktop.show();
+        expect(mine(), 'a picture from before the host wrote it').toHaveLength(1);
+        messages = [...messages, hostRow(5, desktop.id())];
+        desktop.show();
+        expect(mine(), 'once, never twice').toHaveLength(1);
+        expect(mine()[0], 'the same row on the screen, not a new one').toBe(element);
+        expect(mine()[0]!.dataset['chatMessage']).toBe('r5');
+        expect(box.querySelector('[data-chat-held]')).toBeNull();
+        expect(sent).toHaveLength(1);
+    });
+    it('to a busy agent: the same, from the seconds it can be taken back on', async () => {
+        over = { busy: true };
+        desktop.show();
+        await desktop.press();
+        expect(sent).toHaveLength(0);
+        expect(mine()).toHaveLength(1);
+        await click('send-now');
+        await tell({ kind: 'sent' });
+        messages = [...messages, mailRow(3)];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        messages = [...messages, hostRow(4, desktop.id())];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        expect(box.querySelector('[data-chat-held]')).toBeNull();
+    });
+    it('the picture may come before the answer: one row then too, and the answer brings none back', async () => {
+        desktop.show();
+        await desktop.press();
+        messages = [...messages, hostRow(3, desktop.id())];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        await tell({ kind: 'sent' });
+        expect(mine()).toHaveLength(1);
+        expect(box.querySelector('[data-chat-held]')).toBeNull();
+    });
+    it('two with the same words are two, each its own row, in the order sent', async () => {
+        desktop.show();
+        await desktop.press(); const first = desktop.id(); await tell({ kind: 'sent' });
+        await desktop.press(); const second = desktop.id(); await tell({ kind: 'sent' });
+        expect(second).not.toBe(first);
+        expect(mine()).toHaveLength(2);
+        messages = [...messages, hostRow(3, first)];
+        desktop.show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r3', second]);
+        messages = [...messages, hostRow(4, second)];
+        desktop.show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r3', 'r4']);
+    });
+    it('the chat is closed and opened again, or drawn in another place: what was sent is still in it', async () => {
+        over = { sends: new SendGrace(() => {}) };
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        act(() => root.render(<p>another page</p>));
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        messages = [...messages, hostRow(3, desktop.id())];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        expect((over['sends'] as InstanceType<typeof SendGrace>).held('agent_a')).toEqual([]);
+    });
+    it('a command makes no message in the chat: its row goes when the host says it ran', async () => {
+        desktop.show();
+        await desktop.press('/compact');
+        await tell({ kind: 'sent' });
+        expect(mine('/compact')).toHaveLength(1);
+        act(() => root.render(<ChatFlyout thread={{ agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true, taken: [desktop.id()] }} onSend={onSend} />));
+        expect(mine('/compact')).toHaveLength(0);
+    });
+});
+
+describe('refused, or waiting', () => {
+    it('refused: it stays with the reason, and is sent again with the same words and the same id', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'failed', reason: 'atlas cannot take this now' });
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).toContain('Not sent: atlas cannot take this now');
+        await click('send-again');
+        expect(sent).toHaveLength(2);
+        expect([sent[1]![0], sent[1]![3]]).toEqual([TEXT, sent[0]![3]]);
+        expect(mine()[0]!.textContent).not.toContain('Not sent');
+        await tell({ kind: 'sent' });
+        messages = [...messages, hostRow(3, desktop.id())];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+    });
+    it('refused: what comes after it is under it, and it can be taken out', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'failed', reason: 'no' });
+        messages = [...messages, mailRow(3)];
+        desktop.show();
+        const rows = order(), at = rows.findIndex((t) => t.includes(TEXT));
+        expect(at).toBeGreaterThan(rows.findIndex((t) => t.includes('reply 2')));
+        expect(at).toBeLessThan(rows.findIndex((t) => t.includes('mail 3')));
+        await click('remove-send');
+        expect(mine()).toHaveLength(0);
+    });
+    it('the answer was lost with the connection, and the host has it all the same: its row is the one', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'failed', reason: 'the connection closed' });
+        messages = [...messages, hostRow(3, desktop.id())];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).not.toContain('Not sent');
+    });
+    it('waiting: it says what for', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'waiting', reason: 'Genie is looking for updates' });
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).toContain('Waiting · Genie is looking for updates');
+        expect(mine()[0]!.textContent).not.toContain('Not sent');
+    });
+});
+
+describe('a host from before this, whose row has no id', () => {
+    it('the copy stays until a row with the same words comes that was not there before: once, then and after', async () => {
+        messages = [hostRow(1), agentRow(2)];
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        expect(mine(), 'the older one is not it').toHaveLength(2);
+        messages = [...messages, mailRow(3)];
+        desktop.show();
+        expect(mine()).toHaveLength(2);
+        messages = [...messages, hostRow(4)];
+        desktop.show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r1', 'r4']);
+        messages = [...messages, agentRow(5)];
+        desktop.show();
+        expect(mine()).toHaveLength(2);
+        expect(box.querySelector('[data-chat-held]')).toBeNull();
+    });
+    it('an older message with these words that is read back later is not it either', async () => {
+        messages = [agentRow(5), agentRow(6)];
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        messages = [hostRow(1), ...messages];
+        desktop.show();
+        expect(mine()).toHaveLength(2);
+        messages = [...messages, hostRow(7)];
+        desktop.show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r1', 'r7']);
+    });
+});
+
+describe('the phone page', () => {
+    const up = { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, startedAt: null };
+    type Said = { id: string; at: number; event: Record<string, unknown> };
+    let rows: Said[];
+    const said = (n: number, text: string, more: Record<string, unknown> = {}): Said => ({ id: `r${n}`, at: 1_000 * n, event: { kind: 'message', speaker: 'agent', peerName: null, text, ...more } });
+    const show = () => act(() => root.render(<MobileAgent detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={onSend} onStart={() => {}} onResumeLimit={() => {}} {...over} />));
+    const press = async () => {
+        act(() => { const el = box.querySelector<HTMLTextAreaElement>('textarea[name="text"]')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, TEXT); el.dispatchEvent(new Event('input', { bubbles: true })); });
+        await act(async () => { box.querySelector('[data-mobile-composer]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 5)); });
+    };
+    it('one row from the press on, in an empty chat too, and the box is empty at once', async () => {
+        rows = [];
+        show();
+        await press();
+        expect(mine()).toHaveLength(1);
+        expect(box.querySelector<HTMLTextAreaElement>('textarea[name="text"]')!.value).toBe('');
+        await tell({ kind: 'sent' });
+        rows = [said(1, 'something else')];
+        show();
+        expect(mine()).toHaveLength(1);
+        rows = [...rows, said(2, TEXT, { speaker: 'you', sendId: sent[0]![2] })];
+        show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r2']);
+    });
+    it('refused: it stays with the reason, to be sent again', async () => {
+        rows = [said(1, 'hello')];
+        show();
+        await press();
+        await tell({ kind: 'failed', reason: 'no room there' });
+        expect(mine()[0]!.textContent).toContain('Not sent: no room there');
+        await click('send-again');
+        expect(sent.map((a) => a[0])).toEqual([TEXT, TEXT]);
+    });
+});
+
+it('CONTROL: the seconds in which a message can be taken back are as before', () => { expect(UNDO_SEND_MS).toBe(5_000); });
