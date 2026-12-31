@@ -1092,7 +1092,7 @@ export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount,
     const providers = [...new Set([...Object.keys(limits), ...(accounts?.providers.map((v) => v.provider) ?? [])])].sort();
     if (providers.length === 0) return null;
     return (
-        <div data-rate-limits="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
+        <div data-rate-limits="" className="flex min-w-0 items-center gap-x-1.5">
             {providers.map((p) => {
                 const view = viewOf(p);
                 if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;

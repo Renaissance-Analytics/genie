@@ -1,5 +1,4 @@
 import { catalogEditors, catalogPanels } from '../core/catalog-projections.js';
-import { tynnGate } from '../core/integrations.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
@@ -35,7 +34,7 @@ export function githubAccountOf(ports: Pick<MachineFeaturePorts, 'githubAccount'
     return ports.githubAccount;
 }
 
-/** Tynn in Settings → Integrations: who is signed in where, the sign-in under way, and the rows Tynn gates. */
+/** Tynn in Settings → Integrations: who is signed in where, and the sign-in under way. */
 export function tynnIntegration(state: FeatureState, account: TynnAccountPort | undefined) {
     const status: TynnStatus = account?.status() ?? { signedIn: false };
 
@@ -48,7 +47,8 @@ export function tynnIntegration(state: FeatureState, account: TynnAccountPort | 
         tynnSignedIn: status.signedIn,
         // Too old for Tynn (Tynn #1106): the notice says it, so no second line repeats it or says "unreachable".
         tynn: { host, user: status.signedIn ? status.user : null, signInUrl: status.signedIn ? null : state.tynnSignInUrl ?? null, message: tooOld ? null : state.tynnMessage ?? (through ? unreachableThroughMessage(through) : null), tooOld, ...(ended !== null ? { ended } : {}) },
-        gated: tynnGate([{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true }], { signedIn: status.signedIn, tooOld: tooOld !== null }),
+        // A window older than this reads a list here.
+        gated: [],
     };
 }
 

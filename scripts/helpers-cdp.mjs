@@ -14,7 +14,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,7 @@ for (const folder of [runtime, workspace, bin, temp]) mkdirSync(folder, { recurs
 writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'sample-project' }));
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'sample', path: workspace }]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: 'sample', provider: 'claude', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'auto', accessScope: 'none' }))));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'claude', [WHATS_NEW_SEEN]: appVersion(ROOT) }));
+seedSettings(join(home, '.genie'), { theme: 'dark', default_agent: 'claude' });
 const stub = join(root, 'helpers-stub-claude.mjs');
 copyFileSync(join(ROOT, 'scripts', 'helpers-stub-claude.mjs'), stub); chmodSync(stub, 0o755);
 writeFileSync(join(bin, 'tailscale'), `#!/bin/sh
