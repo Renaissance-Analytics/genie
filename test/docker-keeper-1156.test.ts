@@ -167,6 +167,18 @@ describe('Start Docker pressed in Genie where Docker needs a password (Linux): t
         await p.said;
         expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
     });
+    it('it answers before the start itself has ended: no longer “starting”, and the engines are looked at once', async () => {
+        const x = world({ canStart: false });
+        await x.keeper.ensure('boot');
+        const p = pressed(x);
+        x.w.up = true;
+        x.keeper.seen();
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
+        p.done(true);
+        await p.said;
+        expect([x.keeper.view(), x.w.cameUp]).toEqual([null, 1]);
+        expect(x.w.views.map((v) => v?.state ?? null)).toEqual(['down', 'starting', null]);
+    });
     it('the password was not given, or the start failed: Docker is down again, as it was said before', async () => {
         const x = world({ canStart: false });
         await x.keeper.ensure('boot');

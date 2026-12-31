@@ -119,7 +119,7 @@ export async function hostingRig(options: { /** Tynn #1103: this window's normal
             settings, knowledge, flows, inbox, attention, roster: () => [], resolveAddress: () => ({ kind: 'none' }) as never,
             mailRefusal: () => null, workspaceIds: () => workspaces.map((w) => w.id), runFlow: async () => {}, refreshPlugins: async () => {}, applyRemote: async () => {},
             hosting: { api: stack, supervisor, processes: book, processScheduler: { runNow: async () => {} } as never, workspaceVisible: () => true, engineStatusWaitMs: 5 },
-            ...(options.toolchain ? { machine: { services: {} as never, effects: { toolchain: options.toolchain }, onChange: () => () => {} } } : {}),
+            ...(options.toolchain ? { machine: { services: { pluginsDir: '', plugins: { list: () => [] }, catalogDefinitions: () => [], integrations: () => ({}), pairing: { requests: () => [] }, remote: { hostName: 'here', url: () => null, unavailable: () => null, locked: () => false, activePin: () => null, devices: () => [], connections: () => [] } } as never, effects: { toolchain: options.toolchain }, onChange: () => () => {} } } : {}),
             ...(options.externalOpened ? { presentation: () => ({ openExternal: async (url: string) => { options.externalOpened!.push(url); } }) } : {}),
         });
         return {
