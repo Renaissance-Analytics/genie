@@ -8,6 +8,9 @@
  *   characters, the day in UTC, are not. Made in the window: the host may be a computer in another time zone.
  *
  * Both give "Nov 28", with the year when it is asked for or is another one than now, and "" for what is no day.
+ *
+ * - `agoDay`: a full time as days from today ("today", "yesterday", "4 days ago"), by the reader's calendar: at nine in the
+ *   morning, ten hours ago is yesterday. What is a little ahead, by the clock of another computer, is today.
  */
 export interface DayWords { readonly year?: boolean | undefined; readonly now?: Date | undefined }
 
@@ -28,4 +31,12 @@ export function plainDay(value: string | null | undefined, options: DayWords = {
 
 export function momentDay(value: string | number | null | undefined, options: DayWords = {}): string {
     return value === null || value === undefined || value === '' ? '' : words(new Date(value), options);
+}
+
+export function agoDay(value: string | number | null | undefined, { now = new Date() }: Pick<DayWords, 'now'> = {}): string {
+    const at = new Date(value === null || value === undefined || value === '' ? NaN : value);
+    if (Number.isNaN(at.getTime())) return '';
+    // As days of the calendar: one of them has 23 hours in spring, and one 25 in autumn.
+    const day = (d: Date): number => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000, days = day(now) - day(at);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }

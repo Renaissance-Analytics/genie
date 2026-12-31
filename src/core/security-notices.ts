@@ -10,8 +10,9 @@ import type { IwItem } from './issue-watch.js';
  * is LISTED: its Activity row says what it is, which agent has it, and that it is still open. No toast, no count.
  *
  * It ASKS THE PERSON (a toast of Genie's own, counted in Needs you: Tynn #1068) only while {@link securityAskReason} has a
- * reason: it is a leaked secret; an agent says it needs the person; no agent could be handed it; or it is still open a day
- * after it arrived. Several asking at once are ONE notice with a list ({@link securityGroupItem}).
+ * reason: it is a leaked secret; an agent says it needs the person; no agent could be handed it; or it is still open after a
+ * day of its workspace awake, and then the notice says when it arrived (Tynn #1693). Several asking at once are ONE notice with
+ * a list ({@link securityGroupItem}).
  *
  * WHO HAS IT is a fact of IssueWatch's delivery (main/issue-watch-delivery.ts `onHand`), never a guess: an agent told in a
  * turn that ended well has it. An agent in manual mode is told "do not act on it", so it is not one that has it.
@@ -35,7 +36,7 @@ export const SECURITY_DISMISS_OPTION = 'dismiss';
 /** The one notice several asking alerts share. Not an alert's id: those are `owner/repo:kind:n`. */
 export const SECURITY_GROUP_DECK_ID = `${SECURITY_DECK_PREFIX}asking`;
 
-/** Still open on GitHub this long after it arrived, whoever has it: the person is asked. */
+/** Still open on GitHub after this long here, whoever has it: the person is asked. */
 export const SECURITY_OVERDUE_MS = 24 * 3_600_000;
 /** An agent it waits for may be mid-turn, paused by a limit or not started yet: this long, then nobody has it. */
 export const SECURITY_HAND_WAIT_MS = 3_600_000;
@@ -188,6 +189,10 @@ export function securityStateLine(alert: Pick<SecurityAlert, 'handled' | 'github
     return queued.length > 0 ? `Waiting for ${and(queued)} ${open}` : null;
 }
 
+/** Its day is over. When it arrived is said by the window, from {@link DeckItem.arrivedAt}. */
+const STILL_OPEN = 'Still open on GitHub.';
+const arrival = (alert: SecurityAlert, why: string | null): { readonly arrivedAt?: number } => (why === STILL_OPEN ? { arrivedAt: alert.at } : {});
+
 /**
  * WHY THE PERSON IS ASKED ABOUT IT, in one line; `null` = they are not (Tynn #1195). `offeredAt`: when this genie-host's agents
  * were offered it; `null` = not yet (kept from before a start, and Tynn has not listed it), so nobody can say no agent takes it.
@@ -196,7 +201,7 @@ export function securityAskReason(alert: SecurityAlert, now: number, offeredAt: 
     if (alert.github?.state === 'closed') return null;
     if (alert.kind === 'secret-scanning') return 'A secret was leaked. Revoke it where it was issued.';
     if (alert.handled?.verb === NEEDS_PERSON) return `${alert.handled.by} needs you: ${alert.handled.note.trim()}`;
-    if (now - Math.max(alert.at, alert.since ?? 0) >= SECURITY_OVERDUE_MS) return 'Still open on GitHub a day after it arrived.';
+    if (now - Math.max(alert.at, alert.since ?? 0) >= SECURITY_OVERDUE_MS) return STILL_OPEN;
     const hands = alert.hands ?? [];
     if (hands.some((h) => h.stage !== 'queued' || now - h.at < SECURITY_HAND_WAIT_MS)) return null;
     if (hands.length > 0) return `${and(hands.map((h) => h.name))} could not be given it yet.`;
@@ -239,6 +244,7 @@ export function securityDeckItem(alert: SecurityAlert, asks: string | null, grou
         forwardedFrom: null,
         ...(isAlertUrl(alert.url) ? { link: alert.url } : {}),
         why: [asks, place(alert), beside].filter((l) => l !== null).join('\n'),
+        ...arrival(alert, asks),
         ...(handled ? { handled } : {}),
         ...(closed ? { closedOnGitHub: true } : {}),
     };
@@ -269,7 +275,7 @@ export function securityGroupItem(asking: readonly { readonly alert: SecurityAle
         forwardedFrom: null,
         // Dismiss all answers the list the person read: one that joined since is refused (main/deck-answer.ts).
         revision: revisionOf(asking.map((a) => a.alert.key)),
-        lines: asking.map(({ alert, why }) => ({ label: alert.title, text: `${alert.ref} · ${severityWords(alert.severity)} · ${why}`, ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) })),
+        lines: asking.map(({ alert, why }) => ({ label: alert.title, text: `${alert.ref} · ${severityWords(alert.severity)} · ${why}`, ...arrival(alert, why), ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) })),
     };
 }
 
