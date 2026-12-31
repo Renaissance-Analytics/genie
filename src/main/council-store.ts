@@ -1286,8 +1286,8 @@ export class CouncilStore {
                     return [s.member, said ?? (m ? [{ kind: required ? 'subject' : 'watches', subjects: namedIn(required ? m.subjects : m.watches, proposal.project).filter((x) => proposal.subjects.includes(x)) }] : [])];
                 })),
             };
-            // Only the round's end was moved, for one asked late: nobody is reminded.
-            case 'round.extended': return b.moved ? null : { ...on, kind: 'silent', round: { ...round, deadline: b.until! }, to: to(...((b.silent ?? []) as string[]).map((m) => [m, 'required'] as const)) };
+            // Where only the round's end was moved, for one asked late, `silent` is empty: nobody is reminded.
+            case 'round.extended': return { ...on, kind: 'silent', round: { ...round, deadline: b.until! }, to: to(...((b.silent ?? []) as string[]).map((m) => [m, 'required'] as const)) };
             case 'ballot.recorded': {
                 if (!b.verified) return null;
                 const cast = this.#ballots(id, ref, row.number), now = cast.find((c) => c.ballot_id === b.ballot_id)!;

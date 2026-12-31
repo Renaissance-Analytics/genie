@@ -295,6 +295,26 @@ describe('members who wait for a free place', () => {
         expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'silence']);
     });
 
+    it('and is reminded once its own time is up, also where the first end passed long before', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 6;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        const until = Date.parse(r.deadline(ref));
+        r.world.now = START + 73 * HOUR;
+        await r.pass();
+        expect([r.state(ref), r.mail('vote_missing')]).toEqual(['round_open', []]);
+        r.world.now = until + MINUTE;
+        await r.pass();
+        expect([r.state(ref), r.mail('vote_missing').map((m) => m.to)]).toEqual(['round_open', ['agent-f']]);
+        await r.pass(25 * HOUR);
+        expect([r.state(ref), r.reason(ref)]).toEqual(['escalated', 'silence']);
+    });
+
     it('one asked late does not hold off for ever those who still cannot be asked', async () => {
         const r = await rig({ places: 4 });
         const ref = await r.propose();
@@ -364,6 +384,48 @@ describe('what is kept of who was not asked', () => {
         for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) await r.vote(n, ref);
         await r.pass();
         expect(Object.keys(r.file((db) => events(db).find((e) => e.type === 'round.closed')!).body).sort()).toEqual(['number', 'ref', 'result']);
+    });
+
+    it('ended while one that only watches had not voted: its end is signed too, since an older Genie waits for that one', async () => {
+        const r = await rig();
+        await r.store().updateMember(r.council.id, 'agent-f', { subjects: {}, watches: { ui: ['style'] } });
+        const ref = await r.propose();
+        await r.pass(MINUTE);
+        for (const n of ['a', 'b', 'c', 'd', 'e']) await r.vote(n, ref);
+        await r.pass();
+        expect(r.state(ref)).toBe('approved');
+        const all = r.file((db) => events(db)), closed = all.findIndex((e) => e.type === 'round.closed'), moved = all.slice(0, closed).find((e) => e.type === 'round.extended')!;
+        expect(moved.body).toMatchObject({ moved: true, silent: [] });
+        expect(Date.parse(moved.body.until) - Date.parse(all[closed]!.body.result.closed_at)).toBe(1000);
+        expect(r.mail('vote_missing')).toEqual([]);
+    });
+
+    it('a look before the end starts nobody and writes nothing: whoever only votes or reads does not wait for that', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose(), started = [...r.world.started];
+        r.world.now += 2 * MINUTE;
+        r.world.places = 6;
+        await r.vote('a', ref);
+        expect([r.world.started, r.waits(ref)]).toEqual([started, {}]);
+        await r.pass();
+        expect(r.world.started).toEqual([...started, 'agent-f']);
+    });
+
+    it('LOST after the vote of one asked late, while another has not voted: the time it had is found again and applies', async () => {
+        const r = await rig({ places: 5 });
+        const ref = await r.propose();
+        for (const n of ['a', 'b', 'c', 'd']) await r.vote(n, ref);
+        await r.pass(2 * MINUTE);
+        await r.pass(70 * HOUR);
+        r.world.places = 6;
+        await r.pass(MINUTE);
+        await r.pass(MINUTE);
+        const until = r.deadline(ref);
+        await r.vote('f', ref);
+        r.file((db) => { db.exec('DELETE FROM asking'); });
+        r.world.now = START + 72 * HOUR + MINUTE;
+        await r.pass();
+        expect([r.state(ref), r.deadline(ref), r.mail('vote_missing')]).toEqual(['round_open', until, []]);
     });
 
     it('LOST, as after an older Genie: who waits is found again in the inbox, and nobody is taken for silent', async () => {

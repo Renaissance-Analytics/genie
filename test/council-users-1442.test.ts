@@ -331,6 +331,18 @@ describe('AN OLDER GENIE over a council of now', () => {
         const { ruling, fault } = (await r.store.ruling(r.council.id, ref))!;
         expect([fault, ruling.workflow.digest, ruling.workflow.second]).toEqual([null, recordDigest(set[0].record), recordDigest(set[0].second)]);
     });
+    it('a ruling whose whole rules are not the ones kept here is not sound, though each is signed (CONTROL: before that it is)', async () => {
+        const r = await rig();
+        await r.store.setWorkflow(r.council.id, { ...r.base, ...V2, extension_hours: 5 });
+        const { ref } = await r.propose();
+        for (const n of ['button', 'dialog', 'shop'] as const) await r.vote(n, ref);
+        await r.notices.tick();
+        const fault = async () => (await r.store.ruling(r.council.id, ref))!.fault;
+        expect(await fault()).toBeNull();
+        const db = new DatabaseSync(join(runtimeDir(r.home), 'councils.db'));
+        try { expect(db.prepare('UPDATE workflows_second SET record = (SELECT record FROM workflows_second WHERE version = 1) WHERE version = 2').run().changes).toBe(1); } finally { db.close(); }
+        expect(await fault()).toBe('the workflow it was decided under is not the one kept here');
+    });
     it('rules it changed are the rules', async () => {
         const r = await rig(), { schema: _s, version, key_id: _k, signature: _g, needs: _n, asks: _a, others: _o, delivery: _d, closes: _c, tells: _t, ...rules } = r.store.workflow(r.council.id, 'kit', 'api')!;
         await r.store.setWorkflow(r.council.id, { ...rules, extension_hours: 5 } as never);
