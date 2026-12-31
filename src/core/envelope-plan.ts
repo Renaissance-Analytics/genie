@@ -464,6 +464,9 @@ export function parseEnvelopePlan(raw: unknown): EnvelopePlan | null {
 /** Said where a repository's remote would be, when Genie ran no git there (Tynn #1686). */
 export const remoteUnread = (setting: string): string => `Genie did not read the remote: its git config has ${setting}, a setting Genie does not know.`;
 
+/** What to do about it, for a repository Genie cloned itself: said beside it and at the last step. */
+export const cloneItYourself = (name: string): string => `Clone ${name.trim() || 'it'} yourself, and add its folder instead.`;
+
 /** What makes a folder an envelope; a Root item may not replace it. */
 const ENVELOPE_OWNED: ReadonlySet<string> = new Set(['project.json', '.gitmodules', '.gitignore', '.git', 'repos', '.ai', 'sandbox', '.trash']);
 
@@ -490,7 +493,7 @@ export function planProblem(plan: EnvelopePlan): string | null {
         if (seen.has(r.name)) return `Duplicate repository name "${r.name}".`;
         seen.add(r.name);
         if (r.url.trim() === '') return `${r.name} has nowhere to be added from.`;
-        if (plan.staged && r.local && r.unread) return `${remoteUnread(r.unread)} Clone ${r.name} yourself, and add its folder instead.`;
+        if (plan.staged && r.local && r.unread) return `${remoteUnread(r.unread)} ${cloneItYourself(r.name)}`;
         if (plan.staged && r.local) return `${r.name} has no remote to add it from. Genie removes the clone it made for this import once the workspace is built, so a repository in it can only come from its remote.`;
         if (r.fork && !(plan.forkInto && GITHUB_LOGIN.test(plan.forkInto))) return `Choose the GitHub account or organisation to fork ${r.fork.owner}/${r.fork.repo} into.`;
     }

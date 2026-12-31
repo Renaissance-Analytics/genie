@@ -54,7 +54,8 @@ export async function unknownGitSetting(cwd: string): Promise<string | null> {
     if (key === undefined) return null;
     // Between its first and its last word some name an address, which can hold a password.
     const first = key.slice(0, key.indexOf('.')), last = key.slice(key.lastIndexOf('.') + 1);
-    return /[@:]/.test(key) ? `${first}.….${last}` : key;
+    const name = /[@:]/.test(key) ? `${first}.….${last}` : key;
+    return name.length > 80 ? `${name.slice(0, 79)}…` : name;
 }
 
 /** Git runs in a trusted workspace, and in any other folder whose git config holds nothing that could run something. */
