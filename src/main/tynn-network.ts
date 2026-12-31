@@ -345,7 +345,12 @@ export function startRelayHost(input: {
         });
         detach = input.attach?.(link) ?? null;
         link.connect();
-    })();
+    })().catch((error: unknown) => {
+        // A link that could not be started dials nothing: said, or it would stand as connecting for good (Tynn #1732).
+        const reason = error instanceof Error ? error.message : String(error);
+        input.log?.(`unavailable: the link could not be started: ${reason}`);
+        if (!stopped) set({ state: 'unavailable', reason });
+    });
 
     return {
         status: () => status,

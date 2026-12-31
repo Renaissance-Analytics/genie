@@ -23,6 +23,8 @@ export interface RelayHostServicePorts {
     readonly enabled: () => boolean;
     /** Tynn's role for this sign-in. `unbound`: Tynn answered, and this sign-in is not bound to a workstation (its own null). */
     readonly readRole: (request: TynnRequest) => Promise<TynnRole | null | { readonly role: TynnRole | null; readonly unbound?: boolean; /** Whether this is a cloud machine; absent = Tynn did not say. */ readonly cloud?: boolean | undefined; /** Tynn's answer says the machine of this sign-in is removed; its id when it names one. */ readonly removed?: { readonly workstationId: string | null } | undefined }>;
+    /** Settles once this machine can let people in (Tynn #1732): Tynn may answer before, and the link waits for it. Absent = it can. */
+    readonly ready?: Promise<void>;
     /** Start the link on this identity (`startRelayHost`, wired in genie-host). */
     readonly start: (input: { host: string; workstationId: string; fingerprint: string; onStatus: (status: RelayHostStatus) => void }) => RelayHostHandle;
     readonly onChange: () => void;
@@ -77,10 +79,15 @@ export class RelayHostService {
     #registering: Promise<void> | null = null;
     #legacy: LegacyIdentity | null = null;
     #again = false;
+    #ready: boolean;
     readonly #epoch = randomUUID();
     #rev = 0;
 
-    constructor(ports: RelayHostServicePorts) { this.#ports = ports; }
+    constructor(ports: RelayHostServicePorts) {
+        this.#ports = ports;
+        this.#ready = ports.ready === undefined;
+        void ports.ready?.then(() => { this.#ready = true; return this.apply(); });
+    }
 
     status(): RelayHostView { return { workstation: this.#workstation, role: this.#role, said: this.#said, unknownWhy: this.unknownWhy(), relay: this.#relay, epoch: this.#epoch, rev: this.#rev }; }
 
@@ -214,10 +221,10 @@ export class RelayHostService {
         });
     }
 
-    /** The link follows the switch and the registration: on while `remote_access` is on and this machine is registered. */
+    /** The link follows the switch and the registration: on while `remote_access` is on, this machine is registered and can let people in. */
     async apply(): Promise<void> {
         const registered = this.#workstation?.registered ? this.#workstation : null;
-        const want = registered && this.#ports.account() && this.#ports.enabled() ? `${registered.host} ${registered.workstationId}` : null;
+        const want = this.#ready && registered && this.#ports.account() && this.#ports.enabled() ? `${registered.host} ${registered.workstationId}` : null;
         if (want === this.#relayFor) return;
         this.#stopLink();
         this.#relayFor = want;
