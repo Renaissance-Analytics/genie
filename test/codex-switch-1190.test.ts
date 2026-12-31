@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmLockIdentity } from '@particle-academy/prism-harness';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord, ProviderAccountHome } from '../src/core/accounts.js';
 import { usageFailureWords } from '../src/core/usage-failure.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
@@ -27,6 +28,9 @@ const THREAD = '0199a7c2-3c8e-7f7a-9d61-1e0f2a3b4c5d';
 const SECOND = `account_${'2'.repeat(32)}`, EARLIER = `account_${'3'.repeat(32)}`;
 const src = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 let dir: string, main: string, own: string;
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise starts a PowerShell program
+// that reads this machine's boot, and waits for it, 5 s on a test machine: longer than the first test here waits for its message.
+beforeAll(async () => { await warmLockIdentity(); }, 30_000);
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'genie-1190s-'));
     main = join(dir, 'main'); own = join(dir, 'accounts', 'codex', SECOND);
@@ -118,19 +122,22 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         w.switchTo(second());
         await w.quiet();
         expect([w.runs.length, w.host.runningIn(own)]).toEqual([1, 0]);
-        w.host.prompt(w.record.id, 'one', 'you');
-        await vi.waitFor(() => expect(said(w.runs[1])).toContain('one'));
+        w.host.prompt(w.record.id, 'the first message', 'you');
+        await vi.waitFor(() => expect(said(w.runs[1])).toContain('the first message'));
         await w.host.moved();
         expect(w.host.runningIn(own)).toBe(1);
         end(w.runs[1]!);
         w.switchTo(codex());
         await w.quiet();
         expect(w.runs).toHaveLength(2);
-        w.host.prompt(w.record.id, 'two', 'you');
-        await vi.waitFor(() => expect(said(w.runs[2])).toContain('two'));
+        w.host.prompt(w.record.id, 'the second message', 'you');
+        await vi.waitFor(() => expect(said(w.runs[2])).toContain('the second message'));
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Main', THREAD], ['Second', THREAD], ['Main', THREAD]]);
         await w.host.moved();
         expect([w.runs[0]!.killed, w.runs[1]!.killed, w.runs[2]!.killed, w.host.runningIn(own)]).toEqual([true, true, false, 0]);
+        // Each once, and to the run on the account it was sent for.
+        const count = (text: string) => w.runs.map((r) => said(r).split(text).length - 1);
+        expect([count('the first message'), count('the second message')]).toEqual([[0, 1, 0], [0, 0, 1]]);
     });
 
     it('a busy one finishes first, and until it moves the panel counts it as still on the old account; done, it moves with its next work', async () => {

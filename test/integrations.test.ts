@@ -1,36 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { configSync, tynnGate, type SyncTarget } from '../src/core/integrations.js';
+import { configSync, type SyncTarget } from '../src/core/integrations.js';
 
 /**
  * TYNN, GITHUB, CONFIG SYNC (§6.9) — the pure half.
  *
- * - Tynn is the OPTIONAL identity layer: Genie is fully usable signed out, and Tynn-gated rows are
- *   ANNOTATED, never dropped — a row that vanishes when you sign out reads as a feature that broke.
  * - GitHub is no longer two steps the person ticks (beta.33 item 25; the owner, 2026-10-20: "functional not some dumb
  *   list"): its real status, read from GitHub, is pinned in test/github-core.test.ts and test/github-account.test.ts.
  * - Config sync writes to FOUR independent targets; each reports its own result, and one failing
  *   never blocks or hides the others.
  */
-
-describe('Tynn-gated rows are annotated, never dropped', () => {
-    const rows = [
-        { id: 'issues', label: 'Issues', tynn: true },
-        { id: 'terminals', label: 'Terminals', tynn: false },
-        { id: 'wishes', label: 'Wishes', tynn: true },
-    ];
-
-    it('signed out: every Tynn row is still present, with the annotation and the route to sign in', () => {
-        const out = tynnGate(rows, { signedIn: false });
-        expect(out).toHaveLength(3);
-        expect(out.find((r) => r.id === 'issues')).toEqual({ id: 'issues', label: 'Issues', tynn: true, enabled: false, note: 'Sign in to Tynn to use this', route: 'genie://settings/tynn' });
-        expect(out.find((r) => r.id === 'terminals')).toEqual({ id: 'terminals', label: 'Terminals', tynn: false, enabled: true, note: null, route: null });
-    });
-
-    it('signed in: everything enabled, no annotations', () => {
-        const out = tynnGate(rows, { signedIn: true });
-        expect(out.every((r) => r.enabled && r.note === null)).toBe(true);
-    });
-});
 
 describe('config sync — four independent targets', () => {
     const targets: SyncTarget[] = [

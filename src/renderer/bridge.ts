@@ -239,6 +239,8 @@ export interface GenieBridge {
     remoteWindows?: {
         open(url: string, name?: string | null): Promise<void>;
         onReconnectAsked?(listener: () => void): () => void;
+        /** Tells main whether this window's connection is over for good and it says why (Tynn #1587). */
+        connectionOver?(over: boolean): void;
         /**
          * TAKE OVER FROM ANOTHER MACHINE (Tynn #529 part A): a Take Over window HERE on that host's terminal. Main keeps the
          * ticket for the window it opens, never in its URL or title; that window reads it once (`takeOverTicket`).
@@ -520,7 +522,8 @@ export interface GenieBridge {
         /** "Remove stale lock" on a red repo chip: unlinks `index.lock` only when it is stale; refuses with the reason otherwise. */
         removeRepoLock(workspaceId: string, slug: string): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** This workspace's effective values for the workspace-scoped settings and which keys it overrides (§6.1). */
-        settings(workspaceId: string): Promise<{ ok: true; values: Record<string, boolean | string>; overridden: string[] } | { ok: false; reason: string }>;
+        /** `newAgent`: what the New agent window starts on (Tynn #1635); absent from an older host. */
+        settings(workspaceId: string): Promise<{ ok: true; values: Record<string, boolean | string>; overridden: string[]; newAgent?: import('../core/agent-create.js').NewAgentStart } | { ok: false; reason: string }>;
         setSetting(workspaceId: string, key: string, value: boolean | string): Promise<{ ok: true } | { ok: false; reason: string }>;
         resetSetting(workspaceId: string, key: string): Promise<{ ok: true } | { ok: false; reason: string }>;
         /** A workspace's settings changed in main (an agent's tabs, beta.35 item 36). Absent on a remote bridge. */
