@@ -113,6 +113,24 @@ describe('what a session tells is on the agent’s record with no window', () =>
         expect((await kept(a.id))?.threadId).toBe('thread-0005');
     });
 
+    it('told while the first still waits to find the agent, the later conversation stands', async () => {
+        const registry = await open(), a = agent();
+        await new Store(dir).changeAgents({ add: [a] });
+        const refresh = registry.refresh.bind(registry);
+        let go = (): void => {};
+        registry.refresh = async () => { await new Promise<void>((r) => { go = r; }); };
+        const { tells, ready } = record();
+        ready(registry);
+        tells.onThreadId(a.id, 'thread-0006', 'codex');
+        await refresh();
+        tells.onThreadId(a.id, 'thread-0007', 'codex');
+        await until('the later one', async () => (await kept(a.id))?.threadId === 'thread-0007');
+        registry.refresh = refresh;
+        go();
+        await settled(registry);
+        expect((await kept(a.id))?.threadId).toBe('thread-0007');
+    });
+
     it('what could not be written is said, and what comes after it is written', async () => {
         const a = agent();
         await new Store(dir).changeAgents({ add: [a] });
