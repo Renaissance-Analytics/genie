@@ -8,22 +8,20 @@ import { parseSpikeGroup, parseSpikeGroups } from '../src/core/tynn-spikes.js';
 import { TynnIssuesPanel } from '../src/renderer/components/TynnIssuesPanel.js';
 import { TynnSpikesPanel } from '../src/renderer/components/TynnSpikesPanel.js';
 import { endOfDay } from '../src/renderer/day.js';
+import { here, zoneBack } from './helpers/time-zone.js';
 
 /**
  * THE DAY THAT IS PICKED IS THE DAY THAT IS SHOWN (Tynn #1640). The time-box of a Spike group is a moment for Tynn. A day sent
  * alone is midnight in UTC there: the evening before everywhere west of it. So the form sends the end of the picked day where the
  * person is, as a full time, like tynn.ai's own form does. Here from the field, through what is sent, to the page that shows it.
  */
-const ZONE = process.env.TZ;
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); if (ZONE === undefined) delete process.env.TZ; else process.env.TZ = ZONE; });
+afterEach(() => { act(() => root.unmount()); host.remove(); zoneBack(); });
 
-/** The zone, with a control that it took: the hour there at noon UTC on 28 November 2026. */
-const here = (zone: string, hourOfNoonUtc: number): void => { process.env.TZ = zone; expect(new Date('2026-11-28T12:00:00Z').getHours()).toBe(hourOfNoonUtc); };
 const queue = () => parseIssueQueue({
     project_id: 'p1', cursor: 'c1', filters: { status: 'open', source: null, q: '' }, statuses: ['open'], features: [], triage_releases: [], can_triage: true,
     issues: [{ id: 'i1', issue_number: 7, title: 'Slow export', description: '', status: 'open', type: 'fix', priority: 'normal', source: 'issue', feature_ids: [], solutions: [], actions: ['spike'], links: [], slices: [], spike_group: null, github: null }],
