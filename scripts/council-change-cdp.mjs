@@ -45,7 +45,7 @@ if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { conso
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'council-change'));
-const PORT = Number(process.env.COUNCIL_CHANGE_CDP_PORT ?? 9527);
+const PORT = Number(process.env.COUNCIL_CHANGE_CDP_PORT ?? 9594);
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'Test Person', email: 'person@example.invalid' };
 const PROJECT = 'proj-sample-1';
