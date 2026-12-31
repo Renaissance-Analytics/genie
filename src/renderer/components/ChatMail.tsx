@@ -24,7 +24,8 @@ export function ChatMailLine({ id, mails, agentId, onOpenMail, onHold = (draw) =
                 className={`group flex w-full min-w-0 items-center justify-start gap-1.5 whitespace-nowrap p-0 text-left font-mono text-[11px] font-normal text-[var(--fg-3)] hover:bg-transparent hover:text-[var(--fg-2)] ${touch ? 'min-h-11' : 'h-5'}`}>
                 <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0" />
                 <Icon name="mail" size="xs" className="shrink-0" />
-                <span data-mail-words="" className="flex min-w-0"><span className="min-w-0 truncate group-hover:underline">{words}</span>{when !== '' ? <span className="shrink-0">, {when}</span> : null}</span>
+                <span data-mail-words="" className="flex min-w-0">{/* Where room is short, one mail's words give way, and beside a count the time does. */}
+                    <span {...(mails.length > 1 ? { 'data-mail-count': '' } : {})} className={`group-hover:underline ${mails.length > 1 ? 'shrink-0' : 'min-w-0 truncate'}`}>{words}</span>{when !== '' ? <span className={mails.length > 1 ? 'min-w-0 truncate' : 'shrink-0'}>, {when}</span> : null}</span>
                 {lost !== null ? <span data-mail-lost="" className="shrink-0 text-[var(--warning)]">{lost}</span> : null}
             </Button>
             {open ? (
@@ -51,7 +52,7 @@ function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: st
                     <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)}
                         className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : 'h-6'}`}>{says}</Button>
                 ) : <div className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap">{says}</div>}
-                {receiptOf(m)}
+                {m.delivered ? null : receiptOf(m)}
                 {m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="shrink-0 text-[var(--fg-4)]">{clock(m.at)}</span> : null}
                 {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
             </div>
