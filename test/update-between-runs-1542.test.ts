@@ -51,9 +51,9 @@ afterEach(async () => {
 });
 
 /** One Genie. `slow`: a stopped process takes until `letItEnd`. `refuse`: what stands in the way of a start. */
-function genie(options: { slow?: boolean; /** B cannot be started on, and the way back to A takes until this. */ back?: Promise<void> } = {}) {
+function genie(options: { slow?: boolean; /** B's folder is no longer ready once the old run has ended, and the way back to A takes until this. */ back?: Promise<void>; /** B's folder is free only then. */ free?: Promise<void> } = {}) {
     const runs: { id: AgentId; prompts: string[]; events: DriverEvents; exit: () => void }[] = [], timers: (() => void)[] = [], said: string[] = [];
-    const wayBack = { asked: false }, accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
+    const wayBack = { asked: false, ended: false }, accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
     let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
     let endNow: () => void = () => undefined;
     const ended = new Promise<void>((resolve) => { endNow = resolve; });
@@ -65,7 +65,10 @@ function genie(options: { slow?: boolean; /** B cannot be started on, and the wa
     };
     const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
     const host = new SessionHost({
-        userData: dir, processTree: tree, stopGraceMs: 0, ...(options.back ? { accountReady: (a: AccountRecord) => (a.id === B.id ? 'its folder is not ready' : null), folderFree: (a: AccountRecord) => { if (a.id !== A.id) return Promise.resolve(); wayBack.asked = true; return options.back!; } } : {}), currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
+        userData: dir, processTree: tree, stopGraceMs: 0, ...(options.back ? {
+            accountReady: (a: AccountRecord) => { wayBack.ended ||= runs.some((r) => r.id === atlas.id) && !host.startedIds().includes(atlas.id); return a.id === B.id && wayBack.ended ? 'its folder is not ready' : null; },
+            folderFree: (a: AccountRecord) => { if (a.id !== A.id) return Promise.resolve(); wayBack.asked = true; return options.back!; },
+        } : {}), ...(options.free ? { folderFree: (a: AccountRecord) => (a.id === B.id ? options.free! : Promise.resolve()) } : {}), currentRecord: (id: AgentId) => find(id), activeAccount: (provider: string) => ({ ...accounts.active, provider: provider as AccountRecord['provider'] }), threadInAccount: () => 'present' as const,
         retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
         driverFor: (record) => ({ events, shellLines }) => {
             const pid = process.pid + 7_000_000 + runs.length + 1;
@@ -369,9 +372,9 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
     });
 
     // Codex takes no message in a turn, so Genie holds it; Claude is given it at once.
-    const holding = async (way: (g: Genie) => unknown): Promise<Genie> => {
+    const holding = async (way: (g: Genie) => unknown, free?: Promise<void>): Promise<Genie> => {
         atlas = { ...atlas, provider: 'codex' };
-        const g = genie({ slow: true });
+        const g = genie({ slow: true, ...(free ? { free } : {}) });
         g.begins();
         g.host.prompt(atlas.id, 'the older one', 'you');
         void Promise.resolve(way(g)).catch((error: unknown) => { g.said.push(String(error)); });
@@ -418,15 +421,31 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         expect([g.of(atlas.id).length, times('the older one', g.all())]).toEqual([2, 1]);
     });
 
-    it('a move, a Stop before its next run and Start right after: until then the message is shown as waiting, not as not sent', async () => {
-        const g = await holding(WAYS['a move to another account']!.go);
-        const state = () => { const rows = g.host.ledgerFor(atlas.id), row = heldPrompts(rows).find((p) => p.text === 'the older one'); return row && promptDeliveries(rows).get(row.id); };
+    // Its state is written once the old run has ended.
+    const state = (g: Genie) => { const rows = g.host.ledgerFor(atlas.id), row = heldPrompts(rows).find((p) => p.text === 'the older one'); return row && promptDeliveries(rows).get(row.id); };
+
+    it('a move, a Stop before its next run and then Start: the message is not sent after the Stop, and waits again after the Start', async () => {
+        let open!: () => void;
+        const g = await holding(WAYS['a move to another account']!.go, new Promise<void>((resolve) => { open = resolve; }));
         g.host.stop(atlas.id);
-        await expect.poll(state, { timeout: 5_000 }).toBe('undelivered');
-        g.host.start(atlas, dir, { why: 'start' });
-        await expect.poll(state, { timeout: 5_000 }).toBe('carried');
         g.letItEnd();
+        await expect.poll(() => state(g), { timeout: 5_000 }).toBe('undelivered');
+        g.host.start(atlas, dir, { why: 'start' });
+        await expect.poll(() => state(g), { timeout: 5_000 }).toBe('carried');
+        expect(g.of(atlas.id)).toHaveLength(1);
+        open();
         await expect.poll(() => g.of(atlas.id).length, { timeout: 10_000 }).toBe(2);
+    });
+
+    it('the same while an update waits', async () => {
+        const g = await holding(WAYS['the person’s Restart']!.go);
+        void g.drain.begin('upgrade', () => undefined);
+        g.host.stop(atlas.id);
+        g.letItEnd();
+        await expect.poll(() => state(g), { timeout: 5_000 }).toBe('undelivered');
+        g.host.start(atlas, dir, { why: 'start' });
+        await expect.poll(() => state(g), { timeout: 5_000 }).toBe('carried');
+        expect(g.of(atlas.id)).toHaveLength(1);
     });
 
     it.each(HOLDS.flatMap((name) => (['goes on', 'is called off'] as const).map((how) => [name, how] as const)))('%s, a Stop and a Start while an update waits that %s: what its old run still held goes to the next one, once', async (name, how) => {
