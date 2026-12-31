@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { statePill } from '../src/core/agent-view.js';
 import { chatContext } from '../src/core/chat-view.js';
@@ -9,6 +10,9 @@ import { pressOver } from '../src/core/press-over.js';
 import { Dashboard, type DashboardProps } from '../src/renderer/components/Dashboard.js';
 import { setDashboardFilter } from '../src/renderer/dashboard-filter.js';
 import { hostSays } from '../src/renderer/components/HostButton.js';
+import { Shell } from '../src/renderer/Shell.js';
+import { EMPTY_SNAPSHOT, type AgentDetail } from '../src/renderer/bridge.js';
+import { MobileAgent } from '../src/renderer/components/MobileShell.js';
 import { PageFootContext } from '../src/renderer/components/PageRefusal.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
@@ -167,6 +171,32 @@ describe('Stopped by you', () => {
         await press(start('one'));
         expect([h.asked, opened, start('one')!.getAttribute('aria-busy')]).toEqual([['one'], [], 'true']);
         await h.answer();
+    });
+
+    it('it is calm and grey: red is for one that failed, or that ended by itself', async () => {
+        everyRow();
+        await board([mine, stoppedRow('ended'), row('failed', { state: 'broken', reason: 'exit 1' }), stoppedRow('left', { stoppedByYou: true, ending: { left: 'node (41)' } })], { onStopAgent: () => undefined, onStartAgent: () => undefined });
+        const colours = (id: string) => [$(`[role="row"][data-agent="${id}"]`)!, $(`[data-agent="${id}"] [data-fidelity]`)!].map((el) => el.style.getPropertyValue('--agent-status'));
+        expect(['one', 'ended', 'failed', 'left'].map(colours)).toEqual([['var(--fg-4)', 'var(--fg-4)'], ...Array.from({ length: 3 }, () => ['var(--danger)', 'var(--danger)'])]);
+    });
+
+    it('the column has a name for a screen reader, and no sign that reads as a box to tick', async () => {
+        await board([row('one')], { onStopAgent: () => undefined });
+        const head = $('[data-column-header="stop"]')!;
+        expect([head.textContent, head.querySelector('.sr-only')?.textContent, head.querySelector('svg')]).toEqual(['Stop or start', 'Stop or start', null]);
+    });
+
+    it('why nothing happens there is on its page and on the phone in full, where nothing can be pointed at', () => {
+        const detail = { agent: { id: 'one', name: 'one', provider: 'claude', fidelity: 'declared', cwd: '/w', workspaceId: 'atlas' }, session: null, rows: [], turns: 3, cost: null, refusal: null } as AgentDetail, nothing = () => {};
+        const words = /Its mail and flows wait until you start it or write to it[.]/;
+        const page = <Shell route="genie://agent/one?tab=stream" snapshot={{ ...EMPTY_SNAPSHOT, agents: [mine], workspaces: [{ id: 'atlas', path: '/w', agentsKnown: true }] }} servable={['dashboard', 'agent']}
+            agentDetail={detail} agentResolved selectedRowId={null} chatThread={null} pinned={null} onNavigate={nothing} onOpenAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onStartAgent={nothing}
+            onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing} onCloseChat={nothing} answeringApproval={null} onAnswerApproval={nothing} onAnswerDeckItem={nothing} />;
+        const phone = <MobileAgent detail={detail} coming={mine.coming ?? comingOf({ agents: [mine] }, 'one')} sending={false} onBack={nothing} onSend={nothing} onStart={nothing} onResumeLimit={nothing} needs={[]} answering={null} onAnswer={nothing} />;
+        for (const drawn of [page, phone]) {
+            const at = document.createElement('div'); at.innerHTML = renderToStaticMarkup(drawn);
+            expect(at.querySelector('[data-start-held]')?.textContent).toMatch(words);
+        }
     });
 
     it('its page, its chat and the phone say the same words; a start under way, or one that failed, is said before it', () => {

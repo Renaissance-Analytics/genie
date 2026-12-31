@@ -524,6 +524,12 @@ try {
     const theirsAfter = stillThere(theirs), working = await ev([() => document.querySelectorAll('[data-stop-agent]').length]);
     check('12. two agents stopped one right after the other: both stopped in their places, their programs gone, the others work on', bothDown && theirs.length >= 4 && theirsBefore.left.length === theirs.length && theirsAfter.read && theirsAfter.left.length === 0 && working === AGENTS.length - 2 && (await order()) === wasOrder, { programs: theirs.length, left: theirsAfter.left, working });
 
+    // GREY FOR THE PERSON'S OWN STOP, RED FOR ONE THAT ENDED BY ITSELF (Tynn #1771): the program of a third one is ended from outside.
+    const fell = AGENTS[12];
+    for (const p of programsOf(fell.id)) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } }
+    await waitFor(`${fell.name} ended by itself`, [(id) => !/^Working/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? 'Working'), fell.id], 30_000);
+    const looks = await ev([(ids) => { const red = document.createElement('i'); red.style.color = 'var(--danger)'; document.body.append(red); const danger = getComputedStyle(red).color; red.remove(); return ids.map((id) => { const r = document.querySelector(`[role="row"][data-agent="${id}"]`); return r && { says: r.querySelector('[data-column="status"]').textContent, red: getComputedStyle(r).borderLeftColor === danger, dot: getComputedStyle(r.querySelector('[data-fidelity]')).color === danger }; }); }, [pair[0].id, fell.id]]);
+    check("13. the person's own stop is not red, and one that ended by itself is", looks[0]?.red === false && looks[0].dot === false && looks[1]?.red === true && looks[1].dot === true, looks);
     // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows, light and dark, with one agent they stopped (Tynn #1771).
     if (process.env.DASHBOARD_TABLE_PICTURES === '1') {
         await sizeWindow(1440);
