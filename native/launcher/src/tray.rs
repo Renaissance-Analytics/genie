@@ -149,6 +149,11 @@ pub fn host_line(v: &View) -> String {
     }
 }
 
+/// The icon's tip now.
+pub fn tip_now(words: &str, _panel_open: bool) -> &str {
+    words
+}
+
 pub fn tooltip(v: &View) -> String {
     let mut parts = vec!["Genie".to_string()];
     if v.needs_you > 0 {
@@ -885,6 +890,13 @@ mod tests {
 
     fn labels(items: &[Item]) -> Vec<String> {
         menu_text(items)
+    }
+
+    /// Tynn #1758: Windows draws the tip above the icon, where the panel is, and the tip takes the clicks there.
+    #[test]
+    fn no_tip_while_the_panel_is_open_and_its_current_words_after() {
+        assert_eq!(tip_now("Genie · Needs you: 2", true), "");
+        assert_eq!(tip_now("Genie · Needs you: 2", false), "Genie · Needs you: 2");
     }
 
     #[test]
