@@ -19,6 +19,8 @@ export interface SendAllState {
     readonly of: number;
     readonly running: boolean;
     readonly results: readonly SendAllResult[];
+    /** Its agent is held by its provider's limit (Tynn #1761): core/limit-words.ts, as on the agent's page. What waits then waits for that, not for a turn. */
+    readonly held?: string;
 }
 
 export async function sendAll(items: readonly SendAllItem[], send: (item: SendAllItem) => Promise<SendOutcome>, onState: (state: SendAllState) => void): Promise<SendAllState> {
@@ -39,20 +41,21 @@ export async function sendAll(items: readonly SendAllItem[], send: (item: SendAl
     return { done: results.length, of: items.length, running: false, results };
 }
 
-/** `Sending 2 of 3…` while it runs; then `Sent 2 of 2.`, or the mix: `Sent 1 of 3 · 1 waiting behind the current turn · 1 not sent.` */
+/** `Sending 2 of 3…` while it runs; then `Sent 2 of 2.`, or the mix: `Sent 1 of 3 · 1 waiting behind the current turn · 1 not sent.`; held by a limit: `1 waiting (rate limit · resumes 3:00 PM)`. */
 export function sendAllWords(state: SendAllState): string {
     if (state.running) return `Sending ${Math.min(state.done + 1, state.of)} of ${state.of}…`;
     const sent = state.results.filter((r) => r.outcome === 'sent').length;
     const waiting = state.results.filter((r) => r.outcome === 'waiting').length;
     const failed = state.results.filter((r) => r.outcome === 'failed').length;
     const parts = [`Sent ${sent} of ${state.of}`];
-    if (waiting > 0) parts.push(`${waiting} waiting behind the current turn`);
+    if (waiting > 0) parts.push(state.held ? `${waiting} waiting (${state.held})` : `${waiting} waiting behind the current turn`);
     if (failed > 0) parts.push(`${failed} not sent`);
     return `${parts.join(' · ')}.`;
 }
 
-/** One message's result, in words. */
-export function sendAllResultWords(result: SendAllResult): string {
-    if (result.outcome !== 'failed') return result.outcome === 'sent' ? 'Sent' : 'Waiting behind the current turn';
+/** One message's result, in words. `held`: SendAllState's. */
+export function sendAllResultWords(result: SendAllResult, held?: string): string {
+    if (result.outcome === 'sent') return 'Sent';
+    if (result.outcome === 'waiting') return held ? `Waiting: ${held}` : 'Waiting behind the current turn';
     return `Not sent: ${result.reason}`;
 }
