@@ -639,6 +639,34 @@ describe('an agent on such an account', () => {
             expect([runs.length, after(SYNCED_CUT), after('first')]).toEqual([2, 1, 0]);
         }, 60_000);
 
+        /** In this order, and how often each: what its new run was given. */
+        const given = () => { const all = JSON.stringify(runs.slice(1).flatMap((r) => r.prompts)); return [...all.matchAll(new RegExp(`first|second|${SYNCED_CUT.slice(0, 60)}`, 'g'))].map(([w]) => (w.startsWith('Genie') ? 'its turn was cut' : w)); };
+        it.each([['nobody pressed anything', false], ['the person presses Stop and then Start before its old process is gone', true]] as const)('in the middle of its work, with a second message it had not read, %s: that message goes to it again, and then it is told that its turn was cut, each once', async (_what, pressed) => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first'); written('first'); await give(0, 'second');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            await tick(20);
+            if (pressed) await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(given()).toContain('its turn was cut'); }, slow);
+            await replied(1); await tick(500);
+            expect([runs.length, given()]).toEqual([2, ['second', 'its turn was cut']]);
+        }, 60_000);
+
+        it('the message that opened its turn had not been read, and the person presses Stop and then Start: that message goes to it again, once, and nothing is said of a cut', async () => {
+            const u = updating(true);
+            await begin('ask'); await give(0, 'first'); written('first'); await replied(0); await give(0, 'second');
+            ended(0, fetched('alpha'), 'alpha@synced', false);
+            await vi.waitFor(() => { expect(host.startedIds()).not.toContain(record.id); }, slow);
+            await tick(20);
+            await stopThenStart();
+            u.letItEnd();
+            await vi.waitFor(() => { expect(given()).toContain('second'); }, slow);
+            await replied(1); await tick(500);
+            expect([runs.length, given()]).toEqual([2, ['second']]);
+        }, 60_000);
+
         it.each([['goes on', false], ['is called off', true]] as const)('the same, and an update begins after that Start that %s: it comes back after it, once, and is told once that its turn was cut', async (_how, off) => {
             const u = await stillEnding(false);
             await stopThenStart();
