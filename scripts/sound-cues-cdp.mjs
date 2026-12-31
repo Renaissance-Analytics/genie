@@ -476,6 +476,7 @@ try {
         check(bare.machine.left === tight.machine.left && bare.machine.width === tight.machine.width && bare.machine.left === long.machine.left && bare.inbox.left === long.inbox.left && long.sender > 0, '25c. at 900 nothing that was there without a message has moved, and its sender is still named', JSON.stringify({ bare: bare.machine, tight: tight.machine, long: long.machine, sender: [tight.sender, long.sender] }));
         clearOfButtons(long, 900);
         await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
+        for (const width of [1024, 1440]) { await size(width, 800); await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2); }
         await size(1280, 800);
 
         // ITS SOUND ROW, in Settings, Notifications & sounds.
