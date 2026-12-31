@@ -215,12 +215,12 @@ describe('what Tynn is told (Tynn #1650)', () => {
         expect(open(dir, T0 + 2 * MIN).suddenEnds()!.order).toBe(T0 + 2 * MIN);
     });
     /** Tynn as it takes them: no order and no time from more than 5 minutes ahead of its own clock, and what is not later than what it has is answered as taken and dropped. */
-    const tynn = (clock: { tynn: number }) => {
+    const tynn = (clock: { tynn: number; down?: boolean }) => {
         const has: { order: number; safeMode: boolean; ends: readonly number[] }[] = [], waits: Array<() => void> = [];
         const report = (mode: SafeMode, beforeAnswer = () => {}) => new MachineReport({
             workstationId: () => 'w', what: () => mode.suddenEnds()!, schedule: (_ms, fn) => { waits.push(fn); return () => { waits.splice(waits.indexOf(fn), 1); }; },
             say: async (_id, ends) => {
-                if (Math.max(ends.order, ...ends.ends) > clock.tynn + 5 * MIN) return false;
+                if (clock.down === true || Math.max(ends.order, ...ends.ends) > clock.tynn + 5 * MIN) return false;
                 if (ends.order > (has.at(-1)?.order ?? 0)) has.push(ends);
                 beforeAnswer();
                 mode.told(ends.order);
@@ -265,8 +265,8 @@ describe('what Tynn is told (Tynn #1650)', () => {
         t.report(mode, () => { clock.here = T0 - 2 * MIN; mode.leave(); }).check(); await settle();
         expect(t.has.map((e) => [e.order, e.safeMode])).toEqual([[T0 + 4 * MIN, true], [T0 + 4 * MIN + 1, false]]);
     });
-    it('a move that goes back: what the machine it was moved to said for a while is over once the old one runs again', async () => {
-        const clock = { tynn: T0 }, t = tynn(clock), old = folder(), moved = folder();
+    it.each([['while Tynn answers', false], ['while Tynn does not answer: it is said later, still after the newest one Tynn took', true]])('a move that goes back: what the machine it was moved to said for a while is over once the old one runs again, %s', async (_when, down) => {
+        const clock: { tynn: number; down?: boolean } = { tynn: T0 }, t = tynn(clock), old = folder(), moved = folder();
         const before = killed(old, T0 - 60 * MIN, ['a'], []);
         t.report(before).check(); await settle();
         before.writeCleanExit('SIGTERM');
@@ -275,10 +275,18 @@ describe('what Tynn is told (Tynn #1650)', () => {
         killed(moved, T0 + MIN, ['a'], []); killed(moved, T0 + 2 * MIN, ['a'], []);
         clock.tynn = T0 + 3 * MIN;
         t.report(open(moved, T0 + 3 * MIN)).check(); await settle();
-        expect(t.has.at(-1)).toMatchObject({ safeMode: true, ends: [T0 + MIN, T0 + 2 * MIN] }); // CONTROL: Tynn has the new one's word
-        clock.tynn = T0 + 10 * MIN;
+        const newest = t.has.at(-1)!;
+        expect(newest).toMatchObject({ safeMode: true, ends: [T0 + MIN, T0 + 2 * MIN] }); // CONTROL: Tynn has the new one's word
+        clock.tynn = T0 + 10 * MIN; clock.down = down;
         t.report(open(old, T0 + 10 * MIN)).check(); await settle();
+        if (down) {
+            expect([t.has.at(-1), t.waits.length]).toEqual([newest, 1]); // CONTROL: it did not get through
+            clock.down = false; clock.tynn = T0 + 40 * MIN;
+            t.waits.shift()!(); await settle();
+        }
         expect(t.has.at(-1)).toMatchObject({ safeMode: false, ends: [] });
+        expect(t.has.at(-1)!.order).toBeGreaterThan(newest.order);
+        expect(t.waits).toEqual([]);
     });
     it('only what Tynn really took counts as told: not a Tynn that does not know this machine, nor one that refused it', async () => {
         const told = async (status: number) => {
