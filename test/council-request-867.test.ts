@@ -10,7 +10,7 @@ import { CouncilRequests, type CouncilRequestPorts } from '../src/main/council-r
 import { councilTools } from '../src/main/mcp-tools-council.js';
 import { runtimeDir } from '../src/main/paths.js';
 import type { DeckItem } from '../src/core/deck.js';
-import { PERSON, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
+import { PERSON, SHARED, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
 /** AN AGENT ASKS FOR A COUNCIL, AND THE PERSON APPROVES EXACTLY WHAT THE CARD SAID (Tynn #867 part 2), by the real tool, store and Deck. */
 afterEach(endCouncilRigs);
@@ -24,7 +24,7 @@ async function rig(empty = true) {
     const slugs = new Map([['ws-a', 'ui'], ['ws-b', 'api'], ['ws-c', 'docs']]);
     const start = () => {
         const requests = new CouncilRequests({
-            home: r.home, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { if (now.log) throw now.log; logs.push(line); }, now: () => r.world.now,
+            home: r.home, uses: r.uses, owner: () => r.world.owner, agent: (id) => r.world.agents.get(id) ?? null, slugs: () => slugs, env: (workspace) => r.world.env(workspace), stopped: () => r.world.stopped, log: (line) => { if (now.log) throw now.log; logs.push(line); }, now: () => r.world.now,
             find: (named) => { const a = [...r.world.agents.values()].find((x) => x.name === named || x.id === named); if (!a) throw new CouncilError(`There is no agent ${named} here. Nothing was asked`); return { id: a.id, name: a.name }; },
             make: async (plan) => { await now.before(); if (now.make) throw now.make; return makeCouncil(r.councils.store(), r.councils.desk, plan, (id) => r.world.agents.get(id)?.name ?? id); },
             send: async (mail) => { await now.post; if (now.send) throw now.send; sent.push(mail); },
@@ -64,6 +64,23 @@ describe('asking', () => {
         expect(r.councils.existing()).toBeNull();
         expect(existsSync(join(r.home, 'runtime', 'councils.db'))).toBe(false);
         expect([...r.kept.keys()]).toEqual([]);
+    });
+
+    it('WHO MUST VOTE follows what it looks after (Tynn #1442): a package its members share, or its subjects; and the card says which', async () => {
+        const r = await rig();
+        await r.ask();
+        expect(r.line(r.items()[0]!, 'Who must vote')).toEqual(['Members that depend on its subjects']);
+        await r.press(r.items()[0]!, 'decline');
+        r.world.files = SHARED;
+        await r.ask({ subjects: ['buttons'] });
+        expect(r.line(r.items()[0]!, 'Who must vote')).toEqual(['Members that use the package']);
+        await r.press(r.items()[0]!, 'approve');
+        expect(r.councils.existing()!.workflows(r.councils.existing()!.councils()[0]!.id)[0]!.asks).toBe('users');
+    });
+    it('what the agent asks for instead is on the card as not the usual', async () => {
+        const r = await rig();
+        await r.ask({ rules: { asks: 'everyone' } });
+        expect(r.line(r.items()[0]!, 'Who must vote')).toEqual(['Every member (not the usual for majority)']);
     });
 
     it.each([

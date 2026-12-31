@@ -101,6 +101,11 @@ export class ActivityLogStore {
         return this.#apply(logAdd(this.#state, cue, this.#now()));
     }
 
+    /** An event kept that is seen already, by everyone: no window marks it as new, not for a moment. */
+    quiet(cue: NewCue): boolean {
+        return this.#apply(logOver(logAdd(this.#state, cue, this.#now()), (row) => row.id === cue.id));
+    }
+
     /** `what` seen by `person`, of what `scope` reaches; `false` when nothing new was seen. */
     see(person: string, what: ActivitySee, scope: ActivityScope = null): boolean {
         return this.#apply(logSee(logPrune(this.#state, this.#now()), person, what, scope));
@@ -241,7 +246,7 @@ export function activityLogOwnAnswers(port: ActivityLogPort | (() => ActivityLog
 }
 
 export interface ActivityRecorderPorts {
-    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has' | 'over'>>;
+    readonly store: Pick<ActivityLogStore, 'add'> & Partial<Pick<ActivityLogStore, 'deck' | 'has' | 'over' | 'quiet'>>;
     /** genie-host's settings now: which sound rows are set to a sound (a row set to None is not cued). */
     readonly settings: () => Readonly<Record<string, unknown>>;
     /** An agent as it is NOW: its name, workspace, its last answer's first line and its plan's step (the event's context). */
@@ -401,6 +406,12 @@ export class ActivityRecorder {
     toolchain(tools: readonly ToolStatus[]): void {
         for (const alert of toolchainSecurityAlerts(this.#tools, tools)) this.#alert(alert, `toolchain:${alert.detail}`);
         this.#tools = tools;
+    }
+
+    /** One line about an agent that nobody has to look at: in the history, seen by everyone, whatever is set to a sound (Tynn #1442). */
+    quiet(agentId: string, detail: string): void {
+        const agent = this.#ports.agent(agentId);
+        this.#ports.store.quiet?.({ id: this.#id(), kind: 'stopped', workspaceId: agent?.workspaceId ?? null, agentId, who: agent?.name ?? null, detail, at: this.#now() });
     }
 
     /** An action, recorded with the agent as it is once the event has landed: its context is the event's. */

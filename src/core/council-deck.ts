@@ -73,8 +73,8 @@ export const notOnPage = ({ answer }: Pick<DeckItem, 'answer'>): readonly Approv
 /** What one agent wrote: `title` of its proposal, none for a vote; `held` says why nothing of it is shown at all. */
 export interface Words { readonly who: string; readonly title: string | null; readonly flagged: boolean; readonly held: string | null }
 export type CouncilAsk =
-    /** A proposal waits for an owner to let it start. */
-    | { readonly kind: 'start' }
+    /** A proposal waits for an owner to let it start. `voters`: whom it would ask, by name, and how many of its members not. */
+    | { readonly kind: 'start'; readonly voters?: { readonly names: readonly string[]; readonly others: number } }
     | { readonly kind: 'escalated'; readonly because: string }
     | { readonly kind: 'below' }
     /** Too many of those who must vote cannot any more. */
@@ -111,7 +111,8 @@ function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string;
     switch (ask.kind) {
         case 'start': return {
             title: `${agent.name} asks to put ${ref} to the council ${council}`,
-            says: [say('What you decide', 'Approve opens the vote now; the members decide what comes of it. Reject ends it.')],
+            says: [say('What you decide', 'Approve opens the vote now; the members decide what comes of it. Reject ends it.'),
+                ...(ask.voters ? [say('Who would be asked', `${ask.voters.names.join(', ') || 'Nobody'}${ask.voters.others ? `; ${ask.voters.others === 1 ? '1 other is' : `${ask.voters.others} others are`} not asked` : ''}`)] : [])],
             options: [approve, reject],
         };
         case 'escalated': return {

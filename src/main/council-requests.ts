@@ -4,12 +4,13 @@ import { COUNCIL_APPROVE, councilAskRequest, isCouncilAsk } from '../core/counci
 import type { CouncilMail } from '../core/council-mail.js';
 import { COUNCIL_CLOSE, askWith, askedRules, councilAskItem, councilAskOf, type AskFace, type CouncilAsk, type CouncilAskInput } from '../core/council-request.js';
 import { choose, weightsTold, type Chosen } from '../core/council-weights.js';
-import { CouncilError, generateKey, signRecord } from '../core/council/index.js';
+import { CouncilError, generateKey, signRecord, workflowRecord } from '../core/council/index.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import { AskedList } from './asked-list.js';
 import { flagsIn, heldBack, type Me } from './council-desk.js';
+import { asksFit, type Reading } from '../core/council-uses.js';
 import { councilSlug, type CouncilOwner } from './council-store.js';
 import type { CouncilPlan } from './council-maker.js';
 import { noteRefusal } from './council-notices.js';
@@ -32,6 +33,8 @@ export interface CouncilRequestPorts {
     /** The workspaces by the name in their address. */
     slugs(): ReadonlyMap<string, string>;
     env(workspaceId: string): Promise<EnvValues>;
+    /** What the manifests and lockfiles of these agents' workspaces say (Tynn #1442). */
+    uses(agents: readonly string[]): Promise<ReadonlyMap<string, Reading>>;
     /** Why the councils stand still, or null. */
     stopped(): string | null;
     /** What this agent asked for already in a council that is there, by its name (council-changes.ts). */
@@ -91,14 +94,15 @@ export class CouncilRequests {
     async ask(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }> {
         const project = input.project ?? this.#p.slugs().get(me.workspaceId) ?? '';
         if (![...this.#p.slugs().values()].includes(project)) throw new CouncilError(`There is no workspace ${JSON.stringify(project.slice(0, 80))} here for \`project\`. Nothing was asked`);
-        const ask = councilAskOf(input, project, (named) => this.#p.find(named));
+        const asked = councilAskOf(input, project, (named) => this.#p.find(named)), read = await this.#p.uses(asked.members.map((m) => m.id));
+        const ask: CouncilAsk = { ...asked, asks: asksFit(read, asked.subjects).asks };
         const rule = secretIn(ask, await this.#p.env(me.workspaceId));
         if (rule !== null) throw new CouncilError(`This holds what looks like ${rule}, and the person and other agents would read it. Nothing was asked`);
         // Signed with a key nobody keeps: whether the records would be taken, before a person is asked.
         const key = generateKey().secret_key, { charter, workflow } = askedRules(ask, 'nobody');
         councilSlug(ask.name);
         signRecord('charter', { ...charter, schema: 'council/charter.v1', protocol: 1, version: 1, council: { id: 'cnc_new', name: ask.name, domain: ask.domain, scope: 'local' } }, key);
-        signRecord('workflow', { ...workflow, schema: 'council/workflow.v1', version: 1 }, key);
+        signRecord('workflow', workflowRecord(workflow, 1), key);
         if (!this.#kept.load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
         const waiting = this.#kept.all.filter((k) => k.state !== 'ended'), mine = waiting.find((k) => k.asker.id === me.agent);
         if (mine) throw new CouncilError(`You asked for ${mine.ask.name} already, and the person has not answered yet. You are told when they have. Nothing was asked`);

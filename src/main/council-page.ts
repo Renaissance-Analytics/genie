@@ -3,7 +3,8 @@ import {
     type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type Face, type MemberFace, type MoreFinished, type NewCouncil, type ProposalRow, type ProposalSaid, type ProposalView, type Said, type VoteRow, type VoteSaid,
 } from '../core/council-page.js';
 import { oneLine } from '../core/council-deck.js';
-import { editOf, type CouncilSettings } from '../core/council-settings.js';
+import { costOf, editOf, type CouncilSettings } from '../core/council-settings.js';
+import { asksFit, touchesWords, whyIt, type Reading } from '../core/council-uses.js';
 import { canonicalize, type Charter, type Proposal } from '../core/council/index.js';
 import type { PromptLine } from '../core/elevation.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -11,7 +12,8 @@ import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMet
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
 import { makeCouncil } from './council-maker.js';
-import { noteRefusal, REASONS } from './council-notices.js';
+import { waitsWords } from '../core/council-unasked.js';
+import { noteRefusal, reasonWords } from './council-notices.js';
 import type { CannotCheck, OwnerAct, OwnerProof, OwnerProofs } from './owner-proof.js';
 import type { Council, CouncilOwner, CouncilStore, Member, OwnerAsk, SaidVote } from './council-store.js';
 
@@ -52,6 +54,8 @@ export interface CouncilPagePorts {
     /** The workspaces that are awake, by the name in their address. */
     workspaces(): readonly { readonly id: string; readonly slug: string }[];
     env: DeskPorts['env'];
+    /** What the manifests and lockfiles of these agents' workspaces say (Tynn #1442). */
+    uses(agents: readonly string[]): Promise<ReadonlyMap<string, Reading>>;
     /** Another vote weight on a request that waits on the Deck (council-notices.ts); thrown in words when it cannot be. */
     weigh?(item: string, member: string, was: number, weight: number): Promise<void>;
 }
@@ -149,7 +153,8 @@ export class CouncilPage {
                 await this.#p.weigh(action.item, action.member, action.was, action.weight);
                 return { ok: true };
             }
-            if (action.kind === 'create') return await this.#create(action.council);
+            if (action.kind === 'suggest-asks') { const { asks, because } = asksFit(await this.#p.uses(this.#known(action.members)), action.subjects); return { ok: true, asks, said: because }; }
+            if (action.kind === 'create') return await this.#create(action.council.asks ? action.council : { ...action.council, asks: asksFit(await this.#p.uses(this.#known(action.council.members)), action.council.subjects).asks });
             const council = store?.council(action.council);
             if (!store || !council) return no('That council is not here any more.');
             return await this.#on(store, council, action, context);
@@ -228,7 +233,7 @@ export class CouncilPage {
     #member(store: CouncilStore, council: Council, m: Member, weight: number, owed: ReturnType<CouncilStore['owed']>): MemberFace {
         const lapse = owed.find((o) => o.kind === 'member' && o.member === m.member);
         const down = m.state === 'suspended';
-        const blocked = Object.entries(m.subjects).filter(([, names]) => names.length).map(([project, names]) => `${names.join(', ')} in ${project}`).join('; ');
+        const { subjects, by_use } = store.asksFor(council.id, m), blocked = [...subjects.map(([project, names]) => `${names.join(', ')} in ${project}`), ...by_use.map((project) => `what it uses in ${project}`)].join('; ');
         return {
             ...this.#face(store, m.member), weight: m.weight ?? weight, own: m.weight != null, steward: council.steward === m.member,
             suspended: down ? (lapse?.kind === 'member' ? lapse.because : 'its proof does not hold') : null, blocks: down && blocked ? blocked : null, waiting: lapse?.kind === 'member' ? lapse.waiting : [],
@@ -236,16 +241,17 @@ export class CouncilPage {
     }
 
     async #view(store: CouncilStore, council: Council, p: Proposal, context: CallContext): Promise<ProposalView> {
-        const { seats, workflow, visibility, blocking, reason, silent } = store.standing(council.id, p.ref);
+        const { seats, workflow, visibility, blocking, reason, silent, not_asked: unasked } = store.standing(council.id, p.ref);
         const round = store.round(council.id, p.ref), charter = store.charter(council.id)!;
         const open = this.#mayRead(store, council.id, visibility, context);
+        const asked = store.askedFor(council.id, p.ref), whyOf = new Map(asked?.seats.map((s) => [s.member, whyIt(s.because)]));
         const more = { ...(p.evidence.length ? { evidence: p.evidence } : {}), ...p.kind_data };
         const raw = wordsOf(p), env = readOnce((id) => this.#p.env(id));
         const said: ProposalSaid = { title: oneLine(p.title), summary: p.summary, approach: p.approach, pros: p.pros, cons: p.cons, links: p.links, more: Object.keys(more).length ? JSON.stringify(more, null, 2) : null };
-        const votes = await Promise.all(seats.map(async ({ member, tier, weight, vote }): Promise<VoteRow> => ({
+        const votes = await Promise.all(seats.map(async ({ member, tier, weight, vote, waits }): Promise<VoteRow> => ({
             member: this.#face(store, member), tier, weight, verdict: vote?.verdict ?? null, ballot_id: vote?.ballot_id ?? null,
             words: vote && this.#spoke(vote) ? await this.#said(member, wordsIn(vote), { impacts: vote.impacts, reason: vote.reason, alternative: vote.alternative } satisfies VoteSaid, env) : null,
-            blocking: vote !== null && blocking.includes(vote.ballot_id),
+            blocking: vote !== null && blocking.includes(vote.ballot_id), ...(whyOf.get(member) ? { because: whyOf.get(member)! } : {}), ...(waits ? { waits: waitsWords(waits, p.state === 'round_open') } : {}),
         })));
         const found = isOpen(p.state) || p.state === 'withdrawn' ? null : await store.ruling(council.id, p.ref);
         const byOwner = found !== null && found.ruling.decided_by !== 'tally';
@@ -258,16 +264,21 @@ export class CouncilPage {
         const cannot = !possible.length ? null : mayNot ?? (step && unable ? locked(unable) : unseen ? refusedUnseen(possible) : unable ? alone(unable) : null);
         return {
             council: { id: council.id, slug: council.slug, name: council.name }, ref: p.ref, state: p.state, project: p.project, kind: p.kind, subjects: p.subjects, by: this.#face(store, p.initiator),
+            touches: wrote.held === null ? touchesWords(p.touches) : null, ...(asked ? { not_asked: asked.not_asked.map((m) => this.#face(store, m)) } : {}),
+            ...(asked && p.state === 'awaiting_owner' ? { would: asked.seats.map((s) => ({ member: this.#face(store, s.member), because: whyIt(s.because) })) } : {}),
             words: wrote, round: round && { round: round.number, digest: round.digest, of: workflow.rounds, deadline: round.deadline },
             // With its votes the owner's to see, another reader has the bar and who was asked.
-            votes: open ? votes : votes.map((v) => ({ ...v, verdict: null, ballot_id: null, words: null, blocking: false })), hidden: !open && round !== null, bar: barOf(votes), rule: ruleOf(workflow),
-            because: p.state === 'escalated' && reason ? `${REASONS[reason]}${open && silent.length ? ` Silent: ${silent.map((m) => this.#face(store, m).name).join(', ')}.` : ''}` : null,
+            votes: open ? votes : votes.map(({ waits: _, ...v }) => ({ ...v, verdict: null, ballot_id: null, words: null, blocking: false })), hidden: !open && round !== null, bar: barOf(votes), rule: ruleOf(workflow),
+            because: p.state === 'escalated' && reason ? `${reasonWords(reason, unasked)}${open && silent.length ? ` Silent: ${silent.map((m) => this.#face(store, m).name).join(', ')}.` : ''}` : null,
             outcome: found && { by: byOwner ? 'owner' : 'council', at: found.ruling.decided_at, reason: byOwner ? store.ownerDecision(council.id, p.ref)?.reason ?? null : null, fault: found.fault },
             can: mayNot !== null || (step && unable) ? [] : possible.filter((d) => !(unseen && (d === 'approve' || d === 'start')) && !(solo && unable && d === 'approve')), cannot,
         };
     }
 
     #spoke(v: SaidVote): boolean { return v.impacts.length > 0 || v.reason !== null || v.alternative !== null; }
+
+    /** Those of them that are agents here: nobody else's files are read. */
+    #known(members: readonly string[]): string[] { return members.filter((id) => this.#p.agents().some((a) => a.id === id)); }
 
     async #create(input: NewCouncil): Promise<CouncilAnswer> {
         const missing = missingIn(input);
@@ -300,7 +311,7 @@ export class CouncilPage {
         const members = store.members(council.id).filter((m) => m.state !== 'removed'), named = typeof workflow.initiation === 'string' ? [] : workflow.initiation.members;
         if (named.some((id) => !members.some((m) => m.member === id))) return no('Only a member can start a vote. Choose again.');
         // Who it goes to and what follows a ruling are not on the page to change: they stay, or are what a new council gets.
-        const rules = { ...workflow, escalate_to: now?.escalate_to ?? { persons: charter.owners }, after: now?.after ?? ['notify' as const] };
+        const rules = { ...costOf(workflow, now), escalate_to: now?.escalate_to ?? { persons: charter.owners }, after: now?.after ?? ['notify' as const] };
         // The first of this project: who must vote elsewhere must vote here too, or nobody would be asked.
         const join = all.some((w) => w.project === workflow.project) ? [] : members.filter((x) => !x.subjects[workflow.project] && Object.values(x.subjects).some((s) => s.length)).map((m) => m.member);
         const proof = await this.#prove(store, council, { action: 'set_workflow', rules, was: version, join }, context, `Change how ${workflow.kind} is decided in`, [
@@ -312,7 +323,7 @@ export class CouncilPage {
         return { ok: true };
     }
 
-    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' | 'weigh-request' }>, context: CallContext): Promise<CouncilAnswer> {
+    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'suggest-asks' | 'check' | 'save-copy' | 'set-aside' | 'weigh-request' }>, context: CallContext): Promise<CouncilAnswer> {
         const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
         const charter = store.charter(council.id)!, notMine = this.#mayNotIn(store, council.id, context);
         if (action.kind === 'set-charter' || action.kind === 'set-workflow') {

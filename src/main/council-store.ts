@@ -3,11 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-    CouncilError, approachDigest, canonicalize, digest, keyIdOf, quorumWeight, recordDigest, signRecord, signText, tally, validateRecord, verifyRecord, verifyText,
-    type Ballot, type Charter, type Impact, type Proposal, type RoundResult, type Ruling, type SignedBallot, type SilencePolicy, type TallyInput, type TallyReason, type TallyResult, type Verdict, type Workflow,
+    COST_RULES, CouncilError, approachDigest, canonicalize, digest, keyIdOf, quorumWeight, recordDigest, signRecord, signText, tally, validateRecord, verifyRecord, verifyText, workflowRecord,
+    type Asks, type Ballot, type Charter, type Impact, type Proposal, type RoundResult, type Ruling, type SignedBallot, type SilencePolicy, type TallyInput, type TallyReason, type TallyResult, type Verdict, type Workflow,
 } from '../core/council/index.js';
 import { CouncilLog, RecordedRefusal, type CouncilEvent, type LogCheck, type LogTables, type LogWrite } from './council-log.js';
 import type { MailRole } from '../core/council-mail.js';
+import type { Unasked } from '../core/council-unasked.js';
+import { whoUses, type Reading, type Why } from '../core/council-uses.js';
 import type { Keychain } from './keychain.js';
 import { NO_OWNER_CHECK, type OwnerAct, type OwnerProof, type OwnerProofs } from './owner-proof.js';
 
@@ -59,6 +61,8 @@ export interface CouncilPorts {
     /** Where a proof of who the owner is, is used up. Without it nobody approves alone. */
     readonly proofs?: Pick<OwnerProofs, 'spend'>;
     log?(line: string): void;
+    /** What the workspaces of these agents make and use (council-uses-host.ts, Tynn #1442). Without it Genie cannot tell of anyone. */
+    uses?(agents: readonly string[]): Promise<ReadonlyMap<string, Reading>>;
     /** Told after every change that is kept. */
     changed?(): void;
 }
@@ -119,6 +123,8 @@ export interface MembersChange {
     readonly request: string; readonly by: string;
     readonly add: readonly (NewMember & Asked)[]; readonly remove: readonly string[];
     readonly change: readonly ({ readonly member: string } & Pick<MemberSettings, 'weight' | 'subjects'> & Asked)[];
+    /** Who must vote from now on, on every kind the council takes (Tynn #1442). */
+    readonly asks?: Asks;
 }
 /** What the member that asked wrote of this one, beside what was approved (Tynn #1288). */
 export interface Asked { readonly asked: Pick<MemberSettings, 'weight' | 'subjects'> }
@@ -173,12 +179,13 @@ const SCHEMA = `
         extended_until TEXT, charter_version INTEGER NOT NULL, workflow_version INTEGER NOT NULL, result TEXT, PRIMARY KEY (council, ref, number));
     CREATE TABLE IF NOT EXISTS petitions (council TEXT NOT NULL, nonce TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, tier TEXT NOT NULL,
         weight INTEGER NOT NULL, silence_policy TEXT NOT NULL, PRIMARY KEY (council, nonce), UNIQUE (council, ref, round, member));
+    CREATE TABLE IF NOT EXISTS waits (council TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, because TEXT NOT NULL, PRIMARY KEY (council, ref, round, member));
     CREATE TABLE IF NOT EXISTS ballots (id INTEGER PRIMARY KEY, council TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL,
         verified INTEGER NOT NULL, record TEXT NOT NULL, UNIQUE (council, message_id));
 `;
 
 interface RoundRow {
-    readonly number: number; readonly digest: string; readonly approach: string; readonly closes_at: string; readonly extended_until: string | null;
+    readonly number: number; readonly digest: string; readonly approach: string; readonly opened_at: string; readonly closes_at: string; readonly extended_until: string | null;
     readonly charter_version: number; readonly workflow_version: number; readonly result: string | null;
 }
 interface SeatRow { readonly nonce: string; readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly silence_policy: SilencePolicy }
@@ -256,6 +263,14 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
         case 'round.extended':
             run('UPDATE rounds SET extended_until = ? WHERE council = ? AND ref = ? AND number = ?', b.until!, council, b.ref!, b.number!);
             break;
+        // Written only of a request that did not reach its member at once (Tynn #1442).
+        case 'request.waits':
+            run('INSERT OR REPLACE INTO waits VALUES (?, ?, ?, ?, ?)', council, b.ref!, b.number!, b.member!, b.because!);
+            break;
+        case 'request.arrived':
+            run('DELETE FROM waits WHERE council = ? AND ref = ? AND round = ? AND member = ?', council, b.ref!, b.number!, b.member!);
+            run('UPDATE rounds SET closes_at = max(closes_at, ?) WHERE council = ? AND ref = ? AND number = ?', b.until!, council, b.ref!, b.number!);
+            break;
         case 'round.closed': {
             const result = b.result! as RoundResult;
             run('UPDATE rounds SET result = ? WHERE council = ? AND ref = ? AND number = ?', json(result), council, b.ref!, b.number!);
@@ -271,7 +286,7 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
     }
 }
 
-const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'ballots', 'admissions', 'rulings', 'noted'], apply };
+const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'waits', 'ballots', 'admissions', 'rulings', 'noted'], apply };
 
 const HOUR = 3_600_000;
 const BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -294,15 +309,22 @@ const instant = (ms: number): string => new Date(ms).toISOString().replace('.000
 const FINAL: readonly string[] = ['approved', 'rejected', 'withdrawn', 'revoked'];
 /** A ballot as its member gives it; the host adds the rest. */
 export type Vote = Omit<Ballot, 'schema' | 'proposal' | 'nonce'>;
-/** Who a proposal is put to: those who must vote, and those who are only asked. */
-export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[] }
+/** Who a proposal is put to: those who must vote, and those who are only asked. `packages`: what decided it, when that was who uses them. */
+export interface PutTo { readonly must_vote: readonly string[]; readonly asked: readonly string[]; readonly packages?: readonly string[] }
+/** One member's request: it waits, or it arrived. */
+export type Found = { readonly member: string } & ({ readonly because: Unasked } | { readonly at: string });
+interface Put { readonly member: string; readonly tier: 'required' | 'informed'; readonly because?: readonly Why[] }
+/** Whom the last round asked and why, and who was not asked. A round of before Tynn #1442 says neither. */
+export interface AskedFor { readonly seats: readonly { readonly member: string; readonly because: readonly Why[] }[]; readonly not_asked: readonly string[] }
+/** What the members' workspaces make and use, read before the write that asks them. */
+interface Look { readonly because: ReadonlyMap<string, readonly Why[]>; readonly strange: readonly string[]; readonly blind: number; /** The packages its members make, by name. */ readonly made: readonly string[] }
 export interface RoundView { readonly number: number; readonly digest: string; readonly deadline: string }
 /** A proposal's last round for who may see all of it: each member asked, with the vote that counts. No nonce. */
 export interface Standing {
-    readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null }[];
+    readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null; /** The request has not reached it, and why. */ readonly waits?: Unasked }[];
     /** The rules it was opened under; of now when it had no round. */
     readonly workflow: Workflow; readonly visibility: Charter['ballot_visibility'];
-    readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[];
+    readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[]; /** Why each member that could not be asked was not, when that decided it. */ readonly not_asked: readonly Unasked[];
 }
 
 /** An approval over the members needs a round that closed: its objections are what is acknowledged. */
@@ -332,13 +354,13 @@ interface OnProposal extends NewsOf { readonly proposal: Proposal }
 interface Closed extends OnProposal {
     readonly round: NewsRound; readonly reason: TallyReason;
     /** The objections, when `open`; how many there are in any case. */
-    readonly votes: readonly SaidVote[]; readonly against: number; readonly open: boolean; readonly silent: readonly string[];
+    readonly votes: readonly SaidVote[]; readonly against: number; readonly open: boolean; readonly silent: readonly string[]; readonly not_asked: readonly Unasked[];
 }
 /** One event, for those it is told to (spec §6). */
 export type News =
     | (OnProposal & { readonly kind: 'waits' })
     | (OnProposal & { readonly kind: 'noted'; readonly note: string })
-    | (OnProposal & { readonly kind: 'opened'; readonly round: NewsRound; readonly because: Readonly<Record<string, readonly string[]>> })
+    | (OnProposal & { readonly kind: 'opened'; readonly round: NewsRound; readonly because: Readonly<Record<string, readonly Why[]>> })
     | (OnProposal & { readonly kind: 'silent'; readonly round: NewsRound })
     | (OnProposal & { readonly kind: 'voted'; readonly round: NewsRound; readonly voted: number; readonly asked: number; readonly vote: SaidVote | null })
     | (Closed & { readonly kind: 'revise' | 'escalated' | 'below' })
@@ -349,9 +371,9 @@ interface OwedOf { readonly about: string; readonly council: Council; /** Why th
 /** One thing a person has to decide or read. `about` names it for as long as it is the same thing. */
 export type Owed =
     | (OwedOf & { readonly kind: 'start'; readonly proposal: Proposal })
-    | (OwedOf & { readonly kind: 'escalated' | 'below'; readonly proposal: Proposal; readonly round: number; readonly reason: TallyReason; readonly silent: readonly string[]; readonly blocking: readonly number[]; readonly votes: readonly SaidVote[] })
+    | (OwedOf & { readonly kind: 'escalated' | 'below'; readonly proposal: Proposal; readonly round: number; readonly reason: TallyReason; readonly silent: readonly string[]; readonly not_asked: readonly Unasked[]; readonly blocking: readonly number[]; readonly votes: readonly SaidVote[] })
     | (OwedOf & { readonly kind: 'quorum'; readonly proposal: Proposal; readonly round: number; readonly lapsed: readonly string[]; readonly deadline: string })
-    | (OwedOf & { readonly kind: 'member'; readonly member: string; readonly because: string; readonly subjects: readonly (readonly [project: string, subjects: readonly string[]])[]; readonly waiting: readonly string[] });
+    | (OwedOf & { readonly kind: 'member'; readonly member: string; readonly because: string; readonly subjects: readonly (readonly [project: string, subjects: readonly string[]])[]; /** The projects that ask who uses a package, or everyone. */ readonly by_use: readonly string[]; readonly waiting: readonly string[] });
 
 export class CouncilStore {
     readonly #db: DatabaseSync;
@@ -430,14 +452,15 @@ export class CouncilStore {
         const { project, kind } = this.#proposal(council, ref);
         const round = this.#round(council, ref);
         const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
-        const cast = round ? this.#ballots(council, ref, round.number).filter((b) => b.verified) : [];
+        const cast = round ? this.#ballots(council, ref, round.number).filter((b) => b.verified) : [], waits = round ? this.#waits(council, ref, round.number) : null;
         return {
             seats: (round ? this.#seats(council, ref, round.number) : []).map(({ member, tier, weight, nonce }) => {
                 const last = cast.filter((b) => b.member === member && b.signed.ballot.nonce === nonce).at(-1);
-                return { member, tier, weight, vote: last ? voteOf(last) : null };
+                const because = last ? undefined : waits?.get(member);
+                return { member, tier, weight, vote: last ? voteOf(last) : null, ...(because ? { waits: because } : {}) };
             }),
             workflow: this.workflow(council, project, kind, round?.workflow_version)!, visibility: this.charter(council, round?.charter_version)!.ballot_visibility,
-            blocking: result?.blocking ?? [], reason: result?.reason ?? null, silent: result?.escalate ?? [],
+            blocking: result?.blocking ?? [], reason: result?.reason ?? null, silent: result?.escalate ?? [], not_asked: this.#notAsked(council, ref, round?.number ?? 0, result),
         };
     }
 
@@ -450,9 +473,21 @@ export class CouncilStore {
     /** Who the open round asks; before a round opens, whom it would ask as the members stand now. */
     putTo(council: string, ref: string): PutTo {
         const proposal = this.#proposal(council, ref);
-        const asked: readonly { member: string; tier: string }[] = proposal.state === 'round_open' ? this.#seats(council, ref, proposal.round!) : this.#touched(council, proposal).map((t) => ({ ...t, member: t.is.member }));
+        const asked: readonly { member: string; tier: string }[] = proposal.state === 'round_open' ? this.#seats(council, ref, proposal.round!) : this.#would(council, proposal);
         const names = (tier: string): string[] => asked.filter((m) => m.tier === tier).map((m) => m.member);
-        return { must_vote: names('required'), asked: names('informed') };
+        const { packages, new_packages } = proposal.touches ?? {}, by = this.#asksOf(council, proposal) === 'users' && !new_packages ? packages : undefined;
+        return { must_vote: names('required'), asked: names('informed'), ...(by ? { packages: by } : {}) };
+    }
+
+    /** Why each member of the last round was asked, as it was written when the round opened; before the first, who was found when it was proposed. */
+    askedFor(council: string, ref: string): AskedFor | null {
+        const round = this.#round(council, ref), body = round && this.#log.lastAt('round.opened', council, { ref, number: round.number })?.body;
+        const seats = (list: unknown): AskedFor['seats'] => (list as readonly Put[]).map(({ member, because }) => ({ member, because: because ?? [] }));
+        if (body && Array.isArray(body.not_asked)) return { seats: seats(body.seats), not_asked: body.not_asked as string[] };
+        const would = round ? undefined : this.#log.lastAt('proposal.awaiting_owner', council, { ref })?.body.would;
+        if (!Array.isArray(would)) return null;
+        const found = seats(would);
+        return { seats: found, not_asked: this.members(council).filter((m) => m.state !== 'removed' && !found.some((s) => s.member === m.member)).map((m) => m.member) };
     }
 
     /** Whether this agent is a member whose proof holds now. Throws while Genie cannot tell who is signed in. */
@@ -524,7 +559,7 @@ export class CouncilStore {
         return this.#log.write((w) => {
             const now = this.workflow(council, rules.project, rules.kind);
             const checked = this.#checked(council, { action: 'set_workflow', rules, join, ...(was === undefined ? {} : { was }) }, proof);
-            const record = signRecord('workflow', { ...rules, schema: 'council/workflow.v1', version: (now?.version ?? 0) + 1 }, w.secretKey);
+            const record = signRecord('workflow', workflowRecord(rules, (now?.version ?? 0) + 1), w.secretKey);
             w.emit('workflow.set', council, { record, ...beside(checked) });
             const { subjects } = this.council(council)!;
             for (const member of join) {
@@ -576,7 +611,8 @@ export class CouncilStore {
         return this.#log.write((w) => {
             const { person, charter } = this.#asOwner(council);
             // Asked by a member and answered on the Deck, where nobody is checked.
-            if (charter.owner_step_up.member_change === 'required') throw new CouncilError(STEP_UP_CHANGE);
+            const members = change.add.length + change.remove.length + change.change.length > 0;
+            if (members && charter.owner_step_up.member_change === 'required') throw new CouncilError(STEP_UP_CHANGE);
             if (!still()) throw new CouncilError(CHANGED_SINCE);
             const more = (asked: object) => ({ request: change.request, asked: { by: change.by, ...asked } });
             const member = (id: string): Member => {
@@ -587,12 +623,20 @@ export class CouncilStore {
             for (const id of change.remove) w.emit('member.removed', council, { member: member(id).member, ...more({}) });
             for (const { member: id, asked, ...to } of change.change) w.emit('member.updated', council, { member: id, ...settings(to, member(id), w.at), ...more(asked) });
             for (const { asked, ...input } of change.add) this.#admits(w, council, person, input, more(asked));
+            if (change.asks === undefined) return;
+            if (charter.owner_step_up.rules_change === 'required') throw new CouncilError(STEP_UP_CHANGE);
+            refuseWithoutVote(charter);
+            for (const now of this.workflows(council)) {
+                if ((now.asks ?? 'subject') === change.asks) continue;
+                const { schema: _s, version, key_id: _k, signature: _g, ...rules } = now;
+                w.emit('workflow.set', council, { record: signRecord('workflow', workflowRecord({ ...COST_RULES, ...rules, asks: change.asks }, version + 1), w.secretKey), ...more({ asks: change.asks }) });
+            }
         });
     }
 
     /** Whether that request was done, also when Genie stopped before it could say so. */
     changedBy(council: string, request: string): boolean {
-        return (['member.removed', 'member.updated', 'member.admitted'] as const).some((type) => this.#log.lastAt(type, council, { request }) !== null);
+        return (['member.removed', 'member.updated', 'member.admitted', 'workflow.set'] as const).some((type) => this.#log.lastAt(type, council, { request }) !== null);
     }
 
     /**
@@ -652,32 +696,35 @@ export class CouncilStore {
 
     /** A draft. Its round is opened by `openRound`, once whoever the workflow asks has let it start. */
     propose(council: string, input: NewProposal): Promise<Proposal> {
-        return this.#log.write((w) => this.#draft(w, council, input));
+        return this.#log.write((w) => this.#draft(w, council, input, null));
     }
 
     /**
      * A member's proposal, as its workflow has it start: its round opens at once, or it waits for an owner. All of it or
      * none, so there is never a draft nobody can start.
      */
-    initiate(council: string, input: NewProposal): Promise<Proposal> {
+    async initiate(council: string, input: NewProposal): Promise<Proposal> {
+        const look = await this.#look(council, input);
         return this.#log.write((w) => {
             this.#standing(w, council, input.initiator);
+            this.#knownPackages(input, look);
             const initiation = this.workflow(council, input.project, input.kind)?.initiation;
             const free = initiation === 'all_members' || (typeof initiation === 'object' && initiation.members.includes(input.initiator));
-            const members = free ? this.#asked(w, council, input) : [];
-            const { ref } = this.#draft(w, council, input);
+            const members = free ? this.#asked(w, council, input, look) : [];
+            const { ref } = this.#draft(w, council, input, look);
             if (free) this.#open(w, council, ref, { members });
-            else w.emit('proposal.awaiting_owner', council, { ref });
+            else w.emit('proposal.awaiting_owner', council, { ref, would: this.#touched(council, input, look).map(({ is, tier, because }) => ({ member: is.member, tier, because })) });
             return this.#proposal(council, ref);
         });
     }
 
     /** The initiator's approach for the next round. */
-    revise(council: string, ref: string, member: string, approach: string): Promise<Proposal> {
+    async revise(council: string, ref: string, member: string, approach: string): Promise<Proposal> {
+        const look = await this.#look(council, this.#proposal(council, ref));
         return this.#log.write((w) => {
             const proposal = this.#ownProposal(w, council, ref, member);
             if (proposal.state !== 'awaiting_revision') throw new CouncilError(`${ref} is ${proposal.state}, so there is no next round to write for`);
-            this.#open(w, council, ref, { approach, members: this.#asked(w, council, proposal) });
+            this.#open(w, council, ref, { approach, members: this.#asked(w, council, proposal, look) });
             return this.#proposal(council, ref);
         });
     }
@@ -691,12 +738,13 @@ export class CouncilStore {
         });
     }
 
-    #draft(w: LogWrite, council: string, input: NewProposal): Proposal {
+    #draft(w: LogWrite, council: string, input: NewProposal, look: Look | null): Proposal {
         const { slug, charter } = this.#council(council);
         const person = this.#ports.owner();
         if (!(person.kind === 'person' && person.id === input.initiator && charter.owners.includes(person.id))) this.#standing(w, council, input.initiator);
         if (!this.workflow(council, input.project, input.kind)) throw new CouncilError(`this council has no workflow for ${input.kind} in ${input.project}`);
         this.#knownSubjects(council, input);
+        if (this.#asksOf(council, input) === 'users' && !input.touches) throw new CouncilError(`This council asks who uses what a proposal touches: name them in \`packages\`, those that do not exist yet in \`new_packages\`, or say \`whole_kit\`: true when it concerns everyone.${madeBy(look)} Nothing was stored`);
         const n = this.#all('SELECT 1 FROM proposals WHERE council = ?', council).length + 1;
         const record: Proposal = {
             ...input, schema: 'council/proposal.v1', council, ref: `${slug}-${String(n).padStart(4, '0')}`, state: 'draft',
@@ -713,7 +761,7 @@ export class CouncilStore {
      * weights and silence policies of this moment, which no later change reaches. A round after the first needs the
      * initiator's new approach.
      */
-    openRound(council: string, ref: string, input: { readonly approach?: string; readonly members: readonly { readonly member: string; readonly tier: 'required' | 'informed' }[] }): Promise<OpenedRound> {
+    openRound(council: string, ref: string, input: { readonly approach?: string; readonly members: readonly Put[] }): Promise<OpenedRound> {
         return this.#log.write((w) => this.#open(w, council, ref, input));
     }
 
@@ -734,9 +782,10 @@ export class CouncilStore {
         const opened: OpenedRound = { number, digest: approachDigest(approach), closes_at: instant(Date.parse(w.at) + hours * HOUR) };
         w.emit('round.opened', council, {
             ref, approach, ...opened, charter_version: charter.version, workflow_version: workflow.version,
-            seats: members.map(({ member, tier, is }) => ({
-                member, tier, nonce: randomBytes(8).toString('hex'), weight: is.weight ?? charter.default_weight, silence_policy: is.silence_policy ?? charter.default_silence_policy,
+            seats: members.map(({ member, tier, is, because }) => ({
+                member, tier, nonce: randomBytes(8).toString('hex'), weight: is.weight ?? charter.default_weight, silence_policy: is.silence_policy ?? charter.default_silence_policy, ...(because ? { because } : {}),
             })),
+            not_asked: this.members(council).filter((m) => m.state !== 'removed' && !members.some((x) => x.member === m.member)).map((m) => m.member),
         });
         return opened;
     }
@@ -804,12 +853,66 @@ export class CouncilStore {
         });
     }
 
+    /** What was found of the requests of the open round (Tynn #1442). `because`: why one has not reached its member; `at`: when it did, after all. */
+    noteAsking(council: string, ref: string, found: readonly Found[]): Promise<void> {
+        return this.#log.write((w) => {
+            const round = this.#round(council, ref);
+            if (!round || round.result !== null || this.#proposal(council, ref).state !== 'round_open') return;
+            const waits = this.#waits(council, ref, round.number), seats = this.#seats(council, ref, round.number);
+            for (const f of found) {
+                if (!seats.some((s) => s.member === f.member)) continue;
+                const on = { ref, number: round.number, member: f.member };
+                if ('because' in f) {
+                    if (waits.get(f.member) !== f.because) w.emit('request.waits', council, { ...on, because: f.because });
+                    continue;
+                }
+                // Only one that waited: every other had its time from the start.
+                if (!waits.has(f.member)) continue;
+                const arrived = Math.min(Date.parse(w.at), Math.max(Date.parse(round.opened_at), Date.parse(f.at)));
+                const askBy = this.#askBy(council, ref, round);
+                w.emit('request.arrived', council, { ...on, until: arrived < Date.parse(askBy) ? instant(arrived + Date.parse(askBy) - Date.parse(round.opened_at)) : askBy });
+            }
+        });
+    }
+
+    /**
+     * Those who must vote in the open round and have not, for whoever looks whether their request reached them. `seq`: the event
+     * it was sent for. `waits`: what is written of it now.
+     */
+    awaited(council: string, ref: string): { readonly seq: number; readonly round: number; readonly opened_at: string; readonly ask_by: string; readonly extended: boolean; readonly members: readonly { readonly member: string; readonly waits: Unasked | null }[] } | null {
+        const round = this.#round(council, ref);
+        if (!round || round.result !== null || this.#proposal(council, ref).state !== 'round_open') return null;
+        const waits = this.#waits(council, ref, round.number), cast = this.#ballots(council, ref, round.number);
+        const members = this.#seats(council, ref, round.number)
+            .filter((s) => s.tier === 'required' && !cast.some((b) => b.verified && b.member === s.member && b.signed.ballot.nonce === s.nonce))
+            .map(({ member }) => ({ member, waits: waits.get(member) ?? null }));
+        return { seq: this.#log.lastAt('round.opened', council, { ref, number: round.number })!.seq, round: round.number, opened_at: round.opened_at, ask_by: this.#askBy(council, ref, round), extended: round.extended_until !== null, members };
+    }
+
+    /** The round's first deadline: until then a member can be asked. */
+    #askBy(council: string, ref: string, round: RoundRow): string {
+        const { project, kind } = this.#proposal(council, ref);
+        return instant(Date.parse(round.opened_at) + this.workflow(council, project, kind, round.workflow_version)!.round_hours[round.number - 1]! * HOUR);
+    }
+
+    #waits(council: string, ref: string, round: number): ReadonlyMap<string, Unasked> {
+        return new Map(this.#all<{ member: string; because: Unasked }>('SELECT member, because FROM waits WHERE council = ? AND ref = ? AND round = ? ORDER BY rowid', council, ref, round).map((r) => [r.member, r.because]));
+    }
+
+    /** Why, for each member that could not be asked, in a round that went to the person for that. */
+    #notAsked(council: string, ref: string, round: number, result: RoundResult | null): readonly Unasked[] {
+        if (result?.reason !== 'not_asked') return [];
+        const without = new Set(result.seats.filter((s) => s.tier === 'required' && s.ballot_id === null).map((s) => s.member));
+        return [...this.#waits(council, ref, round)].filter(([member, because]) => without.has(member) && because !== 'asleep').map(([, because]) => because);
+    }
+
     /** `publicKey` null: for a forecast, which takes a ballot's own mark for it. */
     #tallyInput(publicKey: string | null, proposal: Proposal, council: string, round: RoundRow, now: string): TallyInput {
+        const waits = this.#waits(council, proposal.ref, round.number);
         return {
             charter: this.charter(council, round.charter_version)!, workflow: this.workflow(council, proposal.project, proposal.kind, round.workflow_version)!, proposal,
-            round: { number: round.number, digest: round.digest, closes_at: round.closes_at, extended_until: round.extended_until, result: round.result === null ? null : (JSON.parse(round.result) as RoundResult) },
-            seats: this.#seats(council, proposal.ref, round.number).map((s) => ({ ...s, delivery: 'delivered' })),
+            round: { number: round.number, digest: round.digest, closes_at: round.closes_at, ask_by: this.#askBy(council, proposal.ref, round), extended_until: round.extended_until, result: round.result === null ? null : (JSON.parse(round.result) as RoundResult) },
+            seats: this.#seats(council, proposal.ref, round.number).map((s) => { const because = waits.get(s.member); return { ...s, delivery: because === undefined ? 'delivered' : because === 'asleep' ? 'asleep' : 'not_asked' }; }),
             ballots: this.#ballots(council, proposal.ref, round.number).map((b) => ({
                 ballot_id: b.ballot_id, member: b.member, verified: b.verified && (publicKey === null || this.#admitted(publicKey, council, b) !== null), ballot_seq: b.signed.ballot_seq, signed_at: b.signed.signed_at, ballot: b.signed.ballot,
             })),
@@ -931,12 +1034,14 @@ export class CouncilStore {
     // --- An owner's decisions ----------------------------------------------------------------------------------------
 
     /** An owner lets a proposal that waits for one go to its members. */
-    letStart(council: string, ref: string, note = ''): Promise<Proposal> {
+    async letStart(council: string, ref: string, note = ''): Promise<Proposal> {
+        // By the files as they are now, not as they were when it was proposed.
+        const look = await this.#look(council, this.#proposal(council, ref));
         return this.#log.write((w) => {
             const { person } = this.#asOwner(council);
             const proposal = this.#proposal(council, ref);
             if (proposal.state !== 'awaiting_owner') throw new CouncilError(`${ref} is ${proposal.state}, so it does not wait to be started`);
-            this.#open(w, council, ref, { members: this.#asked(w, council, proposal) });
+            this.#open(w, council, ref, { members: this.#asked(w, council, proposal, look) });
             if (note) w.emit('owner.noted', council, { about: `${ref}/start`, ref, by: person, note });
             return this.#proposal(council, ref);
         });
@@ -1121,7 +1226,11 @@ export class CouncilStore {
         switch (type) {
             case 'round.opened': return {
                 ...on, kind: 'opened', round: { ...round, deadline: row.closes_at }, to: to(...seats.map((s) => [s.member, s.tier] as const), steward),
-                because: Object.fromEntries(seats.map((s) => { const m = this.#member(id, s.member); return [s.member, m ? namedIn(s.tier === 'required' ? m.subjects : m.watches, proposal.project).filter((x) => proposal.subjects.includes(x)) : []]; })),
+                because: Object.fromEntries(seats.map((s): [string, readonly Why[]] => {
+                    const said = ((b.seats ?? []) as readonly Put[]).find((x) => x.member === s.member)?.because, m = this.#member(id, s.member), required = s.tier === 'required';
+                    // A round of before Tynn #1442 does not say it.
+                    return [s.member, said ?? (m ? [{ kind: required ? 'subject' : 'watches', subjects: namedIn(required ? m.subjects : m.watches, proposal.project).filter((x) => proposal.subjects.includes(x)) }] : [])];
+                })),
             };
             case 'round.extended': return { ...on, kind: 'silent', round: { ...round, deadline: b.until! }, to: to(...((b.silent ?? []) as string[]).map((m) => [m, 'required'] as const)) };
             case 'ballot.recorded': {
@@ -1134,7 +1243,7 @@ export class CouncilStore {
                 const result = b.result! as RoundResult;
                 const against = [...new Set([...result.blocking, ...result.notes])];
                 const votes = open ? this.#ballots(id, ref, row.number).filter((c) => against.includes(c.ballot_id)).map(voteOf) : [];
-                const closed = { ...on, round, votes, against: against.length, open, reason: result.reason, silent: open ? result.escalate : [] };
+                const closed = { ...on, round, votes, against: against.length, open, reason: result.reason, silent: open ? result.escalate : [], not_asked: this.#notAsked(id, ref, row.number, result) };
                 if (result.state === 'awaiting_revision') return { ...closed, kind: 'revise', to: to(starter, steward) };
                 if (result.state !== 'escalated' && !result.flags.blocking_below_threshold) return null;
                 const named = this.workflow(id, proposal.project, proposal.kind, row.workflow_version)!.escalate_to.agents ?? [];
@@ -1158,12 +1267,12 @@ export class CouncilStore {
             const at = (type: string, body: Record<string, string | number>): CouncilEvent | null => this.#log.lastAt(type, council.id, body);
             const waits = this.proposals(council.id).filter((p) => !FINAL.includes(p.state));
             const lapses = owner ? [...down.values()].flatMap((m): Owed[] => {
-                const subjects = Object.entries(m.subjects).filter(([, names]) => names.length);
-                if (!subjects.length) return [];
+                const { subjects, by_use } = this.asksFor(council.id, m);
+                if (!subjects.length && !by_use.length) return [];
                 const event = at('member.suspended', { member: m.member });
                 const about = `member/${m.member}/${event?.seq ?? 0}`;
-                const waiting = waits.filter((p) => p.state !== 'round_open' && namedIn(m.subjects, p.project).some((s) => p.subjects.includes(s))).map((p) => p.ref);
-                return [{ kind: 'member', about, council, member: m.member, because: String(event?.body.because ?? 'its proof no longer holds'), subjects, waiting, cannot: charter.owner_step_up.member_change === 'required' ? `${STEP_UP_CHANGE}.` : null, at: event?.at ?? council.created_at }];
+                const waiting = waits.filter((p) => p.state !== 'round_open' && this.#would(council.id, p).some((x) => x.member === m.member && x.tier === 'required')).map((p) => p.ref);
+                return [{ kind: 'member', about, council, member: m.member, because: String(event?.body.because ?? 'its proof no longer holds'), subjects, by_use, waiting, cannot: charter.owner_step_up.member_change === 'required' ? `${STEP_UP_CHANGE}.` : null, at: event?.at ?? council.created_at }];
             }) : [];
             const asks = this.proposals(council.id).flatMap((proposal): Owed[] => {
                 const { ref, state } = proposal, on = { council, proposal };
@@ -1177,7 +1286,7 @@ export class CouncilStore {
                 const about = (what: string): string => `${ref}/${round.number}/${what}`;
                 if (result && (state === 'escalated' || (result.state === 'approved' && state === 'approved' && result.flags.blocking_below_threshold))) {
                     const kind = state === 'escalated' ? 'escalated' : 'below';
-                    return noted.has(about(kind)) ? [] : [{ ...on, kind, about: about(kind), round: round.number, reason: result.reason, silent: result.escalate, blocking: result.blocking, votes: votes([...new Set([...result.blocking, ...result.notes])]), cannot: kind === 'below' ? null : cannot, at: result.closed_at }];
+                    return noted.has(about(kind)) ? [] : [{ ...on, kind, about: about(kind), round: round.number, reason: result.reason, silent: result.escalate, not_asked: this.#notAsked(council.id, ref, round.number, result), blocking: result.blocking, votes: votes([...new Set([...result.blocking, ...result.notes])]), cannot: kind === 'below' ? null : cannot, at: result.closed_at }];
                 }
                 if (state !== 'round_open' || noted.has(about('quorum'))) return [];
                 const required = this.#seats(council.id, ref, round.number).filter((s) => s.tier === 'required');
@@ -1192,6 +1301,12 @@ export class CouncilStore {
             });
             return [...asks, ...lapses].filter((o) => !noted.has(o.about));
         });
+    }
+
+    /** What can ask for this member's vote: subjects it depends on, by project, and the projects that ask who uses a package or everyone. */
+    asksFor(council: string, m: Pick<Member, 'subjects'>): { readonly subjects: readonly (readonly [project: string, subjects: readonly string[]])[]; readonly by_use: readonly string[] } {
+        const all = this.workflows(council), by_use = [...new Set(all.filter((w) => (w.asks ?? 'subject') !== 'subject').map((w) => w.project))];
+        return { subjects: Object.entries(m.subjects).filter(([project, names]) => names.length && !(by_use.includes(project) && all.every((w) => w.project !== project || (w.asks ?? 'subject') !== 'subject'))), by_use };
     }
 
     /** The open rounds. */
@@ -1253,20 +1368,71 @@ export class CouncilStore {
     }
 
     /**
-     * Who a proposal is put to: those who depend on a subject it touches must vote, those who watch one are asked. While one
-     * who must vote is suspended no round opens, rather than one decided without it.
+     * Who a proposal is put to: those its workflow's rule names must vote, those who watch a subject it touches are asked.
+     * While one who must vote is suspended no round opens, rather than one decided without it.
      */
-    #asked(w: LogWrite, council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { member: string; tier: 'required' | 'informed' }[] {
-        return this.#touched(council, { project, subjects }).flatMap(({ is, tier }): { member: string; tier: 'required' | 'informed' }[] => {
-            if (tier === 'required') return [{ member: this.#standing(w, council, is.member).member, tier }];
-            return this.#settleStanding(w, council, is) === null ? [{ member: is.member, tier }] : [];
+    #asked(w: LogWrite, council: string, about: About, look: Look | null): Put[] {
+        return this.#touched(council, about, look).flatMap(({ is, tier, because }): Put[] => {
+            if (tier === 'required') return [{ member: this.#standing(w, council, is.member).member, tier, because }];
+            return this.#settleStanding(w, council, is) === null ? [{ member: is.member, tier, because }] : [];
         });
     }
 
-    /** The members a proposal touches, whether or not they may vote now. */
-    #touched(council: string, { project, subjects }: Pick<Proposal, 'project' | 'subjects'>): { is: Member; tier: 'required' | 'informed' }[] {
-        const touches = (named: Subjects): boolean => namedIn(named, project).some((s) => subjects.includes(s));
-        return this.members(council).filter((m) => m.state !== 'removed').flatMap((is): { is: Member; tier: 'required' | 'informed' }[] => (touches(is.subjects) ? [{ is, tier: 'required' }] : touches(is.watches) ? [{ is, tier: 'informed' }] : []));
+    #asksOf(council: string, { project, kind }: Pick<About, 'project' | 'kind'>): Asks { return this.workflow(council, project, kind)?.asks ?? 'subject'; }
+
+    /**
+     * WHO USES THE PACKAGES IT NAMES (Tynn #1442), from the files of the members' workspaces as they are this moment. Read before
+     * the write, which waits for nothing. Null where the council's rule needs no files.
+     */
+    async #look(council: string, { project, kind, touches }: About): Promise<Look | null> {
+        const packages = [...(touches?.packages ?? []), ...(touches?.new_packages ?? [])];
+        if (touches?.whole_kit || this.#asksOf(council, { project, kind }) !== 'users') return null;
+        const members = this.members(council).filter((m) => m.state !== 'removed').map((m) => m.member), read = await this.#ports.uses?.(members);
+        const readings = new Map(members.map((m): [string, Reading] => [m, read?.get(m) ?? { makes: [], uses: [], unread: [UNSEEN] }]));
+        const { strange } = whoUses(readings, packages), { because } = whoUses(readings, touches?.packages ?? []);
+        const all = [...readings.values()];
+        return { because, strange, blind: all.filter((r) => r.unread.length).length, made: [...new Set(all.flatMap((r) => r.makes.map((m) => m.name)))].sort() };
+    }
+
+    /** The members a proposal touches, and why, whether or not they may vote now. */
+    #touched(council: string, about: About, look: Look | null): Touched[] {
+        const { project, subjects, touches } = about, asks = this.#asksOf(council, about);
+        const named = (of: Subjects): string[] => namedIn(of, project).filter((s) => subjects.includes(s));
+        const must = (m: Member): readonly Why[] => {
+            const depends = named(m.subjects), bySubject: readonly Why[] = depends.length ? [{ kind: 'subject', subjects: depends }] : [];
+            if (asks === 'everyone') return [{ kind: 'everyone' }];
+            if (asks === 'subject') return bySubject;
+            if (touches?.whole_kit) return [{ kind: 'whole_kit' }];
+            // Not in what was read: it came in since, or the rule changed. Not known is not "does not use it".
+            const uses = touches?.packages ? look?.because.get(m.member) ?? [{ kind: 'unread' as const, ...UNSEEN }] : [];
+            // Nobody can use yet what is not there yet; and one of before this rule names no package.
+            return uses.length ? uses : !touches?.packages || touches.new_packages ? bySubject : [];
+        };
+        return this.members(council).filter((m) => m.state !== 'removed').flatMap((is): Touched[] => {
+            const because = must(is), watches = named(is.watches);
+            return because.length ? [{ is, tier: 'required', because }] : watches.length ? [{ is, tier: 'informed', because: [{ kind: 'watches', subjects: watches }] }] : [];
+        });
+    }
+
+    /** Whom a proposal without an open round would ask: by use, those found when it was last looked at; else as the members stand now. */
+    #would(council: string, proposal: Proposal): readonly Put[] {
+        if (this.#asksOf(council, proposal) === 'users' && proposal.touches?.packages) {
+            const round = this.#round(council, proposal.ref);
+            const found = round ? this.#seats(council, proposal.ref, round.number) : this.#log.lastAt('proposal.awaiting_owner', council, { ref: proposal.ref })?.body.would as readonly Put[] | undefined;
+            if (found) return found;
+        }
+        return this.#touched(council, proposal, null).map(({ is, tier, because }) => ({ member: is.member, tier, because }));
+    }
+
+    /** Refuses a package no member's files name, for the same reason as a subject nobody has heard of; and a new one that is there. */
+    #knownPackages({ touches }: About, look: Look | null): void {
+        if (!look) return;
+        const quoted = (names: readonly string[]): string => names.map((n) => `“${n}”`).join(', ');
+        const there = (touches?.new_packages ?? []).filter((n) => !look.strange.includes(n)), strange = (touches?.packages ?? []).filter((n) => look.strange.includes(n));
+        if (there.length) throw new CouncilError(`Not new: ${quoted(there)}. Members of this council make or use it, so name it in \`packages\`. Nothing was stored`);
+        if (!strange.length) return;
+        const blind = look.blind ? ` Genie could not read every file of ${look.blind} of them.` : '';
+        throw new CouncilError(`${quoted(strange)}: no manifest or lockfile of this council’s members names it, so nobody would be asked about it.${blind}${madeBy(look)} Check the name; one that does not exist yet goes in \`new_packages\`, and \`whole_kit\`: true asks everyone. Nothing was stored`);
     }
 
     /**
@@ -1345,6 +1511,17 @@ function boundBy({ signature, ...body }: Admission, council: string, member: str
 }
 
 /** Refused rather than done without the vote the charter asks for. */
+/** What the rule on who is asked looks at. */
+type About = Pick<Proposal, 'project' | 'kind' | 'subjects' | 'touches'>;
+interface Touched { readonly is: Member; readonly tier: 'required' | 'informed'; readonly because: readonly Why[] }
+/** The names a proposer can pick from, in a line that stays short in a council with hundreds. */
+const madeBy = (look: Look | null): string => {
+    const made = look?.made ?? [], more = made.length - NAMED;
+    return made.length ? ` Its members make: ${made.slice(0, NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}.` : '';
+};
+const NAMED = 40;
+const UNSEEN = { file: 'its workspace', why: 'could not be read' } as const;
+
 function refuseWithoutVote(charter: Charter): void {
     if (charter.amendment === 'owners_and_council_vote') throw new CouncilError('This council’s charter asks for a council vote on a change of its rules, and Genie cannot take one yet');
 }

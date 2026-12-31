@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { CHANGE_CLOSE, CHANGE_DECLINE, changeWith, councilChangeItem, councilChangeOf, outgrown, type ChangeFace, type CouncilChange, type CouncilChangeInput, type CouncilNow, type Subjects } from '../core/council-change.js';
+import { CHANGE_CLOSE, CHANGE_DECLINE, changeWith, changesMembers, councilChangeItem, councilChangeOf, outgrown, type ChangeFace, type CouncilChange, type CouncilChangeInput, type CouncilNow, type Subjects } from '../core/council-change.js';
+import { asksWords } from '../core/council-page.js';
 import { COUNCIL_APPROVE, councilChangeRequest, isCouncilChange } from '../core/council-deck.js';
 import type { CouncilMail } from '../core/council-mail.js';
 import { choose, weightsTold, type Chosen } from '../core/council-weights.js';
@@ -80,6 +81,8 @@ interface Kept {
 /** Waiting for the person at once, from all agents; each agent has one. */
 const AT_MOST = 20;
 const STEP_UP = 'This council’s charter asks for a second check of who its owner is before its members change. The person does that on the council’s page';
+const RULES_STEP_UP = 'This council’s charter asks for a second check of who its owner is before its rules change. The person does that in the council’s settings';
+const BY_VOTE = 'This council’s charter asks for a council vote on a change of its rules, and Genie cannot take one yet';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class CouncilChanges implements AskedOfPerson {
@@ -119,9 +122,9 @@ export class CouncilChanges implements AskedOfPerson {
         const store = this.#p.store(), council = store?.council(input.council);
         // The same words when there is none: an outsider learns nothing.
         if (!store || !council || !store.isMember(council.id, me.agent)) throw new CouncilError(`You are not a member of a council ${String(input.council).slice(0, 80)} here. Nothing was asked`);
-        if (store.charter(council.id)!.owner_step_up.member_change === 'required') throw new CouncilError(`${STEP_UP}. Nothing was asked`);
         const now = this.#now(store, council.id)!;
-        const change = councilChangeOf(input, now, (named) => this.#named(store, now, named));
+        const change = councilChangeOf(input, now, (named) => this.#named(store, now, named)), locked = this.#locked(store, change);
+        if (locked !== null) throw new CouncilError(`${locked}. Nothing was asked`);
         const rule = secretIn(change, await this.#p.env(me.workspaceId).catch(() => { throw new CouncilError('Your workspace’s env could not be read, so Genie cannot tell whether this holds a secret. Nothing was asked'); }));
         if (rule !== null) throw new CouncilError(`This holds what looks like ${rule}, and the person would read it. Nothing was asked`);
         if (!this.#kept.load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
@@ -133,6 +136,12 @@ export class CouncilChanges implements AskedOfPerson {
         await this.#kept.add(kept);
         this.#changed();
         return { name: council.name };
+    }
+
+    /** What the charter wants first, and a card on the Deck cannot give; null when nothing. */
+    #locked(store: CouncilStore, change: CouncilChange): string | null {
+        const { owner_step_up: step, amendment } = store.charter(change.council)!;
+        return changesMembers(change) && step.member_change === 'required' ? STEP_UP : !change.asks ? null : step.rules_change === 'required' ? RULES_STEP_UP : amendment === 'owners' ? null : BY_VOTE;
     }
 
     /** A member is found by its name here too when it has left Genie: that is one to remove. */
@@ -168,7 +177,8 @@ export class CouncilChanges implements AskedOfPerson {
     #cannot(store: CouncilStore | null, k: Kept): string | null {
         if (this.#making.has(k.id)) return 'It is being done.';
         if (this.#p.owner().kind !== 'person') return 'Genie cannot confirm who is signed in to Tynn right now.';
-        if (store?.council(k.change.council) && store.charter(k.change.council)!.owner_step_up.member_change === 'required') return `${STEP_UP}.`;
+        const locked = store?.council(k.change.council) ? this.#locked(store, k.change) : null;
+        if (locked !== null) return `${locked}.`;
         const gone = k.change.add.filter((a) => this.#p.agent(a.id) === null).map((a) => a.name);
         return gone.length ? `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not in Genie any more.` : null;
     }
@@ -246,7 +256,7 @@ export class CouncilChanges implements AskedOfPerson {
         this.#changed();
         try {
             await this.#p.desk.change(change.council, {
-                request: k.id, by: k.asker.id, remove: change.remove.map((r) => r.id),
+                request: k.id, by: k.asker.id, ...(change.asks ? { asks: change.asks.to } : {}), remove: change.remove.map((r) => r.id),
                 add: all.add.map(({ id, weight, subjects }) => ({ agent: id, ...put(weight, subjects), ...askedOf(id) })),
                 change: [...all.change.map(({ id, weight, subjects }) => ({ member: id, ...put(weight, subjects), ...askedOf(id) })), ...back.map(({ id }) => ({ member: id, ...askedOf(id) }))],
             }, () => shown() !== undefined);
@@ -308,9 +318,9 @@ export class CouncilChanges implements AskedOfPerson {
     #mails(k: Kept): readonly { readonly to: string; readonly mail: CouncilMail }[] {
         const { change: c, asker } = k, { how, note, because, weights = {} } = k.ended!, council = { id: c.council, name: c.name }, says = note.trim() ? { owner_says: note } : {};
         const mine: CouncilMail = how === 'done'
-            ? { subject: `The members of ${c.name} are changed`, level: 'success', body: { event: 'council_changed', council, ...says, added: c.add.map((a) => a.name), removed: c.remove.map((r) => r.name), changed: c.change.map((x) => x.name), ...weights, what_now: `A person approved your request, and all of it was done${weights.weights_changed ? ', with other vote weights than you asked for (weights_changed)' : ''}. \`council\` \`get\` shows the members as they are. A vote that is open keeps who was asked.` } }
+            ? { subject: c.asks && !changesMembers(c) ? `Who must vote in ${c.name} is changed` : `The members of ${c.name} are changed`, level: 'success', body: { event: 'council_changed', council, ...says, added: c.add.map((a) => a.name), removed: c.remove.map((r) => r.name), changed: c.change.map((x) => x.name), ...(c.asks ? { who_must_vote: asksWords({ asks: c.asks.to }) } : {}), ...weights, what_now: `A person approved your request, and all of it was done${weights.weights_changed ? ', with other vote weights than you asked for (weights_changed)' : ''}. \`council\` \`get\` shows the members as they are. A vote that is open keeps who was asked.` } }
             : how === 'declined'
-                ? { subject: `The members of ${c.name} stay as they are`, level: 'failure', body: { event: 'council_not_changed', council, ...says, what_now: 'A person decided against your request, and nothing was changed. Do not ask for the same again unless they say so.' } }
+                ? { subject: c.asks && !changesMembers(c) ? `Who must vote in ${c.name} stays as it is` : `The members of ${c.name} stay as they are`, level: 'failure', body: { event: 'council_not_changed', council, ...says, what_now: 'A person decided against your request, and nothing was changed. Do not ask for the same again unless they say so.' } }
                 : { subject: `Your request about ${c.name} no longer fits`, level: 'info', body: { event: 'council_change_outgrown', council, because: because ?? '', ...says, what_now: 'The council changed before a person answered, so nothing of your request was done, and nobody decided against it. Look with `council` `get`, and ask again if it is still needed.' } };
         const others = how !== 'done' ? [] : [
             ...c.add.map((a) => ({ to: a.id, mail: { subject: `You are a member of the council ${c.name}`, level: 'info', body: { event: 'council_joined', council, asked_by: asker.name, you_must_vote_on: a.subjects, what_now: 'A person let you in. You are asked from the next round on; one that is open keeps who was asked. `council` `get` shows its rules and members.' } } satisfies CouncilMail as CouncilMail })),

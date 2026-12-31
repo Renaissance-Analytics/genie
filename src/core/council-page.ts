@@ -1,6 +1,6 @@
-import { PRESETS, type Preset } from './council/presets.js';
+import { COST_RULES, PRESETS, type Preset } from './council/presets.js';
 import { SETTINGS, charterEditOf, workflowEditOf, type CharterEdit, type CouncilSettings, type WorkflowEdit } from './council-settings.js';
-import type { Charter, DecisionMethod, Impact, ProposalState, Quorum, UnopposedRule, Verdict, Workflow } from './council/types.js';
+import type { Asks, Charter, DecisionMethod, Impact, ProposalState, Quorum, UnopposedRule, Verdict, Workflow } from './council/types.js';
 
 /**
  * THE COUNCILS PAGE (Tynn #867, spec §7): what the host answers a client, what a person may ask of it, and what is drawn of
@@ -91,6 +91,10 @@ export interface VoteRow {
     readonly words: Said<VoteSaid> | null;
     /** It is one of the objections that stopped it. */
     readonly blocking: boolean;
+    /** Why it was asked; absent for a round of before Tynn #1442. */
+    readonly because?: string;
+    /** The request has not reached it, or never did: what that is called, and why (Tynn #1442). */
+    readonly waits?: { readonly label: string; readonly why: string };
 }
 
 export type Bar = Readonly<Record<Verdict | 'waiting', number>>;
@@ -105,6 +109,12 @@ export interface ProposalView {
     readonly project: string;
     readonly kind: string;
     readonly subjects: readonly string[];
+    /** The packages it changes, new ones among them, or the whole kit, in words; null when it does not say. */
+    readonly touches?: string | null;
+    /** Members of the council that are not asked. */
+    readonly not_asked?: readonly Face[];
+    /** Before a round opens: whom it would ask, as its members' files were when it was proposed. */
+    readonly would?: readonly { readonly member: Face; readonly because: string }[];
     readonly by: Face;
     readonly words: Said<ProposalSaid>;
     readonly round: (Shown & { readonly round: number; readonly digest: string; readonly of: number; readonly deadline: string }) | null;
@@ -130,11 +140,15 @@ export interface NewCouncil {
     readonly members: readonly string[];
     readonly preset: Preset['id'] | null;
     readonly start: StartRule | null;
+    /** Who must vote. Absent (an older window): the host chooses by what it looks after. */
+    readonly asks?: Asks | null;
 }
-export const NEW_COUNCIL: NewCouncil = { name: '', domain: '', subjects: [], project: '', kind: '', members: [], preset: null, start: null };
+export const NEW_COUNCIL: NewCouncil = { name: '', domain: '', subjects: [], project: '', kind: '', members: [], preset: null, start: null, asks: null };
 
 export type CouncilAction =
     | { readonly kind: 'create'; readonly council: NewCouncil }
+    /** Who should vote in a council of these members about these subjects (Tynn #1442); nothing is made. */
+    | { readonly kind: 'suggest-asks'; readonly members: readonly string[]; readonly subjects: readonly string[] }
     // One kind each: TypeScript tells them from a decision only when each has its own.
     | { readonly kind: 'add-member'; readonly council: string; readonly member: string }
     | { readonly kind: 'remove-member'; readonly council: string; readonly member: string }
@@ -151,7 +165,7 @@ export type CouncilAction =
     | { readonly kind: 'save-copy' }
     | { readonly kind: 'set-aside' };
 /** `council`: the slug of the one that was made. `said`: what there is to say of it. */
-export type CouncilAnswer = { readonly ok: true; readonly council?: string; readonly said?: string } | { readonly ok: false; readonly reason: string; readonly council?: string };
+export type CouncilAnswer = { readonly ok: true; readonly council?: string; readonly said?: string; readonly asks?: Asks } | { readonly ok: false; readonly reason: string; readonly council?: string };
 
 /** The page's address, on a council (by its slug) or one of its proposals. */
 export function councilRoute(council: string | null = null, ref: string | null = null): string {
@@ -244,7 +258,7 @@ export type CharterRules = Omit<Charter, 'schema' | 'protocol' | 'council' | 've
 export type WorkflowRules = Omit<Workflow, 'schema' | 'version' | 'key_id' | 'signature'>;
 
 /** Every rule a new council gets from what was chosen, for the person it belongs to; null until all of it is chosen. */
-export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' | 'kind'>, person: string): { readonly charter: CharterRules; readonly workflow: WorkflowRules } | null {
+export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' | 'kind' | 'asks'>, person: string): { readonly charter: CharterRules; readonly workflow: WorkflowRules } | null {
     const preset = PRESETS.find((p) => p.id === input.preset);
     if (!preset || input.start === null) return null;
     return {
@@ -252,9 +266,18 @@ export function rulesFor(input: Pick<NewCouncil, 'preset' | 'start' | 'project' 
             owners: [person], admission: { by: 'owner' }, default_weight: 1, default_silence_policy: preset.member_silence_policy, ballot_visibility: 'members', owner_votes: false,
             owner_step_up: { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' }, amendment: 'owners',
         },
-        workflow: { ...preset.workflow, project: input.project, kind: input.kind, initiation: input.start, escalate_to: { persons: [person] } },
+        workflow: { ...preset.workflow, project: input.project, kind: input.kind, initiation: input.start, escalate_to: { persons: [person] }, ...COST_RULES, asks: input.asks ?? COST_RULES.asks },
     };
 }
+
+/** Who must vote, by the workflow's rule. */
+export const ASKS_LOOK: Readonly<Record<Asks, { readonly label: string; readonly icon: string; readonly says: string }>> = {
+    users: { label: 'Members that use the package', icon: 'package', says: 'A proposal names the packages it changes. Genie reads in each member’s own manifests and lockfiles whether it uses one. The others get no mail.' },
+    subject: { label: 'Members that depend on its subjects', icon: 'tag', says: 'A proposal names subjects. Each member that depends on one must vote, whether it uses the package or not.' },
+    everyone: { label: 'Every member', icon: 'users', says: 'Every member must vote on every proposal.' },
+};
+const isAsks = (v: unknown): v is Asks => typeof v === 'string' && Object.hasOwn(ASKS_LOOK, v);
+export const asksWords = (w: Pick<Workflow, 'asks'>): string => ASKS_LOOK[w.asks ?? 'subject'].label;
 
 export interface RuleLine { readonly label: string; readonly text: string }
 const row = (label: string, text: string): RuleLine => ({ label, text });
@@ -266,6 +289,7 @@ type Naming = (id: string) => string;
 export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silent = ''): readonly RuleLine[] {
     return [
         row('Decided', ruleOf(w)),
+        row('Who must vote', asksWords(w)),
         row('Starts', w.initiation === 'all_members' ? 'When a member proposes it' : w.initiation === 'owner_gate' ? 'After you allow it' : `When ${w.initiation.members.map(name).join(', ')} proposes it`),
         row('Time to vote', `${w.round_hours.map((h) => `${h} h`).join(', then ')}${w.extension_hours ? `; ${w.extension_hours} h more for who is silent` : ''}`),
         row('Rounds', w.rounds === 1 ? '1' : `${w.rounds}: a stopped proposal can be rewritten`),
@@ -307,6 +331,7 @@ export function missingIn(input: NewCouncil): string | null {
     if (!input.members.length) return 'Choose its members';
     if (input.preset === null) return 'Choose how it decides';
     if (input.start === null) return 'Choose who starts a vote';
+    if (!input.asks) return 'Choose who must vote';
     return null;
 }
 
@@ -346,11 +371,13 @@ export function councilActionOf(value: unknown): CouncilAction | null {
         case 'set-steward': return text(council, 200) && (value.member === null || text(value.member, 200)) ? { kind, council, member: value.member } : null;
         case 'create': {
             if (!record(council)) return null;
-            const { name, domain, subjects, project, kind: takes, members, preset, start } = council;
+            const { name, domain, subjects, project, kind: takes, members, preset, start, asks } = council;
             if (!text(name, 200) || !text(domain) || !texts(subjects) || !text(project, 200) || !text(takes, 200) || !texts(members)) return null;
             if (!PRESETS.some((p) => p.id === preset) || (start !== 'all_members' && start !== 'owner_gate')) return null;
-            return { kind, council: { name: name.trim(), domain: domain.trim(), subjects, project, kind: takes.trim(), members, preset: preset as Preset['id'], start } };
+            if (asks !== undefined && asks !== null && !isAsks(asks)) return null;
+            return { kind, council: { name: name.trim(), domain: domain.trim(), subjects, project, kind: takes.trim(), members, preset: preset as Preset['id'], start, ...(asks ? { asks } : {}) } };
         }
+        case 'suggest-asks': return texts(value.members) && texts(value.subjects) ? { kind, members: value.members, subjects: value.subjects } : null;
         case 'add-member': case 'remove-member':
             return text(council, 200) && text(value.member, 200) ? { kind, council, member: value.member } : null;
         case 'start': case 'approve': case 'reject': case 'revoke': {

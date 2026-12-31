@@ -3,7 +3,7 @@ import type { CouncilChangeInput } from '../core/council-change.js';
 import type { CouncilAskInput } from '../core/council-request.js';
 import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
-import type { Council, CouncilStore, Member, MembersChange, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
+import type { AskedFor, Council, CouncilStore, Member, MembersChange, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
 import { notReadBack, type Keychain, type SecretName } from './keychain.js';
 import type { OwnerProof } from './owner-proof.js';
 
@@ -43,7 +43,7 @@ export interface SeenBallot extends Omit<Ballot, 'nonce' | 'schema' | 'proposal'
 export interface SeenProposal {
     readonly council: string; readonly proposal: Proposal; readonly round: RoundView | null;
     readonly tier: 'required' | 'informed' | null; readonly voted: Verdict | null;
-    readonly ballots: readonly SeenBallot[]; readonly counts: Readonly<Record<Verdict, number>>;
+    readonly ballots: readonly SeenBallot[]; readonly counts: Readonly<Record<Verdict, number>>; readonly asked_for: AskedFor | null;
 }
 export interface SeenCouncil { readonly council: Council; readonly charter: Charter; readonly members: readonly Member[]; readonly workflows: readonly Workflow[] }
 
@@ -76,7 +76,7 @@ export function flagsIn(value: unknown, at = ''): string[] {
     return typeof value === 'object' && value !== null ? Object.entries(value).flatMap(([key, item]) => flagsIn(item, at ? `${at}.${key}` : key)) : [];
 }
 /** What a proposal's initiator wrote, and what a ballot's member wrote. */
-export const wordsOf = ({ title, summary, approach, subjects, pros, cons, evidence, links, kind_data }: Proposal) => ({ title, summary, approach, subjects, pros, cons, evidence, links, kind_data });
+export const wordsOf = ({ title, summary, approach, subjects, touches, pros, cons, evidence, links, kind_data }: Proposal) => ({ title, summary, approach, subjects, ...(touches ? { touches } : {}), pros, cons, evidence, links, kind_data });
 export const wordsIn = ({ impacts, alternative, reason }: { impacts?: readonly Impact[]; alternative?: string | null; reason?: string | null }) => ({ impacts: impacts ?? [], alternative: alternative ?? null, reason: reason ?? null });
 
 /** Why what an agent of `workspace` wrote is shown to nobody, or null: its workspace may hold a secret now that it did not when this was stored. */
@@ -207,7 +207,7 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
         const proposal = await this.#settled(store, council, ref);
         const { ballots, counts } = store.ballotsFor(council, ref, me.agent);
         return {
-            council, proposal, round: store.round(council, ref), ...this.#mine(store, council, ref, me), counts,
+            council, proposal, round: store.round(council, ref), ...this.#mine(store, council, ref, me), counts, asked_for: store.askedFor(council, ref),
             ballots: ballots.filter((b) => b.verified).map(({ ballot_id, member, signed: { ballot } }) => ({ ballot_id, member, verdict: ballot.verdict, ...wordsIn(ballot) })),
         };
     }

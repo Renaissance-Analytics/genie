@@ -220,6 +220,7 @@ import { GAppPreviews } from './gapp-previews.js';
 import { runV1FlowImport } from './v1-flows.js';
 import { moveScheduledTasksOutOfFlows } from './scheduled-tasks-move.js';
 import { startForWork } from './start-on-demand.js';
+import { VoteStarts } from './council-vote-starts.js';
 import { missingFolderRefusal, startRefusal } from './workspace-ops-host.js';
 import { agentCapFrom, HUMAN, inboxAgentPaused } from '../core/inbox.js';
 import { limitOf } from '../core/shell-limits.js';
@@ -405,6 +406,7 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { councilUses } from './council-uses-host.js';
 import { PinStore, pinsOwnAnswers } from './pin-store.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
@@ -415,7 +417,7 @@ import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeIsDirectory, nodeMissingWorkspaces } from './missing-workspaces.js';
-import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
+import { hostAgentWake, hostCannotWake, type HostWakePorts, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
 import { IssueWatchService, TynnBoardHub } from './issue-watch-host.js';
 import { TYNN_ISSUES_FEED } from './tynn-issues-live.js';
@@ -1205,7 +1207,9 @@ async function main(): Promise<void> {
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
     const councilChanges = new Set<() => void>();
-    const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
+    // Who uses a package (Tynn #1442): what each member's own workspace says. A hibernated one is on this computer too.
+    const packagesOf = councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; });
+    const councils = new HostCouncils({ home, keychain, uses: packagesOf, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
         // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
         ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
@@ -3056,10 +3060,14 @@ async function main(): Promise<void> {
      */
     // The settings an older Genie kept in an AGENT.md are in project.json before the first agent of that workspace starts (Tynn #1370).
     const settingsMoves = new AgentSettingsMoves({ log: say });
+    // Who was started only for a vote (Tynn #1442): made with the councils' notices, below.
+    let voteStarts: VoteStarts | null = null;
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => comesBack.startedHere(record.id, how?.why, () => host.start(record, cwd, how)), running: (id) => host.probe(id)?.running === true,
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
+            // Written to while its session ends after a vote: it starts again once that is over.
+            await voteStarts?.over(id);
             const record = hostRegistry.find(id);
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
             await agentSettingsNow?.beforeStart(id);
@@ -3283,7 +3291,7 @@ async function main(): Promise<void> {
         slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(), send: councilMail, log: say,
     };
     const councilRequests: CouncilRequests = new CouncilRequests({
-        ...councilAsks, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
+        ...councilAsks, uses: packagesOf, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
     });
     councils.asks = (me, input) => councilRequests.ask(me, input);
     // Other members in a council that is there (Tynn #1394), on the same Deck and by the same owner.
@@ -3293,6 +3301,13 @@ async function main(): Promise<void> {
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
      * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
      */
+    // Who must vote and could not be started is started when a place is free (Tynn #1442), through the host's one wake.
+    const councilWakes: HostWakePorts = { host: { probe: (id) => host.probe(id), start: startAgent }, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow };
+    const wakeForVote = hostAgentWake(councilWakes);
+    const votesOnly = voteStarts = new VoteStarts({
+        host, store: () => councils.existing(), unread: (id) => own.inbox.unread(id as AgentId), asks: (id) => own.attention.pending().some((q) => q.agentId === id),
+        agent: (id) => hostRegistry.find(id), record: (id, line) => { activityRecorder.quiet(id, line); lifecycleLog(`${hostRegistry.find(id)?.name ?? id}: ${line}`); }, log: say,
+    });
     const councilNotices = new CouncilNotices({
         store: () => councils.existing(),
         owner: () => councilOwner(tynnAccountNow),
@@ -3302,6 +3317,7 @@ async function main(): Promise<void> {
         env: (workspaceId) => councils.env(workspaceId),
         send: councilMail, requests: askedTogether(councilRequests, memberChanges),
         remove: (council, member) => councils.desk.remove(council, member),
+        asking: { receipt: (key) => own.inbox.keptAs(key), why: hostCannotWake(councilWakes), start: async (id) => { const woke = await votesOnly.starting(id, () => wakeForVote(id)); return woke.ok && woke.started; }, free: (id) => votesOnly.free(id) },
         log: say,
     });
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
@@ -3350,7 +3366,7 @@ async function main(): Promise<void> {
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => councilOwner(tynnAccountNow),
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
-        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
+        workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId), uses: packagesOf,
         weigh: (...args) => councilNotices.weigh(...args),
     });
     const councilsChanged = (): void => { for (const listener of [...councilChanges]) listener(); };
@@ -4061,6 +4077,9 @@ async function main(): Promise<void> {
             },
         }),
     });
+    // What a person does with an agent in any window or phone, so a session that was started for a vote stays (Tynn #1442).
+    const answers = phoneApi, answer = answers.invoke.bind(answers);
+    answers.invoke = (method, args, context) => { votesOnly.heard(method, args); return answer(method, args, context); };
     for (const listener of phoneReady) listener();
     // The tailnet listener starts only now (remote_access on): a phone that connects finds the host's own answers ready.
     void remoteSwitch.apply().catch((error: unknown) => say(`remote: ${error instanceof Error ? error.message : String(error)}`));
@@ -4401,7 +4420,7 @@ async function main(): Promise<void> {
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
-    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, votes: votesOnly, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
     void complianceAsking.resume();

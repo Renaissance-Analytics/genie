@@ -1,4 +1,4 @@
-import { canonicalize, CouncilError, digest, PRESETS, type Preset } from './council/index.js';
+import { canonicalize, CouncilError, digest, PRESETS, type Asks, type Preset } from './council/index.js';
 import { COUNCIL_APPROVE, COUNCIL_ASK_PREFIX, oneLine } from './council-deck.js';
 import { weightsSaid, type Chosen } from './council-weights.js';
 import { ruleLines, rulesFor, type CharterRules, type RuleLine, type StartRule, type WorkflowRules } from './council-page.js';
@@ -13,7 +13,7 @@ import type { DeckItem, DeckLine } from './deck.js';
  * WHAT IS APPROVED IS WHAT WAS SHOWN: the card's id holds the digest of the whole plan and of every line of the card.
  * WHAT WOULD GIVE THE ASKER MORE than the others is said first. What is the owner's to choose cannot be asked for at all.
  */
-const WORKFLOW_KEYS = ['decision_method', 'majority', 'blocking_threshold', 'blocking_severities', 'quorum', 'rounds', 'round_hours', 'extension_hours', 'silence_outcomes', 'unopposed_rule'] as const;
+const WORKFLOW_KEYS = ['decision_method', 'majority', 'blocking_threshold', 'blocking_severities', 'quorum', 'rounds', 'round_hours', 'extension_hours', 'silence_outcomes', 'unopposed_rule', 'asks'] as const;
 const CHARTER_KEYS = ['default_weight', 'default_silence_policy', 'ballot_visibility'] as const;
 export const ASKABLE_RULES: readonly string[] = [...WORKFLOW_KEYS, ...CHARTER_KEYS];
 const OWNERS: readonly string[] = ['owners', 'owner_votes', 'owner_step_up', 'admission', 'amendment', 'escalate_to', 'after', 'initiation'];
@@ -30,6 +30,8 @@ export interface CouncilAsk {
     readonly name: string; readonly domain: string; readonly subjects: readonly string[]; readonly project: string; readonly kind: string; readonly why: string | null;
     readonly members: readonly PlanMember[]; readonly steward: string | null;
     readonly preset: Preset['id']; readonly start: StartRule; readonly rules: Readonly<Record<string, unknown>>;
+    /** Who must vote by what it looks after (Tynn #1442); one asked for before that has none. `rules` may say another. */
+    readonly asks?: Asks;
 }
 
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max;

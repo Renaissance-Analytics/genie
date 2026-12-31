@@ -110,7 +110,7 @@ probe "registry-write-reaches-windows" src/main/agent-stores-host.ts \
     test/registry-host-contract.test.ts "two windows see one registry"
 
 probe "host-mail-wake-starts" src/main/host-mail-wake.ts \
-    "        wake," "" \
+    "        wake: wakeForMail," "" \
     test/host-mail-wake.test.ts "a STOPPED agent is started for its mail"
 
 # P3.3b: the process supervisor is the host's

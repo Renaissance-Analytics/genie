@@ -1,12 +1,12 @@
 import { Badge, Button, Icon, Input, Select, Textarea } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import {
-    NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
+    ASKS_LOOK, NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
     type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
 } from '../../core/council-page.js';
 import { isCouncilChange, notOnPage } from '../../core/council-deck.js';
 import { SETTINGS } from '../../core/council-settings.js';
-import type { Impact } from '../../core/council/types.js';
+import type { Asks, Impact } from '../../core/council/types.js';
 import type { DeckItem } from '../../core/deck.js';
 import { sentKey, type RefusedAnswer } from '../../core/sent-answers.js';
 import type { CouncilsBridge } from '../bridge.js';
@@ -91,7 +91,7 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
                     {view === null ? (state.failed ? null : <Reading />)
                         : view.stopped !== null ? <Stopped why={view.stopped} state={state} may={view.cannot === null && !looking} />
-                            : making && mayMake ? <LookOff><NewCouncilForm view={view} busy={state.busy === 'create'} onMake={async (made) => {
+                            : making && mayMake ? <LookOff><NewCouncilForm view={view} busy={state.busy === 'create'} onFit={state.fit} onMake={async (made) => {
                                 const answer = await state.act({ kind: 'create', council: made });
                                 // It is there though part of it failed: the page shows it, with what was said.
                                 if (answer.council !== undefined) { setMaking(false); onNavigate(councilRoute(answer.council)); }
@@ -244,7 +244,7 @@ function One({ council: c, view, state, onNavigate }: { council: CouncilCard; vi
                 {adding ? (
                     <Acts><div data-council-adding="" className="flex flex-wrap gap-2 border-t border-[var(--border-1)] p-3">
                         {free.map((a) => (
-                            <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
+                            <Button key={a.id} type="button" size="sm" data-council-add-agent={a.id} title={`${a.name} in ${a.workspace}: it must vote on ${c.settings.workflows.length && c.settings.workflows.every((w) => (w.rules.asks ?? 'subject') !== 'subject') ? 'what it uses' : c.subjects.join(', ')}`} loading={state.busy === `add-member/${a.id}`} disabled={state.busy !== null} onClick={() => { void state.act({ kind: 'add-member', council: c.id, member: a.id }); }}>
                                 <Name face={a} />
                             </Button>
                         ))}
@@ -331,7 +331,7 @@ function Impacts({ rows }: { rows: readonly Impact[] }) {
 }
 
 function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Absent: there is nothing to confirm. */ onSeen?: (() => void) | undefined }) {
-    const look = VERDICT[v.verdict ?? 'none'], said = v.words?.said ?? null;
+    const look = v.waits ? { icon: 'hourglass', tone: TONE.warn, label: v.waits.label } as const : VERDICT[v.verdict ?? 'none'], said = v.words?.said ?? null;
     return (
         <li data-council-vote={v.member.id} data-verdict={v.verdict ?? 'none'} {...(v.blocking ? { 'data-blocking': '' } : {})} className={`flex flex-col gap-2 px-4 py-3 ${v.blocking ? 'border-l-2 border-[var(--danger)]' : ''}`}>
             <div className="flex items-center gap-2 text-sm">
@@ -341,6 +341,8 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
                 <span className="flex-1" />
                 <span className={`inline-flex items-center gap-1 text-xs font-medium ${look.tone}`}><Icon name={look.icon} size="xs" />{look.label}</span>
             </div>
+            {v.because ? <p data-council-because="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(v.because)}</p> : null}
+            {v.waits ? <p data-council-waits="" className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{v.waits.why}</p> : null}
             {v.words?.held ? <p className="text-sm text-[var(--fg-3)]">Not shown: {v.words.held}.</p> : null}
             {v.words?.flagged.length ? <Careful who={v.member.name} /> : null}
             {said?.impacts.length ? <Impacts rows={said.impacts} /> : null}
@@ -348,6 +350,26 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
             {said?.alternative ? <p className="text-sm [overflow-wrap:anywhere]"><span className="text-[var(--fg-3)]">Instead: </span>{said.alternative}</p> : null}
             {onSeen ? <Button type="button" size="xs" icon={seen ? 'square-check' : 'square'} data-council-seen={v.ballot_id} role="checkbox" aria-checked={seen} onClick={onSeen} className="self-start">{seen ? `Seen: ${v.member.name}’s objection` : `I have read ${v.member.name}’s objection`}</Button> : null}
         </li>
+    );
+}
+
+const sentence = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
+
+/** Whom it asks, before its first round, and whom it does not. */
+function Asked({ view: v }: { view: ProposalView }) {
+    if (!v.would && !v.not_asked?.length) return null;
+    return (
+        <section data-council-asked="" className={`${PANEL} flex flex-col gap-3 p-4`}>
+            {v.would ? (
+                <>
+                    <h3 className="text-sm font-semibold">{v.would.length ? `${v.would.length} would be asked` : 'Nobody would be asked'}</h3>
+                    <ul className="flex flex-col gap-2">
+                        {v.would.map((w) => <li key={w.member.id} data-council-would={w.member.id} className="flex flex-col gap-0.5 text-sm"><Name face={w.member} /><span className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(w.because)}</span></li>)}
+                    </ul>
+                </>
+            ) : null}
+            {v.not_asked?.length ? <p data-council-not-asked="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Not asked: ${v.not_asked.map((m) => m.name).join(', ')}`}</p> : null}
+        </section>
     );
 }
 
@@ -378,6 +400,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                     <StateMark state={v.state} />
                     <Name face={v.by} />
                     <span title="What it touches" className="inline-flex items-center gap-1"><Icon name="tag" size="xs" />{`${v.subjects.join(', ')} in ${v.project}`}</span>
+                    {v.touches ? <span title="The packages it changes" data-council-touches="" className="inline-flex items-center gap-1 [overflow-wrap:anywhere]"><Icon name="package" size="xs" />{v.touches}</span> : null}
                     {v.round && v.state === 'round_open' ? <span className="inline-flex items-center gap-1"><Icon name="clock" size="xs" />{`until ${when(v.round.deadline)}`}</span> : null}
                     {v.round && v.round.of > 1 ? <span>{`Round ${v.round.round} of ${v.round.of}`}</span> : null}
                 </div>
@@ -418,6 +441,8 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                 </section>
             ) : null}
 
+            <Asked view={v} />
+
             {v.can.length || v.cannot ? (
                 <section data-council-decide="" className={`${PANEL} flex flex-col gap-3 p-4`}>
                     {v.cannot ? <p className="text-sm text-[var(--fg-3)]">{v.cannot}</p> : null}
@@ -441,11 +466,26 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
 
 // --- A new one -----------------------------------------------------------------------------------------------------------
 
-export function NewCouncilForm({ view, busy, onMake }: { view: CouncilsView; busy: boolean; onMake: (council: NewCouncil) => Promise<void> }) {
+/** What the host says of who should vote in it, once the typing has stopped; null while it does not say, or when the person chose. */
+function useFit(ask: CouncilsState['fit'], members: readonly string[], subjects: readonly string[], wanted: boolean): { readonly asks: Asks; readonly why: string } | null {
+    const key = wanted && members.length && subjects.length ? JSON.stringify([members, subjects]) : null;
+    const [got, setGot] = useState<{ readonly key: string; readonly asks: Asks; readonly why: string } | null>(null);
+    useEffect(() => {
+        if (key === null) return;
+        let live = true;
+        const [m, s] = JSON.parse(key) as [string[], string[]];
+        const wait = setTimeout(() => { void ask(m, s).then((a) => { if (live && a.ok && a.asks) setGot({ key, asks: a.asks, why: a.said ?? '' }); }); }, 400);
+        return () => { live = false; clearTimeout(wait); };
+    }, [ask, key]);
+    return got !== null && got.key === key ? got : null;
+}
+
+export function NewCouncilForm({ view, busy, onFit, onMake }: { view: CouncilsView; busy: boolean; onFit: CouncilsState['fit']; onMake: (council: NewCouncil) => Promise<void> }) {
     const [draft, setDraft] = useState<NewCouncil>({ ...NEW_COUNCIL, ...(view.projects.length === 1 ? { project: view.projects[0]! } : {}) });
     const [subjects, setSubjects] = useState('');
     const set = (change: Partial<NewCouncil>): void => setDraft({ ...draft, ...change });
-    const input: NewCouncil = { ...draft, subjects: subjectsOf(subjects) };
+    const touched = subjectsOf(subjects), fit = useFit(onFit, draft.members, touched, !draft.asks);
+    const input: NewCouncil = { ...draft, subjects: touched, asks: draft.asks ?? fit?.asks ?? null };
     const missing = missingIn(input);
     const rules = rulesFor(input, 'you');
     const flip = (id: string): void => set({ members: draft.members.includes(id) ? draft.members.filter((m) => m !== id) : [...draft.members, id] });
@@ -470,6 +510,11 @@ export function NewCouncilForm({ view, busy, onMake }: { view: CouncilsView; bus
             </div>
             <Choice name="preset" label="How it decides" value={draft.preset} onPick={(preset) => set({ preset })} options={(['consent', 'majority', 'unanimous'] as const).map((id) => ({ id, ...PRESET_LOOK[id] }))} />
             <Choice name="start" label="A vote starts" value={draft.start} onPick={(start) => set({ start })} options={[{ id: 'owner_gate', label: 'After I allow it', icon: 'hand' }, { id: 'all_members', label: 'When a member proposes it', icon: 'circle-play' }]} />
+            <div className="flex flex-col gap-1.5">
+                <Choice name="asks" label="Who must vote" value={input.asks ?? null} onPick={(asks) => set({ asks })} options={(['users', 'subject', 'everyone'] as const).map((id) => ({ id, label: ASKS_LOOK[id].label, icon: ASKS_LOOK[id].icon }))} />
+                {input.asks ? <p data-council-asks-says="" className="max-w-prose text-xs text-[var(--fg-3)]">{ASKS_LOOK[input.asks].says}</p> : null}
+                {!draft.asks && fit ? <p data-council-asks-why="" className="max-w-prose text-xs text-[var(--fg-3)]">{fit.why}</p> : null}
+            </div>
             {rules ? (
                 <dl data-council-rules="" className={`${PANEL} grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-3 text-xs`}>
                     {ruleLines(rules).map((l) => <div key={l.label} className="contents"><dt className="text-[var(--fg-3)]">{l.label}</dt><dd className="[overflow-wrap:anywhere]">{l.text}</dd></div>)}

@@ -6,7 +6,8 @@ import proposal from './schemas/proposal.v1.schema.json' with { type: 'json' };
 import ruling from './schemas/ruling.v1.schema.json' with { type: 'json' };
 import signedBallot from './schemas/signed-ballot.v1.schema.json' with { type: 'json' };
 import workflow from './schemas/workflow.v1.schema.json' with { type: 'json' };
-import type { Fraction, Problem, ProblemCode, RecordKind, Ruling, Workflow } from './types.js';
+import workflow2 from './schemas/workflow.v2.schema.json' with { type: 'json' };
+import { COST_KEYS, type Fraction, type Problem, type ProblemCode, type RecordKind, type Ruling, type Workflow } from './types.js';
 
 /**
  * WHETHER A VALUE IS A COUNCIL RECORD (Tynn #863). The schemas are the contract and are read as they are: this is a reader
@@ -19,6 +20,15 @@ import type { Fraction, Problem, ProblemCode, RecordKind, Ruling, Workflow } fro
 export const SCHEMAS: Readonly<Record<RecordKind, Readonly<Record<string, unknown>>>> = {
     charter, workflow, proposal, petition, ballot, 'signed-ballot': signedBallot, ruling,
 };
+
+/** The second version of a workflow (Tynn #1442). One of the first stays what it was, byte for byte, and is held to its own schema. */
+export const WORKFLOW_V2: Readonly<Record<string, unknown>> = workflow2;
+/** A workflow about to be signed: of the second version as soon as it says one of that version's rules, and then it has to say all six. */
+export function workflowRecord(rules: Omit<Workflow, 'schema' | 'version' | 'key_id' | 'signature'>, version: number): Omit<Workflow, 'key_id' | 'signature'> {
+    const said = Object.fromEntries(Object.entries(rules).filter(([, value]) => value !== undefined)) as typeof rules;
+    return { ...said, schema: COST_KEYS.some((key) => said[key] !== undefined) ? 'council/workflow.v2' : 'council/workflow.v1', version };
+}
+const schemaOf = (kind: RecordKind, value: unknown): Schema => (kind === 'workflow' && isPlainObject(value) && value.schema === 'council/workflow.v2' ? WORKFLOW_V2 : SCHEMAS[kind]) as Schema;
 
 export interface ValidateOptions {
     /** The record is about to be signed: its `key_id` and signature may be absent. */
@@ -171,7 +181,7 @@ function rules(kind: RecordKind, value: Record<string, unknown>): Problem[] {
 export function validateRecord(kind: RecordKind, value: unknown, options: ValidateOptions = {}): readonly Problem[] {
     const written = unwritable(value, '', 0);
     if (written.length) return written;
-    const schema = SCHEMAS[kind] as Schema;
+    const schema = schemaOf(kind, value);
     const record = options.unsigned && isPlainObject(value)
         ? { ...value, key_id: '0'.repeat(16), [kind === 'signed-ballot' ? 'ballot_sig' : 'signature']: `${'A'.repeat(86)}==` }
         : value;

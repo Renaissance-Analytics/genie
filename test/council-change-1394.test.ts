@@ -32,7 +32,7 @@ async function rig(over: Parameters<typeof councilPageRig>[0] = {}) {
         send: async (mail) => { if (now.send) throw now.send; sent.push(mail); },
     };
     const start = () => {
-        const requests: CouncilRequests = new CouncilRequests({ ...ports, waiting: (agent) => changes.waiting(agent), make: async () => { throw new Error('not in this test'); } });
+        const requests: CouncilRequests = new CouncilRequests({ ...ports, uses: async () => new Map(), waiting: (agent) => changes.waiting(agent), make: async () => { throw new Error('not in this test'); } });
         const changes = new CouncilChanges({ ...ports, store: () => r.councils.existing(), waiting: (agent) => requests.waiting(agent), desk: { change: async (...args) => { await now.before?.(); const done = await r.councils.desk.change(...args); if (now.after) throw now.after; return done; } } });
         r.councils.asks = (me, input) => requests.ask(me, input);
         r.councils.asksChange = (me, input) => changes.ask(me, input);

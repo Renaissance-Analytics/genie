@@ -12,7 +12,7 @@ import { SERVABLE } from '../src/renderer/bridge.js';
 
 /** THE COUNCILS PAGE'S MODEL (Tynn #867): what is drawn of the host's answer, and what a person may send. */
 const vote = (name: string, over: Partial<VoteRow> = {}): VoteRow => ({ member: { id: name, name, provider: null, here: true }, tier: 'required', weight: 1, verdict: null, ballot_id: null, words: null, blocking: false, ...over });
-const FULL: NewCouncil = { name: 'UI kit', domain: 'the UI kit', subjects: ['style'], project: 'ui', kind: 'convention', members: ['agent-a'], preset: 'consent', start: 'owner_gate' };
+const FULL: NewCouncil = { name: 'UI kit', domain: 'the UI kit', subjects: ['style'], project: 'ui', kind: 'convention', members: ['agent-a'], preset: 'consent', start: 'owner_gate', asks: 'subject' };
 
 describe('the vote, by weight', () => {
     it('counts who must vote, and of those only asked an objection', () => {
@@ -52,11 +52,11 @@ describe('when a decision can be sent', () => {
 
 describe('a new council', () => {
     it('chooses nothing by itself, and says what is missing, one at a time', () => {
-        expect(NEW_COUNCIL).toEqual({ name: '', domain: '', subjects: [], project: '', kind: '', members: [], preset: null, start: null });
+        expect(NEW_COUNCIL).toEqual({ name: '', domain: '', subjects: [], project: '', kind: '', members: [], preset: null, start: null, asks: null });
         const steps: string[] = [];
         let now: NewCouncil = NEW_COUNCIL;
-        for (const key of ['name', 'domain', 'subjects', 'project', 'kind', 'members', 'preset', 'start'] as const) { steps.push(missingIn(now)!); now = { ...now, [key]: FULL[key] }; }
-        expect(steps).toEqual(['Give it a name', 'Say what it decides', 'Name what its proposals touch', 'Choose a project', 'Name the kind of proposal it takes', 'Choose its members', 'Choose how it decides', 'Choose who starts a vote']);
+        for (const key of ['name', 'domain', 'subjects', 'project', 'kind', 'members', 'preset', 'start', 'asks'] as const) { steps.push(missingIn(now)!); now = { ...now, [key]: FULL[key] }; }
+        expect(steps).toEqual(['Give it a name', 'Say what it decides', 'Name what its proposals touch', 'Choose a project', 'Name the kind of proposal it takes', 'Choose its members', 'Choose how it decides', 'Choose who starts a vote', 'Choose who must vote']);
         expect(missingIn(now)).toBeNull();
         expect(rulesFor({ ...FULL, preset: null }, 'p')).toBeNull();
         expect(rulesFor({ ...FULL, start: null }, 'p')).toBeNull();
@@ -72,6 +72,9 @@ describe('a new council', () => {
             owners: 'Your vote', admission: 'Members', default_weight: 'Weight', default_silence_policy: 'Silent', ballot_visibility: 'Votes', owner_votes: 'Your vote', owner_step_up: 'Second check of you', amendment: 'Rule changes',
             decision_method: 'Decided', majority: 'Decided', blocking_threshold: 'Decided', blocking_severities: 'Decided', initiation: 'Starts', round_hours: 'Time to vote', extension_hours: 'Time to vote', rounds: 'Rounds',
             quorum: 'Quorum', silence_outcomes: 'Silent', unopposed_rule: 'Nobody must vote', escalate_to: 'No decision', after: 'After', project: '', kind: '',
+            asks: 'Who must vote',
+            // One value each until a person can set them (Tynn #1663).
+            needs: '', others: '', delivery: '', closes: '', tells: '',
         };
         for (const key of [...Object.keys(charter), ...Object.keys(workflow)]) { expect(says, key).toHaveProperty(key); if (says[key]) expect(lines).toContain(says[key]); }
         expect(ruleLines({ charter, workflow }).every((l) => l.text !== '' && !l.text.includes('undefined'))).toBe(true);
