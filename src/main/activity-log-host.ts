@@ -276,7 +276,7 @@ export function actionOfToolSignal(raw: unknown): CueAction | null {
             return readThingSignal(signal.thing);
         case 'issuewatch': {
             const read = readIssueWatchSignal(raw);
-            return read ? { agentId: null, kind: read.sound, ...(read.alerts.length > 0 ? { alerts: read.alerts } : {}) } : null;
+            return read ? { agentId: null, kind: read.sound, ...(read.workspaceId !== null ? { workspaceId: read.workspaceId } : {}), ...(read.alerts.length > 0 ? { alerts: read.alerts } : {}) } : null;
         }
         case 'action':
             return typeof signal.agentId === 'string' && typeof signal.action === 'string'

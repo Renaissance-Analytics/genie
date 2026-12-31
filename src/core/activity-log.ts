@@ -1,6 +1,6 @@
 import { parseRoute } from './route.js';
 import { SECURITY_DECK_PREFIX } from './security-notices.js';
-import { CUE_KINDS, type CueAbout, type CueKind, type NewCue, type SoundCue } from './sound-cues.js';
+import { CUE_KINDS, GITHUB_KINDS, type CueAbout, type CueKind, type NewCue, type SoundCue } from './sound-cues.js';
 
 /**
  * THE ACTIVITY HISTORY LIVES ON THE HOST (Tynn #1139, issue #826). The Dashboard's Activity tab (Tynn #1134) read the
@@ -195,8 +195,8 @@ export function logAdd(state: ActivityLogState, cue: NewCue, now: number): Activ
     return pruned.rows.some((r) => r.id === row.id) ? pruned : state;
 }
 
-/** Whether a caller of `scope` reaches the row: the whole host reaches every row; a guest, its workspace's only. */
-const reaches = (row: NewCue, scope: ActivityScope): boolean => scope === null || row.workspaceId === scope;
+/** Whether a caller of `scope` reaches the row: the whole host reaches every row; a guest, its workspace's only, and none of what GitHub told the owner. */
+const reaches = (row: NewCue, scope: ActivityScope): boolean => scope === null || (row.workspaceId === scope && !GITHUB_KINDS.has(row.kind));
 
 /** The rows `what` names, of those the caller reaches. */
 function named(state: ActivityLogState, what: ActivitySee, scope: ActivityScope): NewCue[] {
