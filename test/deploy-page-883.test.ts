@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { agoWords, allCostsWords, backTo, folderWords, inOrder, monthEnd, placeState, runsHere, settingLines, type AccountCosts, type FoundService, type Light, type PlaceNow, type SeenDeploy } from '../src/core/deploy-page.js';
 import { DEPLOY_METHODS, type CallContext } from '../src/core/remote-protocol.js';
@@ -102,6 +104,16 @@ describe('the host', () => {
         expect(await w.act({ do: 'approve', planId, typed: [], manage: false })).toMatchObject({ ok: true });
         await w.deployment.runner.quiet(page.places[0]!.id);
         expect(w.did.applied).toEqual(['create pricing']);
+    });
+
+    it('places that cannot be read are said, and are not an empty page', async () => {
+        const w = pageWorld(), file = join(w.home, 'deploy', 'targets.json');
+        mkdirSync(join(w.home, 'deploy'), { recursive: true });
+        writeFileSync(file, 'half');
+        expect((await w.page()).problem).toContain('Genie could not read');
+        const accountId = await w.connect();
+        expect(await w.act({ do: 'add', place: { ...w.place, accountId } })).toMatchObject({ ok: false, reason: expect.stringContaining('Genie could not read') as string });
+        expect(readFileSync(file, 'utf8')).toBe('half');
     });
 
     it('a no to a new place leaves nothing in the list', async () => {
