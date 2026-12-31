@@ -138,6 +138,11 @@ describe('a tab in a narrow window', () => {
         const bar = classes(renderToStaticMarkup(<DesignedTab tab={tab} tabs={{ tabs: [tab] }} renderPanel={() => null} press={workspacePress('workspace.setting', 'w1', 'workspace_tabs')} onSave={() => {}} />), 'data-designer-bar');
         expect(bar).toContain('flex-wrap'); expect(bar).not.toContain('h-9');
     });
+    it('the head of a panel is one line: a long name of a site is cut, and whole in its title', () => {
+        const tab = { id: 't', name: 'Storefront', layout: 'single' as const, cells: [{ kind: 'site' as const, ref: 'handbook-of-the-storefront.gen' }] };
+        const html = renderToStaticMarkup(<DesignedTab tab={tab} tabs={{ tabs: [tab] }} renderPanel={() => null} press={workspacePress('workspace.setting', 'w1', 'workspace_tabs')} onSave={() => {}} />);
+        expect(classes(html, 'title="Genie site · handbook-of-the-storefront.gen"')).toEqual(expect.arrayContaining(['min-w-0', 'truncate']));
+    });
     it('and so does the bar over the site', () => {
         const bar = classes(renderToStaticMarkup(<SingleSiteBar host={SITE} state={NO_SITE_STATE} where="panel" onBack={() => {}} onForward={() => {}} onReload={() => {}} onPop={() => {}} />), 'data-site-bar');
         expect(bar).toContain('flex-wrap'); expect(bar).not.toContain('h-7');
