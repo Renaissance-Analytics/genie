@@ -56,7 +56,7 @@ describe('before the press', () => {
 
 describe('after it, in the main window', () => {
     const nothing = () => {};
-    const kept = { kind: 'kept', reason: AFTER, agentId: 'agent_a' } as unknown as DockNotice;
+    const kept = { kind: 'kept', name: 'atlas', agentId: 'agent_a' } as unknown as DockNotice;
     const shell = (onStart?: (id: string) => void, onClose = nothing) => draw(<Shell route="genie://dashboard?group=workspace" snapshot={{ ...EMPTY_SNAPSHOT, workspaces: [] }} servable={['dashboard']} agentDetail={null} agentResolved={false} selectedRowId={null}
         onNavigate={nothing} onOpenAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing} onCloseChat={nothing} answeringApproval={null} onAnswerApproval={nothing} onAnswerDeckItem={nothing}
         dockNotice={kept} onDismissDockNotice={onClose} {...(onStart ? { onStartAgent: onStart } : {})} />);

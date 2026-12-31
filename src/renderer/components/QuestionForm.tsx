@@ -359,7 +359,10 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     <Button size="xs" type="button" icon="copy" data-action="question-copy" disabled={!draftWritten(draft)} onClick={() => { void copyText(draftMessage(item, written.current)).then((ok) => { setCopied(ok ? 'copied' : 'failed'); setTimeout(() => setCopied('idle'), 2_000); }); }} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{copyWords(copied, 'Copy')}</Button>
                     {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
                 </div>
-            ) : <div className="flex flex-wrap items-center gap-2">
+            ) : <>
+            {/* Beside the button that sends it: this answer does not start its agent (Tynn #1771). */}
+            {item.stoppedByYou === true ? <p role="status" data-question-stopped="" className="m-0 text-[12px] text-[var(--warning)]">{`You stopped ${item.agentName ?? 'this agent'}. It reads your answer when you start it.`}</p> : null}
+            <div className="flex flex-wrap items-center gap-2">
                 <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || remaining > 0} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
@@ -371,7 +374,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                         {`${remaining} of ${count} still ${remaining === 1 ? 'needs' : 'need'} an option or a note`}
                     </span>
                 ) : null}
-            </div>}
+            </div></>}
             {refusal ? <p role="alert" data-question-refusal="" className="rounded-md border border-[var(--danger)] px-2 py-1 text-[12px] text-[var(--danger)]">{refusal}</p> : null}
             </div>
         </form>

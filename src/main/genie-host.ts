@@ -3374,6 +3374,7 @@ async function main(): Promise<void> {
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
+        stoppedByPerson: (id) => stoppedByPerson.has(id),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
     hostErrors.onChange(() => phoneRegistry.touch());

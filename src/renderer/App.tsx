@@ -1064,6 +1064,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
+    // An answer to an agent the person stopped is kept (Tynn #1771): said here until it is put away, or the agent runs.
+    const [answerKept, setAnswerKept] = useState<{ agentId: string; name: string | null } | null>(null);
+    const stoppedByYou = (id: string): boolean => comingOf(snapshot, id)?.phase === 'stopped-by-you';
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
     useEffect(() => {
         const onHash = () => setHash(window.location.hash);
@@ -1106,6 +1109,9 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // What a phone that may only look says on every page (Tynn #1265).
     const look = onlyLook(remote.state);
     const lookWords = look === null ? null : onlyLookWords(look, host);
+    const answerWaits = answerKept !== null && stoppedByYou(answerKept.agentId) ? {
+        ...answerKept, onClose: () => setAnswerKept(null), ...(look === null ? { onStart: () => bridge.agents.restart(answerKept.agentId, 'graceful') } : {}),
+    } : null;
     const answer = (item: DeckItem, optionId: string, answerNote?: string): unknown => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -1137,7 +1143,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         setInFlight(item.id);
         const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
-            .then(() => went(true), (error: unknown) => { went(false); throw error; })
+            .then(() => { went(true); if (item.agentId !== null && stoppedByYou(item.agentId)) setAnswerKept({ agentId: item.agentId, name: item.agentName }); }, (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
     };
@@ -1176,6 +1182,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
+                kept={answerWaits?.agentId === agentId ? answerWaits : null}
                 onBack={() => { window.history.back(); }}
                 onSend={(text, files) => {
                     setSending(true);
@@ -1233,6 +1240,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
             host={host}
             locked={remote.state?.locked ?? false}
             refusal={note ?? remote.refusal}
+            kept={answerWaits}
             reconnecting={reconnecting}
             keep={keep}
             items={deckItems}
@@ -2906,7 +2914,11 @@ function DesktopApp({ bridge }: AppProps) {
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
                 const went = answerGoing(item.id);
-                return answerDeckForm(shownHost, item, selections, notes, images).then(() => { went(true); }).catch((error: unknown) => {
+                return answerDeckForm(shownHost, item, selections, notes, images).then(() => {
+                    went(true);
+                    // One the person stopped does not start for it (Tynn #1771): said, with Start beside it.
+                    if (item.agentId !== null && comingOf(snapshot, item.agentId)?.phase === 'stopped-by-you') sayOnDock({ kind: 'kept', name: item.agentName, agentId: item.agentId });
+                }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
