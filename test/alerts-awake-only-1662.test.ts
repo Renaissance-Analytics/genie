@@ -84,7 +84,7 @@ const nothing = (r: Rig, when: string): void => {
     expect(r.book.items(), `${when}: listed`).toEqual([]);
     expect(needsYouCount(r.book.items()), `${when}: counted`).toBe(0);
 };
-const NOBODY = 'No agent here was asked to fix it.', DAY_OLD = 'Still open on GitHub a day after it arrived.', LEAKED = 'A secret was leaked. Revoke it where it was issued.';
+const NOBODY = 'No agent here was asked to fix it.', DAY_OLD = 'Still open on GitHub.', LEAKED = 'A secret was leaked. Revoke it where it was issued.';
 
 describe('an alert of a project with no awake workspace here', () => {
     it.each([['asleep', BLOG], ['with no workspace here', NOWHERE]])('%s: nothing listed, asked, heard, told or read, however long', async (_what, project) => {
