@@ -18,6 +18,8 @@ import { reconnectDelay } from '../core/mobile.js';
  * - `ended()`: the connection ended for a reason that is no restart, such as Tynn having been silent (Tynn #1587). The hold is
  *   `ended`, the window says that reason, and the host is dialled again: for as long as Tynn does not answer (`silentDelay`: 5 s
  *   doubling to a minute), and once it does, for `giveUpAfterMs` as after a drop.
+ * - A connection lost before its dial has said that it connected (Tynn #1736) is told by the same calls while a hold is up. The dial
+ *   then counts as one that failed: the backoff and the five minutes go on. A way in taken back that early is the no it would be later.
  * - `retryNow()`: the person pressed Retry. One dial now, the backoff started over; its outcome decides as above.
  *
  * `dial` says how a dial went: `connected`, `skew` (an older host), `failed`, or `over` (Tynn #1320: Tynn says the way in is
@@ -79,13 +81,31 @@ export function hostReconnect(input: {
     let run = 0;
     let cancel: () => void = () => {};
     let stopped = false;
+    /** What ended the connection of the dial under way, before that dial has said that it connected. */
+    let lost: 'restarting' | 'ended' | null = null;
 
     const setHold = (next: HostHold): void => { hold = next; input.onHold(next); };
     const end = (): void => { run += 1; cancel(); cancel = () => {}; };
 
-    const settle = (mine: number, outcome: DialOutcome): void => {
+    /** The host is dialled again from here on, for that reason. */
+    const begin = (why: 'restarting' | 'ended'): void => {
+        end();
+        attempt = 0;
+        silentAttempt = 0;
+        since = why === 'ended' ? null : input.now();
+        setHold(why);
+        later(run, delay(attempt));
+    };
+
+    const settle = (mine: number, told: DialOutcome): void => {
         if (stopped || mine !== run) return;
+        let outcome = told;
         if (outcome === 'connected' && hold === 'changed') regainedAt = input.now();
+        if (outcome === 'connected' && lost !== null) {
+            if (hold !== 'restarting' && hold !== 'ended') { begin(lost); return; }
+            if (hold !== lost) setHold(lost);
+            outcome = 'failed';
+        }
         if (outcome === 'connected' || outcome === 'over') { end(); setHold(null); return; }
         if (outcome === 'skew') {
             if (hold !== 'skew') { setHold('skew'); skewAttempt = 0; } else skewAttempt += 1;
@@ -113,6 +133,7 @@ export function hostReconnect(input: {
         if (hold !== null) setHold(null);
     };
     const dialNow = (mine: number): void => {
+        lost = null;
         void input.dial().then((o) => o, () => 'failed' as const).then((o) => settle(mine, o));
     };
     const later = (mine: number, ms: number): void => {
@@ -121,21 +142,14 @@ export function hostReconnect(input: {
 
     return {
         dropped: () => {
-            if (stopped || hold !== null) return;
-            end();
-            attempt = 0;
-            since = input.now();
-            setHold('restarting');
-            later(run, delay(attempt));
+            if (stopped) return;
+            if (hold !== null) { lost = 'restarting'; return; }
+            begin('restarting');
         },
         ended: () => {
-            if (stopped || hold !== null) return;
-            end();
-            attempt = 0;
-            silentAttempt = 0;
-            since = null;
-            setHold('ended');
-            later(run, delay(attempt));
+            if (stopped) return;
+            if (hold !== null) { lost = 'ended'; return; }
+            begin('ended');
         },
         skewed: () => {
             if (stopped || hold === 'skew') return;
@@ -147,7 +161,7 @@ export function hostReconnect(input: {
         accessChanged: () => {
             if (stopped) return;
             end();
-            if (input.now() - regainedAt < ACCESS_SETTLES_MS) { if (hold !== null) setHold(null); return; }
+            if (hold === 'changed' || input.now() - regainedAt < ACCESS_SETTLES_MS) { if (hold !== null) setHold(null); return; }
             setHold('changed');
             dialNow(run);
         },

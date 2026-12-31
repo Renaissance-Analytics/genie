@@ -576,9 +576,10 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
-                    transport.onClose(() => { endedBecause.current = transport.closedBecause(); });
+                    transport.onClose(() => { endedBecause.current = transport.closedBecause(); setEnds((n) => n + 1); });
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
                     const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    next.onState((s) => { if (s.connected) wasConnected.current = true; });
                     setClient(next);
                     setClientAt(url.url);
                     setState(next.state());
@@ -787,7 +788,9 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: null }));
         if (companionTicket.current === null) hostRedial.skewed();
     };
+    // Known from the connection itself, not from what this page has drawn (Tynn #1736): one that is lost in the moment it came is never drawn.
     const wasConnected = useRef(false);
+    const [ends, setEnds] = useState(0);
     useEffect(() => {
         if (state?.connected) { wasConnected.current = true; return; }
         if (!wasConnected.current || !bound || relayWorkstationOf(bound) === null) return;
@@ -803,7 +806,7 @@ function useRemote(): { client: RemoteClient | null; shownAt: string | null; sta
         if (saysRestart(why)) { hostRedial.dropped(); return; }
         setEndedWith(why);
         hostRedial.ended();
-    }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [state?.connected, ends]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
     // One function per connection: the button starts over with each (AgentMailButton).
     const agentMail = useMemo<AskAgentMail | undefined>(() => (visiting !== null && net?.agentMail ? (change) => net.agentMail!(visiting, change) : undefined), [visiting]); // eslint-disable-line react-hooks/exhaustive-deps
