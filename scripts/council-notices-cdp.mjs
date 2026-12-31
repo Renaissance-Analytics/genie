@@ -328,6 +328,13 @@ const cardsNow = () => ev(() => {
     const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
     return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };
 });
+/** The one card that is opened: what of it scrolls by itself, and whether its first line and all its answers can be seen and pressed at this moment. */
+const opened = (id) => ev((want) => {
+    const card = [...document.querySelectorAll('[data-approval-toast]')].find((t) => t.getAttribute('data-approval-toast') === want), column = card.closest('[data-toast-column]');
+    const free = (el) => { if (!el) return false; const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return b.height > 0 && Boolean(hit) && (hit === el || el.contains(hit)); };
+    const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)), answers = [...card.querySelectorAll('[data-approval-option]')];
+    return { high: Math.round(card.getBoundingClientRect().height), column: Math.round(column.getBoundingClientRect().height), at: Math.round(column.scrollTop), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length, title: free(card.querySelector('[data-approval-toast-agent]')), answers: answers.map(free), held: answers.map((b) => b.disabled), y: answers.map((b) => Math.round(b.getBoundingClientRect().top)), more: free(card.querySelector('[data-action="card-read-on"]')) };
+}, id);
 const pageWidth = () => ev(() => document.querySelector('[data-toast-region]')?.getBoundingClientRect().width ?? 0);
 const sized = async (width, height) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.round(width), height, deviceScaleFactor: 1, mobile: false }); await sleep(700); };
 /** At 1280x800 and in a page 480 px wide and tall: about a third at most, one card, nothing that scrolls. */
@@ -382,6 +389,8 @@ async function cards() {
     check(folded?.text.includes('[U+202E]') === true && folded.text.includes('Show all (27 lines)'), '1c-folded-it-says-how-long-it-is-and-names-what-cannot-be-seen', folded?.text.slice(-300));
     check(await click('[data-approval-show-all]') && Boolean(await until('all of the command', async () => (await first())?.text.includes('echo done') && (await cardsNow()).nested === 0, 5_000)), '1d-show-all-shows-it-there-with-no-scroll-area-in-another');
     await shot('1-a-long-command-shown-whole');
+    // Shown whole it holds its answers until it was read (Tynn #1744); it is answered folded further down.
+    await click('[data-approval-show-all="less"]');
 
     // AND THREE PROPOSALS WITH IT: still one card, the command found in the list and approved there.
     const refs = [];
@@ -403,6 +412,23 @@ async function cards() {
     const list = await cardsNow();
     check(list?.nested === 0 && list.share <= 0.52, '2e-the-list-is-the-one-thing-that-scrolls-and-half-the-page-stays', JSON.stringify(list));
     await shot('2-the-list');
+    // ONE OPENED INSIDE THE OPEN LIST, all of it shown (Tynn #1744): one thing scrolls, its first line is there, and its answers with it.
+    const last = await ev(() => [...document.querySelectorAll('[data-approval-toast]')].at(-1).getAttribute('data-approval-toast'));
+    await ev((id) => { document.querySelector(`[data-toast-line="${CSS.escape(id)}"]`)?.click(); return true; }, last);
+    await sleep(2_000);
+    await ev((id) => { const all = document.querySelector(`[data-approval-toast="${CSS.escape(id)}"] [data-approval-show-all=""]`); all?.click(); return Boolean(all); }, last);
+    await sleep(800);
+    const one = await opened(last);
+    check(one.high > one.column - 40 && one.scrolls >= 1, '2h-CONTROL-it-is-higher-than-its-room', JSON.stringify(one));
+    check(one.nested === 0 && one.scrolls === 1, '2h-one-opened-in-the-list-no-scroll-area-in-another', JSON.stringify(one));
+    check(one.title && one.answers.length > 0 && one.answers.every(Boolean), '2h-its-first-line-and-all-its-answers-are-in-view', JSON.stringify(one));
+    check(one.held.every(Boolean) && one.more, '2h-its-answers-are-held-and-it-says-there-is-more-to-read', JSON.stringify(one));
+    await shot('2-one-opened-in-the-list');
+    // Read down with "More to read": the answers stay where they are, and can be pressed at the end.
+    let read_ = one;
+    for (let i = 0; i < 20 && read_.held.some(Boolean); i += 1) { await click(`[data-approval-toast="${last}"] [data-action="card-read-on"]`); await sleep(250); read_ = await opened(last); }
+    check(!read_.held.some(Boolean) && read_.answers.every(Boolean) && JSON.stringify(read_.y) === JSON.stringify(one.y), '2h-read-to-its-end-they-are-pressed-where-they-were', JSON.stringify(read_));
+    await shot('2-one-opened-in-the-list-read');
     await click('[data-toast-fewer]');
     // READ IT: the whole text on the council's page, which can approve too.
     const read = (await first())?.id;

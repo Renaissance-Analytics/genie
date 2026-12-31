@@ -118,10 +118,11 @@ describe('in a notice, whose height is set', () => {
         return { html, scrolls: html.slice(0, at), stays: html.slice(at) };
     };
 
-    it('one thing scrolls: its title, the steps and the names to type; the sum, what is lost and the answers always stay', () => {
+    it('nothing scrolls in it, the column does: its title, the steps and the names to type; the sum, what is lost and the answers always stay', () => {
         const { html, scrolls, stays } = parts(deck(TWO).item());
-        expect(html.match(/overflow-y-auto/g)).toHaveLength(1);
-        expect([scrolls.includes('overflow-y-auto'), scrolls.match(/data-deploy-step=""/g)?.length, scrolls.match(/data-deploy-type="/g)?.length, markupText(scrolls).includes('atlas wants to change web')]).toEqual([true, 5, 2, true]);
+        expect(html).not.toMatch(/overflow-(y-)?(auto|scroll)/);
+        expect(html).toMatch(/data-card-foot="" class="sticky bottom-0 /);
+        expect([scrolls.match(/data-deploy-step=""/g)?.length, scrolls.match(/data-deploy-type="/g)?.length, markupText(scrolls).includes('atlas wants to change web')]).toEqual([5, 2, true]);
         expect(stays).not.toContain('data-deploy-type');
         expect(button(stays, 'approve') !== '' && button(stays, 'reject') !== '').toBe(true);
         for (const words of ['$5.00 less a month', 'Destroys orders-old, a-second-one', 'Type what is lost first']) expect(markupText(stays)).toContain(words);

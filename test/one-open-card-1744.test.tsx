@@ -49,7 +49,8 @@ beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(size('height'));
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+// A field that was typed in as its card went keeps the keys until something is pressed: not into the next test.
+afterEach(() => { act(() => root.unmount()); window.dispatchEvent(new Event('pointerdown')); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 let answered: [string, string][] = [];
 /** The window's own: which cards are on the screen, and how long a new one rests. */
@@ -300,23 +301,33 @@ describe('what a person writes in a card', () => {
 });
 
 /**
- * A CARD HIGHER THAN ITS ROOM, as in a window of 480 at a zoom of 125 %. The column is laid out from its bottom, as the browser does it for
- * `flex-col-reverse`: at a scrollTop of 0 the END of the open card is in view.
+ * THE COLUMN IS THE ONE THING THAT SCROLLS, and the answers stay at its lower edge. It is laid out from its bottom, as the browser does it for
+ * `flex-col-reverse`: at a scrollTop of 0 the END of the open card is in view, and the answers stand where they belong. The layout is stated
+ * here; that the browser makes it so is measured in the row.
  */
 describe('a card that is higher than its room', () => {
-    const room = { high: 389, card: 499, line: 0 };
+    const room = { high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 };
     const column = () => q('[data-toast-column]')!;
+    const card = () => q('[data-toast-corner]')!.querySelector<HTMLElement>(':scope > div')!;
     const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top);
-    const byPerson = (to: number) => act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
+    const foot = () => Math.round(q('[data-toast-corner] [data-card-foot]')!.getBoundingClientRect().top);
+    const allow = (id = 'appr_1') => button(id, 'allow').disabled;
+    const onward = () => q<HTMLButtonElement>('[data-toast-corner] [data-action="card-read-on"]');
+    const scrollTo = (to: number) => act(() => { column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
+    const byPerson = (to: number) => { act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); }); scrollTo(to); };
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
-        Object.assign(room, { high: 389, card: 499, line: 0 });
+        Object.assign(room, { high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 });
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
             const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
-            const scrolled = this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0;
+            const cardTop = room.high - room.card - (this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0);
+            if (this.hasAttribute('data-toast-region')) return at(0, room.page);
             if (this.hasAttribute('data-toast-column')) return at(0, room.high);
-            if (this.closest('[data-toast-corner]')) return at(room.high - room.card - scrolled, room.card);
+            if (this.closest('[data-toast-corner]')) {
+                if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.high - room.foot), room.foot); }
+                return this.hasAttribute('data-read-end') ? at(cardTop, room.step) : at(cardTop, room.card);
+            }
             // It stays at the top edge while the card behind it is scrolled.
             if (this.hasAttribute('data-urgent')) return at(0, room.line);
             return at(0, 0);
@@ -326,82 +337,172 @@ describe('a card that is higher than its room', () => {
     it('CONTROL: laid out as the browser does, its end is what stands in view', () => {
         show([approval(1)]);
         column().scrollTop = 0;
-        expect(top()).toBe(-110);
+        expect([top(), foot()]).toEqual([-110, 329]);
     });
-    it('opens at its top, and can be answered once it has rested', () => {
-        show([approval(1)]);
-        expect(top()).toBe(0);
-        expect(button('appr_1', 'allow').disabled).toBe(true);
-        later();
-        expect(button('appr_1', 'allow').disabled).toBe(false);
+    it('opens at its top with its answers at the lower edge; they are held, and say why, until all above them was in view', () => {
+        show([approval(1)]); later();
+        expect([top(), foot(), allow(), onward()?.textContent]).toEqual([0, 329, true, 'More to read']);
+        byPerson(-60);
+        expect([foot(), allow()]).toEqual([329, true]);
+        byPerson(0);
+        expect([foot(), allow(), onward()]).toEqual([329, false, null]);
+        // Read once, they stay usable wherever it is scrolled to.
+        byPerson(-110);
+        expect([top(), allow()]).toEqual([0, false]);
+    });
+    it('a click on "More to read" goes on by one view, and that click does not count as having read', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        const press = () => act(() => { const b = onward()!; b.dispatchEvent(new Event('pointerdown', { bubbles: true })); b.focus(); b.click(); column().dispatchEvent(new Event('scroll')); });
+        press();
+        // 329 in view, less a line that is seen twice.
+        expect([top(), allow()]).toEqual([-305, true]);
+        press(); press();
+        expect([top() <= -611, allow()]).toEqual([true, false]);
     });
     it('so does the one a line opens', () => {
         show([approval(1), approval(2)]);
         byPerson(0);
         openLine('appr_2'); later();
-        expect([corner(), top()]).toEqual([['appr_2'], 0]);
+        expect([corner(), top(), allow('appr_2')]).toEqual([['appr_2'], 0, true]);
     });
-    it('drawn higher a moment later, it is at its top again; not once the person has moved it', () => {
+    it('of a plan the first step is what has to be in view: nobody goes through every step', () => {
+        const step = (name: string) => ({ icon: 'plus', does: 'Make service', name, detail: null, price: 'No cost', short: 'No cost', destroys: false, also: [] });
+        const deploy = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: ['a', 'b', 'c'].map(step), price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: [] } as unknown as DeployPlanView;
+        const plan = { ...approval(1), deploy } as DeckItem, approve = () => button('appr_1', 'approve').disabled;
+        Object.assign(room, { card: 1000, step: 120 });
+        show([plan]); later();
+        expect([top(), approve(), onward()]).toEqual([0, false, null]);
+        expect(q('[data-card-foot] [data-deploy-count]')!.textContent).toMatch(/^3 steps, [123] more below$/);
+        // CONTROL: with the first step out of view they are held.
+        act(() => root.render(<></>)); room.step = 400;
+        show([plan]); later();
+        expect([approve(), onward() !== null]).toEqual([true, true]);
+    });
+    it('what comes in or goes above it moves neither the card nor its answers', () => {
+        room.card = 1000;
+        show([approval(1), approval(2)]); later(); byPerson(-300);
+        const was = [column().scrollTop, foot(), allow()];
+        show([approval(1), approval(2), approval(3)]); drawnAgain();
+        expect([column().scrollTop, foot(), allow()]).toEqual(was);
+        room.line = 28;
+        show([approval(1), approval(2), approval(3), approval(9, { priority: 'urgent' })]); drawnAgain();
+        expect(q('[data-urgent]')).not.toBeNull();
+        expect([column().scrollTop, foot(), allow()]).toEqual(was);
+        show([approval(1)]); drawnAgain();
+        expect([column().scrollTop, foot(), allow()]).toEqual(was);
+    });
+    it('the same when nobody has moved it yet', () => {
+        room.card = 1000;
+        show([approval(1)]); later();
+        const was = column().scrollTop;
+        room.line = 28;
+        show([approval(1), approval(9, { priority: 'urgent' })]); drawnAgain();
+        expect(column().scrollTop).toBe(was);
+    });
+    it('drawn higher, what the person reads stays where it is', () => {
         room.card = 300;
         show([approval(1)]);
         room.card = 499; drawnAgain();
         expect(top()).toBe(0);
         byPerson(-50); room.card = 520; drawnAgain();
-        expect(column().scrollTop).toBe(-50);
+        expect(top()).toBe(-60);
+    });
+    it('"Show all" in one that fitted shows it from its top', () => {
+        room.card = 300;
+        show([approval(1)]); later();
+        act(() => { q('[data-approval-question]')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+        room.card = 700; drawnAgain();
+        expect([top(), foot(), allow()]).toEqual([0, 329, true]);
     });
     it('moved without a hand on it, as a screen reader does, it stays where it was moved to', () => {
         show([approval(1)]); later();
-        act(() => { column().scrollTop = -20; column().dispatchEvent(new Event('scroll')); });
-        drawnAgain();
+        scrollTo(-20); drawnAgain();
         expect(column().scrollTop).toBe(-20);
     });
     it('what was jumped over holds the answers until it has been in view', () => {
         room.card = 1000;
         show([approval(1)]); later();
-        expect([top(), button('appr_1', 'allow').disabled]).toEqual([0, false]);
         byPerson(0);
-        expect(button('appr_1', 'allow').disabled).toBe(true);
+        expect(allow()).toBe(true);
         for (const to of [-611, -300, 0]) byPerson(to);
-        expect([top(), button('appr_1', 'allow').disabled]).toEqual([-611, false]);
+        expect([top(), allow()]).toEqual([-611, false]);
     });
-    it('the keyboard reaches the answers from the title in one step: where the focus goes counts as seen', () => {
+    it('the keyboard comes to "More to read" before the answers: where the focus goes counts as seen, and it stays there', () => {
         room.card = 1000;
         show([approval(1)]); later();
-        act(() => { button('appr_1', 'allow').focus(); column().scrollTop = 0; column().dispatchEvent(new Event('scroll')); });
-        expect([top(), button('appr_1', 'allow').disabled, document.activeElement === button('appr_1', 'allow')]).toEqual([-611, false, true]);
+        const on = onward()!;
+        expect(on.compareDocumentPosition(button('appr_1', 'allow')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        act(() => { on.focus(); });
+        expect([allow(), document.activeElement === on, column().scrollTop]).toEqual([false, true, -611]);
+        act(() => { button('appr_1', 'allow').focus(); });
+        expect([onward(), document.activeElement === button('appr_1', 'allow')]).toEqual([null, true]);
         act(() => { button('appr_1', 'allow').click(); });
         expect(answered).toEqual([['appr_1', 'allow']]);
-    });
-    it('a focus that a mouse set does not: what it jumped over still holds the answers', () => {
-        room.card = 1000;
-        show([approval(1)]); later();
-        act(() => { const to = button('appr_1', 'allow'); to.dispatchEvent(new Event('pointerdown', { bubbles: true })); to.focus(); column().scrollTop = 0; column().dispatchEvent(new Event('scroll')); });
-        expect(button('appr_1', 'allow').disabled).toBe(true);
     });
     it('the focus on the card itself, which Genie sets when a line is pressed, says nothing of what was seen', () => {
         room.card = 1000;
         show([approval(1), approval(2)]); later();
         openLine('appr_2'); later(); byPerson(0);
-        expect(button('appr_2', 'allow').disabled).toBe(true);
+        expect(allow('appr_2')).toBe(true);
     });
     it('one that fits is never held, wherever the column stands', () => {
         room.card = 380;
         show([approval(1)]); later();
-        for (const to of [-300, 0, 120, -20]) { byPerson(to); expect([to, button('appr_1', 'allow').disabled]).toEqual([to, false]); }
+        for (const to of [-300, 0, 120, -20]) { byPerson(to); expect([to, allow(), onward()]).toEqual([to, false, null]); }
     });
-    it('a line of something more urgent stays at the top edge, and the card opens below it', () => {
-        show([approval(1)]); later(); byPerson(0);
-        room.line = 28;
-        const deploy = approval(5, { priority: 'urgent' });
-        show([approval(1), deploy]);
-        const line = q('[data-toast-line="appr_5"]')!;
-        expect([line.hasAttribute('data-urgent'), line.closest('[data-toast-fold]')!.classList.contains('sticky'), column().scrollTop]).toEqual([true, true, 0]);
+    it('neither A nor D answers it in the chat while its answers are held here', () => {
+        const asked = { question: 'x', options: [], request: 'r1' } as unknown as Parameters<ApprovalHold['answers']>[0], item = approval(1, { id: 'approval:a_kai', request: 'r1' } as Partial<DeckItem>);
+        room.card = 1000;
+        show([item]); later();
+        expect([hold.onScreen(asked), hold.answers(asked)]).toEqual([false, false]);
+        for (const to of [-611, -300, 0]) byPerson(to);
+        expect([hold.onScreen(asked), hold.answers(asked)]).toEqual([true, true]);
     });
-    it('opened while such a line stands there, its title is not under it', () => {
+    it('a line of something more urgent stays at the top edge, and a card opens below it', () => {
         room.line = 28;
         show([approval(1), approval(2), approval(5, { priority: 'urgent' })]);
         openLine('appr_2');
-        expect(q('[data-urgent]')).not.toBeNull();
-        expect(top()).toBe(28);
+        const line = q('[data-urgent]')!;
+        expect([line.closest('[data-toast-fold]')!.classList.contains('sticky'), top()]).toEqual([true, 28]);
+    });
+    it('the column is as high as the answers with the least of the text need, also where half the page is less', () => {
+        show([approval(1)]); drawnAgain();
+        expect(column().style.getPropertyValue('--toast-least')).toBe('156px');
+        expect(column().className).toContain('min-h-[min(100%-9rem,var(--toast-least,0px))]');
+    });
+    it('in a window with no room for both, the answers stand after the text and are pressed once it was read down to them', () => {
+        Object.assign(room, { high: 150, page: 280, card: 499, foot: 60 });
+        show([approval(1)]); later();
+        expect([card().hasAttribute('data-foot-flows'), top(), foot() > 150]).toEqual([true, 0, true]);
+        byPerson(0);
+        expect([foot(), allow()]).toEqual([90, true]);
+        for (const to of [-349, -230, -110, 0]) byPerson(to);
+        expect(allow()).toBe(false);
+        // CONTROL: with room for them they are at the edge.
+        room.page = 900; drawnAgain();
+        expect(card().hasAttribute('data-foot-flows')).toBe(false);
+    });
+});
+
+/** Never two scroll areas in each other (the reviewer, reading #1255): a card has none, whatever kind it is. */
+describe('no card scrolls in the column', () => {
+    const LONG = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');
+    const form: DeckItem = { ...approval(1, { id: 'q_form', agentId: 'a_gone', agentName: 'wren', title: 'Region' }), answer: { kind: 'form', fields: 1, questions: [{ header: 'Region', question: LONG, options: [{ label: 'The first' }, { label: 'The second' }] }] } };
+    const deploy = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [{ icon: 'plus', does: 'Make service', name: 'a', detail: null, price: 'No cost', short: 'No cost', destroys: false, also: [] }], price: 'Nothing more a month', sources: ['x'], pricesUrls: [], first: [], trial: null, why: 'The rules here.', type: ['a'] } as unknown as DeployPlanView;
+    it.each([
+        ['a long command', [approval(1, { title: LONG })], []],
+        ['a deployment plan', [{ ...approval(1), deploy } as DeckItem], []],
+        ['a notice of Genie’s', [notice(1, { why: LONG, detail: LONG } as Partial<DeckItem>)], []],
+        ['a question', [form], []],
+        ['an alert that stays', [], [{ id: 'alert_1', title: 'kai', body: LONG, stays: true }]],
+    ] as const)('%s', (_what, items, alerts) => {
+        show(items, { alerts: alerts as readonly AlertToast[] });
+        for (const open_ of all('[data-approval-show-all], [data-action="deck-expand"]')) act(() => { open_.click(); });
+        const column = q('[data-toast-column]')!, scrolls = [column, ...column.querySelectorAll('*')].filter((e) => /(^|\s)overflow(-y)?-(auto|scroll)(\s|$)/.test(e.getAttribute('class') ?? ''));
+        expect(open()).toHaveLength(1);
+        expect(scrolls).toEqual([column]);
+        // Its answers stay at the lower edge; an alert has its button beside its words.
+        if (items.length > 0) expect(q('[data-toast-corner]')!.querySelector('[data-card-foot], [data-question-foot]')!.classList.contains('sticky')).toBe(true);
     });
 });

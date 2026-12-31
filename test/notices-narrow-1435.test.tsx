@@ -267,30 +267,31 @@ describe('a press is for what the person saw', () => {
 
 describe('an opened card has its buttons in view', () => {
     const LONG = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');
-    /** Whether `e` lies in something of its card that scrolls. */
+    /** Whether `e` lies in something of its card that scrolls: the column alone does (Tynn #1744). */
     const scrolls = (e: Element, card: Element): boolean => { for (let at = e.parentElement; at && at !== card; at = at.parentElement) if (/overflow-y-auto/.test(at.className)) return true; return false; };
 
-    it('an approval, all of it shown: what is asked scrolls, the answers do not, and the card has a height', () => {
+    it('an approval, all of it shown: what is asked scrolls with the column, and the answers stay at its lower edge', () => {
         show([approval(1, { title: LONG })]);
         act(() => { q('[data-approval-show-all]')!.click(); });
         const card = q('[data-approval-toast]')!;
-        expect(card.className).toMatch(/max-h-\[/);
-        expect(scrolls(q('[data-approval-question]')!, card)).toBe(true);
-        expect(scrolls(q('[data-approval-option="allow"]')!, card)).toBe(false);
-        expect(q('[data-approval-body]')!.className).toContain('min-h-0');
+        expect(card.className).not.toMatch(/max-h-|overflow/);
+        expect(scrolls(q('[data-approval-question]')!, card)).toBe(false);
+        const foot = q('[data-approval-option="allow"]')!.closest('.sticky')!;
+        expect([foot.classList.contains('bottom-0'), foot.contains(q('[data-approval-question]'))]).toEqual([true, false]);
     });
 
-    it('a notice of Genie’s, opened: why, its lines and its detail scroll; its buttons come after them and do not', () => {
+    it('a notice of Genie’s, opened: why, its lines and its detail scroll with the column; its buttons come after them and stay', () => {
         show([notice(1, { why: 'Because.', detail: LONG, lines: [{ label: 'One', text: 'thing' }] })]);
         act(() => { q('[data-action="deck-expand"]')!.click(); });
         const card = q('[data-notice-toast]')!, button = q('[data-notice-toast] [data-approval-option="yes"]')!;
-        expect(card.className).toMatch(/max-h-\[/);
+        const foot = button.closest('.sticky')!;
+        expect(card.className).not.toMatch(/max-h-|overflow/);
         for (const part of ['[data-deck-why]', '[data-deck-line]', '[data-deck-detail]']) {
             const at = q(part)!;
-            expect(scrolls(at, card), part).toBe(true);
+            expect([scrolls(at, card), foot.contains(at)], part).toEqual([false, false]);
             expect(at.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING, part).toBeTruthy();
         }
-        expect(scrolls(button, card)).toBe(false);
+        expect(foot.classList.contains('bottom-0')).toBe(true);
     });
 });
 
@@ -310,7 +311,7 @@ describe('a question with a form, in a card', () => {
         for (const part of ['[data-action="deck-submit"]', '[data-question-remaining="2"]', '[data-question-refusal]']) expect(foot()!.querySelector(part), part).not.toBeNull();
         expect(foot()!.querySelector('[data-deck-question]')).toBeNull();
         // A field reached with the keyboard is not left under it.
-        expect(q('[data-notice-toast="q_form"]')!.className).toContain('scroll-pb-');
+        expect(q('[data-toast-column]')!.style.scrollPaddingBottom).toMatch(/px$/);
     });
 
     it('CONTROL: where a form has the page to itself its buttons follow the questions', () => {
