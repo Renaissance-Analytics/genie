@@ -93,7 +93,7 @@ describe('the line that says where it is', () => {
         show([agent(1), yours(2), ...many(3, 6)]);
         expect(line()?.dataset['sentPlace'], '10 of its 100 px are left').toBe('above');
         top = 160;
-        show([agent(1), yours(2), ...many(3, 6)]);
+        act(() => { box.querySelector('[data-chat-scroll]')!.dispatchEvent(new Event('scroll', { bubbles: true })); });
         expect(line(), '40 px are left').toBeNull();
     });
     it('one at a time: a newer message than the one refused is the one it is about', async () => {

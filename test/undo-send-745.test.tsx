@@ -169,7 +169,9 @@ describe('the chat composer (ChatFlyout)', () => {
     it('CONTROL: to an idle agent, it goes at once', async () => {
         const onSend = vi.fn(async () => ({ kind: 'sent' as const }));
         const submit = composer(false, onSend);
+        // The box is empty at the press (Tynn #1718); the message goes in the same moment, with no window to wait out.
         await submit('hello', []);
+        await new Promise((r) => setTimeout(r, 0));
         expect(onSend).toHaveBeenCalledTimes(1);
     });
 });
@@ -200,6 +202,6 @@ describe('wiring', () => {
         const shell = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8');
         expect(shell).toMatch(/<ChatFlyout[\s\S]*?\bbusy=\{chatSession\?\.running === true && chatSession\.turnState === 'working'\}/);
         const flyout = readFileSync(new URL('../src/renderer/components/ChatFlyout.tsx', import.meta.url), 'utf8');
-        expect(flyout).toContain('withSends<ChatThreadMessage>(thread, held)');
+        expect(flyout).toContain('withSends<ChatThreadMessage>(thread, mine)');
     });
 });
