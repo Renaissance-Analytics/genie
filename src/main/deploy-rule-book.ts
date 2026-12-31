@@ -41,7 +41,7 @@ export function deployRuleBook(file: string, audit: Pick<DeployAudit, 'append'>)
     /** Null: it is there and cannot be read. */
     const read = (): Kept[] | null => {
         let text: string;
-        try { text = readFileSync(file, 'utf8'); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null; }
+        try { text = readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; return null; }
         try {
             const { rules } = JSON.parse(text) as { rules?: unknown };
             if (!Array.isArray(rules)) return null;
