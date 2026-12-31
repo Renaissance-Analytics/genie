@@ -361,9 +361,12 @@ describe('an agent on such an account', () => {
         it('taken back, it never goes', async () => {
             await over();
             expect(await host.resolvePrompt(record.id, id, 'discard')).toEqual({ ok: true });
+            // Out of the chat at once, not only with the next start.
+            await vi.waitFor(() => { expect(mine()).toEqual([]); }, slow);
             await restart();
             await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
-            expect([await arrived(), mine()]).toEqual([0, []]);
+            expect(await arrived()).toBe(0);
+            await vi.waitFor(() => { expect(mine()).toEqual([]); }, slow);
         }, 30_000);
         it('until then the chat says what is true: it waits for the start, and is not the person’s to send', async () => {
             await over();
