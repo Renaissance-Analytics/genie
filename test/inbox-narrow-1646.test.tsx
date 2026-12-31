@@ -24,10 +24,10 @@ const mail: ThreadMail[] = ['atlas', 'wren'].map((who, n) => ({ seq: n + 1, id: 
 const ATLAS = pairKey('human', 'agent_atlas'), WREN = pairKey('human', 'agent_wren'), row = (key: string) => `[data-inbox-thread="${key}"]`;
 const inbox = { unread: mail as never, peers: ['atlas', 'wren'].map((name) => ({ address: `orbit:claude:agent_${name}`, agentId: `agent_${name}`, name, reachable: true })), recent: [], threads: inboxThreads(mail, (id) => id.replace('agent_', '')), uncollected: 0 };
 /** The flyout, whose address follows what is pressed in it. */
-async function open(value: string) {
+async function open(value: string, all: ThreadMail[] = mail) {
     const went: (string | null)[] = [];
     const draw = (at: string | null): void => { root.render(
-        <InboxFlyout value={at} inbox={inbox} loadThread={async (req) => ({ key: req.key ?? pairKey('human', mail.find((m) => m.id === req.messageId)!.from), messages: mail.filter((m) => pairKey(m.from, m.to) === (req.key ?? ATLAS)) as never, more: false, limit: 50, focus: null })}
+        <InboxFlyout value={at} inbox={{ ...inbox, threads: inboxThreads(all, (id) => id.replace('agent_', '')) }} loadThread={async (req) => ({ key: req.key ?? pairKey('human', mail.find((m) => m.id === req.messageId)!.from), messages: mail.filter((m) => pairKey(m.from, m.to) === (req.key ?? ATLAS)) as never, more: false, limit: 50, focus: null })}
             searchThread={async (key, query) => ({ key, query, hits: [], total: 0 })} loadQuestion={async () => null} send={async () => {}} attachment={async () => null} markAllRead={() => {}} deleteThread={() => {}} onNavigate={(to) => { went.push(to); draw(to); }} />); };
     await act(async () => { draw(value); });
     return went;
@@ -66,6 +66,19 @@ describe('the AgentInbox in a narrow window', () => {
     it('a name that is too long is cut and can still be read whole, in the list and in the thread', async () => {
         await open(ATLAS);
         for (const sel of [`${row(ATLAS)} [data-thread-name]`, `${THREAD} [data-thread-name]`]) expect([find(sel)!.title, find(sel)!.className.split(' ').includes('truncate')]).toEqual(['atlas', true]);
+    });
+    it('a thread of two agents: each name is cut by itself, so both and the arrow are always there, in the list and in the thread', async () => {
+        const both = pairKey('agent_atlas', 'agent_wren'); await open(both, [...mail, { ...mail[0]!, seq: 3, id: 'msg_both', to: 'agent_wren' }]);
+        for (const sel of [`${row(both)} [data-thread-name]`, `${THREAD} [data-thread-name]`]) {
+            const name = find(sel)!, parts = [...name.children].map((e) => [e.textContent, e.className.split(' ').includes('truncate')]);
+            expect([name.title, name.textContent, parts]).toEqual(['atlas ⇄ wren', 'atlas ⇄ wren', [['atlas', true], [' ⇄ ', false], ['wren', true]]]);
+            // A short name keeps its width and the long one has the rest; both long, each has half.
+            expect(name.className.split(' ')).toEqual(expect.arrayContaining(['grid', 'min-w-0', 'grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)]']));
+        }
+    });
+    it('what can be pressed looks like it: no bare words or icons in its bars', async () => {
+        await open(ATLAS);
+        for (const action of ['inbox-mark-all-read', 'inbox-sort', 'inbox-delete-thread', 'attach-files']) expect([action, find(`[data-action="${action}"]`)!.className.split(' ').includes('border')]).toEqual([action, true]);
     });
     it('lies over the whole chat, whose edge to drag reaches into the page: no strip of it takes a press meant for the inbox', async () => {
         const layer = (el: Element) => { const z = el.className.split(' ').find((c) => /^z-[0-9]+$/.test(c)); return z === undefined ? null : Number(z.slice(2)); };

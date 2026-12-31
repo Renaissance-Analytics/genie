@@ -71,6 +71,11 @@ const look = (p) => p.evaluate(() => {
         if (!(top && (e.contains(top) || top.contains(e)))) wrong.push(`${named(e)}: covered at ${Math.round(b.left + b.width / 2)},${Math.round(b.top + b.height / 2)} by ${top ? `${top.outerHTML.slice(0, 160)} in ${top.parentElement?.outerHTML.slice(0, 160)}` : 'nothing'}`);
     }
     for (const e of [flyout, list, pane, ...flyout.querySelectorAll('[data-inbox-messages], [data-inbox-threads] ul, [data-inbox-message]')]) if (seen(e) && e.scrollWidth > e.clientWidth + 1) wrong.push(`${Object.keys(e.dataset)[0]}: ${e.scrollWidth} in ${e.clientWidth}`);
+    // Of a thread between two agents both names and the arrow are there: a name is whole, or has room for some of it.
+    for (const e of flyout.querySelectorAll('[data-thread-name]')) if (seen(e) && e.title.includes(' ⇄ ')) {
+        const box = e.getBoundingClientRect(), parts = [...e.children].map((x) => ({ x, b: x.getBoundingClientRect() }));
+        if (parts.length !== 3 || parts.some(({ x, b }, i) => b.right > box.right + 1 || b.width < (i === 1 ? 10 : Math.min(60, x.scrollWidth - 1)))) wrong.push(`${e.title}: ${parts.length === 3 ? parts.map(({ b }) => Math.round(b.width)).join(', ') : 'one text'} in ${Math.round(box.width)}`);
+    }
     if (document.documentElement.scrollWidth > window.innerWidth) wrong.push('the page scrolls sideways');
     const wide = (e) => (seen(e) ? Math.round(e.getBoundingClientRect().width) : 0);
     return { flyout: Math.round(box.width), list: wide(list), thread: wide(pane), message: wide(document.querySelector('[data-inbox-message]')), wrong };
