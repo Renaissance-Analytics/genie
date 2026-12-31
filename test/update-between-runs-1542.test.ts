@@ -660,6 +660,20 @@ describe('one that the person started again while a restart of several agents is
         expect([g.of(atlas.id).length, g.host.startedIds().includes(atlas.id)]).toEqual([2, false]);
     });
 
+    it('a start of Genie’s that is refused does not forget the Stop: the next one is refused too', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        g.host.stop(atlas.id, { again: true });
+        const again = g.host.againTry(atlas.id);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        const careless = () => g.host.start(g.find(atlas.id)!, dir, { why: 'keepalive' });
+        expect([careless(), careless()]).toEqual([1, 2].map(() => ({ ok: false, reason: 'atlas was stopped before it started.' })));
+        again.over();
+        expect(g.of(atlas.id)).toHaveLength(1);
+    });
+
     it('a Stop in its next restart holds, and the end of the first one does not undo it', async () => {
         const { g, old } = await startedAgain();
         g.host.stop(atlas.id, { again: true });
