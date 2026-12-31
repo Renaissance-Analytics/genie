@@ -485,6 +485,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'clipboard-ipc.ts': [1, LOOKED],
     'codex-config-off.ts': [1, LOOKED],
     'composer-tool.ts': [1, BOTH],
+    // Package files, read to see who uses what (Tynn #1442): one that cannot be read is named, and its member is asked.
+    'council-uses-host.ts': [1, TOLD],
     'doctor-data.ts': [1, LOOKED],
     'doctor-run.ts': [1, LOOKED],
     'doctor.ts': [2, OWN],

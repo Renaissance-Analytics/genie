@@ -84,7 +84,8 @@ export async function readUses(folder: string, limits: Partial<typeof LIMITS> = 
     // A workspace that holds repositories has work of its own in its top folder only; the rest is scratch, or a repository nobody registered.
     if (own.length && own.length === repos.length) {
         await walk('', 0);
-        for (const e of await readdir(join(root, 'repos'), { withFileTypes: true }).catch(() => [])) if (e.isDirectory()) await walk(`repos/${e.name}`, depth);
+        const beside = await readdir(join(root, 'repos'), { withFileTypes: true }).catch((error: unknown) => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unread('repos', NOT_READ); return []; });
+        for (const e of beside) if (e.isDirectory()) await walk(`repos/${e.name}`, depth);
     } else await walk('', depth);
     return all;
 }
