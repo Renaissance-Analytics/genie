@@ -9,10 +9,10 @@
  * WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; `state.mine` is what it lists for this account's own workstations.
  * `### reach-here <check>=PASS|FAIL`, then `### reach-here=`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { HOST_WORKSTATION, twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/reach-here');
@@ -67,7 +67,7 @@ const LIST = [
 ].map((w) => ({ status: 'active', connectable: true, is_local: true, source: 'owner', registered_by_you: true, ...w }));
 
 try {
-    const off = (d) => { const f = join(d.runtime, 'settings.json'); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), remote_access: false })); };
+    const off = (d) => { seedSettings(d.genieHome, { remote_access: false }); };
     const g = live = await twoGenies({ out: OUT, say, host: { seed: off } });
     g.state.mine = LIST; g.state.local = true;
     await g.host.start();
