@@ -25,7 +25,7 @@ const OUT = resolve(process.argv[2] ?? 'ci-out/lock-this-machine');
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
-const check = (ok, name, detail = '') => { console.log(`### lock-this-machine ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === undefined ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name); return ok; };
+const check = (ok, name, detail = '') => { console.log(`### lock-this-machine ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === undefined ? '' : `  ${String(detail).slice(0, 480)}`}`); if (!ok) failures.push(name === 'the-row-ran-to-its-end' ? `${name} (${String(detail).split('\n')[0]})` : name); return ok; };
 mkdirSync(OUT, { recursive: true });
 
 let live = null;
