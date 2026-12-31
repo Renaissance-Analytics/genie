@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path';
 import { codex, inbox, record, startAgent } from './agent-doors.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { Page, twoGenies, until } from './two-genies-relay.mjs';
-import { windowsAway } from './windows-away.mjs';
+import { drawn, inFront, windowsAway } from './windows-away.mjs';
 
 const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/message-stays'), PHONE_PORT = 9596;
 const ATLAS = `agent_${'17180001'.repeat(4)}`, BOLT = `agent_${'17180002'.repeat(4)}`, WREN = `agent_${'17180003'.repeat(4)}`, ROOK = `agent_${'17180004'.repeat(4)}`;
@@ -170,6 +170,11 @@ try {
     mail = setInterval(() => { if (under) return; under = true; posted += 1; inbox(WREN, { action: 'send', to: mailTo, text: words(3_000) }).then((r) => taken.push(r.ok === false ? `refused: ${r.error ?? r.reason}` : 'sent'), (e) => taken.push(`failed: ${e.message}`)).finally(() => { under = false; }); }, 1_500);
     check(Boolean(await until(() => taken.includes('sent'), 20_000, 200)), '0-CONTROL-the-mail-arrives', taken);
 
+    // What each frame shows is looked at, so there must be frames.
+    inFront(g.host.port, true, say);
+    const frames = await until(async () => { const n = await drawn(p); return n >= 10 ? n : null; }, 20_000);
+    check(Boolean(frames), '0-CONTROL-the-window-draws', { frames });
+
     // 1. TO AN AGENT AT WORK, the chat beside its page.
     const atlas = onDesktop(ATLAS), bolt = onDesktop(BOLT);
     await go(p, `#genie://agent/${ATLAS}?tab=stream`);
@@ -311,6 +316,9 @@ try {
     await picture('4-after-the-window-was-away');
 
     // 5. FROM ANOTHER COMPUTER: as it is; the link lost before the answer; and no link at all.
+    inFront(g.host.port, false, say);
+    const theirs = await until(async () => { const n = await drawn(remote); return n >= 10 ? n : null; }, 20_000);
+    check(Boolean(theirs), '5-CONTROL-the-window-of-the-other-computer-draws', { frames: theirs });
     await go(remote, `#genie://agent/${BOLT}?tab=stream`);
     if (!(await until(async () => (await remote.evaluate((s) => document.querySelectorAll(s).length, `${bolt.chat} [data-chat-message]`)) > 5, 60_000))) throw new Error('the other computer does not show the chat');
     await send(remote, 'Asked from another computer.', bolt);
