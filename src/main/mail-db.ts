@@ -150,16 +150,18 @@ export class MailDb {
             if (changes && fileMark(join(ports.dir, 'mail.json')) !== mark) throw new Error('mail.json was written meanwhile; it is read again');
             const aside = `${file}.damaged-${stamp(ports.now())}`;
             // WHAT THE PERSON IS TOLD (Tynn #1684), written before anything is changed. One that is there and whose file is not: a try that was
-            // cut off. mail.json is younger than the copy was since then, and has what was read then; so its time and its count stay.
+            // cut off. Its time of the copy stays: mail.json may be younger since. What it counted is in mail.json only when that was written
+            // after it; else the same messages were read again just now, and are counted once.
             const cut = pendingMailLost(ports.dir), taken = cut === null ? copyAt : cut.copyAt;
+            const had = cut === null ? 0 : cut.mark === mark ? cut.had ?? 0 : cut.more, all = had + more.added.length;
             try {
-                writeMailLost(ports.dir, { at: cut?.at ?? ports.now(), kept: basename(aside), copyAt: taken, more: (cut?.more ?? 0) + more.added.length });
+                writeMailLost(ports.dir, { at: cut?.at ?? ports.now(), kept: basename(aside), copyAt: taken, more: all, mark, had });
             } catch (failed) { ports.say(`that the mail database was damaged could not be written down for the person: ${(failed as Error).message}`); }
             if (changes) await ports.writeJson(more.next);
             setDbAside(file, aside);
             ports.say(`the mail database is damaged and was set aside as ${aside} (${(error as Error).message}); ${taken === null
                 ? `there was no copy of it, so the mail begins anew, with ${more.next.messages.length} messages that could still be read`
-                : `the mail is taken from its copy, and with it ${more.added.length} messages its copy did not have`}`);
+                : `the mail is taken from its copy, and with it ${all} messages its copy did not have`}`);
             return await MailDb.#move(file, ports);
         }
     }

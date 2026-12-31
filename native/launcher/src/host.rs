@@ -10,8 +10,8 @@ use std::time::Duration;
 /// How long a new host's start may stand still before it has written host.json and answered a hello (the spec's rollback
 /// bound, 60 s). Until Tynn #1153 it was the whole of its start.
 pub const HOST_READY: Duration = Duration::from_secs(60);
-/// How long a host has to go after `engine.shutdown`: above all its stop waits for at the longest, 160 s with a copy of the mail that a
-/// busy disk holds back (Tynn #1684).
+/// How long a host has to go after `engine.shutdown`: above the longest its stop waits for agents, a tool, the copy of the mail and the
+/// saves, 160 s together when a busy disk holds the copy back (Tynn #1684). Ending the processes and the hosting is not in those 160 s.
 pub const HOST_GONE: Duration = Duration::from_secs(180);
 
 /// `<data root>/runtime/host.json`, as genie-host writes it (`src/core/engine-protocol.ts` `HostRecord`).

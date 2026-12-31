@@ -104,6 +104,8 @@ export const MAIL_COPY_STANDS_MS = 15_000;
  */
 export const MAIL_COPY_BEGINS_MS = 60_000;
 export const MAIL_COPY_TELL_MS = 5_000;
+/** A stop the system asks for (SIGTERM, SIGINT) waits no longer than before #1684: AT_STOP in all, counted from the stop. */
+export const MAIL_COPY_SYSTEM_STOP: MailCopyStop = { beginsMs: MAIL_COPY_STANDS_MS, fromTheStop: true };
 const TELL_FIRST_MS = 1_000;
 const NOT_BEGUN = 'Saving a copy of the agents’ mail. On a busy disk this can take a minute.', BEGUN = 'Saving a copy of the agents’ mail.';
 /** The worker's step, for the log. */
@@ -130,6 +132,8 @@ export interface MailCopyPorts {
 
 export interface MailCopyStop {
     readonly beginsMs?: number;
+    /** The longest time in all counts from the stop itself, not from when the copy began: the system does not wait longer. */
+    readonly fromTheStop?: boolean;
     readonly tellMs?: number;
     /** The stop goes on waiting: `left` is a smaller number each time, and `words` are for the person. */
     readonly waiting?: (left: number, words: string) => void;
@@ -279,7 +283,7 @@ export class MailCopier {
     }
 
     /** The last copy, at a clean stop. What is not ready when its time is over is left as it was, and that is said. */
-    async stop(longestMs: number = MAIL_COPY_AT_STOP_MS, standsMs: number = MAIL_COPY_STANDS_MS, { beginsMs = MAIL_COPY_BEGINS_MS, tellMs = MAIL_COPY_TELL_MS, waiting }: MailCopyStop = {}): Promise<void> {
+    async stop(longestMs: number = MAIL_COPY_AT_STOP_MS, standsMs: number = MAIL_COPY_STANDS_MS, { beginsMs = MAIL_COPY_BEGINS_MS, fromTheStop = false, tellMs = MAIL_COPY_TELL_MS, waiting }: MailCopyStop = {}): Promise<void> {
         this.#stopped = true;
         if (this.#timer) clearTimeout(this.#timer);
         this.#timer = null;
@@ -292,16 +296,16 @@ export class MailCopier {
                 clearTimeout(timer);
                 // The first of a stop alone has that long to begin: one tried again, because another program holds the file, has what is left of the whole.
                 const now = performance.now(), starting = this.#worker !== null && !this.#begun, waits = starting && this.#firstBegun === null, step = STEPS[this.#step] ?? this.#step;
-                const begins = asked + beginsMs - now, all = (this.#firstBegun ?? asked) + longestMs - now, still = starting ? Infinity : this.#moved + standsMs - now;
+                const begins = asked + beginsMs - now, all = (fromTheStop ? asked : this.#firstBegun ?? asked) + longestMs - now, still = starting ? Infinity : this.#moved + standsMs - now;
                 if (waits && begins <= 0) return r(`had not begun within ${beginsMs} ms of the stop`);
-                if (!waits && all <= 0) return r(`was not ready within ${longestMs} ms of the stop, and was given up ${step}`);
+                if ((!waits || fromTheStop) && all <= 0) return r(`was not ready within ${longestMs} ms of the stop, and was given up ${step}`);
                 if (!waits && still <= 0) return r(`stood still for ${standsMs} ms at the stop, ${step}`);
                 if (waiting && now >= tell) {
                     tell = now + tellMs;
-                    left = Math.max(0, Math.min(left - 1, Math.ceil((waits ? begins + longestMs : all) / tellMs)));
+                    left = Math.max(0, Math.min(left - 1, Math.ceil((waits && !fromTheStop ? begins + longestMs : all) / tellMs)));
                     waiting(left, waits ? NOT_BEGUN : BEGUN);
                 }
-                timer = setTimeout(look, Math.max(1, Math.min(waits ? begins : Math.min(all, still), waiting ? tell - now : Infinity)));
+                timer = setTimeout(look, Math.max(1, Math.min(waits ? (fromTheStop ? Math.min(begins, all) : begins) : Math.min(all, still), waiting ? tell - now : Infinity)));
             };
             this.#look = look;
             look();

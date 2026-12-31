@@ -103,7 +103,7 @@ import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAle
 import { StalledTurnBook } from '../core/hung-call.js';
 import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { mailLostDeckItem } from '../core/mail-lost.js';
-import { MAIL_COPY_STANDS_MS } from './mail-copy.js';
+import { MAIL_COPY_SYSTEM_STOP } from './mail-copy.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
@@ -4745,8 +4745,8 @@ async function main(): Promise<void> {
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
             // A step of its own: on a slow disk its copy takes a while, and the launcher ends a host that stands still in one (Tynn #1577).
             stopping.step('mail');
-            // It says that it goes on while it waits (Tynn #1684). One the system asks for waits for a copy that has not begun no longer than for one that stands still.
-            await own.inbox.close(undefined, undefined, { waiting: (left, words) => stopping.step('mail', left, words), ...(why === 'SIGTERM' || why === 'SIGINT' ? { beginsMs: MAIL_COPY_STANDS_MS } : {}) });
+            // It says that it goes on while it waits (Tynn #1684). One the system asks for waits no longer than before, counted from the stop.
+            await own.inbox.close(undefined, undefined, { waiting: (left, words) => stopping.step('mail', left, words), ...(why === 'SIGTERM' || why === 'SIGINT' ? MAIL_COPY_SYSTEM_STOP : {}) });
             // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
             stopping.step('saves');
             const unsaved = await savesSettled(SAVES_ON_STOP_MS);
