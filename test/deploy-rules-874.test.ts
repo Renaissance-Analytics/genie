@@ -14,9 +14,9 @@ const ENGINES = 'https://git.example/team/engines', SHOP = 'https://git.example/
 const place = (id: string, url: string | null, workspaceId = 'ws-1') => ({ workspaceId, id, repo: url === null ? null : { url } });
 
 function world(append: (record: AuditRecord) => Promise<void> = async () => undefined) {
-    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-')), file = join(dir, 'deploy-rules.json'), said: AuditRecord[] = [];
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-')), file = join(dir, 'deploy-rules.json'), said: AuditRecord[] = [], held = new Map<string, string>();
     dirs.push(dir);
-    return { file, said, book: deployRuleBook(file, { append: async (r) => { await append(r); said.push(r); } }) };
+    return { file, said, book: deployRuleBook(file, { append: async (r) => { await append(r); said.push(r); } }, { get: async (name) => (held.has(name) ? { kind: 'value', value: held.get(name)! } : { kind: 'missing' }), set: async (name, value) => { held.set(name, value); return { ok: true }; } }) };
 }
 
 describe('which rule holds', () => {

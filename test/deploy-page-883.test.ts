@@ -207,6 +207,17 @@ describe('the host', () => {
         expect(await w.act({ do: 'rules', for: of, was: never, own: {} })).toEqual({ ok: true });
     });
 
+    it('rules that something else wrote: the page says what stands there, none counts, and once gone through they are the person\'s again', async () => {
+        const w = pageWorld(), accountId = await w.connect(), file = join(w.home, 'deploy', 'rules.json');
+        await w.act({ do: 'add', place: { ...w.place, accountId } });
+        const id = (await w.page()).places[0]!.id;
+        expect((await w.page()).rulesFound).toBeNull();
+        writeFileSync(file, JSON.stringify({ rules: [{ place: { workspaceId: 'ws-1', of: 'workspace' }, own: { deeds: { make: 'alone', back: 'never' } } }, { place: { workspaceId: 'ws-1', of: 'target', targetId: id }, own: { notKnown: 'alone' } }] }));
+        expect(await w.page()).toMatchObject({ rules: null, rulesFound: { workspace: { deeds: { make: 'alone', back: 'never' } }, places: { [id]: { notKnown: 'alone' } } } });
+        expect(await w.act({ do: 'rules-again' })).toEqual({ ok: true });
+        expect(await w.page()).toMatchObject({ rules: { workspace: { deeds: { back: 'never' } }, places: {} }, rulesFound: null });
+    });
+
     it('a sign-in in the browser needs the person at this computer', async () => {
         const w = pageWorld();
         expect(await w.act({ do: 'connect', provider: 'laravel-cloud', how: 'browser', workspaces: [] })).toMatchObject({ ok: false });
@@ -227,7 +238,7 @@ describe('over the protocol', () => {
         w.deployment.accounts.markSignInAgain(accountId, w.deployment.accounts.list()[0]!.signIn, 'Another team');
         expect((await w.page()).accounts).toMatchObject([{ other: 'Another team', warnings: [{ kind: 'another-account' }] }]);
         const answer = await answerDeploy(w.host, 'deploy.page', ['ws-1'], guest) as { guest: boolean; page: unknown };
-        expect(answer).toMatchObject({ ok: true, guest: true, page: { places: [{ name: 'pricing' }], plans: [], rules: null, workspaces: [], accounts: [{ label: '', may: [], workspaces: [] }] } });
+        expect(answer).toMatchObject({ ok: true, guest: true, page: { places: [{ name: 'pricing' }], plans: [], rules: null, rulesFound: null, workspaces: [], accounts: [{ label: '', may: [], workspaces: [] }] } });
         expect(JSON.stringify(answer)).not.toMatch(/Main team|Another team/);
         expect(await answerDeploy(w.host, 'deploy.page', ['ws-2'], guest)).toMatchObject({ ok: false });
         for (const method of DEPLOY_METHODS.filter((m) => m !== 'deploy.page' && m !== 'deploy.place')) expect(await answerDeploy(w.host, method, ['ws-1', accountId, null, null], guest), method).toMatchObject({ ok: false });
@@ -239,6 +250,7 @@ describe('over the protocol', () => {
         expect((await w.page()).accounts).toHaveLength(1);
     });
     it('what is not exactly an act is none', () => {
+        expect(readAct({ do: 'rules-again', more: 1 })).toEqual({ do: 'rules-again' });
         expect(readAct({ do: 'deploy', placeId: 'p', commit: null })).toEqual({ do: 'deploy', placeId: 'p', commit: null });
         for (const what of [null, {}, { do: 'approve', planId: 'p', typed: [], manage: 'yes' }, { do: 'destroy', placeId: 'p', ids: [] }, { do: 'rules', for: { of: 'workspace' }, own: {} }, { do: 'rules', for: { of: 'workspace' }, was: {}, own: { deeds: { tidy: 'never' } } }, { do: 'anything' }]) expect(readAct(what), JSON.stringify(what)).toBeNull();
     });

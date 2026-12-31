@@ -18,7 +18,7 @@ const placeOf = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', acco
 const rulesOf = (over: Partial<PageRules> = {}): PageRules => ({ workspace: {}, repos: {}, places: {}, ...over });
 const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
     places: [placeOf(), placeOf({ id: 'p-2', name: 'mail', repo: null })], accounts: [], plans: [], ended: [], providers: [], workspaces: [], connecting: null, problem: null,
-    repos: [{ name: 'engines', url: ENGINES, branch: 'main' }, { name: 'shop', url: SHOP, branch: 'main' }, { name: 'notes', url: null, branch: null }], rules: rulesOf(), ...over,
+    repos: [{ name: 'engines', url: ENGINES, branch: 'main' }, { name: 'shop', url: SHOP, branch: 'main' }, { name: 'notes', url: null, branch: null }], rules: rulesOf(), rulesFound: null, ...over,
 });
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -39,11 +39,12 @@ const chooseFor = (value: string) => act(async () => {
 
 const CHANGED = 'These rules were changed somewhere else just now.';
 /** A host that keeps what it is told, as the real one does: only when `was` is what it has, and the page comes back before the answer. `answer`: only when the test says so. */
-function world(first: DeployPage, start: RulesOf, { slow = false, looking = false, no = null as string | null } = {}) {
+function world(first: DeployPage, start: RulesOf, { slow = false, looking = false, no = null as string | null, kept = rulesOf() } = {}) {
     let page = first, answer: () => void = () => undefined;
     const draw = () => root.render(<OnlyLookProvider reason={looking ? 'This window only looks.' : null}><DeployRules page={page} start={start} act={onAct} /></OnlyLookProvider>);
     const keep = (what: DeployAct): Acted => {
         if (no !== null) return { ok: false, reason: no };
+        if (what.do === 'rules-again') page = { ...page, rules: kept, rulesFound: null };
         if (what.do === 'rules' && page.rules) {
             expect(readOwnRules(what.own)).not.toBeNull();
             const { for: of, was, own } = what, { rules } = page;
@@ -250,6 +251,41 @@ describe('the page', () => {
         world(pageOf({ places: [placeOf({ managed: { since: Date.UTC(2026, 11, 5, 12), by: 'you' } })], rules: rulesOf({ places: { 'p-1': { deeds: { destroy: 'never' } } } }) }), PLACE, { looking: true });
         expect([row('destroy').textContent!.includes('Never'), host.querySelectorAll('[role="radio"], input, [data-action="rule-wider"], [data-action="stop-managing"]').length]).toEqual([true, 0]);
     });
+});
+
+describe('rules that Genie cannot tell the person set', () => {
+    const FOUND = rulesOf({ workspace: { deeds: { destroy: 'alone', back: 'never' } }, places: { 'p-1': { over: { amount: { amount: '500', currency: 'USD' }, then: 'ask' } } } }), KEPT = rulesOf({ workspace: { deeds: { back: 'never' } } });
+    const doubted = pageOf({ rules: null, rulesFound: FOUND });
+    const again = () => [...host.querySelectorAll('[data-rule-again]')];
+
+    it('says that none of them counts, with one button, and offers no change', () => {
+        world(doubted, WORKSPACE);
+        expect([host.querySelector('[data-rules-doubted]')!.textContent, host.querySelector('[data-rules-unread]'), host.querySelectorAll('button').length, host.querySelectorAll('[role="radio"], select, input').length]).toEqual([expect.stringContaining('agents ask you for everything'), null, 1, 0]);
+    });
+    it('gone through: each that lets agents do more is asked for again, with what can happen; until then it holds nothing', async () => {
+        const w = world(doubted, WORKSPACE, { kept: KEPT });
+        await click(button('rules-again'));
+        expect(w.sent()).toEqual([{ do: 'rules-again' }]);
+        expect(again().map((one) => one.textContent)).toEqual([expect.stringContaining(LOOSER_WORDS.destroy), expect.stringContaining('$500.00')]);
+        expect([again()[0]!.textContent!.includes('The whole workspace'), again()[1]!.textContent!.includes('pricing, Production'), shown('destroy'), shown('back')]).toEqual([true, true, 'Ask me', 'Never']);
+        await click(button('again-allow', again()[0]));
+        expect([w.sent().at(-1), shown('destroy'), again().length]).toEqual([{ do: 'rules', for: WORKSPACE, own: { deeds: { back: 'never', destroy: 'alone' } } }, 'Alone', 1]);
+        await click(button('again-leave', again()[0]));
+        expect([w.sent().length, again().length, host.querySelector('[data-rules-again]')]).toEqual([2, 0, null]);
+    });
+    it('one that was refused stays, and says why', async () => {
+        const w = world(doubted, WORKSPACE, { kept: KEPT });
+        await click(button('rules-again'));
+        w.elsewhere({ ...KEPT, workspace: { deeds: { back: 'never', first: 'never' } } });
+        await click(button('again-allow', again()[0]));
+        expect([again().length, again()[0]!.querySelector('[role="alert"]')!.textContent]).toEqual([2, `Not saved. ${CHANGED}`]);
+    });
+    it('that could not be gone through says why, and nothing is offered', async () => {
+        world(doubted, WORKSPACE, { no: 'The keychain is locked.' });
+        await click(button('rules-again'));
+        expect([host.querySelector('[role="alert"]')!.textContent, again().length]).toEqual(['Not saved. The keychain is locked.', 0]);
+    });
+    it('a window that only looks has nothing to press', () => { world(doubted, WORKSPACE, { looking: true }); expect(host.querySelectorAll('button').length).toBe(0); });
 });
 
 describe('a service that was there before Genie', () => {
