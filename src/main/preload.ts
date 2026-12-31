@@ -69,6 +69,8 @@ const bridge: PreloadBridge = {
         // Take over from another machine (Tynn #529 part A): this machine's Take Over window on that host's terminal.
         openTakeOver: (url, terminalId, ticket, name, route) => ipcRenderer.invoke('genie:remote-takeover-open', url, terminalId, ticket, name, route) as Promise<{ ok: true } | { ok: false; reason: string }>,
         takeOverTicket: () => ipcRenderer.invoke('genie:takeover-ticket') as Promise<string | null>,
+        // Whether THIS window's connection is over for good and it says why: then signing out does not close it (Tynn #1587).
+        connectionOver: (over) => { ipcRenderer.send('genie:remote-connection-over', over); },
         // Main asks THIS remote window to reconnect (its connection dropped and the person pressed Open; M0 finding 2).
         onReconnectAsked: (listener) => {
             const handler = () => listener();

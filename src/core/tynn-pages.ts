@@ -117,7 +117,9 @@ export interface Release {
     readonly number: string | null;
     readonly title: string;
     readonly description: string | null;
-    /** YYYY-MM-DD, as tynn.ai's card shows it. */
+    /** When it shipped, the full time: the window makes the day of it, in its reader's time zone. A host of an older Genie sends `date` alone. */
+    readonly releasedAt?: string | null | undefined;
+    /** The day in UTC, for the window of an older Genie. */
     readonly date: string | null;
     readonly pr: string | null;
     readonly sliceCount: number;
@@ -191,6 +193,7 @@ export function parseReleases(json: unknown): ReleasesView | null {
             number: str(r.number),
             title: str(r.title) ?? '',
             description: str(r.description),
+            releasedAt: at,
             date: at === null ? null : at.slice(0, 10),
             pr: str(r.pr_id),
             sliceCount,

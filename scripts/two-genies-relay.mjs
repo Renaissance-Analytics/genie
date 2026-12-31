@@ -13,6 +13,7 @@
  *   const remote = await g.connect();                 the viewer's window of the host, let in at the host's own screen; or
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
+ *   g.host.signInCode()                              a code for a new sign-in to the stand-in Tynn, good once
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
@@ -28,7 +29,7 @@
  * STAND_IN_TAILSCALE, when a row sets it, is the program those processes run where Genie looks for tailscale.exe.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
@@ -252,7 +253,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
     const state = { grant, seconds: 900, active: true, minted: 0, enrolled: new Map(), unknown: new Set() };
 
     // ── TYNN ──
-    const people = new Map();
+    const people = new Map(), codes = new Map();
     const thumbprint = (k) => createHash('sha256').update(`{"crv":"${k.crv}","kty":"${k.kty}","x":"${k.x}"}`, 'utf8').digest('base64url');
     const mint = (person, pop) => {
         state.minted += 1;
@@ -276,6 +277,14 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             const anyone = await open?.(req.method, path);
             if (anyone) return reply(anyone[0], anyone[1]);
             const auth = String(req.headers.authorization ?? '');
+            // A sign-in code (`side.signInCode()`), good once: who it is for, and the sign-in this computer keeps from now on.
+            const code = /(?:^|;)[ ]*genie_token=([A-Za-z0-9]{64})/.exec(String(req.headers.cookie ?? ''))?.[1];
+            if (path === '/api/v1/me' && auth === '' && codes.has(code)) {
+                const { person: who, pairing } = codes.get(code);
+                codes.delete(code); people.set(pairing, who);
+                return reply(200, { id: who.id, name: who.name, email: who.email, pairing_token: pairing, pairing_scopes: SCOPES });
+            }
+            if (path === '/api/v1/pairing-token' && req.method === 'DELETE' && people.delete(auth.replace(/^Bearer /, ''))) return reply(200, { revoked: true });
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
             if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
@@ -377,6 +386,12 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 return me.page;
             },
             targets,
+            /** What Tynn's page shows after a sign-in: the code this side's person types, for a new sign-in of this computer. */
+            signInCode() {
+                const code = randomBytes(32).toString('hex'), n = String(codes.size + people.size).padStart(2, '0');
+                codes.set(code, { person: { ...person, side: name }, pairing: `gpk_01ARZ3NDEKTSV4RRFFQ69G5F${n}.${randomBytes(32).toString('hex')}` });
+                return code;
+            },
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
             async restart() {
