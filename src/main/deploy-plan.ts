@@ -115,7 +115,7 @@ function deedOf(step: PlanStep, target: DeployTarget): Deed {
     }
 }
 
-const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known' };
+const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known or may be stale' };
 
 const FOUND = 'This service was there already, and Genie does not manage it.';
 
