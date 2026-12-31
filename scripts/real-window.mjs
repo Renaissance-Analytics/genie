@@ -42,9 +42,12 @@ export function sizer({ page, main, screen, win = WIN, settle = (ms) => new Prom
     const size = async (width, height = 900) => {
         if (!screen || screen.width < width || screen.height < height) { given.add(width); await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); return; }
         await page.send('Emulation.clearDeviceMetricsOverride');
-        if (await main.evaluate(SIZE, width, height) === null) throw new Error('Genie shows no window: one started with `windowsHide` stays hidden');
         let now = 0;
-        for (let i = 0; i < 50; i++) { now = await page.evaluate(() => window.innerWidth); if (now === width) { real.add(width); return; } await settle(100); }
+        for (let i = 0; i < 50; i++) {
+            // Asked again each second: right after the screen has changed Windows may still hold the window to the size it had.
+            if (i % 10 === 0 && await main.evaluate(SIZE, width, height) === null) throw new Error('Genie shows no window: one started with `windowsHide` stays hidden');
+            now = await page.evaluate(() => window.innerWidth); if (now === width) { real.add(width); return; } await settle(100);
+        }
         throw new Error(`the window is ${now} wide, not ${width}`);
     };
     const list = (widths) => [...widths].sort((a, b) => b - a).join(', ') || 'none';

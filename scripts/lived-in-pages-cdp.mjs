@@ -45,6 +45,7 @@ async function finish() {
 
 try {
     seedLivedIn(h);
+    const screen = screenFor(1920, 1080);
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'lived-in' });
     const { cdp, inspector } = await attach({ port: PORT, inspect: INSPECT, label: 'lived-in' });
     const callsIn = (at) => async (fn, ...args) => {
@@ -77,7 +78,7 @@ try {
         let was = null;
         await until(async () => { const now = await page(() => (document.querySelector('main') ?? document.body).innerText.replace(/[0-9]+/g, '#').length); const same = now === was; was = now; return same; }, 6_000, 350);
     }
-    const sized = sizer({ page: { send: (method, params) => cdp.send(method, params), evaluate: page }, main: { evaluate: callsIn(inspector) }, screen: screenFor(1920, 1080) });
+    const sized = sizer({ page: { send: (method, params) => cdp.send(method, params), evaluate: page }, main: { evaluate: callsIn(inspector) }, screen });
     const size = async ([width, height]) => { await sized(width, height); await sleep(450); };
     async function look(to) {
         await page((theme) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: theme }).then(() => true), to);
