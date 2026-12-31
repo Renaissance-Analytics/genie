@@ -185,7 +185,9 @@ describe('the capability table', () => {
         // 237 with an API key for an account (Tynn #1452): a write, for the host's owner alone.
         expect(capabilityOf('accounts.keepKey')).toBe('write');
         // 239 with what is pinned for the person (Tynn #1611): `pins.list` (a read) and `pins.act` (a write).
-        expect(REMOTE_METHODS.length).toBe(239);
+        // 243 with the model servers a person added (Tynn #1610): the list is a read; saving, trying and the presses are writes.
+        expect(REMOTE_METHODS.length).toBe(243);
+        for (const [m, is] of [['modelServers.list', 'read'], ['modelServers.save', 'write'], ['modelServers.try', 'write'], ['modelServers.act', 'write']] as const) expect(capabilityOf(m)).toBe(is);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);
