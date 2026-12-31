@@ -4,7 +4,7 @@ import { sumMoney } from '../core/deploy-estimate.js';
 import { CLOUD_NAMES, deployPlanView } from '../core/deploy-view.js';
 import { secretIn } from '../core/secret-scan.js';
 import { builtinToolDefinition, declareBuiltinTool, type BuiltinTool } from './builtin-tool.js';
-import type { AuditActor, DeployAudit } from './deploy-audit.js';
+import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import type { DeployDesk, Said } from './deploy-desk.js';
 import type { Want } from './deploy-provider.js';
 import type { Looked, Proposed } from './deploy-runner.js';
@@ -68,7 +68,7 @@ function refusal(action: Action, args: Readonly<Record<string, unknown>>): strin
 }
 
 /** A name that says it is a secret, or a value that looks like one. */
-const isSecret = (name: string, value: string): boolean => /secret|token|passw|pass$|pwd|credential|_key$|^key$|dsn/i.test(name) || secretIn(`${name}=${value}`) !== null || secretIn(value) !== null;
+const isSecret = (name: string, value: string): boolean => /secret|token|passw|pass$|pwd|credential|_key$|^key$|dsn/i.test(name) || secretIn(`${name}=${value}`) !== null || secretIn(value) !== null || redactSecrets(value, []) !== value;
 
 type Wanted = { readonly want: Want; readonly values: Readonly<Record<string, string>> };
 /** `want`: `{destroy: [ids]}`, `{commit}` or what the service is to be. */
@@ -120,9 +120,9 @@ export function deployTools(deps: DeployToolDeps): Registration[] {
         };
     };
 
-    async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<object>> {
+    async function act(caller: Caller, by: AuditActor, action: Action, args: Readonly<Record<string, any>>): Promise<Said<Record<string, unknown>>> {
         const ws = caller.workspaceId;
-        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<object>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
+        const propose = async (target: string, { want, values }: Wanted, hash?: string): Promise<Said<Record<string, unknown>>> => ({ ok: true, ...ended(await desk.propose(ws, target, want, by, values, hash)) });
         switch (action) {
             case 'accounts': return { ok: true, accounts: desk.accounts(ws).map((a) => ({ ...a, provider: CLOUD_NAMES[a.provider] })) };
             case 'targets': return { ok: true, targets: desk.targets(ws).map((t) => {
