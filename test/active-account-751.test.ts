@@ -168,7 +168,7 @@ describe('R1: the host resolves the ACTIVE account for launches, probes, Take Ov
         expect(source('src/main/session-accounts.ts')).toContain('activeAccount: (provider) => (isAcpProvider(provider) ? accounts.activeFor(provider) : null)');
         expect(host).not.toContain('providerAccount: provider =>'); // the window's account read is retired (Tynn #896, 2b-3)
         expect(host).toContain('realListModels(provider, accounts.activeFor(provider))');
-        expect(host).toContain('checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider))');
+        expect(host).toContain('checkProviderHealth(provider, realProviderHealthPorts(signal === undefined ? execFileRunner : (binary, args, options) => execFileRunner(binary, args, { ...options, signal })), accounts.activeFor(provider))');
         expect(host).not.toContain('accounts.defaultFor(');
     });
     it('Take Over opens the provider’s active account, not an agent’s', () => {
