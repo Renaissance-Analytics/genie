@@ -103,12 +103,10 @@ describe('Tynn #754: a shutdown inside the restore keeps the agents still waitin
         expect([...e.sessions.keys()].map(e.nameOf)).toEqual(['a']);
 
         // The updater's second attempt: genie-host's drain over the same Store, then every session ends.
+        const who = { agents: () => e.registry.listAgents(), probe: (id: AgentId) => (e.sessions.has(id) ? { running: true, turnState: 'idle', inTurn: false } : null) };
         const drain = hostDrainAgents({
-            agents: () => e.registry.listAgents(),
-            probe: (id) => (e.sessions.has(id) ? { running: true, turnState: 'idle', inTurn: false } : null),
-            readPending: async () => ({ running: await e.store.readRunningAtQuit(), interrupted: await e.store.readInterruptedAtQuit() }),
-            writeRunningAtQuit: (ids) => e.store.writeRunningAtQuit(ids),
-            writeInterruptedAtQuit: (ids) => e.store.writeInterruptedAtQuit(ids),
+            ...who,
+            record: () => e.store.atQuitStep((lists) => recordShutdown({ ...who, ...lists })),
             stopAll: async () => { e.sessions.clear(); },
         });
         await drain.stopAll();

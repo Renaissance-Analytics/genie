@@ -12,11 +12,13 @@ import { StationLater, StationRefused, type StationLink } from './cross-station-
  * refusal (a host still booting, a disk error, a lock) and anything else (the link dropped, no answer) is an Error worth a
  * retry; `later` is such a one for its message alone, a {@link StationLater} (the review of #2180, finding 1: a booting host's "carries no mail" settled the message as refused forever).
  */
-export async function stationLinkOver(transport: ClientTransport, options: { label: string; timeoutMs?: number; build?: string | null }): Promise<StationLink> {
+export async function stationLinkOver(transport: ClientTransport & { closedBecause?(): string | null }, options: { label: string; timeoutMs?: number; build?: string | null }): Promise<StationLink> {
     const timeoutMs = options.timeoutMs ?? 20_000;
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
     let nextId = 0;
     let closed = false;
+    /** The other host's words for the end, when it had some (Tynn #1587). */
+    const ended = () => transport.closedBecause?.() ?? 'the connection to that workstation closed';
     let welcomed: ((ok: true) => void) | null = null;
     let failed: ((e: Error) => void) | null = null;
     const endAll = (why: string) => {
@@ -51,7 +53,7 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
             else p.reject(new Error(m.reason));
         }
     });
-    const offClose = transport.onClose(() => endAll('the connection to that workstation closed'));
+    const offClose = transport.onClose(() => endAll(ended()));
     await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => { reject(new Error('that workstation did not answer')); transport.close(); }, timeoutMs);
         welcomed = () => { clearTimeout(timer); welcomed = null; failed = null; resolve(); };
@@ -61,7 +63,7 @@ export async function stationLinkOver(transport: ClientTransport, options: { lab
     }).catch((error: unknown) => { offMessage(); offClose(); throw error; });
     return {
         call(method: CrossStationMethod, arg: unknown): Promise<unknown> {
-            if (closed) return Promise.reject(new Error('the connection to that workstation closed'));
+            if (closed) return Promise.reject(new Error(ended()));
             const id = ++nextId;
             return new Promise((resolve, reject) => {
                 const timer = setTimeout(() => { pending.delete(id); reject(new Error('that workstation did not answer the call')); }, timeoutMs);
