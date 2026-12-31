@@ -232,19 +232,22 @@ try {
         };
         requestAnimationFrame(tick); return true;
     }, genie1.id, mine.id);
-    for (const [n, label, was, end] of [['5c', 'Stop', 'running', 'exited'], ['5d', 'Start', 'exited', 'running']]) {
+    // Beside the open chat, and in two narrower windows.
+    for (const [width, at] of [[1280, ''], [1000, '-1000'], [480, '-480']]) for (const [n, label, was, end] of [[`5c${at}`, 'Stop', 'running', 'exited'], [`5d${at}`, 'Start', 'exited', 'running']]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false }); await sleep(800);
         // A look is under way when it is pressed: Docker says that the other one changed.
         docker('restart', '-t', '1', OWN);
         const pressed = await page.evaluate((s, l) => { window.__still.begin(); const b = document.querySelector(`[data-service="${s}"] button[aria-label="${l}"]`); b?.click(); return Boolean(b); }, genie1.id, label);
-        await sleep(1_800); await shot(`4-services-${label.toLowerCase()}-pressed`);
+        await sleep(1_800); await shot(`4-services-${label.toLowerCase()}-pressed${at}`);
         await wait(async () => (await stateOf(genie1.id)) === end, 30_000, 50);
-        await sleep(5_000); await shot(`4-services-${label.toLowerCase()}-through`);
+        await sleep(5_000); await shot(`4-services-${label.toLowerCase()}-through${at}`);
         const seen = await page.evaluate(() => { const { frames, states, tops } = window.__still; return { frames, states, tops }; });
         const names = seen.states.map((s) => s.split(',')[0]), left = names.findIndex((s) => s !== was);
         check(n, pressed && left > 0 && names.at(-1) === end && !names.slice(left).includes(was) && docker('container', 'inspect', '--format', '{{.State.Status}}', GENIE1).out === end,
             `${label}: the row ends as Docker has it, and never goes back`, seen.states);
         check(`${n}b`, seen.frames > 30 && seen.tops.length === 1 && seen.tops[0] !== '', `${label}: the next service's buttons stay where they are in every frame`, { frames: seen.frames, tops: seen.tops });
     }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
     writeFileSync(join(bin, 'docker'), quick);
 
     // 2. DOCKER STOPPED: one button, which starts it.

@@ -51,8 +51,8 @@ describe('the Services tab', () => {
         const stopping = row({ status: 'reading', before: 'running', note: 'Genie is reading this service’s state.' });
         // One word in a badge as wide as the others: with two in a wider one the row broke into two lines beside the chat.
         const badge = (html: string, word: string) => new RegExp(`<[^>]*class="([^"]*)"[^>]*>${word}<`).exec(html)?.[1]?.split(' ').filter((c) => c.startsWith('min-w-')) ?? 'no such badge';
-        expect(badge(stopping, 'reading')).toHaveLength(1);
-        for (const status of ['running', 'exited']) expect(badge(row({ status }), status), status).toEqual(badge(stopping, 'reading'));
+        expect(badge(stopping, 'checking')).toHaveLength(1);
+        for (const status of ['running', 'exited']) expect(badge(row({ status }), status), status).toEqual(badge(stopping, 'checking'));
         expect(stopping).not.toContain('state unknown');
         // Its sentence is on the badge, for the pointer and a screen reader: a line of its own made the row taller while it was
         // read, and the next service's Stop moved away under the pointer.
