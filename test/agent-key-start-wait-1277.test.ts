@@ -158,7 +158,7 @@ describe('the key it started on is refused later', () => {
                 stop: () => { said.push('stopped'); return true; }, ended: async () => ({ verified: true, ended: 1 }) as never,
                 start: async () => { await begin(); return { ok: true }; }, deliverOwed: async () => 0,
             },
-            record: () => atlas, threadOf: () => 'thread-1', cwdFor: () => workspace,
+            record: () => ({ ...atlas, threadId: 'thread-1' }), cwdFor: () => workspace,
         });
         await begin();
         expect(runs).toEqual([{ tools: ['tynn'], note: null }]);
