@@ -16,8 +16,9 @@ const spelled = (path: string): string[] => [JSON.stringify(path).slice(1, -1), 
 
 async function heldBy(original: string, copy: string, size: number, roots: { original: string; copy: string }): Promise<boolean> {
     const [a, b] = [await open(original, 'r'), await open(copy, 'r')];
-    let same = true;
+    let same = true, large = false;
     try {
+        large = (await a.stat()).size > 2 * CHUNK;
         const places = size > SAMPLE_OVER ? [0, Math.floor(size / 2), size - CHUNK] : Array.from({ length: Math.ceil(size / CHUNK) }, (_, i) => i * CHUNK);
         const one = Buffer.alloc(CHUNK), two = Buffer.alloc(CHUNK);
         for (const at of places) {
@@ -26,7 +27,7 @@ async function heldBy(original: string, copy: string, size: number, roots: { ori
             if ((had < got || !one.subarray(0, got).equals(left)) && !zeros(left)) { same = false; break; }
         }
     } finally { await a.close(); await b.close(); }
-    if (same || size > CHUNK) return same;
+    if (same || large || size > CHUNK) return same;
     // The move writes the new folder's name into some small files (git's pointers): the same file once that is read as the old one.
     const was = await readFile(original, 'utf8');
     let now = await readFile(copy, 'utf8');
