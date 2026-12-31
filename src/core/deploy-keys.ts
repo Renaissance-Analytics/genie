@@ -46,7 +46,7 @@ export function keyLines(keys: KeysRead | undefined): string[] {
     const found = keys.found.filter((k) => !k.own);
     return [
         ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${quote(k.file)}, line ${k.line}: looks like ${k.what}`),
-        ...(keys.unread ?? []).map((n) => `Not looked through: ${quote(n.file)}, ${n.what}`),
-        ...(keys.unreadMany ? [`Not looked through: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
+        ...(keys.unread ?? []).map((n) => `Not looked through for keys: ${quote(n.file)}, ${n.what}`),
+        ...(keys.unreadMany ? [`Not looked through for keys: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
     ];
 }
