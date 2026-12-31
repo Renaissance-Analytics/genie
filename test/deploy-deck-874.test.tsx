@@ -75,6 +75,16 @@ describe('what looks like a key (Tynn #876)', () => {
     it('CONTROL: nothing found, nothing said', () => { expect(renderToStaticMarkup(view(withKeys(undefined)))).not.toContain('data-deploy-keys'); });
 });
 
+describe('why the person must look first (Tynn #883)', () => {
+    const REASON = 'Genie does not know how that deploy ended. Look at the provider first.', item: DeckItem = { ...deck([step('destroy', { kind: 'app', name: 'web', providerId: 'app-1' }, costs('-5'))]).item(), why: REASON };
+    it.each([[true, 'in a notice'], [false, 'on its row']])('stands beside what is lost and the answers, and scrolls away with nothing (bounded %s, %s)', (bounded) => {
+        const html = renderToStaticMarkup(view(item, { bounded })), at = (part: string) => html.indexOf(part);
+        expect(html.split(REASON)).toHaveLength(2);
+        expect(at('data-deploy-answer') < at('data-deploy-said') && at('data-deploy-said') < at('data-deploy-destroys') && at('data-deploy-destroys') < at('data-approval-option')).toBe(true);
+    });
+    it('CONTROL: without a reason there is no such line', () => { expect(renderToStaticMarkup(view({ ...item, why: null }, { bounded: true }))).not.toContain('data-deploy-said'); });
+});
+
 describe('a service that was there already (Tynn #875)', () => {
     const COMMIT = '4f2a91c0'.repeat(5), again = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))], want = { kind: 'deploy', commit: COMMIT } as const, there = { adopted: true, managed: false };
     it('the card says both: what is done now, and that Genie manages it from now on with what that allows', () => {
