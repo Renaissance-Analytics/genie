@@ -1,0 +1,103 @@
+import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
+import { planPriceWords, estimateOf, sourceWords, stepPriceShort, stepPriceWords, type StepPrice } from './deploy-estimate.js';
+
+/**
+ * A DEPLOYMENT PLAN AS THE PERSON READS IT (Tynn #874): the same on the Deck, in a notice, on the phone and on the Deployment tab. Pure, and
+ * in words, so no window works anything out again. It holds no secret: a plan has none (main/deploy-runner.ts).
+ */
+
+/** Its own prefix on the Deck: the approval queue holds none of these, so nothing that resolves that queue can approve a plan. */
+export const DEPLOY_DECK_PREFIX = 'deploy_';
+export const DEPLOY_APPROVE = 'approve';
+export const DEPLOY_REJECT = 'reject';
+
+export { CLOUD_NAMES, type CloudName };
+
+export interface DeployStepView {
+    readonly icon: string;
+    /** "Make database". */
+    readonly does: string;
+    readonly name: string;
+    readonly detail: string | null;
+    /** "$15.00 more a month"; and `short`, "+ $15.00". */
+    readonly price: string;
+    readonly short: string;
+    readonly destroys: boolean;
+    /** What goes with it, and what else it brings about. */
+    readonly also: readonly string[];
+}
+export interface DeployPlanView {
+    readonly provider: CloudName;
+    readonly account: string;
+    readonly service: string;
+    readonly environment: string | null;
+    readonly steps: readonly DeployStepView[];
+    /** All of it on the bill. */
+    readonly price: string;
+    /** Where the prices are from, and of when. */
+    readonly sources: readonly string[];
+    readonly pricesUrls: readonly string[];
+    /** What only the person can do, at the provider's page. */
+    readonly first: readonly { readonly what: string; readonly pageUrl: string }[];
+    /** What the provider's own trial run said. */
+    readonly trial: string | null;
+    /** Why it waits. */
+    readonly why: string;
+    /** The names to type before it can be approved: data that would be lost. */
+    readonly type: readonly string[];
+}
+
+/** What of a step is read here; main/deploy-provider.ts `ProviderStep` has more. */
+interface StepRead {
+    readonly kind: 'create' | 'update' | 'destroy' | 'deploy' | 'rollback' | 'set-env' | 'set-budget';
+    readonly resource: { readonly kind: string; readonly name: string };
+    readonly detail?: string;
+    readonly loses?: string;
+    readonly alsoMeans?: readonly string[];
+    readonly price: StepPrice;
+}
+export interface DeployPlanRead {
+    readonly target: { readonly provider: CloudName; readonly account: string; readonly service: string; readonly environment: string | null; readonly deployedBefore: boolean };
+    readonly steps: readonly StepRead[];
+    readonly first: DeployPlanView['first'];
+    readonly trial: string | null;
+    readonly why: string;
+    readonly type: readonly string[];
+}
+
+const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: string]>> = {
+    create: ['plus', 'Make'], update: ['settings', 'Change'], destroy: ['trash-2', 'Destroy'], deploy: ['rocket', 'Deploy'],
+    rollback: ['undo-2', 'Go back to an older version of'], 'set-env': ['key-round', 'Set'], 'set-budget': ['gauge', 'Set a budget for'],
+};
+/** A deploy and a variable say what they are by themselves. */
+const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
+
+export function deployPlanView({ target, steps, first, trial, why, type }: DeployPlanRead, now: number): DeployPlanView {
+    const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now);
+    return {
+        provider: target.provider, account: target.account, service: target.service, environment: target.environment,
+        steps: steps.map(({ kind, resource, detail, loses, alsoMeans, price }) => ({
+            icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
+            price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
+        })),
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type,
+    };
+}
+
+/** One line for all of it. `who`: null is the person. `cleansUp`: 'unknown' when nobody knows how that deploy ended. */
+export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | 'steps'>, who: string | null, cleansUp: boolean | 'unknown'): string {
+    const { service, environment, deployedBefore } = target, [only] = steps, one = steps.length === 1 && only ? only.kind : null;
+    if (cleansUp) return `Clean up after the ${cleansUp === 'unknown' ? '' : 'failed '}deploy of ${service}`;
+    const does = steps.every((step) => step.kind === 'destroy') ? `destroy ${steps.map((step) => step.resource.name).join(', ')}`
+        : one === 'deploy' ? `deploy ${service} ${deployedBefore ? 'again' : 'for the first time'}`
+        : one === 'rollback' ? `put an older version of ${service} live`
+        : `change ${service}${environment === null ? '' : `, ${environment}`}`;
+    return who === null ? `${does[0]!.toUpperCase()}${does.slice(1)}` : `${who} wants to ${does}`;
+}
+
+/** Each step in one line, for what draws no card of a plan: a window of an older Genie, a notice of the system. */
+export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
+    ...view.steps.map((step) => ({ text: [`${step.does} ${step.name}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
+    { text: [view.price, ...view.sources].join('. ') },
+    { text: view.why },
+];

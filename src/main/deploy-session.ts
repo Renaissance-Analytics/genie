@@ -13,10 +13,12 @@ import { ProviderProblem, type Applied, type ApplyPorts, type ConnectHow, type F
  * - WITH WHAT: the sign-in is added here. A new one (a refresh token works once) is kept, and read back, before it is used, and one account
  *   opens one at a time. Each new opening is asked who it is before anything else goes out with it: it has to be the account it was
  *   connected as.
- * - WHAT COMES OUT: a failure's words never hold the sign-in, what a request was signed with, or a value the step was given.
+ * - WHAT COMES OUT: the sign-in, what a request was signed with, and the values the step was given are taken out of a failure's words. A text
+ *   that the provider spells in a way of its own is not known.
  * - A DEPLOY HOOK'S LINK is a credential too. Only the approved step that deploys its target gets to see it, and only the host's own check
  *   lets it out: that link, with the approved commit, once. A request is judged by its address, whatever its method and whatever it is
  *   called.
+ * - A LOG FILE'S ADDRESS is one as well, at a host nobody publishes. It is read only when the provider gave exactly it in this same call.
  */
 
 /** Where an account's sign-in is kept: the OS keychain, or memory while it is being connected. */
@@ -29,9 +31,11 @@ export interface SessionPorts {
     readonly run: (ask: ProgramAsk) => Promise<Reply<Ran>>;
     /** Deletes the folder in which the provider's program kept this sign-in. False: it is still there. */
     readonly leave?: (signIn: string) => Promise<boolean>;
-    /** This machine's own key for `mark`; it never leaves the host. */
-    readonly markKey: string;
+    /** This machine's own key for `mark`; it never leaves the host. It is asked for once, before the first call. */
+    readonly markKey: string | (() => Promise<string>);
     readonly timeoutMs?: number;
+    /** Reads a log file at a public address, without a sign-in. */
+    readonly logFile?: (address: string, signal: AbortSignal) => Promise<{ readonly text: string; readonly cut: boolean } | null>;
 }
 
 /** So much of an answer is read, and no more: an API's answer, not a download. */
@@ -44,6 +48,7 @@ const NEARLY_OVER_MS = 60_000;
 const SIGN_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization']);
 
 const NOT_UNDERSTOOD = 'The provider answered in a way Genie does not know. Try again later. If it stays so, update Genie.';
+const LOOK_FIRST = 'Look there whether the change was made, before you try again.';
 const STOPPED = 'It was stopped before it was sent. There is nothing to do.';
 
 const failure = (why: Failure['why'], reason: string): Failure => ({ ok: false, why, reason });
@@ -70,12 +75,13 @@ function isRead(adapter: Pick<ProviderAdapter, 'reads'>, request: HttpRequest): 
 }
 
 /** Why this request may not go out, or null. Judged on what would be sent, not on what the adapter says of it. */
-export function refusalOf(adapter: Pick<ProviderAdapter, 'hosts' | 'reads'>, request: HttpRequest, applying: boolean): string | null {
+/** `signingIn`: the way that opens, makes or ends a sign-in has it in hand, and may send it itself. */
+export function refusalOf(adapter: Pick<ProviderAdapter, 'hosts' | 'reads'>, request: HttpRequest, applying: boolean, signingIn = false): string | null {
     let url: URL;
     try { url = new URL(request.url); } catch { return 'it has no address'; }
     if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return 'its address is not plain https';
     if (!adapter.hosts.some((h) => hostFits(url.hostname, h))) return `${url.hostname} is not one of the provider's hosts`;
-    if (Object.keys(request.headers ?? {}).some((h) => SIGN_HEADERS.has(h.toLowerCase()))) return 'the sign-in is added by Genie, not by the adapter';
+    if (!signingIn && Object.keys(request.headers ?? {}).some((h) => SIGN_HEADERS.has(h.toLowerCase()))) return 'the sign-in is added by Genie, not by the adapter';
     const method = request.method.toUpperCase();
     if (applying || isRead(adapter, request)) return null;
     if (request.ownRight) return 'a link with its own right may only be used to change something in an approved step';
@@ -94,6 +100,23 @@ async function textOf(answer: Response): Promise<string> {
         parts.push(value);
     }
     return Buffer.concat(parts).toString('utf8');
+}
+
+/** Whether this text stands as a whole in an answer. */
+function isIn(answer: string, text: string): boolean {
+    const has = (value: unknown): boolean => value === text || (value !== null && typeof value === 'object' && Object.values(value).some(has));
+    try { return has(JSON.parse(answer)); } catch { return false; }
+}
+
+/** What one call has seen. `links`: what is a credential and may not be shown. `branchAt`: the newest commit of the approved branch, once it was asked. */
+interface Seen { readonly links: Set<string>; wrote: boolean; branchAt: string | null }
+
+/** The repository and branch of an approved step that builds the newest commit, at a provider that takes none. */
+function branchOf(step: ProviderStep | null): { readonly url: string; readonly branch: string } | null | 'not-understood' {
+    const wanted = step?.with;
+    if (wanted === null || typeof wanted !== 'object' || !('repo' in wanted)) return null;
+    const repo = wanted.repo as { url?: unknown; branch?: unknown } | null;
+    return typeof repo?.url === 'string' && typeof repo.branch === 'string' && repo.branch !== '' ? { url: repo.url, branch: repo.branch } : 'not-understood';
 }
 
 /** The answer without the hook's link, and the links that were in it. What is not JSON holds no field. */
@@ -125,7 +148,7 @@ function hookFits(request: HttpRequest, link: string, commitIn: string, commit: 
 }
 
 /** The link, and the parts of it that a provider could quote alone. */
-function hookTexts(link: string, id: string | undefined): string[] {
+function linkTexts(link: string, id: string | undefined): string[] {
     let url: URL;
     try { url = new URL(link); } catch { return [link]; }
     return [link, `${url.pathname}${url.search}`, ...[...url.pathname.split('/'), ...url.searchParams.values()].filter((part) => part.length >= 16 && part !== id)];
@@ -146,16 +169,18 @@ function withoutWord(text: string, word: string): string {
     return parts.slice(1).reduce((out, part, i) => out + (inWord(parts[i]!.at(-1)) || inWord(part[0]) ? word : REDACTED) + part, parts[0]!);
 }
 
-/** Without the values, however the provider spells them. A short one (a port, "true") is only taken out where it stands as a word. */
-function withoutValues(text: string, given: ReadonlySet<string>): string {
-    const long = new Set<string>();
-    let out = text;
+/**
+ * Without the values, however the provider spells them, and without what else is `known`: all at once and the longest first, before anything is
+ * cut by its shape, so none is left in part. A short value (a port, "true") is only taken out where it stands as a word, and last.
+ */
+function withoutValues(text: string, given: ReadonlySet<string>, known: readonly string[]): string {
+    const long = new Set<string>(known), short: string[] = [];
     for (const value of given) {
-        if (value.length < 8) { if (value !== '') out = withoutWord(out, value); continue; }
+        if (value.length < 8) { if (value !== '') short.push(value); continue; }
         const inAddress = new URLSearchParams({ v: value }).toString().slice(2);
         for (const form of [value, JSON.stringify(value).slice(1, -1), inAddress, inAddress.replaceAll('+', '%20'), Buffer.from(value).toString('base64'), ...value.split(/\r?\n/).filter((line) => line.length >= 16)]) long.add(form);
     }
-    return String(redactSecrets(out, longestFirst([...long])));
+    return short.reduce(withoutWord, String(redactSecrets(text, longestFirst([...long]))));
 }
 
 /** Waits for it no longer than the signal lets it. What goes on by itself then holds nobody. */
@@ -175,9 +200,9 @@ function until<T>(work: Promise<T>, signal: AbortSignal, reason: string): Promis
  */
 export interface AccountHandle { readonly accountId: string; readonly how: ConnectHow; readonly signIn: string; readonly identity: AccountIdentity | null; readonly kept: KeptSignIn }
 
-/** What one call has met. `own`: the hook's link of the step's target. `links`: every hook's link. `signs`: what was signed with. */
-interface Seen { readonly own: Set<string>; readonly links: Set<string>; readonly signs: Set<string>; wrote: boolean }
-const nothingSeen = (): Seen => ({ own: new Set(), links: new Set(), signs: new Set(), wrote: false });
+/** What one call has met. `own`: the hook's link of the step's target, or a log file's address. `links`: every hook's link. `signs`: what was signed with. */
+interface Seen { /** The newest commit of the approved branch, once it was asked. */ branchAt: string | null; readonly own: Set<string>; readonly links: Set<string>; readonly signs: Set<string>; wrote: boolean }
+const nothingSeen = (): Seen => ({ branchAt: null, own: new Set(), links: new Set(), signs: new Set(), wrote: false });
 interface Opening { readonly opened: Promise<OpenSignIn>; readonly over: AbortController; readonly accountId: string; readonly how: ConnectHow; waiting: number }
 
 export class ProviderSessions {
@@ -186,11 +211,24 @@ export class ProviderSessions {
     readonly #open = new Map<string, { readonly signIn: string; readonly opened: OpenSignIn }>();
     readonly #opening = new Map<string, Opening>();
     /** Counts what was forgotten: one that was being opened then is not used after. */
+    #markKey: string | null = null;
+    #askedKey: Promise<string> | null = null;
     readonly #forgotten = new Map<string, number>();
 
     constructor(ports: SessionPorts) {
         this.#ports = ports;
         this.#now = ports.now ?? Date.now;
+        if (typeof ports.markKey === 'string') this.#markKey = ports.markKey;
+    }
+
+    get now(): () => number { return this.#now; }
+
+    /** The way to the provider for signing in itself: nothing is added. It is a POST by its nature; where it goes is held to the same hosts. */
+    withoutSignIn(adapter: ProviderAdapter, signal: AbortSignal): SignInPorts['http'] {
+        return async (request) => {
+            const refusal = refusalOf(adapter, request, true, true);
+            return refusal === null ? this.#send(request, {}, signal, false) : stop('refused', `Genie did not send this: ${refusal}.`);
+        };
     }
 
     /** What was opened for this account is not used again: it was refused, or the account was connected anew or removed. */
@@ -208,32 +246,46 @@ export class ProviderSessions {
     /** Deletes what the provider's program kept of this sign-in in Genie's folder. False: it is still there. */
     async leave(signIn: string): Promise<boolean> { return await this.#ports.leave?.(signIn).catch(() => false) ?? false; }
 
+    /** The key for the marks is there. `mark` cannot work before. */
+    async ready(): Promise<void> {
+        const { markKey } = this.#ports;
+        if (this.#markKey === null && typeof markKey !== 'string') this.#markKey = await (this.#askedKey ??= markKey());
+    }
+
     /** The digest of an env var's value: the same value under the same name in the same account, and nothing else, gives the same mark. */
     mark(accountId: string, name: string, value: string): string {
-        return createHmac('sha256', this.#ports.markKey).update(JSON.stringify([accountId, name, value])).digest('hex');
+        if (this.#markKey === null) throw new Error('The key for the marks is not there yet.');
+        return createHmac('sha256', this.#markKey).update(JSON.stringify([accountId, name, value])).digest('hex');
     }
 
     /** For one call. `step`: the person approved exactly this one; null: nothing may be changed. */
     #session(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep | null, signal: AbortSignal, seen: Seen): ProviderSession {
-        const id = step?.resource.providerId, wanted = step?.with, commit = step?.kind === 'deploy' && wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined;
+        const id = step?.resource.providerId, wanted = step?.with, commit = wanted !== null && typeof wanted === 'object' && 'commit' in wanted ? wanted.commit : undefined, isDeploy = step?.kind === 'deploy';
+        const answers: string[] = [];
         let hookSent = false;
-        const isOwn = (request: HttpRequest): boolean => id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
+        const isOwn = (request: HttpRequest): boolean => isDeploy && id !== undefined && id !== '' && typeof commit === 'string' && request.method.toUpperCase() === 'GET' && !request.ownRight && new URL(request.url).pathname.split('/').at(-1) === encodeURIComponent(id);
         return {
             accountId: account.accountId, signal, now: this.#now,
             mark: (name, value) => this.mark(account.accountId, name, value),
+            granted: async () => (await this.#signedIn(adapter, account, signal)).granted ?? null,
+            logFile: async (address) => {
+                if (step !== null || !answers.some((text) => isIn(text, address))) return stop('refused', 'Genie did not read this: the provider did not give this address.');
+                seen.own.add(address);
+                return await this.#ports.logFile?.(address, signal).catch(() => null) ?? null;
+            },
             http: async (request) => {
                 const refusal = refusalOf(adapter, request, step !== null);
                 if (refusal !== null) return stop('refused', `Genie did not send this: ${refusal}.`);
                 const reads = isRead(adapter, request), at = placeOf(request.url);
                 if ((request.ownRight && !reads) || [...seen.links].some((link) => placeOf(link) === at)) {
                     const { hook } = adapter;
-                    if (!hook || hookSent || typeof commit !== 'string' || ![...seen.own].some((link) => hookFits(request, link, hook.commitIn, commit))) return stop('refused', 'Genie did not send this: it is not the deploy that was approved.');
+                    if (!hook || !isDeploy || hookSent || typeof commit !== 'string' || ![...seen.own].some((link) => hookFits(request, link, hook.commitIn, commit))) return stop('refused', 'Genie did not send this: it is not the deploy that was approved.');
                     hookSent = true;
                 }
-                const signed = request.ownRight ? {} : await until((await this.#signedIn(adapter, account, signal)).sign(request), signal, STOPPED);
-                for (const text of signTexts(signed)) seen.signs.add(text);
-                if (!reads) seen.wrote = true;
-                const answer = await this.#send(request, signed, signal, !reads);
+                if (!reads && branchOf(step) !== null && (typeof commit !== 'string' || seen.branchAt !== commit)) return stop('refused', 'Nothing was deployed: the branch is not at the commit that was approved.');
+                const opened = request.ownRight ? null : await this.#signedIn(adapter, account, signal);
+                const answer = await this.#out(adapter, account, opened, request, signal, seen.signs, () => { if (!reads) seen.wrote = true; }, !reads);
+                if (step === null) answers.push(answer.text);
                 if (!adapter.hook) return answer;
                 const { answer: clean, links } = withoutHook(answer, adapter.hook.field);
                 for (const link of links) seen.links.add(link);
@@ -253,10 +305,10 @@ export class ProviderSessions {
     async call<T extends object>(adapter: ProviderAdapter, account: AccountHandle, ask: (session: ProviderSession) => Promise<Reply<T>>, signal?: AbortSignal): Promise<Reply<T>> {
         const seen = nothingSeen();
         let reply: Reply<T>;
-        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, seen)); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
+        try { await this.ready(); reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, seen)); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
         if (reply.ok) return reply;
         if (reply.why === 'sign-in-again') this.forget(account.accountId);
-        return { ...reply, reason: String(redactSecrets(reply.reason, longestFirst([...seen.links, ...seen.signs, ...await this.#secrets(account)]))) };
+        return { ...reply, reason: String(redactSecrets(reply.reason, longestFirst([...[...seen.own].flatMap((link) => linkTexts(link, undefined)), ...seen.links, ...seen.signs, ...await this.#secrets(account)]))) };
     }
 
     /**
@@ -264,17 +316,25 @@ export class ProviderSessions {
      * the adapter fails on the way and something had been sent, nobody knows what was made, and it says so.
      */
     async apply(adapter: ProviderAdapter, account: AccountHandle, step: ProviderStep, ports: ApplyPorts, signal: AbortSignal): Promise<Applied> {
-        const seen = nothingSeen(), given = new Set<string>();
+        const seen = nothingSeen(), given = new Set<string>(), branch = branchOf(step);
+        const newestCommit: ApplyPorts['newestCommit'] = async (repo) => {
+            if (branch === null || branch === 'not-understood' || repo.url !== branch.url || repo.branch !== branch.branch) return failure('refused', 'This is not the branch that was approved.');
+            seen.branchAt = null;
+            const now = await ports.newestCommit(branch);
+            if (now.ok) seen.branchAt = now.commit;
+            return !now.ok && now.why === 'sign-in-again' ? failure('refused', 'Genie could not read the branch at the repository.') : now;
+        };
         let done: Applied;
-        try { done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, { ...ports, secret: async (name) => { const value = await ports.secret(name); given.add(value); return value; } }); } catch (error) {
-            done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', seen.wrote ? 'The provider answered in a way Genie does not know. Look there whether the change was made, before you try again.' : NOT_UNDERSTOOD)), made: seen.wrote ? 'unknown' : 'nothing' };
+        try { await this.ready(); done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, { ...ports, newestCommit, secret: async (name) => { const value = await ports.secret(name); given.add(value); return value; } }); } catch (error) {
+            done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', seen.wrote ? `The provider answered in a way Genie does not know. ${LOOK_FIRST}` : NOT_UNDERSTOOD)), made: seen.wrote ? 'unknown' : 'nothing' };
         }
         if (!done.ok && done.why === 'sign-in-again') this.forget(account.accountId);
-        const hidden = [...[...seen.own].flatMap((link) => hookTexts(link, step.resource.providerId)), ...seen.links, ...seen.signs];
-        const safe = redactSecrets(done, longestFirst([...hidden, ...await this.#secrets(account)])) as Applied;
+        const hidden = [...[...seen.own].flatMap((link) => linkTexts(link, step.resource.providerId)), ...seen.links, ...seen.signs, ...await this.#secrets(account)];
+        const safe = redactSecrets(done, longestFirst(hidden)) as Applied;
         // The values the step was given are taken out of the words alone: the name of what was made may well be one of them ("orders").
-        const words = (text: string): string => withoutValues(text, given), requestId = safe.requestId ? words(safe.requestId) : safe.requestId;
-        return safe.ok ? { ...safe, requestId: requestId ?? null, ...(safe.stays ? { stays: safe.stays.map(words) } : {}) } : { ...safe, reason: words(safe.reason), ...(requestId ? { requestId } : {}) };
+        const words = (text: string): string => withoutValues(text, given, hidden), requestId = done.requestId ? words(done.requestId) : done.requestId;
+        if (!done.ok) return { ...(safe as typeof done), reason: words(done.reason), ...(requestId ? { requestId } : {}) };
+        return { ...(safe as typeof done), requestId: requestId ?? null, ...(done.stays ? { stays: done.stays.map(words) } : {}) };
     }
 
     /** Every text of the sign-in that could turn up in a reason: the whole, and each text in it. */
@@ -319,16 +379,10 @@ export class ProviderSessions {
         if (!way) return stop('sign-in-again', 'Genie does not offer the way this account was connected any more. Connect it again.');
         const read = await account.kept.read();
         if (!read.ok) throw new ProviderProblem(read, false);
-        const place = way.how === 'tool' ? way.place : undefined;
         const ports: SignInPorts = {
             now: this.#now,
-            run: async (args, input) => (way.how !== 'tool' ? stop('refused', 'Genie did not run this: the account is not connected through a program.')
-                : until(this.#ports.run({ provider: adapter.provider, signIn: account.signIn, args, signal, ...(input === undefined ? {} : { input }), ...(place ? { place } : {}) }), signal, STOPPED)),
-            http: async (request) => {
-                // A renewal is a POST by its nature; where it goes is held to the same hosts.
-                const refusal = refusalOf(adapter, request, true);
-                return refusal === null ? this.#send(request, {}, signal, false) : stop('refused', `Genie did not send this: ${refusal}.`);
-            },
+            run: this.#program(adapter, account, signal),
+            http: this.withoutSignIn(adapter, signal),
         };
         const opened = await way.open(read.kept, ports);
         if (!opened.ok) throw new ProviderProblem(opened, false);
@@ -340,17 +394,40 @@ export class ProviderSessions {
         return opened;
     }
 
+    /** The provider's own program for this sign-in, no longer than the signal lets it. */
+    #program(adapter: ProviderAdapter, account: AccountHandle, signal: AbortSignal): SignInPorts['run'] {
+        const way = adapter.ways.find((w) => w.how === account.how), place = way?.how === 'tool' ? way.place : undefined;
+        return async (args, input) => (way?.how !== 'tool' ? stop('refused', 'Genie did not run this: the account is not connected through a program.')
+            : until(this.#ports.run({ provider: adapter.provider, signIn: account.signIn, args, signal, ...(input === undefined ? {} : { input }), ...(place ? { place } : {}) }), signal, STOPPED));
+    }
+
+    /**
+     * One request, signed here or sent by the provider's own program. `opened: null`: a link with its own right. `leaves`: it is about to
+     * go. When the program says no, the request had left: of a change nobody knows whether it was made.
+     */
+    async #out(adapter: ProviderAdapter, account: AccountHandle, opened: OpenSignIn | null, request: HttpRequest, signal: AbortSignal, signs: Set<string>, leaves: () => void, changes: boolean): Promise<HttpAnswer> {
+        if (opened?.send) {
+            leaves();
+            const reply = await until(opened.send(request, { run: this.#program(adapter, account, signal) }), signal, `It was stopped before the provider answered. ${changes ? LOOK_FIRST : 'There is nothing to do.'}`);
+            if (!reply.ok) throw new ProviderProblem(reply, true);
+            return reply.answer;
+        }
+        const signed = opened === null ? {} : await until(opened.sign(request), signal, STOPPED);
+        for (const text of signTexts(signed)) signs.add(text);
+        leaves();
+        return this.#send(request, signed, signal, changes);
+    }
+
     /** Whoever signed in anew where this sign-in comes from: nothing is read or changed in another account than the one that was connected. */
     async #isStill(adapter: ProviderAdapter, account: AccountHandle, was: AccountIdentity, opened: OpenSignIn, signal: AbortSignal): Promise<void> {
         const signs = new Set<string>();
         const session: ProviderSession = {
             accountId: account.accountId, signal, now: this.#now, mark: (name, value) => this.mark(account.accountId, name, value),
+            granted: async () => opened.granted ?? null, logFile: async () => null,
             http: async (request) => {
                 const refusal = refusalOf(adapter, request, false);
                 if (refusal !== null) return stop('refused', `Genie did not send this: ${refusal}.`);
-                const signed = request.ownRight ? {} : await opened.sign(request);
-                for (const text of signTexts(signed)) signs.add(text);
-                const answer = await this.#send(request, signed, signal, false);
+                const answer = await this.#out(adapter, account, request.ownRight ? null : opened, request, signal, signs, () => undefined, false);
                 return adapter.hook ? withoutHook(answer, adapter.hook.field).answer : answer;
             },
         };
@@ -371,7 +448,7 @@ export class ProviderSessions {
             return { status: answer.status, headers: Object.fromEntries(answer.headers), text: await textOf(answer) };
         } catch (error) {
             if (error instanceof ProviderProblem) throw error;
-            return stop('unreachable', `${signal.aborted ? 'It was stopped before the provider answered.' : 'The provider did not answer.'} ${changes ? 'Look there whether the change was made, before you try again.' : signal.aborted ? 'There is nothing to do.' : 'Check the internet connection and try again.'}`, true);
+            return stop('unreachable', `${signal.aborted ? 'It was stopped before the provider answered.' : 'The provider did not answer.'} ${changes ? LOOK_FIRST : signal.aborted ? 'There is nothing to do.' : 'Check the internet connection and try again.'}`, true);
         }
     }
 }
