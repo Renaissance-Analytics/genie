@@ -252,6 +252,21 @@ describe('saving while a load holds the server', () => {
         expect(a.names.size).toBe(2);
     });
 
+    it('the server is removed: the check ends and it is gone; while the turn of an agent waits behind the check it stays, and the check goes on', async () => {
+        const { one, r, host, load } = await loading();
+        await load(() => host.act({ kind: 'check', id: one.id, model: MODEL, second: false }));
+        const turns = r.beforeTurn(one.id, MODEL);
+        expect(await soon(host.act({ kind: 'remove', id: one.id }))).toMatchObject({ ok: false, reason: expect.stringContaining('works on') });
+        await new Promise((done) => { setTimeout(done, 50); });
+        expect(host.list().servers[0]!.checking).toMatchObject({ model: MODEL });
+        await host.act({ kind: 'stop', id: one.id }); fakes[0]!.hang = null;
+        const there = await turns; if (!there.ok) throw new Error('no room'); there.end();
+        fakes[0]!.loaded = []; fakes[0]!.asked = []; fakes[0]!.hang = /generate/;
+        await load(() => host.act({ kind: 'check', id: one.id, model: MODEL, second: false }));
+        expect(await soon(host.act({ kind: 'remove', id: one.id }))).toEqual({ ok: true, left: 0 });
+        expect(host.list()).toEqual({ servers: [] });
+    });
+
     it('it is the turn of an agent that loads: another address and removing it are refused at once', async () => {
         const { b, one, r, load } = await loading();
         await load(() => r.beforeTurn(one.id, MODEL));
