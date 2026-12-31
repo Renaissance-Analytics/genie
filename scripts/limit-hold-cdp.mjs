@@ -252,7 +252,7 @@ try {
     const CHIP = '[data-title-bar] [data-account-chip="claude"]', POP = '[data-account-popover="claude"]';
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await press(CHIP);
     await maybe('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
-    const weekRow = `${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`, tall = () => call((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), checked: document.querySelector(`${sel} [data-account-checked]`)?.textContent ?? null }; }, weekRow), rowWas = await tall();
+    const weekRow = `${POP} [data-account="${ROOMY}"] [data-account-window="7d"]`, tall = () => call((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), checked: document.querySelector(`${sel} [data-account-checked]`)?.textContent ?? null }; }, weekRow), rowWas = await maybe('the panel in its place', async () => { const r = await tall(); return r.top > 0 ? r : null; }, 10_000) ?? await tall();
     const readBefore = calls().filter((c) => c.probe && c.dir === roomyDir).length;
     await press(`${POP} [data-account="${ROOMY}"] [data-action="check-usage"]`);
     const probes = () => calls().filter((c) => c.probe && c.dir === roomyDir).length, probed = await maybe('Roomy is read again', async () => probes() > readBefore || null, 60_000);

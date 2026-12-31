@@ -197,6 +197,8 @@ try {
     const made = sizer({ page, main, screen: screenFor(1920, 1080) });
     const size = async (width) => { await made(width); await sleep(800); await page.evaluate(AT_REST); };
     const theme = async (look) => { await page.evaluate((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(100); await page.evaluate(AT_REST); };
+    /** A second more, and until enough frames were seen: a test machine without a graphics card draws few in a second. */
+    const watchOn = async () => { await sleep(1_000); await maybe('enough frames', () => page.evaluate(() => [window.__calm1643, ...Object.values(window.__held1643 ?? {})].every((s) => !s?.on || s.frames > 20)), 15_000); };
     /** Both widths, light and dark. `at`: what is looked at in each width. */
     const pictures = async (name, at) => {
         for (const width of [1440, 480]) {
@@ -293,7 +295,7 @@ try {
     const one = await maybe('atlas on Main', async () => runsOf(atlas).at(-1) === null, 60_000);
     check('C2b', one && runsOf(atlas).length === 2 && runsOf(vega).length === 1, 'Switch now there: atlas goes on on Main, in its own conversation, and vega is not touched', { atlas: runsOf(atlas), vega: runsOf(vega) });
     const calm = await maybe('its line', async () => { const t = await page.evaluate(TOP, CHAT); return t?.says.at(-1) === '· on Main' ? t : null; }, 60_000);
-    await sleep(1_000);
+    await watchOn();
     const heldChat = await page.evaluate(HELD, 'chat');
     check('C3', calm !== null && calm.second === null && calm.line.height === asked[480].line.height && heldChat.frames > 20 && heldChat.gone === 0 && heldChat.moved.length === 0, 'and in no frame did its status line or the conversation under it move', { ...heldChat, now: calm });
     await size(1440);
@@ -317,7 +319,7 @@ try {
     check('B4a', moved && runsOf(vega).length === 2 && runsOf(atlas).length === 2, 'Switch now: vega goes on on Main, in its own conversation', { atlas: runsOf(atlas), vega: runsOf(vega) });
     const after = await maybe('nobody follows', async () => { const t = await text(NEWS); return t !== null && !/follow/.test(t) ? t : null; }, 60_000);
     check('B4b', /^Back on Main: its 5-hour limit has reset[.]$/.test(after ?? ''), 'then it says only that it went back, with nothing to press', after);
-    await sleep(1_000);
+    await watchOn();
     const watched = await page.evaluate(WATCHED), heldOffer = await page.evaluate(HELD, 'offer');
     check('B4c', watched.frames > 20 && watched.line === 0 && watched.moved.length === 0, 'in no frame was there a line in the title bar, and nothing in it moved', watched);
     check('B5c', offered !== null && heldOffer.frames > 20 && heldOffer.gone === 0 && heldOffer.moved.length === 0, 'the news over it says less, and in no frame did Switch or Not now move', { at: offered, ...heldOffer });
@@ -401,7 +403,7 @@ try {
     const moves = await maybe('atlas on Main', async () => runsOf(atlas).length > ran && runsOf(atlas).at(-1) === null, 60_000);
     check('E4c', moves && runsOf(vega).length === others, 'Move now there: atlas goes on on Main, and vega is not touched', { atlas: runsOf(atlas), vega: runsOf(vega) });
     const ends = await maybe('its line', async () => { const t = await page.evaluate(TOP, CHAT); return t?.says.at(-1) === '· on Main' ? t : null; }, 60_000);
-    await sleep(1_000);
+    await watchOn();
     const heldMove = await page.evaluate(HELD, 'held');
     check('E4d', ends !== null && heldMove.frames > 20 && heldMove.gone === 0 && heldMove.moved.length === 0, 'and in no frame did its status line or the conversation under it move', { ...heldMove, now: ends });
     await size(1440);
