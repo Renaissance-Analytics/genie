@@ -103,11 +103,11 @@ export interface NoticeStackView {
     readonly timed: readonly string[];
 }
 
-export function noticeView(state: NoticeState, items: readonly DeckItem[], onBoard: ReadonlySet<string>, keep?: (item: DeckItem) => boolean): NoticeStackView {
+export function noticeView(state: NoticeState, items: readonly DeckItem[], onBoard: ReadonlySet<string>, always?: (item: DeckItem) => boolean): NoticeStackView {
     // An INFO notice that action never expires: `expire` on an action id is ignored here.
     const live = notices(items, onBoard).filter((i) => !(noticeClass(i) === 'info' && (state.expired.includes(i.id) || state.waiting.includes(i.id))));
     const drawable = state.expanded ? live : live.filter((i) => !state.held.includes(i.id));
-    const { shown, expanded } = limitStack(drawable, state.expanded, TOAST_LIMIT, keep);
+    const { shown, expanded } = limitStack(drawable, state.expanded, TOAST_LIMIT, always);
     return {
         shown,
         more: live.length - shown.length,

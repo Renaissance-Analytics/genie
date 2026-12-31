@@ -18,7 +18,7 @@ import { DeckRow, type RowProps } from './DeckRow.js';
 export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackView; row: RowProps; onExpand: (on: boolean) => void }) {
     if (view.total === 0) return null;
     return (
-        <div data-notice-toasts="" data-total={view.total} role="region" aria-label={`Genie notices: ${view.total}`} className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-open]]:-order-1">
+        <div data-notice-toasts="" data-total={view.total} role="region" aria-label={`Genie notices: ${view.total}`} className="contents">
             {view.shown.map((item) => {
                 const action = noticeClass(item) === 'action';
                 return (
@@ -36,11 +36,11 @@ export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackVie
                 );
             })}
             {view.more > 0 ? (
-                <Button type="button" size="xs" data-notice-more={view.more} className="pointer-events-auto self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(true)}>
+                <Button type="button" size="xs" data-notice-more={view.more} className="pointer-events-auto shrink-0 self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(true)}>
                     {`+${view.more} more from Genie`}
                 </Button>
             ) : view.expanded ? (
-                <Button type="button" size="xs" data-notice-fewer="" className="pointer-events-auto self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(false)}>
+                <Button type="button" size="xs" data-notice-fewer="" className="pointer-events-auto shrink-0 self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(false)}>
                     Show fewer
                 </Button>
             ) : null}
@@ -52,12 +52,12 @@ export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackVie
  * The stack's state, held by the Shell: what arrived, what waits under Do Not Disturb, which INFO notices are spent. Each INFO
  * card drawn gets one timer; when it fires the card leaves and `timedOut` puts the item away (the Shell answers its Dismiss).
  */
-export function useNoticeToasts(items: readonly DeckItem[], onBoard: ReadonlySet<string>, dnd: boolean, timedOut: (item: DeckItem) => void, keep?: (item: DeckItem) => boolean): { view: NoticeStackView; expand: (on: boolean) => void } {
+export function useNoticeToasts(items: readonly DeckItem[], onBoard: ReadonlySet<string>, dnd: boolean, timedOut: (item: DeckItem) => void, always?: (item: DeckItem) => boolean): { view: NoticeStackView; expand: (on: boolean) => void } {
     // The first render already knows what arrived under DND, so nothing flashes on boot.
     const [state, dispatch] = useReducer(noticeReducer, null, () => noticeReducer(EMPTY_NOTICES, { kind: 'items', items, onBoard, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, onBoard, dnd }); }, [items, onBoard, dnd]);
     // Of these items already: one that comes under Do Not Disturb waits from the start, so its time is not begun (Tynn #1342).
-    const view = noticeView(noticeReducer(state, { kind: 'items', items, onBoard, dnd }), items, onBoard, keep);
+    const view = noticeView(noticeReducer(state, { kind: 'items', items, onBoard, dnd }), items, onBoard, always);
     const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const latest = useRef({ items, timedOut });
     latest.current = { items, timedOut };

@@ -11,6 +11,7 @@ import { drawnWhole, foldApproval, type ApprovalBlock } from '../../core/fold-ap
 import { isAlertUrl } from '../../core/security-notices.js';
 import { ApprovalsBehindContext } from '../approval-behind.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useWeightFields, type CardWeights, type WeightFields } from '../request-weights.js';
 import { RequestWeights } from './RequestWeights.js';
@@ -107,7 +108,7 @@ export type CardTrustPhase = 'idle' | 'pending' | 'trusted' | { readonly failed:
  * hook-free (`ApprovalCardView`), so a test can press it.
  */
 export function ApprovalCard(props: ApprovalCardProps) {
-    const [note, setNote] = useState(props.initialNote ?? '');
+    const [note, setNote] = useKeptWords('note', props.initialNote ?? '');
     const [noteOpen, setNoteOpen] = useState(false);
     const [whole, setWhole] = useState(false);
     // Which lines were on screen whole once: other lines on the same card are to be seen again (Tynn #1394).

@@ -2,7 +2,9 @@ import { Button, Icon } from '@particle-academy/react-fancy';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toastsTight } from '../core/approval-toasts.js';
 import { firstCouncilDeckId as cardOf } from '../core/council-deck.js';
+import { noticeClass, urgency, type DeckItem } from '../core/deck.js';
 import { RestsContext, useComesUp } from './approval-hold.js';
+import { typedInside, typingLost } from './lost-typing.js';
 import { ShownContext, useShown } from './kept-tabs.js';
 
 /**
@@ -11,8 +13,8 @@ import { ShownContext, useShown } from './kept-tabs.js';
  * they answer does not. In a small page (`toastsTight`, Tynn #1435, genie#2263) what only tells is a line as well.
  *
  * NOTHING BUT THE PERSON MOVES IT. The first by the column's own order is open until the person opens another; what arrives later never takes
- * its place, however urgent, and the lines above it come and go. When the open one is answered elsewhere the next comes up, and its answers
- * rest first (`useComesUp`).
+ * its place: what is more urgent is the first of the lines, and the lines come and go above it. When the open one is answered elsewhere the next comes up, and its answers
+ * rest first (`useComesUp`); what the person typed in the one that went reaches no other (lost-typing.ts).
  *
  * A FOLDED CARD IS KEPT, ONLY NOT SHOWN: a note begun in it is there when it is opened again. It counts as out of sight
  * (`ShownContext`), so no key answers it.
@@ -25,6 +27,8 @@ export interface ToastRoom {
     /** The card that is open, of those that fold. */
     readonly open: string | null;
     readonly onOpen: (id: string) => void;
+    /** The cards that are more urgent than the open one. */
+    readonly urgent?: ReadonlySet<string> | undefined;
     /** The card that was asked for, until it was brought in view: in a page with room for whole cards it may lie over the top of the column. */
     readonly asked?: { current: string | null } | undefined;
 }
@@ -34,20 +38,23 @@ export const ToastRoomContext = createContext<ToastRoom>({ tight: false, open: n
 export type OpenCard = readonly [string | null, (id: string | null) => void];
 
 /**
- * For the Shell, before it knows which cards are drawn: the open one is always among them (`keep`), whatever ranks before it. `wantedId` is one
- * that is to be open now (an answer that came back, a link to it), which opens once each time it becomes another.
+ * For the Shell, before it knows which cards are drawn: `always` are drawn whatever the limit, the open one of `items` and what is more
+ * `urgent` than it. `wantedId` is one that is to be open now (an answer that came back, a link to it), which opens once each time it becomes another.
  */
-export function useOpenCard(wantedId: string | null): { card: OpenCard; keep: (item: { readonly id: string }) => boolean } {
+export function useOpenCard(items: readonly DeckItem[], wantedId: string | null): { card: OpenCard; urgent: (item: DeckItem) => boolean; always: (item: DeckItem) => boolean } {
     const [open, setOpen] = useState<string | null>(null), [asked, setAsked] = useState<string | null>(null);
     if (asked !== wantedId) {
         setAsked(wantedId);
         if (wantedId !== null) setOpen(cardOf(wantedId));
     }
-    return { card: [open, setOpen], keep: (item) => cardOf(item.id) === open };
+    const isOpen = (item: DeckItem): boolean => cardOf(item.id) === open, now = open === null ? undefined : items.find(isOpen);
+    const urgent = (item: DeckItem): boolean => now !== undefined && noticeClass(item) === 'action' && urgency(item, now) < 0;
+    return { card: [open, setOpen], urgent, always: (item) => isOpen(item) || urgent(item) };
 }
 
-/** For the Shell: `ids` are the cards drawn, the first in the corner; `waits` those of them that wait for the person. `page` goes on the page column. */
-export function useToastRoom(ids: readonly string[], waits: readonly string[], [chosen, setChosen]: OpenCard): { room: ToastRoom; page: (el: HTMLElement | null) => void } {
+/** For the Shell: `ids` are the cards drawn, the first in the corner; `waits` those of them that wait for the person, `urgent` those more urgent than the open one. `page` goes on
+ * the page column. */
+export function useToastRoom(ids: readonly string[], waits: readonly string[], [chosen, setChosen]: OpenCard, urgent: readonly string[] = []): { room: ToastRoom; page: (el: HTMLElement | null) => void } {
     const [page, setPage] = useState<HTMLElement | null>(null);
     const [tight, setTight] = useState(false);
     const brought = useRef<string | null>(null);
@@ -76,14 +83,15 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
     if (open !== chosen && open !== null) setChosen(open);
     // Asked for once more while it is the chosen one already, it is brought in view all the same.
     const [times, setTimes] = useState(0);
-    return { room: useMemo(() => ({ tight, open, onOpen: (id) => { brought.current = cardOf(id); setChosen(cardOf(id)); setTimes((n) => n + 1); }, asked: brought }), [tight, open, times]), page: setPage };
+    const urgentKey = JSON.stringify(urgent.map(cardOf)), urgentCards = useMemo(() => new Set(JSON.parse(urgentKey) as string[]), [urgentKey]);
+    return { room: useMemo(() => ({ tight, open, urgent: urgentCards, onOpen: (id) => { brought.current = cardOf(id); setChosen(cardOf(id)); setTimes((n) => n + 1); }, asked: brought }), [tight, open, times, urgentCards]), page: setPage };
 }
 
 /** One card of the column, or its line. `title` is what the line says, `needs` that it waits for the person: then it is one of those of which one is open. */
 export function ToastFold({ id, title, needs = false, children }: { id: string; title: string; needs?: boolean; children: ReactNode }) {
     const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
-    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), rests = useComesUp(shown && !folded);
+    const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, rests = useComesUp(shown && !folded);
     const card = useRef<HTMLDivElement | null>(null);
     const pressed = useRef(false);
     useEffect(() => {
@@ -91,6 +99,12 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
         asked.current = null;
         card.current?.scrollIntoView?.({ block: 'nearest' });
     }, [room, folded, asked, id]);
+    // Folded, or taken away, while it is typed in: another card is there now, and what is typed on is not for it.
+    useLayoutEffect(() => {
+        const field = folded ? typedInside(card.current) : null;
+        if (field) { field.blur(); typingLost(); }
+    }, [folded]);
+    useLayoutEffect(() => { const box = card.current; return () => { if (typedInside(box)) typingLost(); }; }, []);
     // The line that was pressed is gone: the keyboard goes on in the card.
     useEffect(() => {
         if (folded || !pressed.current) return;
@@ -98,13 +112,13 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
         card.current?.focus({ preventScroll: true });
     }, [folded]);
     return (
-        // The open one lies in the corner, the lines above it.
-        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-open': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-1' : ''}`}>
+        // The open one lies in the corner, what is more urgent right above it, then the other lines. The order is the column's (ToastColumn).
+        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-open': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? '-order-1' : ''}`}>
             {folded ? (
-                <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} aria-expanded={false} title={title} onClick={() => { pressed.current = true; onOpen(id); }}
-                    className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border bg-[var(--bg-1)] px-3 text-left text-[12px] shadow-lg ${needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>
-                    <Icon name={needs ? 'hand' : 'sparkles'} size="xs" className={`shrink-0 ${needs ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`} />
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
+                <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={title} onClick={() => { pressed.current = true; onOpen(id); }}
+                    className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border px-3 text-left text-[12px] shadow-lg ${urgent ? 'border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] font-semibold' : 'bg-[var(--bg-1)]'} ${urgent ? '' : needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>
+                    <Icon name={urgent ? 'triangle-alert' : needs ? 'hand' : 'sparkles'} size="xs" className={`shrink-0 ${needs ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`} />
+                    <span className="min-w-0 flex-1 truncate">{urgent ? <span className="sr-only">Urgent: </span> : null}{title}</span>
                     <Icon name="chevron-up" size="xs" className="shrink-0 text-[var(--fg-3)]" />
                 </Button>
             ) : null}

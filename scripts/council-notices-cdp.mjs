@@ -323,7 +323,7 @@ const cardsNow = () => ev(() => {
     const box = document.querySelector('[data-approval-toasts]');
     if (!box) return null;
     const column = box.closest('[data-toast-column]');
-    const page = column.parentElement.getBoundingClientRect(), a = box.getBoundingClientRect(), c = column.getBoundingClientRect();
+    const page = column.parentElement.getBoundingClientRect(), own = [...box.children].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0), a = { top: Math.min(...own.map((r) => r.top)), bottom: Math.max(...own.map((r) => r.bottom)) }, c = column.getBoundingClientRect();
     const high = Math.min(a.bottom, c.bottom, page.bottom) - Math.max(a.top, c.top, page.top);
     const scrolls = [column, ...column.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
     return { page: `${Math.round(page.width)}x${Math.round(page.height)}`, share: Math.round((high / page.height) * 100) / 100, drawn: box.querySelectorAll('[data-approval-toast]').length, total: Number(box.getAttribute('data-total')), scrolls: scrolls.length, nested: scrolls.filter((e) => scrolls.some((o) => o !== e && o.contains(e))).length };

@@ -1,10 +1,11 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_REJECT, type DeployPlanView, type DeployStepView } from '../../core/deploy-view.js';
 import { personLine } from '../../core/person-text.js';
 import { heldAs } from '../../core/sent-answers.js';
 import { useApprovalHold } from '../approval-hold.js';
+import { useKeptWords } from '../kept-words.js';
 import { useCardLeast } from '../card-least.js';
 import { useOnlyLook } from '../only-look.js';
 import { CloudMark } from './CloudMark.js';
@@ -58,8 +59,10 @@ function toTheName(from: Element, name: string | undefined): void {
     field?.closest('label')?.scrollIntoView?.({ block: 'nearest' });
 }
 
+const NOTHING_TYPED: Readonly<Record<string, string>> = {};
+
 export function DeployPlanCard(props: DeployPlanCardProps) {
-    const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
+    const [typed, setTyped] = useKeptWords<Readonly<Record<string, string>>>('typed', NOTHING_TYPED);
     const { off, pressed } = useApprovalHold(heldAs(props.item));
     return <DeployPlanCardView {...props} typed={typed} onType={(name, text) => setTyped((was) => ({ ...was, [name]: text }))} off={off} looking={useOnlyLook() !== null}
         onAnswer={(item, optionId) => { pressed(); props.onAnswer(item, optionId); }} />;

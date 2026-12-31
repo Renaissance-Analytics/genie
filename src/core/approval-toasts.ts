@@ -62,13 +62,16 @@ const toastable = (items: readonly DeckItem[]): DeckItem[] => deckBand(items).fi
 
 /**
  * THE ONE RULE for every toast stack in the left column (approvals and Genie's own alerts): `limit` are drawn, the rest are
- * "+N more", and an expansion draws them all. An expansion over a stack that fits is nothing. The one to `keep` is drawn, whatever ranks
- * before it: the card that is open is not taken from under the mouse (Tynn #1744).
+ * "+N more", and an expansion draws them all. An expansion over a stack that fits is nothing.
+ *
+ * `always` are drawn whatever the limit (Tynn #1744): the card that is open, which nothing takes from under the mouse, and what is more urgent
+ * than it. They count towards the limit, and the order stays the list's.
  */
-export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TOAST_LIMIT, keep: (item: T) => boolean = () => false): { shown: readonly T[]; more: number; expanded: boolean } {
-    const open = expanded && items.length > limit;
-    const kept = open ? undefined : items.slice(limit).find(keep);
-    const shown = open ? items : kept === undefined ? items.slice(0, limit) : [...items.slice(0, limit - 1), kept];
+export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TOAST_LIMIT, always: (item: T) => boolean = () => false): { shown: readonly T[]; more: number; expanded: boolean } {
+    const drawn = new Set(items.filter(always));
+    for (const item of items) if (drawn.size < limit) drawn.add(item);
+    const open = expanded && items.length > drawn.size;
+    const shown = open ? items : items.filter((item) => drawn.has(item));
     return { shown, more: items.length - shown.length, expanded: open };
 }
 
@@ -121,9 +124,9 @@ export interface ToastStackView {
     readonly expanded: boolean;
 }
 
-export function toastView(state: ToastState, items: readonly DeckItem[], keep?: (item: DeckItem) => boolean): ToastStackView {
+export function toastView(state: ToastState, items: readonly DeckItem[], always?: (item: DeckItem) => boolean): ToastStackView {
     const all = toastable(items).filter((i) => !state.held.includes(i.id));
-    const { shown, more, expanded } = limitStack(all, state.expanded, APPROVAL_LIMIT, keep);
+    const { shown, more, expanded } = limitStack(all, state.expanded, APPROVAL_LIMIT, always);
     return { shown, ids: all.map((i) => i.id), more, total: all.length, expanded };
 }
 
