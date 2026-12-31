@@ -90,7 +90,7 @@ for (const w of WORKSPACES) {
     const path = join(homedir(), 'projects', w.id);
     mkdirSync(path, { recursive: true });
     wsPaths[w.id] = path;
-    writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name }, null, 2)}\n`);
+    writeFileSync(join(path, 'project.json'), `${JSON.stringify({ name: w.name, ...(w.id === 'storefront' ? { tynn: { projectId: 'proj-storefront' } } : {}) }, null, 2)}\n`);
 }
 // storefront's own dev server, NOT yet a Genie site: step 10 adds it as the person does (a proxy site on its port), while the
 // run watches. A proxy needs no bundled Caddy, which this row does not install (a static site is refused without one).
@@ -121,14 +121,14 @@ writeFileSync(join(genieHome, 'limit-alert-notices.json'), JSON.stringify([LIVE,
 // run has no GitHub sign-in, so the re-read fails and changes nothing: the states seeded here are what is drawn.
 // Fixture repo and titles only.
 const SEC = 'genie:security:';
-const SEC_A = { key: 'acme/storefront:code-scanning:7', ref: 'acme/storefront#7', title: 'Uncontrolled data used in path expression', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/code-scanning/7', at: RUN_BEGAN - 5 * 60_000, handled: null, hands: [{ id: 'agent_kept', name: 'tynn', stage: 'has', at: RUN_BEGAN - 5 * 60_000 }] };
-const SEC_B = { key: 'acme/storefront:dependabot:12', ref: 'acme/storefront#12', title: 'Prototype pollution in a test-only helper', repo: 'acme/storefront', severity: 'medium', url: 'https://github.com/acme/storefront/security/dependabot/12', at: RUN_BEGAN, handled: { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: RUN_BEGAN }, github: { state: 'closed', reason: 'dismissed' } };
-const SEC_C = { key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: RUN_BEGAN - 4 * 60_000, handled: { by: 'tynn', verb: 'handled', note: 'rotated the token', at: RUN_BEGAN - 3 * 60_000 }, github: { state: 'open', reason: null } };
+const SEC_A = { projects: ['proj-storefront'], key: 'acme/storefront:code-scanning:7', ref: 'acme/storefront#7', title: 'Uncontrolled data used in path expression', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/code-scanning/7', at: RUN_BEGAN - 5 * 60_000, handled: null, hands: [{ id: 'agent_kept', name: 'tynn', stage: 'has', at: RUN_BEGAN - 5 * 60_000 }] };
+const SEC_B = { projects: ['proj-storefront'], key: 'acme/storefront:dependabot:12', ref: 'acme/storefront#12', title: 'Prototype pollution in a test-only helper', repo: 'acme/storefront', severity: 'medium', url: 'https://github.com/acme/storefront/security/dependabot/12', at: RUN_BEGAN, handled: { by: 'tynn', verb: 'dismissed', note: 'test-only false positive', at: RUN_BEGAN }, github: { state: 'closed', reason: 'dismissed' } };
+const SEC_C = { projects: ['proj-storefront'], key: 'acme/storefront:secret-scanning:3', ref: 'acme/storefront#3', title: 'Example API token in a fixture', repo: 'acme/storefront', severity: 'high', url: 'https://github.com/acme/storefront/security/secret-scanning/3', at: RUN_BEGAN - 4 * 60_000, handled: { by: 'tynn', verb: 'handled', note: 'rotated the token', at: RUN_BEGAN - 3 * 60_000 }, github: { state: 'open', reason: null } };
 writeFileSync(join(genieHome, 'security-notices.json'), JSON.stringify({ alerts: [SEC_A, SEC_B, SEC_C], dismissed: [] }));
 // SEVERAL THAT NEED THE PERSON, put beside the kept ones before the second start (step 28), each for another reason; and one no
 // agent has: this run is not signed in to Tynn, so no agent can be offered it, and that is nothing to ask the person about.
 const HAD = [{ id: 'agent_kept', name: 'tynn', stage: 'has', at: RUN_BEGAN - 5 * 60_000 }];
-const secAlert = (n, kind, title, severity, at, over = {}) => ({ key: `acme/storefront:${kind}:${n}`, ref: `acme/storefront#${n}`, title, repo: 'acme/storefront', severity, url: `https://github.com/acme/storefront/security/${kind}/${n}`, at, handled: null, github: { state: 'open', reason: null }, ...over });
+const secAlert = (n, kind, title, severity, at, over = {}) => ({ projects: ['proj-storefront'], key: `acme/storefront:${kind}:${n}`, ref: `acme/storefront#${n}`, title, repo: 'acme/storefront', severity, url: `https://github.com/acme/storefront/security/${kind}/${n}`, at, handled: null, github: { state: 'open', reason: null }, ...over });
 const SEVERAL = [
     { alert: secAlert(21, 'secret-scanning', 'Cloud access key in a deploy script', 'critical', RUN_BEGAN - 2 * 60_000), why: 'A secret was leaked. Revoke it where it was issued.' },
     { alert: secAlert(22, 'code-scanning', 'Uncontrolled data used in path expression in the upload handler', 'high', RUN_BEGAN - 3 * 3_600_000, { hands: HAD, handled: { by: 'tynn', verb: 'needs-person', note: 'the fix changes the public API, choose which version ships it', at: RUN_BEGAN - 3_600_000 } }), why: 'tynn needs you: the fix changes the public API, choose which version ships it' },

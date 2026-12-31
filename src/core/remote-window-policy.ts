@@ -9,7 +9,8 @@
  * The root cause is that a Tynn relay window was keyed by its target alone, while what it holds — a grant — belongs to
  * the ACCOUNT that minted it. So a relay window carries the account it was opened under:
  *   - an account change closes the relay windows opened under another account (a guest never inherits the owner's live
- *     session — this is the security half, not tidiness);
+ *     session — this is the security half, not tidiness). Signing out leaves the one whose connection is over for good:
+ *     it holds nothing any more and is the only place that says why (Tynn #1587);
  *   - Open on a window of this account whose connection has dropped asks it to reconnect, under this account;
  *   - Open on a live window of this account brings it forward, as before.
  * A tailnet window (host and PIN) is not a Tynn grant and is not bound to the Tynn account.
@@ -37,9 +38,12 @@ export function remoteWindowAction(f: RemoteWindowFacts): RemoteWindowAction {
     return 'reconnect';
 }
 
-/** The relay windows an account change leaves behind: every one opened under an account that is no longer this one. */
-export function windowsLeftByAccountChange(windows: ReadonlyArray<{ key: string; relay: boolean; openedBy: string | null }>, account: string | null): string[] {
-    return windows.filter((w) => w.relay && (account === null || w.openedBy !== account)).map((w) => w.key);
+/**
+ * The relay windows an account change leaves behind: every one opened under an account that is no longer this one. `over`: its
+ * connection ended for good and it says why, so signing out alone does not close it.
+ */
+export function windowsLeftByAccountChange(windows: ReadonlyArray<{ key: string; relay: boolean; openedBy: string | null; over?: boolean }>, account: string | null): string[] {
+    return windows.filter((w) => w.relay && (account === null ? w.over !== true : w.openedBy !== account)).map((w) => w.key);
 }
 
 /** Which Tynn account this is: its host and its user, never only one of them. Signed out = null. */
