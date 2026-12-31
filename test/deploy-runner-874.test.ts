@@ -677,7 +677,7 @@ describe('what is known of the target', () => {
 
     it('its service destroyed: the next deploy is a first one again', async () => {
         const w = world({ steps: () => [step('destroy', { kind: 'app', name: 'shop', providerId: 'app-1' })] }), { runner, id } = await waiting(w);
-        runner.approve(id, person);
+        expect(runner.approve(id, person, ['shop']).ok).toBe(true);
         await runner.quiet('tgt-1');
         expect(w.targets.get('tgt-1')).toMatchObject({ deployedBefore: false, service: null });
     });
