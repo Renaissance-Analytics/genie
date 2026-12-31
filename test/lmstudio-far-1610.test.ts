@@ -127,6 +127,12 @@ describe('how long a copy stays without work', () => {
         expect(loads()).toHaveLength(2);
     });
 
+    it('an LM Studio that does not know the word: no copy is loaded only to look, for it would stay; that nobody looked is said', async () => {
+        old = true; most = 20_000;
+        expect(await idle(null).check(MODEL, WANT, { second: false })).toEqual({ ok: false, why: 'room', want: WANT, needsBytes: 24.5 * 1_000 ** 3, fits: null, notLooked: true });
+        expect(models.get(MODEL)).toEqual([]);
+    });
+
     it('what was loaded only to find the largest that fits goes by itself a minute later', async () => {
         most = 20_000;
         await idle(null).check(MODEL, WANT, { second: false });

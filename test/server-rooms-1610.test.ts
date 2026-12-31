@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
 import { ModelServers, type SavedServer, type ServerFields } from '../src/main/model-servers.js';
+import { ModelServersHost } from '../src/main/model-servers-host.js';
 import { ownNameOf } from '../src/main/ollama-room.js';
 import { ServerRooms } from '../src/main/server-rooms.js';
 
@@ -206,6 +207,56 @@ describe('called off while it loads', () => {
         off.abort();
         expect((await going).ok).toBe(false);
         expect(fake.did('responses')).toEqual([]);
+    });
+});
+
+describe('saving while a load holds the server', () => {
+    /** A real load that gets no answer, as one that takes twenty minutes. */
+    const loading = async (more: Partial<ServerFields> = {}) => {
+        const a = await new Fake('ollama').start(), b = await new Fake('ollama').start(), one = await saved(a, more), r = rooms(), host = new ModelServersHost({ servers, rooms: r });
+        await turn(r, one.id); a.loaded = []; a.asked = []; a.hang = /generate/;
+        return { a, b, one, r, host, load: async (what: () => unknown): Promise<void> => { void what(); await expect.poll(() => a.did('generate').length).toBe(1); } };
+    };
+    const soon = <T>(it: Promise<T>): Promise<T | 'it waits'> => Promise.race([it, new Promise<'it waits'>((done) => { setTimeout(() => { done('it waits'); }, 2_000); })]);
+
+    it.each([['the room', () => ({ context: 32_768 })], ['the key', () => ({ key: KEY })], ['the address', (b: Fake) => ({ address: b.address })]] as const)('"Load and check" is under way and %s changes: it is saved at once, and the check ends', async (_what, typed) => {
+        const { b, one, host, load } = await loading();
+        await load(() => host.act({ kind: 'check', id: one.id, model: MODEL, second: false }));
+        expect(await soon(host.save(typed(b), one.id))).toMatchObject({ ok: true });
+        await expect.poll(() => host.list().servers[0]!.checking).toBeNull();
+        expect(host.list().servers[0]!.checked).toEqual({});
+    });
+
+    it('its name or the number of agents changes: saved at once, and the check goes on', async () => {
+        const { one, host, load } = await loading();
+        await load(() => host.act({ kind: 'check', id: one.id, model: MODEL, second: false }));
+        expect(await soon(host.save({ name: 'Other name', atOnce: 2, address: one.address }, one.id))).toMatchObject({ ok: true, server: { name: 'Other name', atOnce: 2 } });
+        await new Promise((done) => { setTimeout(done, 50); });
+        expect(host.list().servers[0]!.checking).toMatchObject({ model: MODEL });
+    });
+
+    it('what was typed is refused: the check goes on, and the names there stay', async () => {
+        const { a, b, one, host, load } = await loading({ key: KEY });
+        await load(() => host.act({ kind: 'check', id: one.id, model: MODEL, second: false }));
+        expect(await soon(host.save({ address: b.address }, one.id))).toMatchObject({ ok: false, needsKey: true });
+        expect(await soon(host.save({ address: b.address, key: '', context: 0 }, one.id))).toMatchObject({ ok: false, reason: expect.stringContaining('whole number') });
+        await new Promise((done) => { setTimeout(done, 50); });
+        expect(host.list().servers[0]!.checking).toMatchObject({ model: MODEL });
+        expect(a.names.size).toBe(2);
+    });
+
+    it('a refused address takes no name away, also when nothing is under way', async () => {
+        const a = await new Fake('ollama').start(), b = await new Fake('ollama').start(), one = await saved(a, { key: KEY }), r = rooms();
+        await turn(r, one.id);
+        expect(await r.change(one.id, { address: b.address })).toMatchObject({ ok: false, needsKey: true });
+        expect(a.names.size).toBe(2);
+    });
+
+    it('it is the turn of an agent that loads: another address and removing it are refused at once', async () => {
+        const { b, one, r, load } = await loading();
+        await load(() => r.beforeTurn(one.id, MODEL));
+        for (const said of [await soon(r.change(one.id, { address: b.address })), await soon(r.remove(one.id))]) expect(said).toMatchObject({ ok: false, reason: expect.stringContaining('works on') });
+        expect(servers.all).toEqual([one]);
     });
 });
 
