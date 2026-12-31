@@ -18,7 +18,7 @@ type At = 'drain' | 'runtime.stop' | 'copy' | 'verify' | 'rename-before' | 'rena
 const MANIFEST = { files: 3, dirs: 1, links: 0, bytes: 30, skipped: [], gitMarkers: ['.git'], entries: new Map(), linkTargets: new Map() } as unknown as TreeManifest;
 
 function world(sameDisk: boolean) {
-    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false };
+    const w = { path: OLD, asleep: false, running: true, disk: new Map([[OLD, 3]]), records: new Map<string, MoveRecord>(), events: [] as string[], names: OLD, failFixups: false, lacks: null as string | null, during: null as (() => void) | null };
     /** A host on it, that dies at `cut`: from then on it answers nothing and does nothing. */
     const host = (cut: At | null = null) => {
         let dead = false;
@@ -59,6 +59,7 @@ function world(sameDisk: boolean) {
                 scan: async () => (dead ? never() : MANIFEST),
                 copy: async (_from, to) => { if (dead) return never(); said(`copy to ${to}`); w.disk.set(to, 1); await step('copy', () => {}); w.disk.set(to, 3); return MANIFEST; },
                 verify: () => step('verify', () => ({ ok: true as const })),
+                holds: async (original, copy) => { said(`compare ${original} with ${copy}`); w.during?.(); return w.lacks === null ? { ok: true as const } : { ok: false as const, reason: w.lacks }; },
                 remove: (p) => step('remove', () => { said(`remove ${p}`); w.disk.delete(p); }),
                 trash: (p) => step('trash', () => { said(`trash ${p}`); w.disk.delete(p); return `/srv/work/.trash/genie-1/item`; }),
             },
@@ -173,7 +174,7 @@ describe('what the person can say to a half copy', () => {
         const { moves } = await cutAt('copy', false);
         const item = cutMoveItem(moves.cut()[0]!, 'orbit');
         expect(item).toMatchObject({ id: 'genie:workspace-move:orbit', source: 'genie', notice: 'action', workspaceId: 'orbit', title: 'Moving orbit to another folder was cut off' });
-        expect(item.detail).toBe(`Genie stopped before every file was copied. orbit is whole and runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B. Move again removes it and starts from the beginning.`);
+        expect(item.detail).toBe(`Genie stopped before every file was copied. orbit runs from ${OLD}, as before. An unfinished copy is at ${NEW}: 1 file, 10 B. Move again removes it and starts from the beginning. Genie removes it only when ${OLD} has everything that is in it.`);
         expect(item.answer).toEqual({ kind: 'inline', options: [
             { id: 'again', label: 'Move again', tone: 'neutral' },
             { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' },
@@ -185,7 +186,7 @@ describe('what the person can say to a half copy', () => {
         const { w, moves } = await cutAt('copy', false);
         w.events.length = 0;
         expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
-        expect([w.events, [...w.disk], moves.cut(), w.records.size]).toEqual([[`remove ${NEW}`], [[OLD, 3]], [], 0]);
+        expect([w.events, [...w.disk], moves.cut(), w.records.size]).toEqual([[`compare ${OLD} with ${NEW}`, `remove ${NEW}`], [[OLD, 3]], [], 0]);
     });
 
     it('Leave it there removes nothing and asks no more', async () => {
@@ -200,8 +201,37 @@ describe('what the person can say to a half copy', () => {
         w.events.length = 0;
         expect(await moves.answerCut('orbit', 'again')).toEqual({ ok: true });
         expect((await moves.settled('orbit'))?.phase).toBe('done');
-        expect(w.events.slice(0, 2)).toEqual([`remove ${NEW}`, `copy to ${NEW}`]);
+        expect(w.events.slice(0, 3)).toEqual([`compare ${OLD} with ${NEW}`, `remove ${NEW}`, `copy to ${NEW}`]);
         expect([w.path, [...w.disk]]).toEqual([NEW, [[NEW, 3]]]);
+    });
+
+    it.each(['remove', 'again'] as const)('the original lacks something that is in the copy: %s removes nothing and moves nothing, and the notice stays and says what', async (answer) => {
+        const { w, moves } = await cutAt('copy', false);
+        w.events.length = 0; w.lacks = 'Nothing was removed: 1 file is only in the copy: "notes.md".';
+        expect(await moves.answerCut('orbit', answer)).toEqual({ ok: false, reason: w.lacks });
+        expect([w.events, [...w.disk], w.records.size, w.path]).toEqual([[`compare ${OLD} with ${NEW}`], [[OLD, 3], [NEW, 1]], 1, OLD]);
+        const item = cutMoveItem(moves.cut()[0]!, 'orbit');
+        expect(item.detail).toContain(w.lacks);
+        expect(item.answer).toMatchObject({ kind: 'inline', options: [{ id: 'again' }, { id: 'remove' }, { id: 'leave' }] });
+        // Put right by the person: the same press removes it.
+        w.lacks = null;
+        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
+        expect([w.disk.has(NEW), moves.cut()]).toEqual([false, []]);
+    });
+
+    it('while Genie compares and removes, the notice says which, offers nothing to press, and a second press does nothing', async () => {
+        const { w, moves } = await cutAt('copy', false);
+        const seen: { detail: string | null; options: number; second: unknown }[] = [];
+        const look = async () => { const item = cutMoveItem(moves.cut()[0]!, 'orbit'); seen.push({ detail: item.detail ?? null, options: item.answer.kind === 'inline' ? item.answer.options.length : -1, second: await moves.answerCut('orbit', 'remove') }); };
+        moves.onCut(() => { if (moves.cut().length > 0) void look(); });
+        expect(await moves.answerCut('orbit', 'remove')).toEqual({ ok: true });
+        await tick();
+        const second = { ok: false, reason: 'Genie is already at work on this copy.' };
+        expect(seen).toEqual([
+            { detail: `Genie is looking whether ${OLD} has everything that is in the unfinished copy at ${NEW}: 1 file, 10 B.`, options: 0, second },
+            { detail: `${OLD} has everything. Genie is removing the unfinished copy at ${NEW}: 1 file, 10 B.`, options: 0, second },
+        ]);
+        expect(w.events.filter((e) => e.startsWith('remove'))).toHaveLength(1);
     });
 
     it('until then no other move of it begins, and the dialog says why', async () => {
