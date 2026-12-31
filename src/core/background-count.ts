@@ -1,4 +1,4 @@
-import { agentShells, type AgentShell } from './agent-shells.js';
+import { agentShells, inBackground, type AgentShell } from './agent-shells.js';
 import { limitedHelpers } from './cut-work.js';
 import { turnIsOver, type StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
@@ -6,7 +6,7 @@ import type { TimedEvent } from './stream-view.js';
 /**
  * WHAT AN AGENT STILL HAS RUNNING IN THE BACKGROUND, KEPT (the owner, 2026-10-21: an agent doing work "shows as idle").
  * Its turn has ended, but the background shells and tasks it started are running — the Shells tab's count
- * (core/agent-shells.ts: running, not Claude Code's own). That count reads the whole ledger, so it is KEPT and read
+ * (core/agent-shells.ts `inBackground`). That count reads the whole ledger, so it is KEPT and read
  * again only when a row that can change it arrives: a task notice (a task's start or end, or the full live set), a turn's end, or a new
  * provider process (`run`, which leaves nothing running). Any other row — every tool call, every chunk — costs nothing.
  */
@@ -17,7 +17,7 @@ export function touchesBackground(e: StreamEvent): boolean {
 /** Each thing that runs, or may: a command the provider never reported on counts as running, unless its call failed (Tynn #1428). */
 export function mayStillRun(rows: readonly TimedEvent[]): AgentShell['kind'][] {
     const { running, unreported } = agentShells(rows);
-    const live = running.filter((s) => !s.ambient).map((s) => s.kind);
+    const live = running.filter(inBackground).map((s) => s.kind);
     if (unreported.length === 0) return live;
     const failed = new Set(rows.flatMap(({ event: e }) => (e.kind === 'tool' && e.status === 'failed' ? [e.toolCallId] : [])));
     return [...live, ...unreported.filter((s) => !failed.has(s.key)).map((s) => s.kind)];
