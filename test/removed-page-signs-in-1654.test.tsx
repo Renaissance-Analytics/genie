@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { asksSignIn, DEVICE_REMOVED, NOT_ALLOWED, type RelayConnect } from '../src/core/relay-connect.js';
+import { asksSignIn, connectEnded, DEVICE_REMOVED, NOT_ALLOWED, type RelayConnect } from '../src/core/relay-connect.js';
+import { e2eWords } from '../src/main/relay-e2e.js';
 import { RelayConnecting } from '../src/renderer/components/RelayConnecting.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { useOwnTynnSignIn, type OwnGenie } from '../src/renderer/own-tynn-sign-in.js';
@@ -40,14 +41,14 @@ function ownGenie() {
     return { own, state, asked, order, tell, listeners };
 }
 
-const removed: RelayConnect = { kind: 'failed', step: 'host', reason: DEVICE_REMOVED };
+const removed: RelayConnect = connectEnded(DEVICE_REMOVED);
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement, root: Root, opened: string[], retried: number;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; opened = []; retried = 0; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 function PageOf({ own, state }: { own: OwnGenie | undefined; state: RelayConnect }) {
-    const signIn = useOwnTynnSignIn(own, state.kind === 'failed' && asksSignIn(state.reason), { open: (url) => { opened.push(url); }, connect: () => { retried += 1; } });
+    const signIn = useOwnTynnSignIn(own, asksSignIn(state), { open: (url) => { opened.push(url); }, connect: () => { retried += 1; } });
     return <RelayConnecting name="studio" state={state} onRetry={() => { retried += 1; }} signIn={signIn} />;
 }
 const show = async (own: OwnGenie | undefined, state: RelayConnect = removed) => { act(() => root.render(<PageOf own={own} state={state} />)); await settle(); };
@@ -118,7 +119,7 @@ describe('the removed-device page', () => {
 
     it('Retry while signed out says to sign in, so it can be done there too; every other end keeps Retry alone, and asks nothing of this Genie', async () => {
         const t = ownGenie();
-        await show(t.own, { kind: 'failed', step: 'tynn', reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you' });
+        await show(t.own, { kind: 'failed', step: 'tynn', reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', signIn: true });
         expect(button('relay-sign-in')).not.toBeNull();
         for (const reason of [NOT_ALLOWED, 'Tynn could not be reached (offline)', 'The connection dropped.']) {
             await show(t.own, { kind: 'failed', step: 'tynn', reason });
@@ -126,6 +127,18 @@ describe('the removed-device page', () => {
         }
         await show(undefined);
         expect([button('relay-sign-in'), button('retry-connect') !== null]).toEqual([null, true]);
+    });
+
+    it('a page that asks for a sign-in on the OTHER machine offers none here: Retry is its main button', () => {
+        // Given a sign-in to offer, so that the page itself decides.
+        const signIn = { onAction: async () => ({ ok: true as const }), url: null, message: null };
+        const page = (state: RelayConnect) => { act(() => root.render(<RelayConnecting name="studio" state={state} onRetry={() => {}} signIn={signIn} />)); return button('retry-connect')!.className; };
+        const main = page({ kind: 'failed', step: 'tynn', reason: 'Tynn could not be reached (offline)' });
+        const beside = page({ kind: 'failed', step: 'host', reason: DEVICE_REMOVED, signIn: true });
+        expect([button('relay-sign-in') !== null, beside === main]).toEqual([true, false]); // CONTROL: offered where it is this computer, with Retry beside it
+        expect(page({ kind: 'failed', step: 'relay', reason: e2eWords.noKey('studio') })).toBe(main);
+        expect(host.textContent).toContain('Open Genie on studio and sign in to Tynn there');
+        expect(button('relay-sign-in')).toBeNull();
     });
 
     it('the window uses it with its OWN Genie, never the machine it shows', () => {
