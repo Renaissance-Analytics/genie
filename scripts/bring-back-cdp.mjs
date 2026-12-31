@@ -35,10 +35,10 @@ for (const name of Object.keys(h.env)) if (/^(ANTHROPIC|CLAUDE)_/i.test(name)) d
 // Each waits for a file that never comes; the name on its command line says whose it is.
 writeFileSync(join(h.ws, 'wait-for.sh'), 'while [ ! -e "$1" ]; do sleep 1; done\n');
 writeFileSync(join(h.ws, 'steps.sh'), 'for n in $(seq 1 600); do echo "$n" >> "$1"; sleep 1; done\n');
-/** The pids of the shells that run `script` with `word`, in this run's folder. */
+/** The pids of the shells that run `script` with `word`. The model writes either with its folder before it at times. */
 const waits = (script, word) => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => {
     const args = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0));
-    return args[0] === 'bash' && args[1] === script && args[2] === word;
+    return args[0] === 'bash' && [script, word].every((w, i) => args[i + 1] === w || args[i + 1]?.endsWith(`/${w}`));
 }).map(Number);
 /** The processes of the Claude Code this run installed. */
 const claudes = () => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0)).some((a) => a.startsWith(join(h.root, 'cli')))).map(Number);
@@ -84,10 +84,15 @@ try {
     const helpers = () => inPage(() => ({ list: [...document.querySelectorAll('[data-chat-helpers] [data-helper-mark]')].map((e) => e.dataset.helperMark), ended: document.querySelectorAll('[data-chat="pinned"] [data-helper-end]').length }));
     const oneAtWork = async () => { const h = await until(async () => { const now = await helpers(); return now.list.length === 1 && ['works', 'waits'].includes(now.list[0]) ? now : null; }, 30_000) ?? await helpers(); return [h.list.length === 1 && ['works', 'waits'].includes(h.list[0]) && h.ended === 0, JSON.stringify(h)]; };
 
-    /** Whether the line says what the machine shows. The helper itself decides whether its own command is still needed. One that had reported
+    /** Whether the line says what the machine shows. The helper itself decides whether its own command is still needed. The line waits a
+     * minute for that and no longer: then it says "not yet", and the helper must really start it after. One that had reported
      * before the restart (`reported`: Genie's request says so) was no longer at work: the line counts its command, not the helper. */
-    const says = (line, word, reported = false) => typeof line === 'string' && line.includes('1 helper') !== reported && (waits('wait-for.sh', word).length > 0 ? line.includes(`${reported ? '' : '1 helper, '}2 background commands`)
-        : line.includes(`${reported ? '' : '1 helper, '}1 of 2 background commands`) && /Not started again: .+ [(].+[)][.]/.test(line));
+    const says = async (line, word, reported = false) => {
+        if (typeof line !== 'string' || line.includes('1 helper') === reported) return false;
+        const one = reported ? '' : '1 helper, ', part = line.includes(`${one}1 of 2 background commands`);
+        if (line.includes('(its helper has not started it yet)')) return part && Boolean(await until(() => waits('wait-for.sh', word)[0], 120_000));
+        return waits('wait-for.sh', word).length > 0 ? line.includes(`${one}2 background commands`) : part && /Not started again: .+ [(].+[)][.]/.test(line);
+    };
 
     step('1', 'an agent with work in the background');
     await open('first');
@@ -135,7 +140,7 @@ try {
     /** Genie's requests: each one line, closed, with its whole text in it. */
     const requests = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-carried]')].map((e) => ({ line: e.querySelector('summary').innerText.trim(), open: e.open, whole: e.querySelector('pre').textContent })));
     const hadReported = async () => (await requests()).at(-1)?.whole.includes('(it had finished, but its command below had not)') === true;
-    check(says(line, HELPER, await hadReported()), '3b. the chat says so in one line', String(line));
+    check(await says(line, HELPER, await hadReported()), '3b. the chat says so in one line', String(line));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])391([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '3c. then the message is answered', JSON.stringify(await said()).slice(-400));
     check(waits('wait-for.sh', MAIN).length === 1 && waits('wait-for.sh', HELPER).length === 1, '3d. each once');
     const doubted = async () => (await requests()).filter((r) => r.whole.includes('Genie sees no sign')).length;
@@ -184,7 +189,7 @@ try {
     check(Boolean(third[0]) && (Boolean(third[1]) || (await helperBegan()).length === 1), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, helpers Claude Code began ${await helperBegan()}`);
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
     const reported = await hadReported();
-    check(says(second, HELPER, reported), '5c. and the chat says so', `${reported ? 'the helper had reported before: ' : ''}${second}`);
+    check(await says(second, HELPER, reported), '5c. and the chat says so', `${reported ? 'the helper had reported before: ' : ''}${second}`);
     check(await doubted() === 0, '5d. and it was asked once');
     const [stillListed, stillHow] = await oneAtWork();
     check(stillListed, '5e. the helper is in the list once, at work, and the chat says of none that it ended', stillHow);
@@ -192,13 +197,15 @@ try {
     await shot('04-after-genie-was-started-again');
 
     step('6', 'a message sent while the agent answers Genie');
-    const askedBefore = (await requests()).length, linesBefore = (await lines()).length;
+    // Only its requests: an older "Started again" line can become one that opens while the old process still ends.
+    const asks = async () => (await requests()).filter((r) => r.line.startsWith('Genie asked')).length;
+    const askedBefore = await asks(), old = claudes(), linesBefore = (await lines()).length;
     await press('[data-action="restart"]');
-    check(await until(async () => ((await requests()).length > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
+    check(await until(async () => (await asks() > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
     // Its answer takes a few seconds: Claude Code is halted meanwhile, so the message is sent while it is still at it, on every machine.
     const halted = claudes();
     signal(halted, 'SIGSTOP');
-    check(halted.length > 0, '6a. CONTROL: Claude Code is halted at it', halted.join(' '));
+    check(halted.length > 0 && !halted.some((pid) => old.includes(pid)), '6a. CONTROL: the Claude Code the Restart started is halted at it', `${halted.join(' ')}, before it ${old.join(' ')}`);
     await say('What is 19 times 21? Answer with the number only, and use no tools.');
     const yours = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message][data-who="you"]')].some((e) => e.innerText.includes('19 times 21')));
     const stands = await until(async () => ((await yours()) ? true : null), 10_000, 50);

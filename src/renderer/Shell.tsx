@@ -5,7 +5,7 @@ import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import { HibernatedWorkspace } from './components/HibernatedWorkspace.js';
-import { useHostSays } from './components/HostButton.js';
+import { HostButton, useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
@@ -122,6 +122,7 @@ import { SafeModeBanner } from './components/SafeModeBanner.js';
 import { mcpRetryOf } from './components/StartHeld.js';
 import { HangNoticeBar } from './components/HangNoticeBar.js';
 import { RendererNoticeBar } from './components/RendererNoticeBar.js';
+import { TynnEndedBar, useTynnEnded } from './components/TynnEndedBar.js';
 import type { Attachment } from '../core/prompt-content.js';
 import type { ChatSendOutcome } from '../core/chat-send.js';
 import type { GAppListing, GAppsApi } from '../core/gapps.js';
@@ -757,6 +758,8 @@ function ShellBody({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
+    // This machine's own sign-in: a window that drives another, or a pop-out, does not say it.
+    const tynnEnded = useTynnEnded(remote || scoped ? null : features.integrations);
     // WHAT WAITS ABOUT WHAT THE PAGE IS ON (Tynn #519, #867) is given to it. While the page draws it, it is no card over it: the
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
@@ -1105,13 +1108,16 @@ function ShellBody({
                             : dockNotice.reason}
                     </span>
                     {dockNotice.kind === 'refused' && dockNotice.workspaceId && onPopOutFiles ? (
-                        <Button size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</Button>
+                        <HostButton action="files.window" of={dockNotice.workspaceId} during="notice" size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} run={() => onPopOutFiles(dockNotice.workspaceId!)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</HostButton>
                     ) : null}
                     <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
                 </div>
             ) : null}
 
             {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
+
+            {/* TYNN ENDED THIS SIGN-IN (Tynn #1587): until they sign in again or close it. */}
+            {tynnEnded.shown ? <TynnEndedBar onSignIn={() => onNavigate('genie://settings/tynn')} onClose={tynnEnded.close} /> : null}
 
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
@@ -1233,7 +1239,8 @@ function ShellBody({
                                 // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
                                 githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
                                 // Signed in to Tynn when the integrations section says so; `null` until it has been read.
-                                tynnSignedIn: features.integrations?.tynnSignedIn ?? null,
+                                // Not called optional beside the bar that says Tynn ended it.
+                                tynnSignedIn: tynnEnded.shown ? null : features.integrations?.tynnSignedIn ?? null,
                             }}
                             onAddWorkspace={onAddWorkspace}
                             onAddWorkspaceFromGit={onAddWorkspaceFromGit}

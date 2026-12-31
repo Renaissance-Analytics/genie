@@ -93,6 +93,8 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:files-popout', 'window:pop-out'],
     ['genie:terminals-popout', 'window:pop-out'],
     ['genie:remote-open-window', 'window:pop-out'],
+    // This window's connection is over for good and it says why: a sign-out does not close it (Tynn #1587).
+    ['genie:remote-connection-over', 'window:pop-out'],
     // The connected machine's questions into THIS machine's question window, and how an answer went (Tynn #726).
     ['genie:remote-questions', 'window:pop-out'],
     ['genie:remote-question-acted', 'window:pop-out'],

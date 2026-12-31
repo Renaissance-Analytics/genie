@@ -113,6 +113,15 @@ describe('the relay member, in genie-host', () => {
         expect(toWindow).not.toContain('relayEndpoint');
     });
 
+    it('a new connection asks for a grant for a new key: nothing of the one before is used again (Tynn #1587)', async () => {
+        const r = rig();
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        r.t.drop('Tynn no longer allows this connection.');
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        expect(r.minted).toHaveLength(2);
+        expect(r.minted[1]!.jwk).not.toEqual(r.minted[0]!.jwk);
+    });
+
     it('a renewal mints for the SAME key; the key generated once', async () => {
         let keys = 0;
         const r = rig({ keypair: () => { keys += 1; return PopKeypair.generate(); } });
