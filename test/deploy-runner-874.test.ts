@@ -541,8 +541,11 @@ describe('after a restart', () => {
     });
 
     it('with another key for the marks: what the values are is not compared, they are asked for', async () => {
-        const { next, items } = await restarted({ steps: () => [setUrl()] }, { markKey: 'another' }, spec(env), { PORT: '80' });
-        expect([next.cloud.sent, items[0]!.said]).toEqual([[], 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.']);
+        // A step that asks for no value too: the marks in the plan are of the other key, so nobody can say whether a value is the same.
+        for (const asks of [['DATABASE_URL'], []]) {
+            const { next, items } = await restarted({ steps: () => [setUrl({ asks })] }, { markKey: 'another' }, spec(env), { PORT: '80' });
+            expect([next.cloud.sent, items[0]!.said]).toEqual([[], 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.']);
+        }
     });
 
     it('with another key, and no values in it: it is made anew, and nobody is told that something changed', async () => {
