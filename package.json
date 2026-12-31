@@ -56,11 +56,11 @@
     "@particle-academy/react-fancy": "6.33.3",
     "bcryptjs": "3.0.3",
     "electron-updater": "^6.8.9",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "smol-toml": "1.9.1",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },
