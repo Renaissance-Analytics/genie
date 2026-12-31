@@ -4,7 +4,7 @@ import { formatCellValue, type CellData, type WorkbookData } from '@particle-aca
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openRefusal } from '../src/core/files-panel.js';
 import { WORKBOOK_LIMITS as LIMITS, tooBigToOpen } from '../src/core/workbook-limits.js';
-import { bytesFromWorkbook, workbookFromBytes, type OpenedWorkbook } from '../src/renderer/plugin-documents.js';
+import { bytesFromWorkbook, notOpenedAgain, workbookFromBytes, workbookRefusal, type OpenedWorkbook } from '../src/renderer/plugin-documents.js';
 import { LONGEST_READ_MS } from '../src/core/workbook-read.js';
 import { workbookBeside, type WorkerSays } from '../src/renderer/workbook-beside.js';
 
@@ -71,6 +71,7 @@ describe('the limits of a workbook', () => {
         ['1,000 sheets', () => ({ sheets: Array.from({ length: LIMITS.sheets }, (_, i) => ({ name: `S${i}`, rows: [[i]] })) })],
         ['1,001 sheets', () => ({ sheets: Array.from({ length: LIMITS.sheets + 1 }, (_, i) => ({ name: `S${i}`, rows: [[i]] })) })],
         ['200,000 cells', () => ({ sheets: [{ name: 'S', rows: Array.from({ length: 20_000 }, () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) }] })],
+        ['more cells than one may have', () => ({ sheets: [{ name: 'S', rows: Array.from({ length: LIMITS.cells / 10 + 1 }, () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) }] })],
         ['forty long texts', () => ({ sheets: [{ name: 'S', rows: Array.from({ length: 40 }, () => ['x'.repeat(1_000_000)]) }] })],
     ])('one written with %s is told to be too big exactly when it does not open', (_name, made) => {
         const schema = made(), bytes = SheetAgent.toBytes(schema);
@@ -91,6 +92,33 @@ function withCell(opened: OpenedWorkbook, address: string, change: (cell: CellDa
     if (!first) throw new Error('no sheet');
     return { ...opened.workbook, sheets: [{ ...first, cells: { ...first.cells, [address]: change(first.cells[address] ?? { value: null }) } }, ...others] };
 }
+
+describe('a workbook that could not be read says only what is known', () => {
+    const why = (error: unknown) => workbookRefusal(error, new Uint8Array())?.message;
+    it('memory where there was none left, and nothing of it for any other error of the program', () => {
+        expect(why(new RangeError('Array buffer allocation failed'))).toBe(`${TOO_BIG}it takes too much memory to read.`);
+        for (const said of ['Maximum call stack size exceeded', 'Invalid string length', 'Invalid array length', 'Invalid time value']) expect(why(new RangeError(said)), said).toBe('This workbook can’t be opened: Genie could not read it to its end. The file is as it was.');
+    });
+});
+
+describe('a workbook that Genie could not open again once it is saved', () => {
+    const big = () => { const opened = workbookFromBytes('a.xlsx', xlsx()); return { ...opened, workbook: withCell(opened, 'B1', () => ({ value: 'x'.repeat(LIMITS.fileBytes) })) }; };
+    it.each(['a.xlsx', 'a.csv'])('%s: it is written all the same, and why it does not open is known before', (path) => {
+        const { workbook, source } = big(), from = path === 'a.csv' ? { kind: 'csv' as const } : source;
+        const bytes = bytesFromWorkbook(path, workbook, from);
+        expect(openRefusal(bytes.length)).not.toBeNull();
+        expect(notOpenedAgain(path, bytes, workbook)).toBe('the file would be 8.0 MiB, and Genie opens files under 8.0 MiB.');
+    });
+    it('CONTROL: an ordinary one opens again', () => {
+        const { workbook, source } = workbookFromBytes('a.xlsx', xlsx());
+        expect(notOpenedAgain('a.xlsx', bytesFromWorkbook('a.xlsx', workbook, source), workbook)).toBeNull();
+    });
+    it('merged ranges are counted too', () => {
+        const opened = workbookFromBytes('a.xlsx', xlsx()), [first] = opened.workbook.sheets;
+        const workbook = { ...opened.workbook, sheets: [{ ...first!, mergedRegions: Array.from({ length: LIMITS.mergedRanges + 1 }, () => ({ start: 'A1', end: 'B2' })) }] };
+        expect(notOpenedAgain('a.xlsx', new Uint8Array(1), workbook)).toBe('it has 100,001 merged ranges, and the limit is 100,000 merged ranges.');
+    });
+});
 
 describe('how numbers look, and what the file has after a save', () => {
     const LOOKS: readonly (readonly [string, number, string])[] = [
@@ -238,7 +266,7 @@ describe('a workbook is read in a worker of its own', () => {
         const { here, settled, worker } = begin();
         worker.says({ kind: 'ready' });
         worker.fails();
-        expect(await settled).toEqual({ error: 'This workbook takes too much memory to open here: Genie stopped reading it.' });
+        expect(await settled).toEqual({ error: 'This workbook was not opened: what reads it ended before it was done. The file is as it was.' });
         expect(here).not.toHaveBeenCalled();
     });
 
@@ -261,7 +289,7 @@ describe('a workbook is read in a worker of its own', () => {
 
     it('the editor opens a workbook this way only', () => {
         const body = readFileSync('src/renderer/components/PluginEditorBody.tsx', 'utf8');
-        expect(body).toContain('workbookBeside(path, bytes, docs.workbookFromBytes, closed.signal, window.genie?.workbooks)');
+        expect(body).toContain('workbookBeside(path, bytes, docs.workbookFromBytes, closed.signal, window.genie?.workbooks, (turn) => { if (alive) setTurn(turn); })');
         expect(body).not.toContain('workbookFromBytes(');
     });
 });

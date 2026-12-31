@@ -3,11 +3,11 @@ import { WORKBOOK_PORT } from '../src/core/workbook-read.js';
 import type { PreloadBridge } from '../src/renderer/bridge.js';
 
 /** The page's end of a workbook's channel goes to main through the preload, while that workbook is read (Tynn #1660). */
-const at = vi.hoisted(() => ({ exposed: new Map<string, unknown>(), sent: [] as unknown[][], over: null as null | ((end: string) => void) }));
+const at = vi.hoisted(() => ({ exposed: new Map<string, unknown>(), sent: [] as unknown[][], said: [] as unknown[][], over: null as null | ((end: string) => void) }));
 vi.mock('electron', () => ({
     contextBridge: { exposeInMainWorld: (name: string, value: unknown) => { at.exposed.set(name, value); } },
     ipcRenderer: {
-        on: () => {}, removeListener: () => {}, send: () => {}, sendSync: () => null,
+        on: () => {}, removeListener: () => {}, send: (...what: unknown[]) => { at.said.push(what); }, sendSync: () => null,
         invoke: () => new Promise((resolve) => { at.over = resolve; }),
         postMessage: (...what: unknown[]) => { at.sent.push(what); },
     },
@@ -27,6 +27,8 @@ it('the port of the workbook that is read goes to main; another message, another
     expect(at.sent).toEqual([]);
     say({ [WORKBOOK_PORT]: 'a' });
     expect(at.sent).toEqual([['genie:workbook-begin', 'a', ['port']]]);
+    workbooks!.stop('a', true); workbooks!.stop('b', false);
+    expect(at.said).toEqual([['genie:workbook-stop', 'a', true], ['genie:workbook-stop', 'b', false]]);
     at.over?.('stopped');
     expect(await over).toBe('stopped');
     expect(heard.size).toBe(0);
