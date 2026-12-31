@@ -25,7 +25,7 @@ export function fitRow<R extends { readonly id: string }>(row: R, maxBytes: numb
     const text = typeof event?.['text'] === 'string' ? utf8Head(event['text'], Math.min(SHOWN_BYTES, Math.floor(maxBytes / 8))) : null;
     const said = text === null ? why : `${text}…\n\n${why}`;
     if (event?.['kind'] === 'message') return { ...row, event: { kind: 'message', speaker: event['speaker'], peerName: event['peerName'] ?? null, text: said } };
-    if (event?.['kind'] === 'think') return { ...row, event: { kind: 'think', text: said, tokens: null } };
+    if (event?.['kind'] === 'think') return { ...row, event: { kind: 'think', text: said, tokens: null, ...(event['joins'] === true ? { joins: true } : {}) } };
     if (event?.['kind'] === 'tool') {
         const { toolCallId, name, title, status, toolKind, parentToolCallId } = event;
         return { ...row, event: { kind: 'tool', toolCallId, name, title: typeof title === 'string' ? utf8Head(title, 400) : null, status, toolKind, rawInput: null, output: why, ...(parentToolCallId === undefined ? {} : { parentToolCallId }) } };
