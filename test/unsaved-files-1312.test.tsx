@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_FILES, NO_TERMINALS, type GenieBridge } from '../src/renderer/bridge.js';
 import type { FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
-import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEditorBody.js';
+import type { PluginEditorBodyProps, PluginSave } from '../src/renderer/components/PluginEditorBody.js';
 import { NO_ANSWER_MS } from '../src/renderer/working.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { keepFilesWith } from '../src/renderer/kept-files.js';
@@ -16,6 +16,9 @@ import { Workspace } from '../src/renderer/components/Workspace.js';
 import type { ClaimingEditor } from '../src/core/plugin-editors.js';
 import { installQuit, quitSequence } from '../src/core/quit.js';
 import { filesWindowsRig } from './helpers/unsaved-port.js';
+
+/** What a document's save answers. */
+type Answer = Awaited<ReturnType<PluginSave>>;
 
 /**
  * WHAT IS TYPED IN A FILE IS NEVER LOST WITH ITS PANEL (Tynn #1312). A workspace's files go into a window of their own and come
@@ -214,8 +217,8 @@ describe('a document cannot go along', () => {
 
     it('asked again while it saves: it is saved once, and the window goes once', async () => {
         const out = await dirty();
-        let done = (_ok: boolean): void => {};
-        const saved = vi.fn(() => new Promise<boolean>((r) => { done = r; }));
+        let done = (_ok: true): void => {};
+        const saved = vi.fn(() => new Promise<true>((r) => { done = r; }));
         await act(async () => { body('note.md').registerSave(saved); });
         await act(async () => { rig.ask(WS); });
         await press('save-unsaved');
@@ -237,7 +240,7 @@ describe('a document cannot go along', () => {
 
     it('Save saves it, and then the window goes', async () => {
         const out = await dirty();
-        const saved = vi.fn(async () => { body('note.md').onDirtyChange(false); return true; });
+        const saved = vi.fn(async () => { body('note.md').onDirtyChange(false); return true as const; });
         await act(async () => { body('note.md').registerSave(saved); });
         const may: boolean[] = []; out.closed.mockImplementation(() => { may.push(rig.main.mayClose(WS)); });
         await act(async () => { rig.ask(WS); });
@@ -250,7 +253,7 @@ describe('a document cannot go along', () => {
     it('a save that did not go well keeps the window, on that document', async () => {
         const out = await dirty();
         await open(out, 'a.txt');
-        await act(async () => { body('note.md').registerSave(async () => false); });
+        await act(async () => { body('note.md').registerSave(async () => undefined); });
         rig.main.mayClose(WS);
         await act(async () => { rig.ask(WS); });
         await press('save-unsaved');
@@ -275,12 +278,12 @@ describe('a document cannot go along', () => {
         const prompt = () => document.querySelector('[data-discard-prompt]');
         /** The question is open, and Save was pressed. Each save waits for `answer`. */
         const pressed = async () => {
-            const out = await dirty(), answers: ((ok: boolean | { ok: false; reason: string }) => void)[] = [];
-            const save = vi.fn(() => new Promise<boolean | { ok: false; reason: string }>((r) => { answers.push(r); }));
+            const out = await dirty(), answers: ((ok: Answer) => void)[] = [];
+            const save = vi.fn(() => new Promise<Answer>((r) => { answers.push(r); }));
             await act(async () => { body('note.md').registerSave(save); });
             await act(async () => { rig.main.mayClose(WS); rig.ask(WS); });
             await press('save-unsaved');
-            return { out, save, answer: (ok: boolean | { ok: false; reason: string }, n = 0) => act(async () => { if (ok === true) body('note.md').onDirtyChange(false); answers[n]!(ok); }) };
+            return { out, save, answer: (ok: Answer, n = 0) => act(async () => { if (ok === true) body('note.md').onDirtyChange(false); answers[n]!(ok); }) };
         };
 
         it('a host that never answers: Keep editing closes it at once, the panel stays and says that it saves', async () => {
@@ -313,7 +316,7 @@ describe('a document cannot go along', () => {
             await press('save-unsaved');
             expect(save).toHaveBeenCalledTimes(2);
             // The first one is refused at last: the second is still out, so the question waits for that.
-            await answer(false);
+            await answer(undefined);
             expect([prompt() === null, out.closed.mock.calls.length]).toEqual([false, 0]);
             await answer(true, 1);
             expect([prompt(), out.closed.mock.calls.length]).toEqual([null, 1]);

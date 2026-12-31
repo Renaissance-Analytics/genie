@@ -1,5 +1,6 @@
 import { Agent as SlideAgent } from '@particle-academy/dark-slide';
 import { Agent as SheetAgent } from '@particle-academy/holy-sheet';
+import { tooBigToOpen } from '../core/workbook-limits.js';
 import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { BOARD_DIR, BOARD_INDEX, addPost, addReply, artboardItemRoute, nextVersionNumber, postStatus, questionOutcomeWords, trailOf, versionFile, type BoardPost, type PostKind } from '../core/artboard.js';
@@ -115,7 +116,9 @@ async function createWorkbook(input: OfficialToolInput): Promise<RunResult> {
         if (SheetAgent.validate(schema).length > 0) return refuse(`The workbook did not validate:${NL}${errors.map((e) => `- ${e.path}: ${e.hint}`).join(NL)}`);
     }
     const title = str(args.title) || 'workbook';
-    const w = await write(input, outPath(args, title, '.xlsx', 'workbook'), SheetAgent.toBytes(schema));
+    const bytes = SheetAgent.toBytes(schema), much = tooBigToOpen(bytes, schema);
+    if (much !== null) return refuse(`The workbook was not written, because Genie could not open it: ${much} Put less into it, or make several workbooks.`);
+    const w = await write(input, outPath(args, title, '.xlsx', 'workbook'), bytes);
     if (!w.ok) return refuse(w.reason);
     const count = Array.isArray((schema as { sheets?: unknown[] }).sheets) ? (schema as { sheets: unknown[] }).sheets.length : 1;
     return { ok: true, result: { path: w.rel, text: `Created ${w.rel} (${count} sheet(s), ${w.bytes} bytes). Open it in Genie to edit it.` } };

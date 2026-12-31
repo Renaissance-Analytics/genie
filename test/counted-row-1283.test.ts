@@ -43,6 +43,29 @@ describe('a row says how many checks it made', () => {
     });
 });
 
+describe('the other ways a script says its checks and its end (Tynn #1530)', () => {
+    it('a line with the time before it, and ALL PROVEN', () => {
+        const r = run(['[10:00:01] PASS the card came {"a":1}', '[10:00:02] PASS it stays', '[10:00:03] ALL PROVEN']);
+        expect(r.out).toMatch(/^CHECKS sample 2 ran, 0 failed$/m);
+        expect(r.status).toBe(0);
+        const bad = run(['[10:00:01] PASS the card came', '[10:00:02] FAIL it stays', '[10:00:03] NOT PROVEN: it stays']);
+        expect(bad.out).toMatch(/^CHECKS sample 2 ran, 1 failed: a check failed$/m);
+        expect(bad.status).toBe(1);
+    });
+
+    it('SAMPLE_RESULT code=0; any other code is a FAIL, also where a later one is 0', () => {
+        expect(run(['PASS A1 it came :: {}', 'SAMPLE_RESULT code=0 passed=1/1']).status).toBe(0);
+        const r = run(['PASS A1 it came :: {}', 'SAMPLE_RESULT code=1 passed=1/1', 'PASS B1 it came :: {}', 'SAMPLE_RESULT code=0 passed=1/1']);
+        expect(r.out).toMatch(/^CHECKS sample 2 ran, 0 failed: its result is FAIL$/m);
+        expect(r.status).toBe(1);
+    });
+
+    it('they end before they say it', () => {
+        expect(run(['[10:00:01] PASS the card came']).out).toMatch(/: it ended before its result$/m);
+        expect(run(['PASS A1 it came :: {}']).out).toMatch(/: it ended before its result$/m);
+    });
+});
+
 describe('a row that proved nothing fails', () => {
     it('no check at all, although the script says it passed', () => {
         const r = run(['### sample=PASS']);

@@ -56,8 +56,9 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'title-bar-calm', 'panel-notices', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'repo-files-foot', 'lived-in-pages', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
+    'finished-call', 'agent-narrow', 'narrow-window', 'narrow-words', 'notices-narrow', 'notices-letters', 'approval-buttons', 'approval-request', 'dashboard-badge', 'own-errors', 'claude-tools', 'council-change', 'take-over-tynn', 'computer-load',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
@@ -473,6 +474,8 @@ function Row-dashboard-notices { Need-Build; Need-TestMachine; Run 'fetch-caddy'
 # Tynn #521: a person runs all four Compliance Flows, an agent starts one over MCP, and the warning holds the report of a
 # repo nobody can say is private until the person answers; a stand-in provider; screenshots.
 function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-journey-cdp' { node scripts/compliance-journey-cdp.mjs } }
+# Tynn #1200: a workspace's Compliance tab, opened and answered as a person does.
+function Row-compliance-page { Need-Build; Need-TestMachine; Run 'compliance-page-cdp' { node scripts/compliance-page-cdp.mjs (Join-Path $Out 'compliance-page') } }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-chat-end { Need-Build; Need-TestMachine; Run 'chat-end-cdp' { node scripts/chat-end-cdp.mjs } }
@@ -565,6 +568,22 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 # Update with an agent running drains it around the update and starts it again (scripts/cli-drain-real-cdp.mjs).
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
+# THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
+# Linux only, with their reasons there: agent-key-renew, tynn-tab, helpers.
+function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
+function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
+function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
+function Row-narrow-words { Need-Build; Need-TestMachine; Run 'narrow-words' { node scripts/ci/counted-row.mjs 'narrow-words' node scripts/ci/each-way.mjs 'queued,first-run,tabs,notice' scripts/narrow-words-cdp.mjs '{}' (Join-Path $Out 'narrow-words/{}') } }
+function Row-notices-narrow { Need-Build; Need-TestMachine; Run 'notices-narrow' { node scripts/ci/counted-row.mjs 'notices-narrow' node scripts/notices-narrow-cdp.mjs (Join-Path $Out 'notices-narrow') } }
+function Row-notices-letters { Need-Build; Need-TestMachine; Run 'notices-letters' { node scripts/ci/counted-row.mjs 'notices-letters' node scripts/notices-letters-cdp.mjs (Join-Path $Out 'notices-letters') } }
+function Row-approval-buttons { Need-Build; Need-TestMachine; Run 'approval-buttons' { node scripts/ci/counted-row.mjs 'approval-buttons' node scripts/approval-buttons-cdp.mjs (Join-Path $Out 'approval-buttons') } }
+function Row-approval-request { Need-Build; Need-TestMachine; Run 'approval-request' { node scripts/ci/counted-row.mjs 'approval-request' node scripts/approval-request-cdp.mjs (Join-Path $Out 'approval-request') } }
+function Row-dashboard-badge { Need-Build; Need-TestMachine; Run 'dashboard-badge' { node scripts/ci/counted-row.mjs 'dashboard-badge' node scripts/ci/each-way.mjs 'one,long,many' scripts/dashboard-badge-cdp.mjs (Join-Path $Out 'dashboard-badge/{}') '{}' } }
+function Row-own-errors { Need-Build; Need-TestMachine; Run 'own-errors' { node scripts/ci/counted-row.mjs 'own-errors' node scripts/own-errors-cdp.mjs (Join-Path $Out 'own-errors') } }
+function Row-claude-tools { Need-Build; Need-TestMachine; Run 'claude-tools' { node scripts/ci/counted-row.mjs 'claude-tools' node scripts/claude-tools-newest.mjs } }
+function Row-council-change { Need-Build; Need-TestMachine; Run 'council-change' { node scripts/ci/counted-row.mjs 'council-change' node scripts/council-change-cdp.mjs (Join-Path $Out 'council-change') } }
+function Row-take-over-tynn { Need-Build; Need-TestMachine; Run 'take-over-tynn' { node scripts/ci/counted-row.mjs 'take-over-tynn' node scripts/take-over-tynn-cdp.mjs (Join-Path $Out 'take-over-tynn') } }
+function Row-computer-load { Need-Build; Need-TestMachine; Run 'computer-load' { node scripts/ci/counted-row.mjs 'computer-load' node scripts/computer-load-cdp.mjs (Join-Path $Out 'computer-load') } }
 # TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283), as scripts/ci/linux.sh says: each counted, red when no check ran. AFTER THE ROWS
 # THAT PACK THIS FOLDER: one Windows user has one Credential Manager, so two-genies-relay.mjs marks the keyring package in this
 # folder's node_modules, for a machine that is thrown away.
@@ -908,6 +927,9 @@ function Ceiling([string]$name) {
         'dashboard-table' { return 720 }
         'dashboard-still' { return 720 }
         'pinned' { return 840 }
+        { $_ -in 'finished-call', 'agent-narrow', 'approval-buttons', 'approval-request', 'own-errors', 'claude-tools' } { return 600 }
+        { $_ -in 'narrow-window', 'notices-narrow', 'notices-letters', 'dashboard-badge', 'computer-load' } { return 900 }
+        { $_ -in 'narrow-words', 'council-change', 'take-over-tynn' } { return 1200 }
         'deck-card' { return 480 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
@@ -917,6 +939,7 @@ function Ceiling([string]$name) {
         'chat-end' { return 480 }
         'chat-activity' { return 900 }
         'compliance-journey' { return 540 }
+        'compliance-page' { return 540 }
         'php-live-shots' { return 1200 }
         { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }
         'php-card-shots' { return 3000 }

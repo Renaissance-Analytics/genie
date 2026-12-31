@@ -5,8 +5,10 @@
  *   node scripts/ci/counted-row.mjs <row> <command> [argument ...]
  *
  * Runs the command, passes on what it says, and counts its checks: `### <name> <check>=PASS|FAIL` (the *-cdp.mjs scripts) and
- * `PASS|FAIL <words>` (scripts/mobile-proof). A check whose name begins with `z-` is the script's own tidying up: it can fail the
+ * `PASS|FAIL <words>` (scripts/mobile-proof, and others, some with `[hh:mm:ss] ` before it). A check whose name begins with `z-` is the script's own tidying up: it can fail the
  * row, and it is not counted, since a row that only ended what it started has proved nothing.
+ *
+ * Its result is `### <name>=PASS|FAIL`, `n/m ... checks passed`, `<NAME>_RESULT code=<n>`, or `ALL PROVEN` and `NOT PROVEN`.
  *
  * Then one line, `CHECKS <row> <n> ran, <f> failed`, which linux.sh and windows.ps1 repeat on the row's ROW line. Exit 1, with the
  * reason on that line, when a check failed, its result is FAIL, the command failed, it ended before its
@@ -19,9 +21,10 @@ const [row, command, ...args] = process.argv.slice(2);
 if (!row || !command) { console.error('usage: counted-row.mjs <row> <command> [argument ...]'); process.exit(64); }
 
 let ran = 0, failed = 0, result = null;
-function read(line) {
+function read(written) {
+    const line = written.replace(/^\[\d\d:\d\d:\d\d\] /, '');
     // The row's own result: no space before its `=`, so never taken for a check. A FAIL stays, whatever is said after it.
-    const said = /^### \S+=(PASS|FAIL)\b/.exec(line)?.[1] ?? (/^\d+\/\d+ .*checks passed/.test(line) ? 'PASS' : null);
+    const said = /^### \S+=(PASS|FAIL)\b/.exec(line)?.[1] ?? (/^(?:\d+\/\d+ .*checks passed|[A-Z_]+_RESULT code=0\b|ALL PROVEN$)/.test(line) ? 'PASS' : /^(?:[A-Z_]+_RESULT code=|NOT PROVEN\b)/.test(line) ? 'FAIL' : null);
     if (said) { if (result !== 'FAIL') result = said; return; }
     const check = /^### \S+ (.+?)=(PASS|FAIL)\b/.exec(line) ?? /^()(PASS|FAIL) \S/.exec(line);
     if (!check) return;

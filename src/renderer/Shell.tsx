@@ -1153,6 +1153,7 @@ function ShellBody({
             {scoped ? null : <>
             <SafeModeBanner
                 view={snapshot.safeMode}
+                machine={remote?.host}
                 estate={{
                     workspaces: [...(snapshot.workspaces ?? []).map((w) => ({ id: w.id, name: w.name ?? folderName(w.path), color: w.color })), ...(snapshot.osAgent ? [{ id: snapshot.osAgent.workspaceId, name: 'Genie' }] : [])],
                     agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents,
