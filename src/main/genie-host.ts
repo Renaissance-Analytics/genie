@@ -3031,9 +3031,9 @@ async function main(): Promise<void> {
         rateLimit: {
             accountOf: async (provider) => {
                 if (!isAcpProvider(provider)) return null;
-                const command = statusCommandFor(provider, providerBinary(provider as AgentRecord['provider']) ?? null);
-                if (command === null) return null;
-                const r = await execFileRunner(command, [], { shell: true, cwd: home, timeoutMs: 30_000 });
+                const run = statusCommandFor(provider, providerBinary(provider as AgentRecord['provider']) ?? null);
+                if (run === null) return null;
+                const r = await execFileRunner(run.file, run.args, { shell: run.shell, cwd: home, timeoutMs: 30_000 });
                 return r.exitCode === 0 ? accountIdentityFrom(r.streams.stdout) : null;
             },
         },
@@ -3168,7 +3168,7 @@ async function main(): Promise<void> {
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.
         openWindow: () => {},
         binaryFor: (provider) => providerBinary(provider as AgentRecord['provider']) ?? null,
-        runStatus: (command, cwd) => execFileRunner(command, [], { shell: true, cwd, timeoutMs: 30_000 }).then((r) => r.exitCode, () => 1),
+        runStatus: (run, cwd) => execFileRunner(run.file, run.args, { shell: run.shell, cwd, timeoutMs: 30_000 }).then((r) => r.exitCode, () => 1),
         onSignedIn: (provider) => {
             // ONE HOME PER PROVIDER (Tynn #753): who is signed in is READ (S4) and recorded first: the book's active account is the
             // one now signed in, usage counts against it, and a hold lifts if that account has headroom. No agent is stopped or
