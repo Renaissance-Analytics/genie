@@ -199,7 +199,7 @@ export class WorkspaceMoves {
         const [old, fresh] = [await there(source), (await there(target)) && !(await p.disk.isEmptyDir(target).catch(() => false))];
         const left = async (): Promise<CutMove> => {
             const size = await p.disk.size(target).catch(() => null);
-            return { workspaceId, source, target, left: size && { files: size.files, bytes: size.bytes }, at: record.startedAt };
+            return { workspaceId, source, target, left: size && { files: size.files, bytes: size.bytes, ...(size.truncated ? { atLeast: true as const } : {}) }, at: record.startedAt };
         };
         if (step === 'cut') {
             if (fresh && old) this.#cutIs(workspaceId, await left()); else p.records?.drop(workspaceId);

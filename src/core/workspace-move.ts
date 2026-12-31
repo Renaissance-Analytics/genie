@@ -317,14 +317,14 @@ export function moveRecordOf(raw: unknown): MoveRecord | null {
 }
 
 /** A move that was cut off with an unfinished copy left; `left`: what that holds, `null` = could not be read. */
-export interface CutMove { readonly workspaceId: string; readonly source: string; readonly target: string; readonly left: { readonly files: number; readonly bytes: number } | null; readonly at: number; /** What Genie does with the copy now. */ readonly doing?: 'comparing' | 'removing'; /** Why the last press did not remove it. */ readonly refused?: string }
+export interface CutMove { readonly workspaceId: string; readonly source: string; readonly target: string; readonly left: { readonly files: number; readonly bytes: number; /** There is more: the count was not taken to its end. */ readonly atLeast?: true } | null; readonly at: number; /** What Genie does with the copy now. */ readonly doing?: 'comparing' | 'removing'; /** Why the last press did not remove it. */ readonly refused?: string }
 export type CutMoveAnswer = 'again' | 'remove' | 'leave';
 export const cutMoveAnswerOf = (option: string): CutMoveAnswer | null => (option === 'again' || option === 'remove' || option === 'leave' ? option : null);
 export const CUT_MOVE_DECK_PREFIX = 'genie:workspace-move:';
 
 /** The notice about it: where the workspace is, what is left and how much, and what can be done with it. */
 export function cutMoveItem(cut: CutMove, name: string): DeckItem {
-    const size = cut.left === null ? '' : `: ${cut.left.files.toLocaleString('en-US')} ${cut.left.files === 1 ? 'file' : 'files'}, ${bytesWords(cut.left.bytes)}`;
+    const size = cut.left === null ? '' : `: ${cut.left.atLeast ? 'at least ' : ''}${cut.left.files.toLocaleString('en-US')} ${cut.left.files === 1 ? 'file' : 'files'}, ${bytesWords(cut.left.bytes)}`;
     const copy = `the unfinished copy at ${cut.target}${size}.`;
     const detail = cut.doing === 'comparing' ? `Genie is looking whether ${cut.source} has everything that is in ${copy}`
         : cut.doing === 'removing' ? `${cut.source} has everything. Genie is removing ${copy}`
