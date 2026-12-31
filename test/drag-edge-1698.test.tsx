@@ -26,7 +26,7 @@ describe('a drag', () => {
         send(handle, 'pointermove', 30); expect([moves, ends]).toEqual([[10, 20], 1]);
     });
     it.each(['pointercancel', 'lostpointercapture'])('ends once when it is broken off: %s', (how) => {
-        start(); send(handle, 'pointermove', 10); send(handle, how, 10); send(handle, 'pointerup', 10, { buttons: 0 }); send(handle, 'pointermove', 40);
+        start(); send(handle, 'pointermove', 10); send(handle, how, 10); expect(ends).toBe(1); send(handle, 'pointerup', 10, { buttons: 0 }); send(handle, 'pointermove', 40);
         expect([moves, ends]).toEqual([[10], 1]);
     });
     it('ends where its letting go was not heard: a move without a button does not drag', () => {
