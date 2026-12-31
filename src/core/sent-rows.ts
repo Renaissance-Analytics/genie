@@ -38,7 +38,7 @@ export function seenLate(thread: SentThread<Row>, send: HeldSend): SendSeen {
     return { last: now.last, at: null, same: now.same.filter((id) => !recent.has(id)) };
 }
 
-/** The row the host has of each of these sends, by the send's id: its place in the thread, or -1 for one that is not drawn (any more). */
+/** The row the host has of each of these sends, by the send's id: its place in the thread, or -1 for one that the chat does not draw. */
 export function sentRows(thread: SentThread<Row>, sends: readonly HeldSend[]): Map<string, number> {
     const { messages } = thread, rows = new Map<string, number>(), gone = sends.filter((s) => s.sending || s.stage !== undefined);
     if (gone.length === 0) return rows;
@@ -53,13 +53,22 @@ export function sentRows(thread: SentThread<Row>, sends: readonly HeldSend[]): M
         if (rows.has(s.id) || !s.seen) continue;
         const { same, at: after } = s.seen;
         const at = messages.findIndex((m, i) => !used.has(i) && m.sendId === undefined && isYours(m) && sameWords(m.text, s.text) && !same.includes(m.id) && (m.at == null || after === null || isMail(m) || m.at > after));
-        if (at >= 0) { rows.set(s.id, at); used.add(at); continue; }
-        // The host has it, and this list begins after it: its row is further back than the chat reads now.
-        const first = messages.find((m) => m.at != null && !isMail(m))?.at ?? null;
-        if (s.stage === 'sent' && first !== null && (after === null ? thread.earlier === true : first > after)) rows.set(s.id, -1);
+        if (at >= 0) { rows.set(s.id, at); used.add(at); }
+        else if (beginsAfter(thread, s) && messages.filter((m) => !isMail(m)).length >= LONG_GONE) rows.set(s.id, -1);
     }
     return rows;
 }
+
+/**
+ * The host has it, and this list begins after it. So it is for a moment when an agent starts: the first rows of its new run are there
+ * before the older ones are read again, and the row of the message with them. The copy stays until then, before what came after it.
+ */
+function beginsAfter(thread: SentThread<Row>, s: HeldSend): boolean {
+    const first = thread.messages.find((m) => m.at != null && !isMail(m))?.at ?? null, since = s.seen?.at ?? (thread.earlier === true ? s.pressedAt ?? null : null);
+    return s.stage === 'sent' && s.seen !== undefined && first !== null && since !== null && first > since;
+}
+/** So many messages after it, and its row is further back than the chat reads: that is no moment, and there is nothing to keep it for. */
+const LONG_GONE = 50;
 
 /** The thread with this window's own copies in it, each until the host's row is there. The same list when there is none to draw. */
 export function withSends<M extends Row>(thread: SentThread<M>, sends: readonly HeldSend[]): readonly (M | ChatMessage)[] {
@@ -77,7 +86,7 @@ export function withSends<M extends Row>(thread: SentThread<M>, sends: readonly 
         if (!copies.includes(s)) continue;
         // The newest thing said, until the host's row has its own time. One that was refused stays where it was said, and the chat goes on under it.
         const last = s.stage !== 'refused' || !s.seen ? -1 : s.seen.last === null ? -2 : messages.findIndex((m) => m.id === s.seen!.last);
-        const place = last === -2 ? -1 : last < 0 ? messages.length - 1 : last;
+        const place = last === -2 || beginsAfter(thread, s) ? -1 : last < 0 ? messages.length - 1 : last;
         least = Math.max(least, place);
         const list = after.get(least) ?? [];
         list.push(copyOf(s));

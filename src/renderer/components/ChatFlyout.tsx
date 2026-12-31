@@ -26,7 +26,7 @@ import { PinMessage } from './PinMessage.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
 import { isTypingTarget } from '../../core/keys.js';
-import { chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
+import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
 import { useAnswerKeys } from '../approval-hold.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
@@ -718,6 +718,8 @@ function ChatFlyoutBody({
         // Written only when it moved: Chromium's own scroll anchoring may have done it, and a write would end that.
         if (Math.abs(moved) >= 1) el.scrollTop += moved;
         keepPlace(el);
+        // What came may lie below what is read, with no scroll event for it: the way down is there then too.
+        if (!atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight)) setAtEnd(false);
     }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     /** Their message, when what came after it has pushed it out of view, or it is below what is read (Tynn #1718). */
     const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown, busy || Boolean(approval), thread?.answered);
@@ -980,8 +982,9 @@ function ChatFlyoutBody({
                     lookForSent();
                     // Back at the end: Following Live again, so only the live 500 lines stay in the DOM.
                     if (followRef.current && lines > CHAT_LIVE_LINES) setLines(CHAT_LIVE_LINES);
-                    // At the top with history behind: the next page comes in.
-                    else if (el.scrollTop === 0 && behind) showEarlier();
+                    // The person went to the top, with history behind: the next page comes in. A chat that is short for a moment stands at its
+                    // top and at its end at once, and nobody went anywhere (Tynn #1718).
+                    else if (!followRef.current && el.scrollTop === 0 && behind) showEarlier();
                 }}
                 // `relative` (genie#1290): the scroller is the containing block of the replies' absolutely positioned "Copied" live
                 // regions (react-fancy's and ChatProse's sr-only spans). Unpositioned, they escaped it and stretched the document.
