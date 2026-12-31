@@ -21,7 +21,7 @@ beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'mail-1577-')); sai
 afterEach(async () => { await rmHome(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 /** The product's own worker, on a disk that behaves as `disk` says. */
-const open = (disk = ''): Promise<InboxStore> => InboxStore.open(home, () => '2026-12-26T12:00:00.000Z', () => null, { say: (l) => { said.push(l); }, copy: { quietMs: 3_600_000, longestMs: 3_600_000, startWorker: (source, workerData) => new Worker(`${disk}\n${source}`, { eval: true, workerData: workerData as object }) } });
+const open = (disk: string | ((nth: number) => string) = '', nth = 0): Promise<InboxStore> => InboxStore.open(home, () => '2026-12-26T12:00:00.000Z', () => null, { say: (l) => { said.push(l); }, copy: { quietMs: 3_600_000, longestMs: 3_600_000, startWorker: (source, workerData) => new Worker(`${typeof disk === 'string' ? disk : disk(nth += 1)}\n${source}`, { eval: true, workerData: workerData as object }) } });
 const WAIT = 'const wait0 = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }; const fs0 = require("node:fs");';
 /** To say that a file is kept takes this long. */
 const slowToKeep = (ms: number): string => `${WAIT} const sync0 = fs0.fsyncSync; fs0.fsyncSync = (fd) => { wait0(${ms}); sync0(fd); };`;
@@ -87,6 +87,22 @@ describe('a clean stop', () => {
         expect(refused, 'once, not at each try').toHaveLength(1);
         expect(refused[0]).toContain('another program held the file');
         expect(said.join()).not.toMatch(/not ready|stood still/);
+    }, 30_000);
+
+    it('it is held, and the next try has not begun when the longest time is over: that is the end all the same', async () => {
+        const store = await open((nth) => (nth === 1 ? heldFor(3_600_000) : `${WAIT} wait0(20_000);`)); await send(store, 'in the copy');
+        const ms = await took(() => store.close(4_000, 1_000));
+        expect(ms).toBeGreaterThan(3_500);
+        expect(ms).toBeLessThan(7_000);
+        expect(said.join()).toContain('another program held the file');
+    }, 30_000);
+
+    it('one that begins late and then stands still is given up as soon as any other', async () => {
+        const store = await open(`${WAIT} wait0(2_000); ${slowToKeep(20_000).slice(WAIT.length)}`); await send(store, 'in the copy');
+        const ms = await took(() => store.close(20_000, 1_000));
+        expect(ms).toBeGreaterThan(2_500);
+        expect(ms).toBeLessThan(7_000);
+        expect(said.join()).toContain('stood still for 1000 ms');
     }, 30_000);
 
     it('CONTROL: a failure that waiting does not mend is not tried again', async () => {
