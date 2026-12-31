@@ -23,7 +23,7 @@ import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, n
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
-import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp } from '../core/headroom.js';
+import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp, type RefusedWindow } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
@@ -2633,10 +2633,16 @@ export class SessionHost {
     /** Tynn #1089: what the held agents on each provider's spent ACTIVE account are shown (core/active-out.ts); absent = nothing. */
     readonly #activeOut = new Map<string, import('../core/active-out.js').ActiveOutView>();
 
-    /** The reset until which the provider refuses this login by its own reading (the gate), or `null` (Tynn #1089). */
+    /** The window the provider refuses this login for by its own reading (the gate), and until which reset, or `null` (Tynn #1089, #1643). */
+    refusedWindow(provider: string, accountId: string): RefusedWindow | null {
+        const login = this.#loginOf(provider, accountId), view = this.#gate.view(login, this.#clock());
+        if (view.state !== 'paused') return null;
+        const at = this.#gate.refusedAt(login, view.window);
+        return { window: view.window, resetsAtMs: view.resetsAtMs, ...(at === undefined ? {} : { at }) };
+    }
+
     refusedUntil(provider: string, accountId: string): number | null {
-        const view = this.#gate.view(this.#loginOf(provider, accountId), this.#clock());
-        return view.state === 'paused' ? view.resetsAtMs : null;
+        return this.refusedWindow(provider, accountId)?.resetsAtMs ?? null;
     }
 
     /** Whether an agent of this provider is held on the limit on the ACTIVE account (the one a switch would move it off). */

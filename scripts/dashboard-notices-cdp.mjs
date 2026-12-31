@@ -132,7 +132,7 @@ const secAlert = (n, kind, title, severity, at, over = {}) => ({ projects: ['pro
 const SEVERAL = [
     { alert: secAlert(21, 'secret-scanning', 'Cloud access key in a deploy script', 'critical', RUN_BEGAN - 2 * 60_000), why: 'A secret was leaked. Revoke it where it was issued.' },
     { alert: secAlert(22, 'code-scanning', 'Uncontrolled data used in path expression in the upload handler', 'high', RUN_BEGAN - 3 * 3_600_000, { hands: HAD, handled: { by: 'tynn', verb: 'needs-person', note: 'the fix changes the public API, choose which version ships it', at: RUN_BEGAN - 3_600_000 } }), why: 'tynn needs you: the fix changes the public API, choose which version ships it' },
-    { alert: secAlert(23, 'dependabot', 'Regular expression denial of service in url-parse', 'medium', RUN_BEGAN - 25 * 3_600_000, { hands: HAD }), why: 'Still open on GitHub a day after it arrived.' },
+    { alert: secAlert(23, 'dependabot', 'Regular expression denial of service in url-parse', 'medium', RUN_BEGAN - 25 * 3_600_000, { hands: HAD }), why: 'Still open on GitHub. It arrived' },
 ];
 const SEC_UNOFFERED = secAlert(24, 'dependabot', 'Prototype pollution in deep-merge', 'high', RUN_BEGAN - 2 * 3_600_000);
 const SEC_GROUP = `${SEC}asking`;

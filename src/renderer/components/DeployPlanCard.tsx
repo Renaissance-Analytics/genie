@@ -79,6 +79,10 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <div className="flex min-w-0 flex-col">{plan.keys.lines.map((line) => <span key={line}>{line}</span>)}{plan.keys.looked ? <span className="text-[var(--fg-3)]">Approve only if none of these is in use.</span> : null}</div>
         </div>
     ) : null;
+    /** Approve does nothing before it is done, so it stands beside the answers. */
+    const first = plan.first.map(({ what, pageUrl }) => (
+        <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
+    ));
     const Part = bounded ? Scrolls : Whole;
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
@@ -91,9 +95,6 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}
                 {bounded ? keys : null}
                 <ul className="divide-y divide-[var(--border-1)] rounded-md border border-[var(--border-1)]">{plan.steps.map((step, i) => <Step key={i} step={step} />)}</ul>
-                {plan.first.map(({ what, pageUrl }) => (
-                    <p key={what} data-deploy-first="" className="flex flex-wrap items-center gap-2 text-[13px]"><Icon name="circle-alert" size="sm" className="shrink-0" /><span className="min-w-32 flex-1">First: {what}</span>{pageUrl === null ? null : <Button size="xs" href={pageUrl} target="_blank" rel="noreferrer" iconTrailing="external-link">Open</Button>}</p>
-                ))}
                 {plan.trial ? <p className={`whitespace-pre-line [overflow-wrap:anywhere] ${MUTED}`}>{plan.trial}</p> : null}
                 <p className={MUTED}>{plan.why}</p>
                 {bounded ? <>{doubt ? null : sources}{names}</> : null}
@@ -106,6 +107,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
                 </div>
                 {destroyed.length > 0 ? <p data-deploy-destroys="" className="flex items-start gap-2 text-[13px] font-medium text-[var(--danger)] [overflow-wrap:anywhere]"><Icon name="triangle-alert" size="sm" className="mt-0.5 shrink-0" />Destroys {destroyed.map((step) => step.name).join(', ')}</p> : null}
                 {bounded ? null : <>{keys}{names}</>}
+                {first}
                 {looking ? null : <>
                     {refusal ? <p data-approval-refusal="" role="alert" className="text-xs text-[var(--danger)]">{refusal}</p> : null}
                     <div className="flex flex-wrap items-center gap-2">

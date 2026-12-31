@@ -31,8 +31,8 @@ export interface SessionPorts {
     readonly run: (ask: ProgramAsk) => Promise<Reply<Ran>>;
     /** Deletes the folder in which the provider's program kept this sign-in. False: it is still there. */
     readonly leave?: (signIn: string) => Promise<boolean>;
-    /** This machine's own key for `mark`; it never leaves the host. */
-    readonly markKey: string;
+    /** This machine's own key for `mark`; it never leaves the host. It is asked for once, before the first call. */
+    readonly markKey: string | (() => Promise<string>);
     readonly timeoutMs?: number;
     /** Reads a log file at a public address, without a sign-in. */
     readonly logFile?: (address: string, signal: AbortSignal) => Promise<{ readonly text: string; readonly cut: boolean } | null>;
@@ -225,11 +225,14 @@ export class ProviderSessions {
     readonly #open = new Map<string, { readonly signIn: string; readonly opened: OpenSignIn }>();
     readonly #opening = new Map<string, Opening>();
     /** Counts what was forgotten: one that was being opened then is not used after. */
+    #markKey: string | null = null;
+    #askedKey: Promise<string> | null = null;
     readonly #forgotten = new Map<string, number>();
 
     constructor(ports: SessionPorts) {
         this.#ports = ports;
         this.#now = ports.now ?? Date.now;
+        if (typeof ports.markKey === 'string') this.#markKey = ports.markKey;
     }
 
     get now(): () => number { return this.#now; }
@@ -267,9 +270,16 @@ export class ProviderSessions {
     /** Deletes what the provider's program kept of this sign-in in Genie's folder. False: it is still there. */
     async leave(signIn: string): Promise<boolean> { return await this.#ports.leave?.(signIn).catch(() => false) ?? false; }
 
+    /** The key for the marks is there. `mark` cannot work before. */
+    async ready(): Promise<void> {
+        const { markKey } = this.#ports;
+        if (this.#markKey === null && typeof markKey !== 'string') this.#markKey = await (this.#askedKey ??= markKey());
+    }
+
     /** The digest of an env var's value: the same value under the same name in the same account, and nothing else, gives the same mark. */
     mark(accountId: string, name: string, value: string): string {
-        return createHmac('sha256', this.#ports.markKey).update(JSON.stringify([accountId, name, value])).digest('hex');
+        if (this.#markKey === null) throw new Error('The key for the marks is not there yet.');
+        return createHmac('sha256', this.#markKey).update(JSON.stringify([accountId, name, value])).digest('hex');
     }
 
     /** For one call. `step`: the person approved exactly this one; null: nothing may be changed. */
@@ -319,7 +329,7 @@ export class ProviderSessions {
     async call<T extends object>(adapter: ProviderAdapter, account: AccountHandle, ask: (session: ProviderSession) => Promise<Reply<T>>, signal?: AbortSignal): Promise<Reply<T>> {
         const seen = nothingSeen();
         let reply: Reply<T>;
-        try { reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, seen)); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
+        try { await this.ready(); reply = await ask(this.#session(adapter, account, null, signal ?? new AbortController().signal, seen)); } catch (error) { reply = error instanceof ProviderProblem ? error.failure : failure('not-understood', NOT_UNDERSTOOD); }
         if (reply.ok) return reply;
         if (reply.why === 'sign-in-again') this.forget(account.accountId);
         return { ...reply, reason: String(redactSecrets(reply.reason, longestFirst([...[...seen.own].flatMap((link) => linkTexts(link, undefined)), ...seen.links, ...seen.signs, ...await this.#secrets(account)]))) };
@@ -339,7 +349,7 @@ export class ProviderSessions {
             return !now.ok && now.why === 'sign-in-again' ? failure('refused', 'Genie could not read the branch at the repository.') : now;
         };
         let done: Applied;
-        try { done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, { ...ports, newestCommit, secret: async (name) => { const value = await ports.secret(name); given.add(value); return value; } }); } catch (error) {
+        try { await this.ready(); done = await adapter.apply(this.#session(adapter, account, step, signal, seen), step, { ...ports, newestCommit, secret: async (name) => { const value = await ports.secret(name); given.add(value); return value; } }); } catch (error) {
             done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', seen.wrote ? `The provider answered in a way Genie does not know. ${LOOK_FIRST}` : NOT_UNDERSTOOD)), made: seen.wrote ? 'unknown' : 'nothing' };
         }
         if (!done.ok && done.why === 'sign-in-again') this.forget(account.accountId);
