@@ -599,8 +599,9 @@ export function TitleBar(props: TitleBarProps) {
               * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
               * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
               * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
-              * is the bar's to squeeze: it has a widest, the address gives way before it
-              * and the sender's name before the recipient's, and nothing beside it moves off the bar for it.
+              * has a widest, and it alone gives way in its row: down to what is left of it without the sender's name, which is cut first.
+              * It gives way so much sooner that not even a part of a pixel is left for the others: that alone made an ellipsis of the end of a name.
+              * So the workstation's name stays as it is, however long the names are (Tynn #1643).
               */}
             {props.outside && props.outside.exchanges.length > 0 && !scopedHome ? (() => {
                 const list = props.outside.exchanges;
@@ -610,12 +611,14 @@ export function TitleBar(props: TitleBarProps) {
                 return (
                     <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
                         onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
-                        className="[-webkit-app-region:no-drag] flex min-w-0 max-w-[340px] shrink-[0.25] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25">
+                        className="[-webkit-app-region:no-drag] max-w-[340px] shrink-[9999999] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25"
+                        // Its least width is all but the sender's name: that column alone has none.
+                        style={{ display: 'grid', minWidth: 'min-content', gridTemplateColumns: 'max-content minmax(0, max-content) max-content max-content', gridAutoColumns: 'max-content', gridAutoFlow: 'column' }}>
                         <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
-                        <span data-title-outside-from="" className={`min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
-                        <Icon name="arrow-right" size="xs" className="shrink-0" />
-                        <span data-title-outside-to="" className="max-w-[110px] shrink-0 truncate font-medium">{newest.to}</span>
-                        {more > 0 ? <span data-title-outside-more={more} className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
+                        <span data-title-outside-from="" className={`col-start-2 min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
+                        <Icon name="arrow-right" size="xs" className="col-start-3 shrink-0" />
+                        <span data-title-outside-to="" className="col-start-4 max-w-[110px] shrink-0 truncate font-medium">{newest.to}</span>
+                        {more > 0 ? <span data-title-outside-more={more} className="col-start-5 shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
                     </Button>
                 );
             })() : null}

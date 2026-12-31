@@ -213,7 +213,18 @@ try {
     const WIDTHS = [[1440, 900], [480, 900]];
     const size = async (width, height) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(800); };
     const theme = (to) => page.call((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, to);
-    const shots = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await sleep(250); if (!name.startsWith('restart')) await maybe('nothing being read', async () => !(await has('[data-account-usage-reading]')), 15_000); await page.shot(`${name}-${to}`); } };
+    /** No colour still changes, for eight frames together; not within five seconds is a failure. */
+    const AT_REST = () => new Promise((ok, no) => {
+        const end = performance.now() + 5_000; let quiet = 0;
+        const look = () => {
+            quiet = document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running') ? 0 : quiet + 1;
+            if (quiet >= 8) return ok(true);
+            if (performance.now() > end) return no(new Error('the page did not come to rest in five seconds'));
+            requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+    });
+    const shots = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await page.call(AT_REST); if (!name.startsWith('restart')) await maybe('nothing being read', async () => !(await has('[data-account-usage-reading]')), 15_000); await page.shot(`${name}-${to}`); } };
     /** What moves from here on, in any frame (account-cards-stay.mjs). */
     const stay = (scope, cards) => page.call(stayFrom, scope, cards);
     const still = async (id, label, more = true) => { const s = await page.call(stayed); check(id, more && s.frames > 20 && s.measured > 5 && s.moved.length === 0, label, s); };
