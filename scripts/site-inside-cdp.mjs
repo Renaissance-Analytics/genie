@@ -198,11 +198,12 @@ try {
     // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
     // in a wide window, and the arrow keys.
     await p.size(1720, 900); await sleep(500); await settled(2);
+    // Its width is the exact one, a half too: Genie goes by that, and 469.5 is under 470.
     const bar = () => p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
         const b = [...document.querySelectorAll('[data-site-bar]')].find((x) => x.getBoundingClientRect().width > 0), at = b.getBoundingClientRect(), two = ['open-in-your-browser', 'pop'].map((action) => b.querySelector(`[data-site-action="${action}"]`));
         const pop = two[1].getBoundingClientRect(), icons = two.filter((x) => x.innerText.trim() === '').length, edge = (x) => getComputedStyle(x);
         done({
-            wide: Math.round(at.width), icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round([...document.querySelectorAll('[data-site-panel-box]')].find((x) => x.getBoundingClientRect().width > 0).getBoundingClientRect().top),
+            wide: at.width, icons, high: Math.round(at.height), fromTheRight: Math.round(at.right - pop.right), down: Math.round(pop.top + pop.height / 2 - at.top), page: Math.round([...document.querySelectorAll('[data-site-panel-box]')].find((x) => x.getBoundingClientRect().width > 0).getBoundingClientRect().top),
             named: two.every((x) => (x.innerText.trim() || (x.getAttribute('aria-label') ?? '')) !== '' && (x.getAttribute('title') ?? '') !== ''), bordered: two.every((x) => parseFloat(edge(x).borderTopWidth) > 0 && edge(x).borderTopColor !== 'rgba(0, 0, 0, 0)'),
         });
     }))));
@@ -226,7 +227,7 @@ try {
     const small = await smaller(446); await p.shot(join(OUT, '6-icons-1720.png'));
     await widened(470); await hand('ArrowRight', 'ArrowLeft');
     const wide = await widened(550); await p.shot(join(OUT, '6-words-1720.png'));
-    check(small.wide <= 445 && small.icons === 2 && wide.wide >= 550 && wide.icons === 0, '2c-CONTROL-the-edge-was-moved', words([before, small, wide]));
+    check(small.wide < 446 && small.icons === 2 && wide.wide >= 550 && wide.icons === 0, '2c-CONTROL-the-edge-was-moved', words([before, small, wide]));
     check(turned.length === 4 && turned.every(([what, at], i) => (i % 2 === 0 ? what === 'icons' && at < 470 && at >= 460 : what === 'words' && at >= 490 && at < 500)), '2d-it-turns-once-each-way', words(turned));
     check(kept.length === 10 && kept.every(([at, icons], i) => at >= 470 && at < 490 && icons === (i < 5 ? 0 : 2)), '2e-back-and-forth-in-between-changes-nothing', words(kept));
     const still = (k) => [...new Set(seenAt.map((n) => n[k]))];
