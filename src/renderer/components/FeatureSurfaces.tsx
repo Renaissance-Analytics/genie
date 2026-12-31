@@ -2611,7 +2611,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             ) : null}
                             {active === 'keyboard' ? <GenieHotkeys values={values} onAction={onAction} /> : null}
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
-                            {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} /></SetSection> : null}
+                            {active === 'tynn' ? <SetSection title="Tynn" desc={cloud ? 'The Tynn account this workstation works for, with its projects and IssueWatch.' : 'Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.'} data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}{toolsLine}</SetSection> : null}
@@ -3184,8 +3184,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
 }
 
 /**
- * INTEGRATIONS (§6.9). Tynn is OPTIONAL: signed out shows the sign-in and every Tynn-gated row still
- * listed, annotated with the route; signed in shows Sign out. GitHub is its own card (GithubBlock). A workspace's agent files — their status and its Sync now — are in that workspace's own Settings; this
+ * INTEGRATIONS (§6.9). Tynn is OPTIONAL: signed out shows the sign-in;
+ * signed in shows Sign out. GitHub is its own card (GithubBlock). A workspace's agent files — their status and its Sync now — are in that workspace's own Settings; this
  * section says so (the owner, 2026-10-13: a picker here, above Genie start's record of every workspace, read as
  * "I chose one workspace but it updated all workspaces").
  */
@@ -3216,7 +3216,7 @@ function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData[
                 <span>Not signed in to Tynn.</span>
             ) : (
                 <>
-                    <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
+                    <span className="text-[var(--fg-3)]">Sign in to see your Tynn projects and issues here, and to reach your other computers.</span>
                     <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
                     {tynn.signInUrl ? (
                         <div data-tynn-sign-in-url={tynn.signInUrl} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2.5">
@@ -3303,7 +3303,7 @@ function McpServerBlock({ integrations, onAction }: { integrations: FeatureData[
 }
 
 /**
- * TYNN — the sign-in card (Genie 1's) and the rows Tynn gates. Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
+ * TYNN — the sign-in card (Genie 1's). Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
  * host to change (the owner, 2026-10-21: "tynn is not a changeable host").
  */
 /** `bySelf`: a cloud workstation signs in by itself, so nobody signs it in or out here (Tynn #1635). */
@@ -3313,14 +3313,6 @@ export function TynnBlock({ integrations, onAction, bySelf = false }: { integrat
         <div data-integrations="" className="flex flex-col gap-2">
             {integrations.keyringNotice ? <p data-keyring-notice="" role="status" className="text-xs text-[var(--fg-2)]">{integrations.keyringNotice}</p> : null}
             {integrations.keyring && !integrations.tynn.user ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <TynnSignIn tynn={integrations.tynn} onAction={onAction} bySelf={bySelf} />}
-                        <ul className="mt-2 divide-y divide-[var(--border-1)]">
-                            {integrations.gated.map((row) => (
-                                <li key={row.id} data-gated={row.id} data-gated-enabled={row.enabled ? 'true' : 'false'} className="flex items-center gap-3 py-1.5 text-sm">
-                                    <span className={row.enabled ? '' : 'text-[var(--fg-3)]'}>{row.label}</span>
-                                    {row.note ? <span className="text-xs text-[var(--fg-3)]">{row.note}</span> : null}
-                                </li>
-                            ))}
-                        </ul>
         </div>
     );
 }
