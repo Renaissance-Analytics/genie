@@ -193,6 +193,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/lifecycle.log', 'the host’s own log', { atStart: true, live: true }),
     machine('runtime/lifecycle.log.1', 'the host’s own log, before the last turn-over'),
     machine('runtime/update-hold.json', 'when an update began and what landed since, until the next host has made up for it'),
+    machine('runtime/workspace-moves.json', 'the workspace moves that have not ended: the step each was at, so that one cut off is taken up again (Tynn #1778)'),
     machine('runtime/not-started.json', 'what still waited for its turn when Genie stopped, until the person puts it away'),
     machine('runtime/update-failed.json', 'the last update that failed, until the person puts it away or it is in'),
     machine('runtime/attach-report.json', 'how this machine found the root, what it made again and what the person put away'),

@@ -18,6 +18,8 @@ export interface HostSummary {
     readonly services: readonly string[];
     /** The hosts genie-host's front door routes: the sites that list names. */
     readonly sites: readonly string[];
+    /** The workspaces being moved to another folder now, by name (Tynn #1778): what a Quit would cut off. */
+    readonly moves: readonly string[];
     /**
      * This machine's role as genie-host read it from Tynn (Tynn #954, 2g-3a; core/tynn-role.ts): what main's dial refusals
      * and its WebSocket gate read. `null` = not on the Tynn network (signed out). Not heard yet = restricted (fail closed).
@@ -35,7 +37,7 @@ export interface HostSummary {
     readonly githubBlocked: boolean;
 }
 
-export const EMPTY_HOST_SUMMARY: HostSummary = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [], workstationRole: TYNN_ROLE_RESTRICTED, tynnAccountKey: null, keychainReady: false, githubBlocked: false };
+export const EMPTY_HOST_SUMMARY: HostSummary = { terminals: [], armedFlows: [], scheduledTasks: [], processes: [], services: [], sites: [], moves: [], workstationRole: TYNN_ROLE_RESTRICTED, tynnAccountKey: null, keychainReady: false, githubBlocked: false };
 
 /** What the host's accounts and keychain say, beside its lists. Absent members read fail closed. */
 export interface HostSummaryAccount {
@@ -50,6 +52,7 @@ export interface HostSummaryRuns {
     readonly processes: ReadonlyArray<{ readonly name: string; readonly state: string }>;
     readonly services: ReadonlyArray<{ readonly engine: string; readonly version: string; readonly active: boolean }>;
     readonly routes: ReadonlyArray<{ readonly host: string }>;
+    readonly moves?: readonly string[] | undefined;
 }
 
 /** The summary of the host's own lists, by the same rule as core/tray-only.ts `onTheClock`. */
@@ -67,6 +70,7 @@ export function hostSummaryOf(
         processes: runs.processes.filter((p) => p.state === 'running' || p.state === 'restarting').map((p) => p.name),
         services: runs.services.filter((e) => e.active).map((e) => `${e.engine} ${e.version}`),
         sites: runs.routes.map((r) => r.host),
+        moves: [...(runs.moves ?? [])],
         workstationRole: account.workstationRole,
         tynnAccountKey: account.tynnAccountKey,
         keychainReady: account.keychainReady === true,
@@ -81,7 +85,7 @@ const names = (raw: unknown): string[] | null => (Array.isArray(raw) && raw.ever
 
 /** A summary as it came over the wire; anything malformed is the empty one, never a throw. */
 export function readHostSummary(raw: unknown): HostSummary {
-    const r = raw as { terminals?: unknown; armedFlows?: unknown; scheduledTasks?: unknown; processes?: unknown; services?: unknown; sites?: unknown; workstationRole?: unknown; tynnAccountKey?: unknown; keychainReady?: unknown; githubBlocked?: unknown } | null;
+    const r = raw as { terminals?: unknown; armedFlows?: unknown; scheduledTasks?: unknown; processes?: unknown; services?: unknown; sites?: unknown; moves?: unknown; workstationRole?: unknown; tynnAccountKey?: unknown; keychainReady?: unknown; githubBlocked?: unknown } | null;
     if (!r || typeof r !== 'object' || !Array.isArray(r.terminals)) return EMPTY_HOST_SUMMARY;
     const armedFlows = names(r.armedFlows);
     const scheduledTasks = names(r.scheduledTasks);
@@ -98,6 +102,8 @@ export function readHostSummary(raw: unknown): HostSummary {
         terminals.push({ workspaceId: v.workspaceId, pid: typeof v.pid === 'number' ? v.pid : null });
     }
     return {
+        // An older host says nothing of its moves.
+        moves: names(r.moves) ?? [],
         terminals, armedFlows, scheduledTasks, processes, services, sites, workstationRole: roleOf(r.workstationRole), tynnAccountKey: typeof r.tynnAccountKey === 'string' ? r.tynnAccountKey : null,
         // Only a literal `true` is ready: anything else (absent, an older host) is not (fail closed).
         keychainReady: r.keychainReady === true,

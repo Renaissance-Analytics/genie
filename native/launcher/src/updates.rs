@@ -841,6 +841,8 @@ fn with_waiting(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
     if let (Some((_, w)), true) = (kept.as_ref().filter(|(_, w)| !w.is_null()), h["agents"].is_object()) {
         h["agents"]["waiting"] = w["names"].clone();
         h["agents"]["ready"] = w["ready"].clone();
+        // Workspaces on their way to another folder (Tynn #1778): waited for before the agents.
+        h["agents"]["moving"] = w["moving"].clone();
     }
     h
 }

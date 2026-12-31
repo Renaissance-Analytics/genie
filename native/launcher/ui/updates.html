@@ -392,6 +392,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
     if (waiting && n > 0) $('host-lead').textContent = phase === 'draining' && waiting.length > 0
       ? 'Genie waits until ' + (waiting.length === 1 ? 'this agent is' : 'these ' + waiting.length + ' agents are') + ' at a safe point, two minutes at most.'
       : n === 1 ? 'Your agent picks up right where it left off.' : 'Your agents pick up right where they left off.';
+    // A workspace on its way to another folder is waited for first (Tynn #1778); how long that takes is its size.
+    var moving = phase === 'draining' && h.agents && Array.isArray(h.agents.moving) ? h.agents.moving : [];
+    if (moving.length > 0) $('host-lead').textContent = 'Genie waits until ' + moving.join(', ') + (moving.length === 1 ? ' is in its new folder' : ' are in their new folders') + '. A big workspace can take a while. You can cancel the move in Genie, in the workspace’s settings.';
     $('host-ready').hidden = !(ready > 0);
     if (ready > 0) $('host-ready').textContent = phase === 'draining'
       ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'

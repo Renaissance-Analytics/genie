@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath, rename, rmdir, stat, statfs, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { bytesWords, CANCELLABLE_PHASES, cancelledWords, isSameOrInside, moveNeedBytes, moveTarget, planMove, type HeldTerminal, type MoveMethod, type MovePreview, type MoveStatus } from '../core/workspace-move.js';
+import { bytesWords, CANCELLABLE_PHASES, cancelledWords, cutOffLostWords, cutOffWords, isSameOrInside, moveNeedBytes, moveTarget, planMove, TAKEN_UP_NOTE, type CutMove, type CutMoveAnswer, type MoveMethod, type MovePreview, type MoveRecord, type MoveRecordStep, type MoveStatus, type RuntimeHeld } from '../core/workspace-move.js';
 import { sizeOf } from './dir-size.js';
 import { TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 import { copyTree, removeTreeNoFollow, scanTree, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
@@ -52,12 +52,16 @@ import { undoAll, type Undo } from './workspace-move-fixups.js';
  *    disk refused the rename, or has no rename), the space is checked again first, and a copy that would not fit fails in words
  *    with nothing written.
  *  - CANCEL DURING THE DRAIN ends the wait for safe points at once (its AbortSignal), not after the drain's 120 s bound.
+ *
+ * CUT OFF (Tynn #1778). Each step is written down before it is taken (core MoveRecord, `records`), and dropped when the move
+ * ends. A host that finds one at its start (`takeUp`) looks where the files are. All of them in the new folder: the move goes
+ * on from there (every fix can be made twice). Not all: the workspace wakes where it was, and an unfinished copy is told, with
+ * its size, and never removed without the person's word (`cut`, `answerCut`).
  */
 
 export interface MoveAgent { readonly id: string; readonly name: string; readonly running: boolean; readonly inTurn: boolean }
 type Step = { readonly ok: true } | { readonly ok: false; readonly reason: string };
-/** What the hibernation stopped that the switch starts again: kept processes, and the terminals it closed (Tynn #1140). */
-export interface RuntimeHeld { readonly processes: readonly string[]; readonly terminals?: readonly HeldTerminal[] }
+export type { RuntimeHeld };
 
 export interface WorkspaceMoveDisk {
     size(path: string): Promise<{ bytes: number; files: number; truncated: boolean } | null>;
@@ -111,6 +115,10 @@ export interface WorkspaceMovePorts {
     };
     readonly disk: WorkspaceMoveDisk;
     readonly fixups: { apply(input: { workspaceId: string; source: string; target: string; manifest: TreeManifest; method: MoveMethod }): Promise<{ notes: readonly string[]; undo: readonly Undo[] }> };
+    /** The moves that have not ended, kept on disk; written before this returns. Absent: a move cut off is not known afterwards. */
+    readonly records?: { list(): readonly MoveRecord[]; put(record: MoveRecord): void; drop(workspaceId: string): void };
+    /** Why no move may begin now (an update is about to stop this host), or `null`. */
+    readonly refusal?: () => string | null;
     readonly caseInsensitive?: boolean;
     readonly log?: (line: string) => void;
     readonly now?: () => number;
@@ -134,6 +142,11 @@ export class WorkspaceMoves {
     readonly #busy = new Set<string>();
     readonly #control = new Map<string, MoveControl>();
     readonly #listeners = new Set<(status: MoveStatus) => void>();
+    readonly #cut = new Map<string, CutMove>();
+    readonly #cutListeners = new Set<() => void>();
+    readonly #runningListeners = new Set<() => void>();
+    /** An unfinished copy being removed: nothing else may begin there, but it is no move. */
+    readonly #removing = new Set<string>();
 
     constructor(ports: WorkspaceMovePorts) { this.#ports = ports; }
 
@@ -142,13 +155,125 @@ export class WorkspaceMoves {
         return () => { this.#listeners.delete(listener); };
     }
 
+    /** Whether a move runs now, and of which workspaces: what a Quit or an update says and waits for. */
+    running(): readonly string[] { return [...this.#busy].filter((id) => !this.#removing.has(id)); }
+    onRunning(listener: () => void): () => void { this.#runningListeners.add(listener); return () => { this.#runningListeners.delete(listener); }; }
+    #take(workspaceId: string): void { this.#busy.add(workspaceId); this.#runningChanged(); }
+    #free(workspaceId: string): void { this.#busy.delete(workspaceId); this.#runningChanged(); }
+    #runningChanged(): void { for (const l of this.#runningListeners) { try { l(); } catch { /* an observer never owns the move */ } } }
+
+    /** The moves that were cut off and left an unfinished copy, which wait for the person's word. */
+    cut(): readonly CutMove[] { return [...this.#cut.values()]; }
+    onCut(listener: () => void): () => void { this.#cutListeners.add(listener); return () => { this.#cutListeners.delete(listener); }; }
+    #cutIs(workspaceId: string, cut: CutMove | null): void {
+        if (cut) this.#cut.set(workspaceId, cut); else if (!this.#cut.delete(workspaceId)) return;
+        for (const l of this.#cutListeners) { try { l(); } catch { /* an observer never owns the move */ } }
+    }
+
+    /**
+     * WHAT A HOST BEFORE THIS ONE WAS MOVING WHEN IT ENDED (Tynn #1778), once, when this host has started: each is taken up
+     * where it stood, or told. Resolves when all of them have ended.
+     */
+    async takeUp(): Promise<void> {
+        await Promise.all((this.#ports.records?.list() ?? []).map(async (record) => {
+            const { workspaceId } = record;
+            if (this.#busy.has(workspaceId)) return;
+            // Taken out of Genie, or pointed at some other folder by hand since: that is the person's word on it.
+            const ws = this.#ports.registry.workspace(workspaceId);
+            if (!ws || (ws.path !== record.source && ws.path !== record.target)) { this.#ports.records?.drop(workspaceId); return; }
+            this.#take(workspaceId);
+            const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: false, cancelled: false, refresh: () => {} };
+            const run = this.#takeUpOne(record, control).finally(() => { this.#free(workspaceId); this.#running.delete(workspaceId); });
+            this.#running.set(workspaceId, run.then(() => this.#status.get(workspaceId)!));
+            await run.catch((error: unknown) => { this.#ports.log?.(`workspace move ${workspaceId}: could not be taken up: ${reasonOf(error)}`); });
+        }));
+    }
+
+    async #takeUpOne(record: MoveRecord, control: MoveControl): Promise<void> {
+        const p = this.#ports;
+        const { workspaceId, source, target, method, step } = record;
+        const there = (path: string) => p.disk.exists(path).catch(() => false);
+        const [old, fresh] = [await there(source), (await there(target)) && !(await p.disk.isEmptyDir(target).catch(() => false))];
+        const left = async (): Promise<CutMove> => {
+            const size = await p.disk.size(target).catch(() => null);
+            return { workspaceId, source, target, left: size && { files: size.files, bytes: size.bytes }, at: record.startedAt };
+        };
+        if (step === 'cut') {
+            if (fresh && old) this.#cutIs(workspaceId, await left()); else p.records?.drop(workspaceId);
+            return;
+        }
+        const whole = step === 'fixing' || step === 'switched' || (method === 'rename' && !old);
+        if (fresh && whole) { await this.#move(workspaceId, source, target, null, null, false, record.destination, control, record); return; }
+        const now = p.now ?? Date.now;
+        const ended = (error: string, notes: readonly string[] = []): void => {
+            p.log?.(`workspace move ${workspaceId}: ${error}`);
+            const status: MoveStatus = { workspaceId, phase: 'failed', source, target, total: record.total, copied: { files: 0, bytes: 0 }, error, trashedTo: null, notes, startedAt: record.startedAt, endedAt: now(), method, cancellable: false };
+            this.#status.set(workspaceId, status);
+            for (const l of this.#listeners) { try { l(status); } catch { /* an observer never owns the move */ } }
+        };
+        if (!old) { ended(cutOffLostWords(source, target)); return; }
+        // It runs where it was. What was already made to name the new folder names the old one again.
+        const notes: string[] = [];
+        if (step === 'back' && p.disk.scan) {
+            try { notes.push(...(await p.fixups.apply({ workspaceId, source: target, target: source, manifest: await p.disk.scan(source), method })).notes); } catch (error) { notes.push(`Some paths may still name ${target}: ${reasonOf(error)}.`); }
+        }
+        const cut = method === 'copy' && fresh ? await left() : null;
+        if (cut) p.records?.put({ ...record, step: 'cut' });
+        // Cut before the hibernation: it is awake, and this host has started what is in it.
+        if (p.registry.workspace(workspaceId)?.asleep) try { notes.push(...(await p.runtime.resume(workspaceId, record.held, { from: source, to: source }))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
+        await this.#startAgain(workspaceId, record.agents, notes, true);
+        if (!cut) p.records?.drop(workspaceId);
+        ended(cutOffWords(source), notes);
+        if (cut) this.#cutIs(workspaceId, cut);
+    }
+
+    /** The agents a move stopped, started again; what did not start, in words. `cutOff`: one that runs already was brought back by this host. */
+    async #startAgain(workspaceId: string, agents: MoveRecord['agents'], notes: string[], cutOff: boolean): Promise<void> {
+        for (const agent of agents) {
+            if (cutOff && this.#ports.agents.list(workspaceId).some((a) => a.id === agent.id && a.running)) continue;
+            let step: Step;
+            try { step = await this.#ports.agents.start(agent.id, agent.resume); } catch (error) { step = { ok: false, reason: reasonOf(error) }; }
+            if (!step.ok) notes.push(`${agent.name} did not start again: ${step.reason}. Start it from its lane.`);
+        }
+    }
+
+    /** The person's word about an unfinished copy. */
+    async answerCut(workspaceId: string, answer: CutMoveAnswer): Promise<{ ok: true } | { ok: false; reason: string }> {
+        const p = this.#ports;
+        const cut = this.#cut.get(workspaceId);
+        if (!cut) return { ok: false, reason: 'There is no unfinished copy of this workspace any more.' };
+        if (this.#busy.has(workspaceId)) return { ok: false, reason: ALREADY };
+        const destination = p.records?.list().find((r) => r.workspaceId === workspaceId)?.destination;
+        if (answer !== 'leave') {
+            // Never a folder a workspace runs from, in it or around it.
+            const ci = p.caseInsensitive === true;
+            const user = p.registry.list().find((w) => isSameOrInside(w.path, cut.target, ci) || isSameOrInside(cut.target, w.path, ci));
+            if (user) return { ok: false, reason: `A workspace runs from ${user.path} now, so it was not removed.` };
+            this.#removing.add(workspaceId);
+            this.#take(workspaceId);
+            try { await p.disk.remove(cut.target); } catch (error) { return { ok: false, reason: `The unfinished copy at ${cut.target} could not be removed: ${reasonOf(error)}` }; } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
+        }
+        p.records?.drop(workspaceId);
+        this.#cutIs(workspaceId, null);
+        return answer === 'again' && destination !== undefined ? this.start(workspaceId, destination) : { ok: true };
+    }
+
     /** The last move's status for this workspace (running, done or failed); `null` when none since the host started. */
     status(workspaceId: string): MoveStatus | null { return this.#status.get(workspaceId) ?? null; }
 
     /** What the dialog shows before Move: size, free space, where it lands, and the problem in words (`null` = it may go). */
     async preview(workspaceId: string, destination: string): Promise<MovePreview> {
         const plan = await this.#plan(workspaceId, destination);
-        return plan.ok && plan.problem === null && this.#busy.has(workspaceId) ? { ...plan, problem: ALREADY } : plan;
+        const waits = this.#notNow(workspaceId);
+        return plan.ok && plan.problem === null && waits !== null ? { ...plan, problem: waits } : plan;
+    }
+
+    #notNow(workspaceId: string): string | null { return this.#busy.has(workspaceId) ? ALREADY : this.#cutFirst(workspaceId) ?? this.#ports.refusal?.() ?? null; }
+
+    /** One record per workspace: a copy an earlier move left is decided on before the next move begins. */
+    #cutFirst(workspaceId: string): string | null {
+        const cut = this.#cut.get(workspaceId);
+        return cut ? `An earlier move of this workspace was cut off and left an unfinished copy at ${cut.target}. Its notice asks what to do with it; answer that first.` : null;
     }
 
     /** The preview without the one-move-at-a-time check: `start` holds that itself, before it plans. */
@@ -184,18 +309,19 @@ export class WorkspaceMoves {
 
     /** Check the plan again and start the move; answers once it has started (its status says the rest). */
     async start(workspaceId: string, destination: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-        if (this.#busy.has(workspaceId)) return { ok: false, reason: ALREADY };
-        this.#busy.add(workspaceId);
+        const waits = this.#notNow(workspaceId);
+        if (waits !== null) return { ok: false, reason: waits };
+        this.#take(workspaceId);
         let preview: MovePreview;
-        try { preview = await this.#plan(workspaceId, destination); } catch (error) { this.#busy.delete(workspaceId); return { ok: false, reason: reasonOf(error) }; }
+        try { preview = await this.#plan(workspaceId, destination); } catch (error) { this.#free(workspaceId); return { ok: false, reason: reasonOf(error) }; }
         if (!preview.ok || preview.problem !== null) {
-            this.#busy.delete(workspaceId);
+            this.#free(workspaceId);
             return { ok: false, reason: preview.ok ? preview.problem! : preview.reason };
         }
         const control: MoveControl = { asked: [], abort: new AbortController(), cancellable: true, cancelled: false, refresh: () => {} };
         this.#control.set(workspaceId, control);
         const run = this.#move(workspaceId, preview.source, preview.target, preview.sizeBytes, preview.files, preview.sameDisk === true, destination.trim(), control)
-            .finally(() => { for (const id of control.asked) this.#ports.agents.over?.(id); this.#busy.delete(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
+            .finally(() => { for (const id of control.asked) this.#ports.agents.over?.(id); this.#free(workspaceId); this.#running.delete(workspaceId); this.#control.delete(workspaceId); });
         this.#running.set(workspaceId, run);
         return { ok: true };
     }
@@ -233,12 +359,12 @@ export class WorkspaceMoves {
         return (await this.settled(workspaceId))!;
     }
 
-    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, destination: string, control: MoveControl): Promise<MoveStatus> {
+    async #move(workspaceId: string, source: string, target: string, sizeBytes: number | null, files: number | null, sameDisk: boolean, destination: string, control: MoveControl, cutOff: MoveRecord | null = null): Promise<MoveStatus> {
         const p = this.#ports;
         const now = p.now ?? Date.now;
         const log = (line: string) => { try { p.log?.(`workspace move ${workspaceId}: ${line}`); } catch { /* a log never stops a move */ } };
-        const notes: string[] = [];
-        let method: MoveMethod = sameDisk && p.disk.rename && p.disk.scan ? 'rename' : 'copy';
+        const notes: string[] = cutOff ? [TAKEN_UP_NOTE] : [];
+        let method: MoveMethod = cutOff?.method ?? (sameDisk && p.disk.rename && p.disk.scan ? 'rename' : 'copy');
         let status: MoveStatus = { workspaceId, phase: 'draining', source, target, total: sizeBytes !== null && files !== null ? { files, bytes: sizeBytes } : null, copied: { files: 0, bytes: 0 }, error: null, trashedTo: null, notes, startedAt: now(), endedAt: null, method, cancellable: true };
         const set = (patch: Partial<MoveStatus>) => {
             status = { ...status, ...patch, notes: [...notes] };
@@ -247,18 +373,29 @@ export class WorkspaceMoves {
             for (const l of this.#listeners) { try { l(status); } catch { /* an observer never owns the move */ } }
         };
         control.refresh = () => set({});
-        const fail = (error: string): MoveStatus => { log(`failed: ${error}`); set({ phase: 'failed', error, endedAt: now() }); return status; };
-        const cancelled = (): MoveStatus => { log('cancelled'); set({ phase: 'cancelled', error: cancelledWords(source), endedAt: now() }); return status; };
-        set({ phase: 'draining' });
-        log(`from ${source} to ${target}${method === 'rename' ? ' (the same disk: a rename)' : ''}`);
+        const over = (): void => { try { p.records?.drop(workspaceId); } catch (error) { log(`its record could not be taken away: ${reasonOf(error)}`); } };
+        const fail = (error: string): MoveStatus => { log(`failed: ${error}`); over(); set({ phase: 'failed', error, endedAt: now() }); return status; };
+        const cancelled = (): MoveStatus => { log('cancelled'); over(); set({ phase: 'cancelled', error: cancelledWords(source), endedAt: now() }); return status; };
+        if (!cutOff) set({ phase: 'draining' });
+        log(`${cutOff ? `cut off at "${cutOff.step}", taken up again: ` : ''}from ${source} to ${target}${method === 'rename' ? ' (the same disk: a rename)' : ''}`);
 
         // 1. Drain: a safe point, then stop; an agent that will not stop refuses the move here.
-        const running = p.agents.list(workspaceId).filter((a) => a.running);
+        const running = cutOff ? [] : p.agents.list(workspaceId).filter((a) => a.running);
         let interrupted: ReadonlySet<string> = new Set();
+        const stopped: { readonly id: string; readonly name: string }[] = cutOff ? [...cutOff.agents] : [];
+        let drained = cutOff !== null;
+        if (cutOff) interrupted = new Set(cutOff.agents.filter((a) => a.resume).map((a) => a.id));
+        let held: RuntimeHeld = cutOff?.held ?? { processes: [] };
+        /** The step about to be taken, on disk before it is. One that cannot be written stops the move, never its way back. */
+        const next = (step: MoveRecordStep): void => p.records?.put({
+            workspaceId, source, target, destination, method, step, held, startedAt: status.startedAt, total: status.total,
+            agents: (stopped.length > 0 ? stopped : running).map((a) => ({ id: a.id, name: a.name, resume: drained ? interrupted.has(a.id) : running.find((r) => r.id === a.id)?.inTurn === true })),
+        });
+        if (!cutOff) try { next('stopping'); } catch (error) { return fail(`Genie could not write down that it moves this workspace (${reasonOf(error)}), so it was not moved. It stays at ${source}.`); }
         if (running.length > 0) {
             try { interrupted = new Set((await p.agents.waitForSafe(running.map((a) => a.id), control.abort.signal)).interrupted); } catch { /* the stop still comes */ }
         }
-        const stopped: MoveAgent[] = [];
+        drained = true;
         let refusal: string | null = null;
         for (const agent of running) {
             let step: Step;
@@ -268,11 +405,7 @@ export class WorkspaceMoves {
             stopped.push(agent);
         }
         const startAgents = async (): Promise<void> => {
-            for (const agent of stopped) {
-                let step: Step;
-                try { step = await p.agents.start(agent.id, interrupted.has(agent.id)); } catch (error) { step = { ok: false, reason: reasonOf(error) }; }
-                if (!step.ok) notes.push(`${agent.name} did not start again: ${step.reason}. Start it from its lane.`);
-            }
+            await this.#startAgain(workspaceId, stopped.map((a) => ({ id: a.id, name: a.name, resume: interrupted.has(a.id) })), notes, cutOff !== null);
         };
         if (refusal !== null) {
             await startAgents();
@@ -282,11 +415,12 @@ export class WorkspaceMoves {
             await startAgents();
             return cancelled();
         }
-        let held: RuntimeHeld = { processes: [] };
         const resume = async (at: string): Promise<void> => {
+            // Cut after it was woken: this host has started what is in it.
+            if (cutOff && p.registry.workspace(workspaceId)?.asleep !== true) return;
             try { notes.push(...(await p.runtime.resume(workspaceId, held, { from: source, to: at }))); } catch (error) { notes.push(`The workspace could not be woken: ${reasonOf(error)}. Wake it from its Settings.`); }
         };
-        try {
+        if (!cutOff) try {
             held = await p.runtime.stop(workspaceId);
         } catch (error) {
             await resume(source);
@@ -302,6 +436,8 @@ export class WorkspaceMoves {
          */
         const rollback = async (why: string, undo: readonly Undo[], cleanup: 'remove' | 'rename-back' | 'none', asCancel = false): Promise<MoveStatus> => {
             set({ phase: 'rolling-back' });
+            // Before the first file, nothing of the move is there to put back.
+            if (cleanup !== 'none') try { next('back'); } catch (error) { log(`its way back could not be written down: ${reasonOf(error)}`); }
             for (const failed of await undoAll(undo)) notes.push(`Could not undo: ${failed}`);
             let at = source;
             let backFailed: string | null = null;
@@ -345,11 +481,15 @@ export class WorkspaceMoves {
             if (sizeBytes === null || free === null || free >= need) return null;
             return `${why}, and a copy needs ${bytesWords(need)} where ${destination} has ${bytesWords(free)} free, so nothing was copied`;
         };
-        if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
+        /** Its `next`, where a refusal puts back what there is. */
+        const wrote = (step: MoveRecordStep): string | null => { try { next(step); return null; } catch (error) { return `Genie could not write down its next step (${reasonOf(error)})`; } };
+        let unwritten: string | null = null;
+        if (!cutOff && await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
         if (control.cancelled) return rollback('Cancelled', [], 'none', true);
+        if (!cutOff && (unwritten = wrote(method === 'rename' ? 'renaming' : 'copying')) !== null) return rollback(unwritten, [], 'none');
         let spaceChecked = false;
-        set({ phase: 'copying' });
-        if (method === 'rename') {
+        if (!cutOff) set({ phase: 'copying' });
+        if (!cutOff && method === 'rename') {
             // Atomic: once it begins there is nothing to cancel.
             control.cancellable = false;
             set({});
@@ -366,9 +506,18 @@ export class WorkspaceMoves {
                 control.cancellable = true;
                 set({ method });
                 if (await targetHasFiles()) return rollback(`${target} has files in it now`, [], 'none');
+                if ((unwritten = wrote('copying')) !== null) return rollback(unwritten, [], 'none');
             }
         }
-        if (method === 'rename') {
+        if (cutOff) {
+            try {
+                manifest = await p.disk.scan!(target);
+            } catch (error) {
+                return rollback(`The new folder could not be read (${reasonOf(error)})`, [], method === 'rename' ? 'rename-back' : 'none');
+            }
+            set({ total: { files: manifest.files, bytes: manifest.bytes }, copied: { files: manifest.files, bytes: manifest.bytes } });
+        } else if (method === 'rename') {
+            if ((unwritten = wrote('fixing')) !== null) return rollback(unwritten, [], 'rename-back');
             try {
                 manifest = await p.disk.scan!(target);
             } catch (error) {
@@ -393,6 +542,7 @@ export class WorkspaceMoves {
             const verified = await p.disk.verify(manifest, target).catch((error: unknown) => ({ ok: false as const, reason: reasonOf(error) }));
             if (control.cancelled) return rollback('Cancelled', [], 'remove', true);
             if (!verified.ok) return rollback(`The copy did not match the original: ${verified.reason}`, [], 'remove');
+            if ((unwritten = wrote('fixing')) !== null) return rollback(unwritten, [], 'remove');
         }
         const cleanup = method === 'rename' ? 'rename-back' as const : 'remove' as const;
 
@@ -421,13 +571,15 @@ export class WorkspaceMoves {
             return rollback(`Genie could not carry its own records to the new folder (${reasonOf(error)})`, undo, cleanup);
         }
         log('switched');
+        // Not written: the next host makes the same fixes and the same switch again, which changes nothing.
+        try { next('switched'); } catch (error) { log(`the switch could not be written down: ${reasonOf(error)}`); }
         set({ phase: 'restarting' });
         await resume(target);
         await startAgents();
 
         // 5. Only now, the original to the trash (a rename left nothing behind).
         let trashedTo: string | null = null;
-        if (method === 'copy') {
+        if (method === 'copy' && (!cutOff || await p.disk.exists(source).catch(() => false))) {
             set({ phase: 'trashing' });
             try {
                 trashedTo = await p.disk.trash(source, { workspaceId, to: target });
@@ -436,6 +588,7 @@ export class WorkspaceMoves {
             }
         }
         log(`done${method === 'rename' ? ' (renamed)' : ''}${trashedTo ? `; the original is in ${trashedTo}` : ''}`);
+        over();
         set({ phase: 'done', trashedTo, endedAt: now() });
         return status;
     }

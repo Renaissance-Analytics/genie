@@ -1,3 +1,5 @@
+import type { DeckItem } from './deck.js';
+
 /**
  * MOVE WORKSPACE, THE PURE HALF (Tynn #1133; the owner, 2026-12-18, Tynn issue #820: "we need a "Move Workspace" option in
  * the workspace settings for moving an entire workspace, including untracked files, into a new folder/disk. This is for
@@ -267,6 +269,74 @@ export function moveStepWords(step: MoveStep, method: MoveMethod | null): string
     if (method === 'rename' && step === 'copying') return 'Moving the folder: it is on the same disk, so it is renamed, not copied';
     return movePhaseWords(step);
 }
+
+/** What the hibernation stopped that the switch starts again: kept processes, and the terminals it closed (Tynn #1140). */
+export interface RuntimeHeld { readonly processes: readonly string[]; readonly terminals?: readonly HeldTerminal[] | undefined }
+
+/**
+ * THE STEP A MOVE IS ABOUT TO TAKE, WRITTEN DOWN BEFORE IT TAKES IT (Tynn #1778), so that a host started after a sudden end
+ * knows what the one before it was doing:
+ *  - `stopping`, `copying`, `renaming`: the files may not all be in the new folder;
+ *  - `fixing`: they are (renamed, or copied and checked), and what names the old folder may not be changed yet;
+ *  - `switched`: Genie names the new folder; the workspace is to be woken, and a copied one's old folder to go to the trash;
+ *  - `back`: it was putting everything back;
+ *  - `cut`: it was found cut off, the workspace runs where it was, and an unfinished copy waits for the person's word.
+ */
+export type MoveRecordStep = 'stopping' | 'copying' | 'renaming' | 'fixing' | 'switched' | 'back' | 'cut';
+const RECORD_STEPS: readonly string[] = ['stopping', 'copying', 'renaming', 'fixing', 'switched', 'back', 'cut'];
+export interface MoveRecord {
+    readonly workspaceId: string;
+    readonly source: string;
+    readonly target: string;
+    /** The folder the person chose, which `target` is in: what Move again moves to. */
+    readonly destination: string;
+    readonly method: MoveMethod;
+    readonly step: MoveRecordStep;
+    /** The agents it stopped; `resume`: cut mid-turn. */
+    readonly agents: readonly { readonly id: string; readonly name: string; readonly resume: boolean }[];
+    readonly held: RuntimeHeld;
+    readonly startedAt: number;
+    readonly total: { readonly files: number; readonly bytes: number } | null;
+}
+
+/** One record as a file holds it, read strictly; `null` = not one. */
+export function moveRecordOf(raw: unknown): MoveRecord | null {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const r = raw as Record<string, unknown>;
+    const text = (v: unknown): v is string => typeof v === 'string' && v !== '';
+    if (!text(r.workspaceId) || !text(r.source) || !text(r.target) || !text(r.destination) || (r.method !== 'copy' && r.method !== 'rename') || !text(r.step) || !RECORD_STEPS.includes(r.step)) return null;
+    const held = (r.held ?? {}) as { processes?: unknown; terminals?: unknown };
+    const total = r.total as { files?: unknown; bytes?: unknown } | null | undefined;
+    return {
+        workspaceId: r.workspaceId, source: r.source, target: r.target, destination: r.destination, method: r.method, step: r.step as MoveRecordStep,
+        agents: (Array.isArray(r.agents) ? r.agents as { id?: unknown; name?: unknown; resume?: unknown }[] : []).flatMap((a) => (text(a?.id) && text(a.name) ? [{ id: a.id, name: a.name, resume: a.resume === true }] : [])),
+        held: { processes: Array.isArray(held.processes) ? held.processes.filter(text) : [], terminals: Array.isArray(held.terminals) ? held.terminals as HeldTerminal[] : [] },
+        startedAt: typeof r.startedAt === 'number' ? r.startedAt : 0,
+        total: typeof total?.files === 'number' && typeof total.bytes === 'number' ? { files: total.files, bytes: total.bytes } : null,
+    };
+}
+
+/** A move that was cut off with an unfinished copy left; `left`: what that holds, `null` = could not be read. */
+export interface CutMove { readonly workspaceId: string; readonly source: string; readonly target: string; readonly left: { readonly files: number; readonly bytes: number } | null; readonly at: number }
+export type CutMoveAnswer = 'again' | 'remove' | 'leave';
+export const cutMoveAnswerOf = (option: string): CutMoveAnswer | null => (option === 'again' || option === 'remove' || option === 'leave' ? option : null);
+export const CUT_MOVE_DECK_PREFIX = 'genie:workspace-move:';
+
+/** The notice about it: where the workspace is, what is left and how much, and what can be done with it. */
+export function cutMoveItem(cut: CutMove, name: string): DeckItem {
+    const size = cut.left === null ? '' : `: ${cut.left.files.toLocaleString('en-US')} ${cut.left.files === 1 ? 'file' : 'files'}, ${bytesWords(cut.left.bytes)}`;
+    return {
+        id: `${CUT_MOVE_DECK_PREFIX}${cut.workspaceId}`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: cut.workspaceId,
+        title: `Moving ${name} to another folder was cut off`, blocking: false, priority: 'normal', at: cut.at,
+        answer: { kind: 'inline', options: [{ id: 'again', label: 'Move again', tone: 'neutral' }, { id: 'remove', label: 'Remove the unfinished copy', tone: 'neutral' }, { id: 'leave', label: 'Leave it there', tone: 'neutral' }] },
+        forwardedFrom: null,
+        detail: `Genie stopped before every file was copied. ${name} is whole and runs from ${cut.source}, as before. An unfinished copy is at ${cut.target}${size}. Move again removes it and starts from the beginning.`,
+    };
+}
+
+export const cutOffWords = (at: string): string => `Genie stopped in the middle of this move. The workspace stays at ${at}.`;
+export const TAKEN_UP_NOTE = 'Genie stopped in the middle of this move and finished it when it started again.';
+export const cutOffLostWords = (source: string, target: string): string => `Genie stopped in the middle of this move, and finds the workspace neither at ${source} nor at ${target}. If one is on a disk that is not connected, connect it and start Genie again.`;
 
 /** The words a cancelled move ends with. */
 export const cancelledWords = (at: string): string => `Cancelled. Nothing was moved: the workspace stays at ${at}.`;

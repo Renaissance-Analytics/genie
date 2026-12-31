@@ -11,6 +11,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
 import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
+import { CUT_MOVE_DECK_PREFIX, cutMoveAnswerOf, type CutMoveAnswer } from './workspace-move.js';
 import { NOT_STARTED_DECK_ID } from './not-started.js';
 import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
@@ -73,6 +74,8 @@ export type DeckCommand =
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
     | { kind: 'dismiss-php-patch'; id: string }
     | { kind: 'dismiss-not-started'; id: string }
+    /** A workspace move that was cut off and left an unfinished copy (Tynn #1778): what the person wants done with it. */
+    | { kind: 'cut-move'; workspaceId: string; answer: CutMoveAnswer }
     /** One that waits for a newer Visual C++ runtime (Tynn #1437): install it, then the release. */
     | { kind: 'php-patch-runtime'; id: string }
     /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
@@ -272,6 +275,10 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id === MAIL_LOST_DECK_ID) return { kind: optionId === MAIL_LOST_SHOW_OPTION ? 'show-kept-mail' : 'dismiss-mail-lost' };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
+            if (item.id.startsWith(CUT_MOVE_DECK_PREFIX)) {
+                const answer = cutMoveAnswerOf(optionId);
+                return answer === null ? refuse(`${optionId} is no answer to a move that was cut off`) : { kind: 'cut-move', workspaceId: item.id.slice(CUT_MOVE_DECK_PREFIX.length), answer };
+            }
             if (item.id === NOT_STARTED_DECK_ID) return { kind: 'dismiss-not-started', id: item.id };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: optionId === PHP_PATCH_RUNTIME_OPTION ? 'php-patch-runtime' : 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {

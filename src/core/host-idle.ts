@@ -15,6 +15,8 @@ export interface HostHolds {
     readonly ptys: number;
     readonly armedFlows: number;
     readonly scheduledTasks: number;
+    /** Workspaces being moved: their agents are stopped meanwhile, so nothing else here says that this host works (Tynn #1778). */
+    readonly moves: number;
 }
 
 /** Ten minutes: how long a host that holds nothing, with no window, waits before it exits (GENIE_HOST_IDLE_MS unset). */
@@ -31,6 +33,6 @@ export function hostIdleMs(raw: string | undefined, managed = false): number | n
 }
 
 export function hostIdleStep(holds: HostHolds, lastBusy: number, now: number, idleMs: number): { readonly lastBusy: number; readonly exit: boolean } {
-    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows + holds.scheduledTasks > 0) return { lastBusy: now, exit: false };
+    if (holds.agents + holds.windows + holds.ptys + holds.armedFlows + holds.scheduledTasks + holds.moves > 0) return { lastBusy: now, exit: false };
     return { lastBusy, exit: now - lastBusy >= idleMs };
 }

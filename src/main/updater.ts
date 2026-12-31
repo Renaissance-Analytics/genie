@@ -75,6 +75,7 @@ export interface InstallProgress {
     left: number;
     reason?: ShutdownReason;
     waiting?: AgentDrainProgress['waiting'];
+    moving?: AgentDrainProgress['moving'];
     deadline?: number;
     interrupted?: AgentDrainOutcome['interrupted'];
 }
