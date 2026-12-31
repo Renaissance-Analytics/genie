@@ -39,9 +39,9 @@ export async function clearSuspended(file, ports = machinePorts()) {
 export function machinePorts(log = (line) => { console.log(line); }) {
     return {
         table: () => new Promise((done, failed) => {
-            execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', SCRIPT], { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, out) => {
+            execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', SCRIPT], { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, out, err) => {
                 const lines = String(out ?? '').split(/\r?\n/);
-                if (error || !lines.includes(END)) { failed(new Error(`the processes could not be read: ${error ? String(error.message).slice(0, 200) : 'no end mark'}`)); return; }
+                if (error || !lines.includes(END)) { failed(new Error(`the processes could not be read: ${error ? `exit ${error.code ?? error.signal}: ${String(err).trim().slice(0, 600)}` : 'no end mark'}`)); return; }
                 done(lines.flatMap((line) => {
                     const m = /^(\d+)\|(\d+)\|(\d+)\|(\d+)\|(\d+)\|(\d+)\|(.*)$/.exec(line);
                     return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), created: Number(m[3]), cpu: Number(m[4]), threads: Number(m[5]), suspended: Number(m[6]), cmd: m[7] }] : [];
