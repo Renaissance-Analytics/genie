@@ -3312,6 +3312,7 @@ async function main(): Promise<void> {
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
     notStarted.onChange(() => phoneRegistry.touch());
+    own.inbox.onLost(() => phoneRegistry.touch());
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3612,7 +3613,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), own.inbox.onLost(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, atWorkChanged: (list) => { browserService.opening(openedYours(hostingStack?.sites.list() ?? [], list)); }, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,

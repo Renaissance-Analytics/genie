@@ -226,6 +226,7 @@ export class InboxStore {
     #copier: MailCopier | null = null;
     #startOver = false;
     #lost: MailLost | null = null;
+    readonly #lostListeners = new Set<() => void>();
     /** Why the mail is not open, for the person; `null` = it is. Until then this holds none, and every write and `receive` is refused with it. */
     #closed: MailClosed | null = null;
     #again: (() => Promise<void>) | null = null;
@@ -331,7 +332,13 @@ export class InboxStore {
         if (this.#lost === null) return false;
         forgetMailLost(this.#dir);
         this.#lost = null;
+        for (const l of this.#lostListeners) l();
         return true;
+    }
+    /** They closed it, in whichever window. */
+    onLost(listener: () => void): () => void {
+        this.#lostListeners.add(listener);
+        return () => { this.#lostListeners.delete(listener); };
     }
 
     /** Why there is no mail now, and since when; `null` when there is. */
