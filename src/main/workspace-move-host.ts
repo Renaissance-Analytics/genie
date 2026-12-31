@@ -6,6 +6,7 @@ import { sizeOf } from './dir-size.js';
 import { TRASH_PAYLOAD, TRASH_RECORD, trashFolder } from './trash-entry.js';
 import { copyTree, removeTreeNoFollow, scanTree, verifyTree, type CopyTreeOptions, type TreeManifest } from './workspace-move-copy.js';
 import { undoAll, type Undo } from './workspace-move-fixups.js';
+import { originalHolds } from './workspace-move-original.js';
 
 /**
  * MOVE WORKSPACE, ON THE HOST (Tynn #1133; the owner, 2026-12-18: "a "Move Workspace" option in the workspace settings for
@@ -79,6 +80,8 @@ export interface WorkspaceMoveDisk {
     copy(source: string, target: string, progress: (p: { files: number; bytes: number }) => void, signal?: AbortSignal): Promise<TreeManifest>;
     verify(manifest: TreeManifest, target: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     remove(path: string): Promise<void>;
+    /** Whether the original has everything that is in an unfinished copy of it (workspace-move-original.ts). Absent: not known, so nothing is removed. */
+    holds?(original: string, copy: string, since: number): Promise<{ ok: true } | { ok: false; reason: string }>;
     /** Move the original into a trash entry beside it; resolves to where it is now. */
     trash(original: string, record: { workspaceId: string; to: string }): Promise<string>;
 }
@@ -237,21 +240,36 @@ export class WorkspaceMoves {
         }
     }
 
-    /** The person's word about an unfinished copy. */
+    /** The person's word about an unfinished copy. It is removed only when the original has everything that is in it. */
     async answerCut(workspaceId: string, answer: CutMoveAnswer): Promise<{ ok: true } | { ok: false; reason: string }> {
         const p = this.#ports;
         const cut = this.#cut.get(workspaceId);
         if (!cut) return { ok: false, reason: 'There is no unfinished copy of this workspace any more.' };
-        if (this.#busy.has(workspaceId)) return { ok: false, reason: ALREADY };
+        if (this.#busy.has(workspaceId)) return { ok: false, reason: this.#removing.has(workspaceId) ? 'Genie is already at work on this copy.' : ALREADY };
         const destination = p.records?.list().find((r) => r.workspaceId === workspaceId)?.destination;
         if (answer !== 'leave') {
             // Never a folder a workspace runs from, in it or around it.
             const ci = p.caseInsensitive === true;
-            const user = p.registry.list().find((w) => isSameOrInside(w.path, cut.target, ci) || isSameOrInside(cut.target, w.path, ci));
-            if (user) return { ok: false, reason: `A workspace runs from ${user.path} now, so it was not removed.` };
+            const inUse = (): string | null => {
+                const user = p.registry.list().find((w) => isSameOrInside(w.path, cut.target, ci) || isSameOrInside(cut.target, w.path, ci));
+                return user ? `A workspace runs from ${user.path} now, so it was not removed.` : null;
+            };
+            const used = inUse();
+            if (used !== null) return { ok: false, reason: used };
+            const { refused: _before, ...rest } = cut;
+            // The notice says what is being done, and afterwards why it was not: both can take minutes for a large copy.
+            const not = (reason: string): { ok: false; reason: string } => { this.#cutIs(workspaceId, { ...rest, refused: reason }); return { ok: false, reason }; };
             this.#removing.add(workspaceId);
             this.#take(workspaceId);
-            try { await p.disk.remove(cut.target); } catch (error) { return { ok: false, reason: `The unfinished copy at ${cut.target} could not be removed: ${reasonOf(error)}` }; } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
+            try {
+                this.#cutIs(workspaceId, { ...rest, doing: 'comparing' });
+                const whole = await p.disk.holds?.(cut.source, cut.target, cut.at) ?? { ok: false as const, reason: 'Nothing was removed: Genie could not compare it with the original.' };
+                if (!whole.ok) return not(whole.reason);
+                const since = inUse();
+                if (since !== null) return not(since);
+                this.#cutIs(workspaceId, { ...rest, doing: 'removing' });
+                await p.disk.remove(cut.target);
+            } catch (error) { return not(`The unfinished copy at ${cut.target} could not be removed: ${reasonOf(error)}`); } finally { this.#free(workspaceId); this.#removing.delete(workspaceId); }
         }
         p.records?.drop(workspaceId);
         this.#cutIs(workspaceId, null);
@@ -725,6 +743,7 @@ export function nodeMoveDisk(options: Pick<CopyTreeOptions, 'beforeFile' | 'case
         copy: (source, target, progress, signal) => copyTree(source, target, { caseInsensitive: ci, onProgress: progress, ...(options.beforeFile ? { beforeFile: options.beforeFile } : {}), ...(signal ? { signal } : {}) }),
         verify: (manifest, target) => verifyTree(manifest, target, { caseInsensitive: ci }),
         remove: (path) => removeTreeNoFollow(path),
+        holds: originalHolds,
         trash: (original, record) => trashOriginal(original, record),
     };
 }
