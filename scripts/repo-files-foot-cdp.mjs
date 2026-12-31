@@ -121,8 +121,10 @@ try {
             // A word that is shortened with three dots is meant to be.
             if (how.textOverflow === 'ellipsis') continue;
             const edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
-            const out = [...box.querySelectorAll('*')].map((e) => [e.getBoundingClientRect().right - edge, e]).filter(([by]) => by > 0.5).sort((a, b) => b[0] - a[0]).slice(0, 4);
-            found.push({ box: called(box), wide: box.clientWidth, holds: box.scrollWidth, out: out.map(([by, e]) => `${px(by)} ${called(e)}`) });
+            // What another box in between cuts off makes this one no wider.
+            const cut = (e) => { for (let up = e.parentElement; up !== box; up = up.parentElement) if (getComputedStyle(up).overflowX !== 'visible') return true; return false; };
+            const out = [...box.querySelectorAll('*')].map((e) => [e.getBoundingClientRect().right - edge, e]).filter(([by, e]) => by > 0.5 && !cut(e)).sort((a, b) => b[0] - a[0]).slice(0, 4);
+            found.push({ box: called(box), wide: box.clientWidth, holds: box.scrollWidth, out: out.map(([by, e]) => `${px(by)} ${called(e)}, in ${called(e.parentElement)}`) });
         }
         return found;
     }, PANEL);
