@@ -96,6 +96,22 @@ describe('the border between the two rules', () => {
         const many = world(all(8)); many.look();
         expect(many.log).toEqual([`waits decided by the second rule: agents=8 waits=56 steps>${MOST_STEPS}`]);
     });
+    it('is crossed back only well below it: between the two numbers the rule that decides goes on', () => {
+        const w = world(all(8, true)), leave = (id: string): void => { w.graph.delete(id); for (const [a, waits] of w.graph) w.graph.set(a, waits.filter((x) => x.on !== id)); };
+        w.look();
+        expect(w.log).toEqual([expect.stringMatching(/by the second rule/)]);
+        leave(A(7));
+        expect(ways(w.graph)).toBe(13_692);
+        for (let i = 0; i < 3; i += 1) w.look();
+        expect(w.log, 'still the second one').toHaveLength(1);
+        leave(A(6));
+        w.look();
+        expect(w.log.slice(1)).toEqual([expect.stringMatching(/by the first rule/)]);
+        // CONTROL: one that comes to the same graph from below is decided by the first rule all along.
+        const seven = world(all(7, true));
+        seven.look();
+        expect(seven.log).toEqual([]);
+    });
     it('the longest a look below it takes', () => {
         const roll = dice(5), found: Array<{ steps: number; ms: number }> = [];
         for (let i = 0; i < 4_000 && found.length < 40; i += 1) {
