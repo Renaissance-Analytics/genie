@@ -100,6 +100,8 @@ export interface HostFeaturesPorts {
     readonly atWorkChanged?: (list: readonly AtWork[]) => void;
     readonly resolveAddress: (address: string) => Resolution;
     readonly mailRefusal: (address: string) => string | null;
+    /** The person writes to this agent themselves (feature-personal.ts). */
+    readonly personWrites?: (agentId: string) => () => void;
     readonly workspaceIds: () => readonly string[];
     readonly runFlow: (id: string) => Promise<unknown>;
     /** The person's Stop on a flow's run (Tynn #833). Absent = this host cannot stop runs. */
@@ -211,7 +213,7 @@ export class HostFeatures {
         this.#services = {
             settings: ports.settings, knowledge: ports.knowledge, flows: ports.flows, inbox: ports.inbox, attention: ports.attention,
             agentAddresses: () => ports.roster().map(record => ({ address: agentAddress(record, ports.workspaceSlugs?.() ?? new Map()), agentId: record.id, name: record.name })),
-            resolveAddress: address => ports.resolveAddress(address), mailRefusal: address => ports.mailRefusal(address),
+            resolveAddress: address => ports.resolveAddress(address), mailRefusal: address => ports.mailRefusal(address), ...(ports.personWrites ? { personWrites: (id: string) => ports.personWrites!(id) } : {}),
             workspaceIds: () => ports.workspaceIds(), flowScheduler: { runNow: id => ports.runFlow(id), ...(ports.stopFlow ? { stopRun: (id: string) => ports.stopFlow!(id) } : {}) },
             ...(ports.resumeAgentLimit ? { resumeAgentLimit: (id: string) => ports.resumeAgentLimit!(id) } : {}),
             pluginsRefresh: () => ports.refreshPlugins(),

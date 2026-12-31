@@ -12,6 +12,7 @@ import type { DriverEvents, SessionDriverFactory } from '../src/core/session.js'
 import type { StartRefused } from '../src/core/start-refused.js';
 import type { StartWhy } from '../src/core/start-why.js';
 import { ComesBack } from '../src/main/comes-back.js';
+import { applyPersonalFeatureAction } from '../src/main/feature-personal.js';
 import { deliverKeptOnNextRun } from '../src/main/flow-runner.js';
 import { hostAgentWake, wireHostMailWake } from '../src/main/host-mail-wake.js';
 import { helperAt } from '../src/main/host-plan-keepalive.js';
@@ -153,6 +154,21 @@ describe('nothing but the person starts an agent the person stopped', () => {
         await g.stop();
         for (const why of ['signed-in', 'account-move', 'boot-restore'] as const) expect(await g.start(h.atlas, g.dir, { why }), why).toMatchObject({ ok: false, reason: expect.stringMatching(/the person stopped it/) });
         expect([g.running(), g.started(), g.marks.has(h.atlas.id)]).toEqual([false, 1, true]);
+    });
+
+    it('the person’s own mail to it, from the AgentInbox, starts it and brings what waited; one that was not sent leaves it stopped, and so does putting its question aside', async () => {
+        const h = await home(), g = await genie(h);
+        await g.stop();
+        await g.mail('the build is red');
+        // Genie writes this in the person’s name when a question is put aside: nobody wrote to the agent.
+        await g.inbox.send({ from: 'human', to: h.atlas.id, text: 'Which order?: dismissed by the person, without an answer.' }); await settle();
+        const services = { inbox: g.inbox, mailRefusal: () => null, resolveAddress: () => ({ kind: 'one', id: h.atlas.id }), personWrites: (id: string) => { g.marks.clear(id); return () => { g.marks.mark(id); }; } };
+        const write = (text: string, attachments: string[] = []) => applyPersonalFeatureAction(services as never, { kind: 'inbox.send', to: h.atlas.id, text, attachments } as never, {} as never, {} as never, {} as never, 'host' as never);
+        await expect(write('see this file', [join(g.dir, 'not-there.txt')])).rejects.toThrow(); await settle();
+        expect([g.running(), g.marks.has(h.atlas.id)]).toEqual([false, true]);
+        await write('go on, please');
+        await expect.poll(() => g.given(), { timeout: 8_000 }).toContain('go on, please');
+        expect([await g.given(), g.marks.has(h.atlas.id)]).toEqual([expect.stringContaining('the build is red'), false]);
     });
 
     it('a start by the person that is refused leaves it as it was: its mail does not start it afterwards', async () => {

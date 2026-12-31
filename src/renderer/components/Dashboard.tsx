@@ -511,13 +511,13 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
             </div> : null}
 
             {/* Stop (Tynn #1771): it ends the agent. One the person stopped has its Start here. The place is there on every row, so nothing moves. */}
-            {has('stop') ? <div data-column="stop" className="flex items-center justify-end">
+            {has('stop') ? <div data-column="stop" className="-ml-2 flex items-center justify-end">
                 {run && onStop ? (
                     <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="square" data-stop-agent={row.id}
-                        aria-label={`Stop ${row.name}`} title="Stop this agent. It stays stopped until you start it or write to it." className="px-1 text-[var(--danger)]" run={() => onStop(row.id)} />
+                        aria-label={`Stop ${row.name}`} title="Stop this agent. It stays stopped until you start it or write to it." className="size-6 shrink-0 p-0 text-[var(--danger)]" run={() => onStop(row.id)} />
                 ) : row.state === 'stopped' && row.stoppedByYou === true && row.coming?.now !== true && onStart ? (
                     <HostButton action="agent.start" of={row.id} refusedAtFoot={row.name} type="button" variant="ghost" size="xs" icon="play" data-start-agent={row.id}
-                        aria-label={`Start ${row.name}`} title="Start this agent. It gets what waited for it." className="px-1 text-[var(--success)]" run={() => onStart(row.id)} />
+                        aria-label={`Start ${row.name}`} title="Start this agent. It gets what waited for it." className="size-6 shrink-0 p-0 text-[var(--success)]" run={() => onStart(row.id)} />
                 ) : <span data-stop-slot="" aria-hidden="true" className="size-6 shrink-0" />}
             </div> : null}
         </div>
@@ -1046,7 +1046,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'stop'
-                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="flex items-center justify-end"><Icon name="square" size="xs" /></div>
+                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="-ml-2 flex items-center justify-end"><Icon name="square" size="xs" /></div>
                     : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>

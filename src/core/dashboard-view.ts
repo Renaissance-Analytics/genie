@@ -381,7 +381,8 @@ export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     workspace: 'minmax(6rem,max-content)',
     // Never narrower than its word and badges, which are read whole; only the detail after them is cut (Tynn #1337).
     status: 'minmax(max-content,1fr)',
-    target: 'minmax(6rem,2fr)',
+    // A rem less than the others: that is what Stop costs a board of 600 px, which keeps its target (Tynn #1771).
+    target: 'minmax(5rem,2fr)',
     delivery: 'minmax(6rem,1.25fr)',
     comms: 'max-content',
     context: 'max-content',
@@ -416,7 +417,7 @@ export function dashboardColumns(rows: readonly AgentRow[], has: { windows: bool
  * is estimated from the longest name (`agentColumnPx`): its track is `max-content`, which only layout knows exactly.
  */
 const COLUMN_MIN_PX: Readonly<Record<Exclude<DashboardColumn, 'agent'>, number>> = {
-    workspace: 96, status: 96, target: 96, delivery: 96, comms: 56, context: 80, windows: 28, stop: 28,
+    workspace: 96, status: 96, target: 80, delivery: 96, comms: 56, context: 80, windows: 28, stop: 16,
 };
 /** The row's own edge: `pl-7` + its 2 px status border + `pr-5`; and the table's column gap (`gap-x-4`). */
 const ROW_EDGE_PX = 28 + 2 + 20;

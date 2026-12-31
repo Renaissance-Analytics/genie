@@ -667,6 +667,8 @@ async function main(): Promise<void> {
     let sessionsForInbox: SessionHost | null = null;
     // WHO THE PERSON STOPPED (Tynn #1771): nothing but the person starts it, and whoever writes to it is told.
     const stoppedByPerson = StoppedByPerson.open(home, say);
+    /** The person writes to it themselves: that starts one they stopped, and nothing sent leaves it as it was. */
+    const personWrites = (agentId: string): (() => void) => { if (!stoppedByPerson.has(agentId)) return () => undefined; stoppedByPerson.clear(agentId); return () => { stoppedByPerson.mark(agentId); }; };
     const cannotReceive = (agentId: string): string | null => (stoppedByPerson.has(agentId) ? 'the person stopped it' : inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null);
     // THE SETTINGS AND THE CHAT DRAFTS (P3.2): one file each, one writer — this host. Every window a replica; hot-swap kept.
     // Opened before the stores: attention keeps as much finished history as they say (Tynn #549).
@@ -3682,7 +3684,7 @@ async function main(): Promise<void> {
     };
     hostFeatures = new HostFeatures({ lifecycleLog, atWorkChanged: (list) => { browserService.opening(openedYours(hostingStack?.sites.list() ?? [], list)); }, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
         roster: () => hostRegistry.listAgents(), workspaceSlugs: () => hostRegistry.workspaceSlugs(), resolveAddress: address => resolveOnRoster(address, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
-        mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
+        mailRefusal: address => hostRegistry.mailRefusal(address), personWrites, workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
         ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup,
@@ -4022,7 +4024,7 @@ async function main(): Promise<void> {
         terminals: terminalHost,
         // Opening a terminal, adding an agent and sending one a file are genie-host's too (Tynn #898 step 2d-2).
         serviceEnvFor: (workspaceId) => engine.serviceEnvFor(workspaceId),
-        uploads: uploadSender({ resolve: (to) => resolveOnRoster(to, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()), send: (input) => own.inbox.send(input) }),
+        uploads: uploadSender({ resolve: (to) => resolveOnRoster(to, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()), send: async (input) => { const undo = personWrites(input.to); try { return await own.inbox.send(input); } catch (error) { undo(); throw error; } } }),
         agentCreate: { sacredName: async (workspaceId) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null || !tynnAccountNow ? null : sacredNameOf(await tynnAccountNow.projects(), projectId); } },
         takeOver: (id) => takeOverHost.probe(id),
         headroom: headroomFeed,

@@ -15,7 +15,8 @@
  * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
  * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
  * the right: the last column ends at the table's edge; (8) nothing scrolls sideways; (10) a message between agents not read yet comes and goes, and no
- * row moves (Tynn #1266): every frame's row positions, with the page at its top.
+ * row moves (Tynn #1266): every frame's row positions, with the page at its top; (11) an agent stopped from its row, and started there again
+ * (Tynn #1771).
  *
  * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
  * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
@@ -395,6 +396,50 @@ try {
         check(`${tag}.10c [${words}] the line can be read and pressed`, line !== null && line.title === '1 message between agents, not read yet' && line.presses && line.inside && line.shows !== '', line);
     }
 
+    /**
+     * STOP FROM THE ROW (Tynn #1771), with the board full of agents in the middle of their turns: a real press on the third row's Stop,
+     * every word that row says from then on and every frame of where the rows stand; then Start, at the same place, by the keyboard. `one`: which agent.
+     */
+    async function stopFromItsRow(tag, words, one) {
+        const at = (sel) => ev([(s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height } : null; }, sel]);
+        const runs = () => ev([(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), one.id]);
+        const stopSel = `[data-stop-agent="${one.id}"]`, startSel = `[data-start-agent="${one.id}"]`;
+        const all = await ev([() => { const rows = [...document.querySelectorAll('[role="row"][data-agent]')].map((r) => { const b = r.querySelector('[data-stop-agent]'), at = b?.getBoundingClientRect(); return { name: r.querySelector('[data-agent-name]')?.textContent, button: b?.getAttribute('aria-label') ?? null, w: at?.width ?? 0, h: at?.height ?? 0, seen: at ? b.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)) || at.bottom > window.innerHeight : false }; }); return rows; }]);
+        check(`${tag}.11a [${words}] every running agent has a Stop that names it, in sight and big enough to press`, all.length === AGENTS.length && all.every((r) => r.button === `Stop ${r.name}` && r.seen && r.w >= 24 && r.h >= 20), all.filter((r) => !(r.button === `Stop ${r.name}` && r.seen && r.w >= 24 && r.h >= 20)).slice(0, 4));
+        await ev([(id) => {
+            const row = document.querySelector(`[role="row"][data-agent="${id}"]`), cell = row.querySelector('[data-column="status"]');
+            const seen = window.stopSeen = { words: [cell.textContent], places: [], run: true, page: location.hash };
+            new MutationObserver(() => { const now = row.querySelector('[data-column="status"]')?.textContent ?? ''; if (seen.words.at(-1) !== now) seen.words.push(now); }).observe(row, { subtree: true, childList: true, characterData: true });
+            const look = () => {
+                if (!seen.run) return;
+                const place = [...document.querySelectorAll('[role="row"][data-agent]')].map((r) => Math.round(r.getBoundingClientRect().top)).join() + ' ' + [...document.querySelectorAll('[data-dashboard-columns] > *')].slice(-1).map((c) => Math.round(c.getBoundingClientRect().left)).join();
+                if (seen.places.at(-1) !== place && seen.places.length < 20) seen.places.push(place);
+                requestAnimationFrame(look);
+            };
+            look();
+            return true;
+        }, one.id]);
+        const spot = await at(stopSel);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y, button: 'none' });
+        for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+        const down = await waitFor(`${one.name} stopped`, [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), one.id], 20_000);
+        await sleep(500);
+        const seen = await ev([() => { window.stopSeen.run = false; return { ...window.stopSeen, now: location.hash }; }]);
+        proof.seen[`${tag}Stop`] = seen;
+        check(`${tag}.11b [${words}] one press ends the agent: Stopping, then Stopped by you, and it runs no more`, down && seen.words.includes('Stopping') && !(await runs()), seen.words);
+        check(`${tag}.11c [${words}] no row and no column moved, and no page opened`, new Set(seen.places).size === 1 && seen.page === seen.now, { places: seen.places.length, page: seen.now });
+        await shot(`${tag}-5-stopped`);
+        // Start, where its Stop was: by the keyboard alone.
+        const ready = await ev([(s) => { const el = document.querySelector(s); el?.focus({ focusVisible: true }); return { there: el !== null, named: el?.getAttribute('aria-label') ?? null, focused: document.activeElement === el, last: document.querySelectorAll('[data-start-agent]').length }; }, startSel]);
+        const place = await at(startSel);
+        for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+        const up = await waitFor(`${one.name} started`, [(s) => Boolean(document.querySelector(s)), stopSel], 60_000);
+        check(`${tag}.11d [${words}] Start stands where its Stop was, and Enter on it starts the agent again`, ready.there && ready.named === `Start ${one.name}` && ready.focused && ready.last === 1 && Math.abs(place.x - spot.x) <= 1 && Math.abs(place.y - spot.y) <= 1 && up && await runs(), { ready, spot, place, up });
+        // Back in a turn, as the others are.
+        await ev([(id) => window.genieTest.prompt(id, 'keep going with the plan').then((r) => JSON.stringify(r)), one.id]);
+        await waitFor(`${one.name} working`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.turnState === 'working'), one.id], 20_000);
+    }
+
     // The chat dock (on every page) narrowed to its minimum with its own separator, one press at a time (a burst all reads
     // the same width), so the window can give the board the width under test.
     const narrowed = await ev(`(() => { const sep = document.querySelector('[data-chat-resize]'); if (!sep) return null; sep.focus(); return Number(sep.getAttribute('aria-valuenow')); })()`);
@@ -425,6 +470,7 @@ try {
     const labelsA = a.columns.map((c) => c.label);
     check("A.9 Workspace, Status and Current target are all drawn on the owner's board", ['Workspace', 'Status', 'Current target'].every((l) => labelsA.includes(l)), labelsA);
     await lineComesAndGoes('A', "the owner's board, ~1130 px");
+    await stopFromItsRow('A', "the owner's board, ~1130 px", AGENTS[2]);
     const wsCut = a.cutNoTip.filter((x) => x.column === 'Workspace').length;
     proof.seen.workspaceCut = wsCut;
     // B. A NARROWER BOARD, ~600 px: the fallback. Workspace, Status and Current target still all drawn.
@@ -440,6 +486,7 @@ try {
     const beside = await widths();
     check('C.0 the board is sized to ~480 px, with the chat docked beside it at its least width', Math.abs(beside.board - 480) <= 8 && beside.chat === dock, beside);
     await lineComesAndGoes('C', 'a board beside the chat, ~480 px');
+    await stopFromItsRow('C', 'a board beside the chat, ~480 px', AGENTS[4]);
     // D. ~400 px: only in a window so small that the chat is folded to its strip, never beside the chat.
     await sizeBoard(400);
     const alone = await widths();
