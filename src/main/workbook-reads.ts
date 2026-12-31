@@ -1,7 +1,7 @@
 import { LONGEST_READ_MS, MEASURE_EVERY_MS, MOST_READER_MB, READ_AT_ONCE, type WorkbookReadEnd, type WorkbookTurn } from '../core/workbook-read.js';
 
 /** Why it is gone, where nobody ended it. */
-export type ReaderEnd = 'memory' | 'crashed' | 'not-started';
+export type ReaderEnd = 'crashed' | 'not-started';
 
 /** A process that reads one workbook. */
 export interface ReaderProcess<Port> {
@@ -32,6 +32,7 @@ export class WorkbookReads<Port> {
     readonly #ports: WorkbookReadsPorts<Port>;
     readonly #readings = new Map<number, Map<string, Reading>>();
     readonly #waiting: { readonly owner: number; readonly id: string; readonly port: Port }[] = [];
+    /** Processes that are not gone yet, whether or not anybody waits for them. */
     #running = 0;
 
     constructor(ports: WorkbookReadsPorts<Port>) {
@@ -60,7 +61,11 @@ export class WorkbookReads<Port> {
         const late = setTimeout(() => { this.#end(owner, id, 'late'); }, LONGEST_READ_MS);
         const measured = setInterval(() => { if ((reader.memoryMb() ?? 0) > MOST_READER_MB) this.#end(owner, id, 'memory'); }, MEASURE_EVERY_MS);
         reading.cancel = () => { clearTimeout(late); clearInterval(measured); };
-        reader.onExit((why) => { this.#end(owner, id, why); });
+        reader.onExit((why) => {
+            this.#running -= 1;
+            this.#end(owner, id, why);
+            this.#next();
+        });
         reader.give(port);
     }
 
@@ -95,7 +100,9 @@ export class WorkbookReads<Port> {
         reading.settle(end);
         if (reading.reader === null) return;
         if (answered) reading.reader.leave(); else reading.reader.end();
-        this.#running -= 1;
+    }
+
+    #next(): void {
         while (this.#running < READ_AT_ONCE) {
             const next = this.#waiting.shift();
             if (!next) return;

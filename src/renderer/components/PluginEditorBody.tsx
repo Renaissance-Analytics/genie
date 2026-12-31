@@ -30,8 +30,8 @@ const SlideViewerLazy = lazy(() => import('@particle-academy/fancy-slides').then
 const documents = () => import('../plugin-documents.js');
 const beside = () => import('../workbook-beside.js');
 
-/** `true` once all of it is on disk, or why it was not saved; `false` where that is said here (a conflict, a workbook that would not open again) or more was typed meanwhile. */
-export type PluginSave = () => Promise<boolean | { readonly ok: false; readonly reason: string }>;
+/** `true` once all of it is on disk, or why it was not saved; nothing where that is said here (a conflict, a workbook that would not open again) or more was typed meanwhile: to the button that is no refusal. */
+export type PluginSave = () => Promise<true | undefined | { readonly ok: false; readonly reason: string }>;
 
 export interface PluginEditorBodyProps {
     readonly pluginId: string;
@@ -122,18 +122,18 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         } else if (m.kind === 'sheet') {
             bytes = docs.bytesFromWorkbook(path, m.workbook, m.source);
             const why = anyway.current ? null : docs.notOpenedAgain(path, bytes, m.workbook);
-            if (why !== null) { saves.current.answered = id; setTooBig({ why, expected }); return false; }
+            if (why !== null) { saves.current.answered = id; setTooBig({ why, expected }); return undefined; }
         } else {
             bytes = docs.bytesFromDeck(m.deck);
         }
         setTooBig(null);
         const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
-        if (id <= saves.current.answered) return false;
+        if (id <= saves.current.answered) return undefined;
         if (!r.ok) {
             if (!r.conflict) return { ok: false, reason: r.reason };
             saves.current.answered = id;
             setConflict({ sha: r.conflict.sha }); setError(r.reason);
-            return false;
+            return undefined;
         }
         saves.current.answered = id;
         sha.current = r.sha;
@@ -144,7 +144,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         const typed = modelRef.current !== m;
         if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel((now) => (now === m ? { ...m, split, frontMatter: split.frontMatter, body: split.body } : now?.kind === 'doc' ? { ...now, split } : now)); }
         if (!typed) dirtyRef.current(false);
-        return !typed;
+        return typed ? undefined : true;
     }, [files, workspaceId, pluginId, path]);
 
     useEffect(() => { registerSave(() => write(sha.current)); }, [registerSave, write]);
@@ -157,7 +157,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
     const opening = <p data-plugin-opening={path} className="p-4 text-sm text-[var(--fg-3)]">{turn === 'waiting' ? `${baseName(path)} is waiting for its turn: Genie reads ${READ_AT_ONCE} workbooks at a time.` : `Opening ${baseName(path)}…`}</p>;
     const banner = tooBig ? (
         <div data-would-not-open={path} role="alert" className="m-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning)] p-2 text-xs">
-            <span className="min-w-0 flex-1 basis-64">{baseName(path)} is not saved yet: {tooBig.why} If you save it anyway, Genie will not open this file again. A spreadsheet program on this computer, such as Excel or LibreOffice, still does.</span>
+            <span className="min-w-0 basis-full">{baseName(path)} is not saved yet: {tooBig.why} If you save it anyway, Genie will not open this file again. A spreadsheet program on this computer, such as Excel or LibreOffice, still does.</span>
             <HostButton action="files.save" of={`${workspaceId}:${path}`} size="sm" data-action="save-anyway" run={() => { anyway.current = true; return write(tooBig.expected); }}>Save it anyway</HostButton>
             <Button size="sm" variant="ghost" data-action="keep-editing" onClick={() => setTooBig(null)}>Keep editing</Button>
         </div>

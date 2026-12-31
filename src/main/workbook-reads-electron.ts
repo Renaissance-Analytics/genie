@@ -15,7 +15,7 @@ export function serveWorkbookReads(): void {
         start: () => {
             // It is given nothing but this number and its channel: no environment of this process, no pipe.
             const child = utilityProcess.fork(fileURLToPath(new URL('./workbook-process.js', import.meta.url)), [String(process.pid)], { serviceName: READER, stdio: 'ignore', env: {} });
-            let pid: number | undefined, over = false, ended: (() => void) | null = null, outOfMemory = false, begun = false;
+            let pid: number | undefined, over = false, ended: (() => void) | null = null, begun = false;
             const kill = (): void => {
                 if (over) return;
                 ended ??= readerEnds.ended();
@@ -25,11 +25,11 @@ export function serveWorkbookReads(): void {
             child.once('spawn', () => { pid = child.pid; if (ended) kill(); });
             // There is a process before its program runs, and that can fail too: it says itself that it is there.
             child.once('message', () => { begun = true; });
-            // Said before it exits, when its engine gives up: with nobody listening it would be an error of this process.
-            child.on('error', (_type, location) => { outOfMemory ||= /memory|heap/i.test(location); });
+            // Its engine can say that it gives up; 'exit' follows. With nobody listening that would be an error of this process.
+            child.on('error', () => {});
             return {
                 give: (port) => { child.postMessage(null, [port]); },
-                onExit: (listener) => { child.once('exit', () => { over = true; pid = undefined; ended?.(); listener(outOfMemory ? 'memory' : begun ? 'crashed' : 'not-started'); }); },
+                onExit: (listener) => { child.once('exit', () => { over = true; pid = undefined; ended?.(); listener(begun ? 'crashed' : 'not-started'); }); },
                 memoryMb: () => { const mine = pid === undefined ? undefined : app.getAppMetrics().find((m) => m.pid === pid); return mine ? mine.memory.workingSetSize / 1024 : null; },
                 end: kill,
                 leave: () => { setTimeout(kill, LEAVES_WITHIN_MS).unref(); },

@@ -125,7 +125,7 @@ export function workbookRefusal(error: unknown, bytes: Uint8Array): Error | null
     if (error instanceof ArchiveRefused && error.reason === 'archive_limit') return new Error(TOO_BIG + archiveLimitWords(bytes));
     if (error instanceof MissingPartException) return new Error('This workbook can’t be opened: one of its sheets is named in the file but is not in it. The file may be damaged.');
     // Memory only where it is said: any other error of this kind is one of the reading itself.
-    if (error instanceof RangeError) return new Error(/allocation failed/i.test(error.message) ? `${TOO_BIG}it takes too much memory to read.` : 'This workbook can’t be opened: Genie could not read it to its end. The file is as it was.');
+    if (error instanceof RangeError) return new Error(/allocation failed/i.test(error.message) ? `${TOO_BIG}it takes too much memory to read.` : 'Genie could not read this workbook to its end. The file is as it was.');
     return null;
 }
 

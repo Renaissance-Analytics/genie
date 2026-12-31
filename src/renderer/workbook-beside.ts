@@ -10,8 +10,8 @@ export type WorkerSays = { readonly kind: 'ready' } | WorkbookAnswer;
 
 const TOO_LONG = `This workbook takes too long to open here: Genie stopped reading it after ${LONGEST_READ_MS / 1000} seconds.`;
 const TOO_MUCH = 'This workbook takes too much memory to open here: Genie stopped reading it.';
-const ENDED = 'This workbook was not opened: what reads it ended before it was done. The file is as it was.';
-const NOT_STARTED = 'This workbook was not opened: Genie could not start what reads it. The file is as it was.';
+const ENDED = 'Genie’s reader for this workbook ended before it was done. The file is as it was.';
+const NOT_STARTED = 'Genie could not start its reader for this workbook. The file is as it was.';
 const WHY: Record<WorkbookReadEnd, string> = { late: TOO_LONG, memory: TOO_MUCH, crashed: ENDED, 'not-started': NOT_STARTED, stopped: 'This workbook is not being opened any more.' };
 
 type Read = (path: string, bytes: Uint8Array) => OpenedWorkbook;

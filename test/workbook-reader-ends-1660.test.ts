@@ -40,17 +40,16 @@ function begun() {
     return { id, heard, child, starts, exits: async (code: number) => { child.emit('exit', code); await Promise.resolve(); await Promise.resolve(); } };
 }
 beforeAll(() => { serveWorkbookReads(); });
-beforeEach(() => { at.make = () => new Child(); vi.spyOn(process, 'kill').mockImplementation(() => true); });
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+beforeEach(() => { vi.useFakeTimers(); at.make = () => new Child(); vi.spyOn(process, 'kill').mockImplementation(() => true); });
+afterEach(() => { vi.advanceTimersByTime(5_000); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('what the page hears', () => {
-    it('one whose engine gives up is over once, for the memory where that is what it says, and nothing is thrown', async () => {
-        for (const [location, why] of [['CALL_AND_RETRY_LAST Allocation failed - JavaScript heap out of memory', 'memory'], ['v8::ToLocalChecked Empty MaybeLocal', 'crashed']] as const) {
-            const one = begun(); one.starts();
-            expect(() => { one.child.emit('error', 'FatalError', location, '{}'); }).not.toThrow();
-            await one.exits(5);
-            expect(one.heard).toEqual([why]);
-        }
+    it('one whose engine gives up is over once, and nothing is thrown', async () => {
+        const one = begun(); one.starts();
+        expect(() => { one.child.emit('error', 'FatalError', 'v8::ToLocalChecked', '{}'); }).not.toThrow();
+        expect(one.heard).toEqual([]);
+        await one.exits(5);
+        expect(one.heard).toEqual(['crashed']);
     });
 
     it('one that is gone before it began was not started; one that is gone later ended by itself', async () => {
@@ -71,7 +70,6 @@ describe('how it is started and ended', () => {
     });
 
     it('one that has answered is left to end by itself, and ended when it does not', async () => {
-        vi.useFakeTimers();
         const good = begun(); good.starts();
         ask('genie:workbook-stop', [], good.id, true);
         await good.exits(0);
@@ -98,7 +96,6 @@ describe('how it is started and ended', () => {
     it('what app says a moment after one of them is gone is still about it; after that it is about another', async () => {
         const one = begun(); one.starts();
         ask('genie:workbook-stop', [], one.id, false);
-        vi.useFakeTimers();
         one.child.emit('exit', 0);
         const said = { name: 'Genie workbook reader', reason: 'killed' };
         expect([readerEnds.has(said), readerEnds.has(said), readerEnds.has({ ...said })]).toEqual([true, true, false]);
@@ -140,7 +137,6 @@ describe('what is kept of it', () => {
     });
 
     it('one that Genie ended, of which nothing is said, does not hide the next one', () => {
-        vi.useFakeTimers();
         const ends = new OwnEnds(NAME), k = kept(ends), gone1 = ends.ended();
         gone1();
         vi.advanceTimersByTime(1_000);

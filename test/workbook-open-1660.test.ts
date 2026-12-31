@@ -97,7 +97,7 @@ describe('a workbook that could not be read says only what is known', () => {
     const why = (error: unknown) => workbookRefusal(error, new Uint8Array())?.message;
     it('memory where there was none left, and nothing of it for any other error of the program', () => {
         expect(why(new RangeError('Array buffer allocation failed'))).toBe(`${TOO_BIG}it takes too much memory to read.`);
-        for (const said of ['Maximum call stack size exceeded', 'Invalid string length', 'Invalid array length', 'Invalid time value']) expect(why(new RangeError(said)), said).toBe('This workbook can’t be opened: Genie could not read it to its end. The file is as it was.');
+        for (const said of ['Maximum call stack size exceeded', 'Invalid string length', 'Invalid array length', 'Invalid time value']) expect(why(new RangeError(said)), said).toBe('Genie could not read this workbook to its end. The file is as it was.');
     });
 });
 
@@ -266,7 +266,7 @@ describe('a workbook is read in a worker of its own', () => {
         const { here, settled, worker } = begin();
         worker.says({ kind: 'ready' });
         worker.fails();
-        expect(await settled).toEqual({ error: 'This workbook was not opened: what reads it ended before it was done. The file is as it was.' });
+        expect(await settled).toEqual({ error: 'Genie’s reader for this workbook ended before it was done. The file is as it was.' });
         expect(here).not.toHaveBeenCalled();
     });
 

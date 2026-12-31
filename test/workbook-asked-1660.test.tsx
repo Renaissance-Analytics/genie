@@ -32,16 +32,16 @@ registerAppIcons();
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; at.change = null; at.beside = null; document.body.innerHTML = ''; });
 
-async function opened(path = 'berths.xlsx') {
+async function opened(path = 'berths.xlsx', changed: string | null = null) {
     const box = document.createElement('div');
     document.body.append(box);
     root = createRoot(box);
     const written: { bytes: Uint8Array; expected: string | null }[] = [], dirty: boolean[] = [];
-    let save: PluginSave = async () => false;
+    let save: PluginSave = async () => undefined;
     const files: GenieBridge['files'] = {
         ...NO_FILES,
         readBytes: async () => ({ ok: true, path, sha: 'sha:first', base64: bytesToBase64(path.endsWith('.csv') ? new TextEncoder().encode('Berth\n') : SheetAgent.toBytes({ sheets: [{ name: 'Berths', rows: [['North']] }] })) }),
-        writeBytes: async (_ws, _plugin, _path, base64, expected) => { written.push({ bytes: base64ToBytes(base64), expected }); return { ok: true, sha: `sha:${written.length}` }; },
+        writeBytes: async (_ws, _plugin, _path, base64, expected) => { written.push({ bytes: base64ToBytes(base64), expected }); if (changed !== null && expected !== changed) return { ok: false, reason: 'It changed on disk.', conflict: { path, sha: changed } }; return { ok: true, sha: `sha:${written.length}` }; },
     };
     await act(async () => root?.render(<PluginEditorBody pluginId="p" fancyExport="SheetWorkbook" workspaceId="harbour" path={path} files={files} onDirtyChange={(d) => { dirty.push(d); }} registerSave={(s) => { save = s; }} />));
     const ready = () => vi.waitFor(async () => { await act(async () => {}); expect(at.change).not.toBeNull(); });
@@ -50,7 +50,7 @@ async function opened(path = 'berths.xlsx') {
         at.change?.({ ...book, sheets: book.sheets.map((s, i) => (i === 0 ? { ...s, cells: { ...s.cells, B1: { value } } } : s)) });
     });
     const press = (action: string) => act(async () => { box.querySelector<HTMLElement>(`[data-action="${action}"]`)?.click(); });
-    const saves = async () => { let out: Awaited<ReturnType<PluginSave>> = false; await act(async () => { out = await save(); }); return out; };
+    const saves = async () => { let out: Awaited<ReturnType<PluginSave>> = undefined; await act(async () => { out = await save(); }); return out; };
     return { box, written, dirty, ready, type, press, saves, asked: () => box.querySelector('[data-would-not-open]')?.textContent ?? null };
 }
 const BIG = 'x'.repeat(LIMITS.fileBytes);
@@ -66,7 +66,7 @@ describe('a workbook that would not open here again', () => {
     it.each(['berths.xlsx', 'berths.csv'])('%s: it says why before anything is written, and what was typed stays unsaved', async (path) => {
         const o = await opened(path); await o.ready();
         await o.type(BIG);
-        expect(await o.saves()).toBe(false);
+        expect(await o.saves()).toBeUndefined();
         expect(o.written).toEqual([]);
         expect(o.dirty.at(-1)).toBe(true);
         expect(o.asked()).toContain(`${path} is not saved yet: the file would be 8.0 MiB, and Genie opens files under 8.0 MiB. If you save it anyway, Genie will not open this file again. A spreadsheet program on this computer, such as Excel or LibreOffice, still does.`);
@@ -88,6 +88,18 @@ describe('a workbook that would not open here again', () => {
         expect([o.written.length, o.written[1]?.expected]).toEqual([2, 'sha:1']);
     });
 
+    it('where the file changed on disk meanwhile, "Save it anyway" asks about that, and its button says nothing of its own', async () => {
+        const o = await opened('berths.xlsx', 'sha:theirs'); await o.ready();
+        await o.type(BIG);
+        await o.saves();
+        await o.press('save-anyway');
+        await vi.waitFor(() => { expect(o.box.querySelector('[data-action="keep-mine"]')).not.toBeNull(); });
+        expect(document.querySelector('[data-action-refused]')).toBeNull();
+        await o.press('keep-mine');
+        await vi.waitFor(() => { expect(o.dirty.at(-1)).toBe(false); });
+        expect(o.written.map((w) => w.expected)).toEqual(['sha:first', 'sha:theirs']);
+    });
+
     it('"Keep editing" writes nothing; made smaller it is saved, and too big again it is asked again', async () => {
         const o = await opened(); await o.ready();
         await o.type(BIG);
@@ -97,7 +109,7 @@ describe('a workbook that would not open here again', () => {
         await o.type('note');
         expect(await o.saves()).toBe(true);
         await o.type(BIG);
-        expect(await o.saves()).toBe(false);
+        expect(await o.saves()).toBeUndefined();
         expect(o.asked()).not.toBeNull();
     });
 });

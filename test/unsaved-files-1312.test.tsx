@@ -250,7 +250,7 @@ describe('a document cannot go along', () => {
     it('a save that did not go well keeps the window, on that document', async () => {
         const out = await dirty();
         await open(out, 'a.txt');
-        await act(async () => { body('note.md').registerSave(async () => false); });
+        await act(async () => { body('note.md').registerSave(async () => undefined); });
         rig.main.mayClose(WS);
         await act(async () => { rig.ask(WS); });
         await press('save-unsaved');

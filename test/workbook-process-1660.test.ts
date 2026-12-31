@@ -15,8 +15,8 @@ import type { OpenedWorkbook } from '../src/renderer/plugin-documents.js';
  */
 const TOO_LONG = 'This workbook takes too long to open here: Genie stopped reading it after 20 seconds.';
 const TOO_MUCH = 'This workbook takes too much memory to open here: Genie stopped reading it.';
-const ENDED = 'This workbook was not opened: what reads it ended before it was done. The file is as it was.';
-const NOT_STARTED = 'This workbook was not opened: Genie could not start what reads it. The file is as it was.';
+const ENDED = 'Genie’s reader for this workbook ended before it was done. The file is as it was.';
+const NOT_STARTED = 'Genie could not start its reader for this workbook. The file is as it was.';
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 interface Started { port: string | null; ended: number; left: number; mb: number | null; exits(why?: ReaderEnd): void }
@@ -79,7 +79,7 @@ describe('the processes that read workbooks', () => {
         expect(started[0]?.ended).toBe(1);
     });
 
-    it.each(['crashed', 'memory', 'not-started'] as const)('one that ends by itself says why: %s', async (why) => {
+    it.each(['crashed', 'not-started'] as const)('one that ends by itself says why: %s', async (why) => {
         const { reads, started } = readers();
         const seen = watched(reads.over(1, 'a'));
         reads.begin(1, 'a', 'port a');
@@ -116,7 +116,10 @@ describe('the processes that read workbooks', () => {
         for (const id of ['a', 'b', 'c', 'd']) { void reads.over(1, id); reads.begin(1, id, id); }
         expect(started.map((s) => s.port)).toEqual(['a', 'b']);
         expect(told).toEqual([['c', 'waiting'], ['d', 'waiting']]);
+        // Answered, and still there: its place is not free yet.
         reads.stop(1, 'a', true);
+        expect(started.map((s) => s.port)).toEqual(['a', 'b']);
+        started[0]?.exits();
         expect(started.map((s) => s.port)).toEqual(['a', 'b', 'c']);
         started[1]?.exits();
         expect(started.map((s) => s.port)).toEqual(['a', 'b', 'c', 'd']);
@@ -125,10 +128,11 @@ describe('the processes that read workbooks', () => {
 
     it('the time of one that waited is counted from its own start', async () => {
         vi.useFakeTimers();
-        const { reads } = readers();
+        const { reads, started } = readers();
         const seen = ['a', 'b', 'c'].map((id) => { const one = watched(reads.over(1, id)); reads.begin(1, id, id); return one; });
         await vi.advanceTimersByTimeAsync(LONGEST_READ_MS);
         expect(seen.map((s) => s.is)).toEqual(['late', 'late', null]);
+        started[0]?.exits();
         await vi.advanceTimersByTimeAsync(LONGEST_READ_MS - 1);
         expect(seen[2]?.is).toBeNull();
         await vi.advanceTimersByTimeAsync(1);
@@ -141,7 +145,7 @@ describe('the processes that read workbooks', () => {
         reads.stop(1, 'c');
         reads.gone(2);
         expect(started.map((s) => s.port)).toEqual(['a', 'b']);
-        reads.stop(1, 'a', true);
+        started[0]?.exits();
         expect(started.map((s) => s.port)).toEqual(['a', 'b', 'e']);
     });
 
