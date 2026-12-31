@@ -107,8 +107,8 @@ export class DockerKeeper {
     }
 
     /**
-     * The person pressed Start where Docker needs a password (Linux), so the Toolchain starts it: said as starting for as long as
-     * that takes, and Docker asked at once after it. Nobody who needs an engine waits for it: it may wait for the person.
+     * The person pressed Start where Docker needs a password (Linux), so the Toolchain starts it: said as starting until it
+     * answers or that is over, and Docker asked at once after it. Nobody who needs an engine waits for it: it may wait for the person.
      */
     async startedBy<T>(start: () => Promise<T>): Promise<T> {
         if (this.#theirs) return start();
@@ -198,7 +198,7 @@ export class DockerKeeper {
         const was = this.#known;
         this.#known = 'up';
         this.#quit = false;
-        this.#set(null);
+        this.#told(() => { this.#view = this.#theirs = null; });
         if (tell && was === 'down' && !this.#closed) this.#p.cameUp();
     }
 
