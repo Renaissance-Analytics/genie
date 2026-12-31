@@ -59,7 +59,7 @@ function makeRow(i: number, r: () => number, open: string[], state: { turn: numb
         state.tout += Math.floor(r() * 800);
         event = { kind: 'usage', used: Math.max(0, state.used), size: 200_000, cost: r() < 0.15 ? null : state.cost, ...(r() < 0.7 ? { inTokens: state.tin, outTokens: state.tout } : {}) };
     } else if (p < 0.8) event = { kind: 'message', speaker: r() < 0.5 ? 'agent' : 'you', peerName: null, text: `m${i}` };
-    else event = { kind: 'think', text: `more ${i}`, tokens: null };
+    else event = { kind: 'think', text: `more ${i}`, tokens: null, ...(r() < 0.2 ? { joins: true, ...(r() < 0.5 ? { estimate: Math.floor(r() * 500) } : {}) } : {}) };
     return { id: `e${i}`, event: event as TimedEvent['event'], at };
 }
 
