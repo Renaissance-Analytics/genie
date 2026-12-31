@@ -329,7 +329,8 @@ try {
     const limitLine = () => call((name) => {
         const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
         const at = row.sort((a, b) => a.textContent.length - b.textContent.length)[0];
-        if (!at) return null;
+        // It is of the first turn, and only rows near the view are on the page: up to the top, then look again.
+        if (!at) { let box = document.querySelector('[data-main]')?.parentElement; while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement; if (box) box.scrollTop = 0; return null; }
         at.scrollIntoView({ block: 'center' });
         const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT); let node = null;
         for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/resets/.test(n.data)) node = n;
