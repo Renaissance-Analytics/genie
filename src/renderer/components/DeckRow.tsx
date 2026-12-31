@@ -6,6 +6,7 @@ import { HostButton, useAtWork, useHostWork } from './HostButton.js';
 import { QuestionForm } from './QuestionForm.js';
 import { draftHeld, questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
+import { CardFoot } from './CardFoot.js';
 import { DeckPress } from './DeckPress.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
@@ -141,7 +142,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {...(stale ? { 'data-deck-item-stale': stale } : {})}
             data-blocking={item.blocking && !stale ? 'true' : 'false'}
             data-priority={item.priority}
-            className={`${stacked ? 'flex min-h-0 flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+            className={`${stacked ? 'flex flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
             {/* What has no room beside the title goes on in the next line (Tynn #1536): never cut off, and the title is never squeezed away. */}
             <div data-deck-head="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
@@ -216,11 +217,11 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
             </div>
 
-            {/* In a pop-up all of its words come before its buttons, and scroll where its height ends (Tynn #1435). */}
-            {stacked ? <div data-deck-words="" className="min-h-0 overflow-y-auto">{why}{listed}{whole}</div> : <>{why}{listed}</>}
+            {/* In a pop-up all of its words come before its buttons, which stay at the lower edge while the column scrolls (Tynn #1744). */}
+            {stacked ? <div data-deck-words="">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
-            {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
-                <InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} />
+            {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' && item.answer.options.length > 0 && !looking ? (
+                <CardFoot><InlineOptions item={item} options={item.answer.options} answering={answeringHere} onAnswer={(optionId) => onAnswer(item, optionId)} inFoot /></CardFoot>
             ) : null}
 
             {stacked ? null : whole}
@@ -344,13 +345,13 @@ function linked(text: string): ReactNode[] {
 }
 
 /** Its buttons, one at a time: the pressed one works, and all of them where another window pressed one. Why not is said on the row. */
-function InlineOptions({ item, options, answering, onAnswer, inRow = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean }) {
+function InlineOptions({ item, options, answering, onAnswer, inRow = false, inFoot = false }: { item: DeckItem; options: readonly { id: string; label: string }[]; answering: string | null; onAnswer: (optionId: string) => unknown; inRow?: boolean; inFoot?: boolean }) {
     const looking = useOnlyLook() !== null, at = pressOfFeature({ kind: 'deck.answer', item, optionId: '' }), work = useHostWork(at.action, at.of), rests = useContext(RestsContext);
     const busy = work.theirs || (work.on && !work.late), [pressed, setPressed] = useState<string | null>(null);
     useEffect(() => { if (!busy) setPressed(null); }, [busy]);
     if (looking || options.length === 0) return null;
     return (
-        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : 'mt-2 flex flex-wrap items-center gap-2'}>
+        <div {...(busy ? { 'data-deck-busy': pressed ?? '' } : {})} className={inRow ? 'flex max-w-full shrink-0 flex-wrap items-center gap-1' : `${inFoot ? '' : 'mt-2 '}flex flex-wrap items-center gap-2`}>
             <DeckPress item={item} onAnswer={(_, optionId) => onAnswer(optionId)} />
             {options.filter((option) => option.id !== item.press?.option).map((option) => (
                 <Button size="xs"

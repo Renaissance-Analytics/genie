@@ -5,6 +5,7 @@ import { firstCouncilDeckId as cardOf } from '../core/council-deck.js';
 import { noticeClass, urgency, type DeckItem } from '../core/deck.js';
 import { RestsContext, useComesUp } from './approval-hold.js';
 import { typedInside, typingLost } from './lost-typing.js';
+import { CardReadContext } from './card-read.js';
 import { useReadDown } from './read-down.js';
 import { ShownContext, useShown } from './kept-tabs.js';
 
@@ -17,7 +18,7 @@ import { ShownContext, useShown } from './kept-tabs.js';
  * its place: what is more urgent is the first of the lines, and the lines come and go above it. When the open one is answered elsewhere the next comes up, and its answers
  * rest first (`useComesUp`); what the person typed in the one that went reaches no other (lost-typing.ts).
  *
- * ONE HIGHER THAN ITS ROOM OPENS AT ITS TOP, and is answered once it was read down to its answers (read-down.ts). The line of something more
+ * ONE HIGHER THAN ITS ROOM OPENS AT ITS TOP with its answers at the lower edge, and is answered once what is above them was in view (read-down.ts). The line of something more
  * urgent stays at the top edge of the column however it is scrolled.
  *
  * A FOLDED CARD IS KEPT, ONLY NOT SHOWN: a note begun in it is there when it is opened again. It counts as out of sight
@@ -68,7 +69,6 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
         if (!page || typeof ResizeObserver === 'undefined') return;
         let was = false;
         const read = (): void => {
-            page.style.setProperty('--toast-page', `${page.offsetHeight}px`);
             const now = toastsTight(page.offsetWidth, page.offsetHeight);
             if (now === was) return;
             was = now;
@@ -100,11 +100,14 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
     const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded);
     const card = useRef<HTMLDivElement | null>(null);
     // What only tells and does not fold asks for nothing that has to be read first.
-    const unread = useReadDown(card, folds && shown && !folded), rests = comesUp || unread;
+    const { unread, onward } = useReadDown(card, folds && shown && !folded), read = useMemo(() => ({ unread, onward }), [unread, onward]), rests = comesUp || unread;
     const pressed = useRef(false);
     useEffect(() => {
         if (folded || !asked || asked.current !== cardOf(id)) return;
         asked.current = null;
+        const at = card.current?.getBoundingClientRect(), column = card.current?.closest('[data-toast-column]')?.getBoundingClientRect();
+        // One higher than its room was put at its top already (read-down.ts).
+        if (at && column && at.height > 0 && at.top >= column.top && at.top < column.bottom) return;
         card.current?.scrollIntoView?.({ block: 'nearest' });
     }, [room, folded, asked, id]);
     // Folded, or taken away, while it is typed in: another card is there now, and what is typed on is not for it.
@@ -131,7 +134,7 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
                 </Button>
             ) : null}
             <div ref={card} tabIndex={-1} className={folded ? 'hidden' : `outline-none ${(room.urgent?.size ?? 0) > 0 ? 'scroll-mt-7' : ''}`}>
-                <ShownContext.Provider value={shown && !folded}><RestsContext.Provider value={rests}>{children}</RestsContext.Provider></ShownContext.Provider>
+                <ShownContext.Provider value={shown && !folded}><RestsContext.Provider value={rests}><CardReadContext.Provider value={read}>{children}</CardReadContext.Provider></RestsContext.Provider></ShownContext.Provider>
             </div>
         </div>
     );

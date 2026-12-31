@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ToastRoomContext, type ToastRoom } from '../toast-fold.js';
 import { toastRoom } from '../toast-scrollers.js';
 
@@ -16,17 +16,16 @@ import { toastRoom } from '../toast-scrollers.js';
  * half the height and scrolls in itself, so that there is a place to scroll to. Anywhere else it ends below the Dashboard's row of
  * numbers.
  *
- * IN A SMALL PAGE (Tynn #1435) it takes half the height too, and one card in it is open (toast-fold.tsx). A card is never higher than the
- * column less the lines over it, so its buttons are in view.
+ * IN A SMALL PAGE (Tynn #1435) it takes half the height too, and one card in it is open (toast-fold.tsx).
+ *
+ * IT IS THE ONE THING THAT SCROLLS (Tynn #1744): no card has a height or a scroll of its own; the answers of the one it goes through stay at its
+ * lower edge (CardFoot.tsx). Where those and the least that has to be read with them need more than half the height, it is as high as
+ * that (`--toast-least`, read-down.ts), and it grows by the line of something more urgent, so that this covers nothing of the open card.
  *
  * The column itself takes no pointer events; each toast does, so the empty space around them still clicks through.
  */
 const ROOMY: ToastRoom = { tight: false, open: null, onOpen: () => {} };
-/** A line and the gap under it, in px; so many of them are seen above an open card, further ones scroll. */
-const LINE = 36, LINES_SEEN = 3;
-
-/** `others`: how many lines there are beside the open card, "+N more" among them. `counted`: how many of them are lines in a large page too: "+N more", and every card that waits but the open one. */
-export function ToastColumn({ children, leaveRoom = false, room = ROOMY, others = 0, counted = 0 }: { children: ReactNode; leaveRoom?: boolean; room?: ToastRoom; others?: number; counted?: number }) {
+export function ToastColumn({ children, leaveRoom = false, room = ROOMY }: { children: ReactNode; leaveRoom?: boolean; room?: ToastRoom }) {
     const half = leaveRoom || room.tight;
     const column = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
@@ -37,11 +36,7 @@ export function ToastColumn({ children, leaveRoom = false, room = ROOMY, others 
         <div
             ref={column}
             data-toast-column=""
-            style={{
-                '--toast-room': half ? 'calc(var(--toast-page,100vh) * 0.5)' : 'calc(var(--toast-page,100vh) - 9rem)',
-                '--toast-lines': `${Math.min(Math.max(room.tight ? others : counted, 0), LINES_SEEN) * LINE}px`,
-            } as CSSProperties}
-            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${half ? 'max-h-[50%]' : 'max-h-[calc(100%-9rem)]'} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
+            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${!half ? 'max-h-[calc(100%-9rem)]' : `${(room.urgent?.size ?? 0) > 0 ? 'max-h-[max(50%,min(100%-9rem,50%+2.25rem))]' : 'max-h-[50%]'} min-h-[min(100%-9rem,var(--toast-least,0px))]`} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
         >
             <ToastRoomContext.Provider value={room}>{children}</ToastRoomContext.Provider>
         </div>

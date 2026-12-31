@@ -1,5 +1,5 @@
 import { Button, Icon, Input } from '@particle-academy/react-fancy';
-import { useContext, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useState, type ReactNode } from 'react';
 import { AUTONOMY_UNTRUSTED } from '../../core/agent-ops.js';
 import type { Approval, OptionTone } from '../../core/approval.js';
 import { CHANGES_ALWAYS_SHOWN, FOR_ITSELF, OPEN_VOTES, WHAT_YOU_DECIDE } from '../../core/council-deck.js';
@@ -14,6 +14,7 @@ import { useApprovalHold } from '../approval-hold.js';
 import { useKeptWords } from '../kept-words.js';
 import { useOnlyLook } from '../only-look.js';
 import { useWeightFields, type CardWeights, type WeightFields } from '../request-weights.js';
+import { CardFoot } from './CardFoot.js';
 import { RequestWeights } from './RequestWeights.js';
 
 /**
@@ -184,12 +185,13 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
         {answering !== null && answering !== '' ? <div data-approval-sending="" role="status" className={`${said} text-[var(--fg-3)]`}>Sending your answer</div> : null}
         {refusal ? <div data-approval-refusal="" role="alert" className={`${said} text-[var(--danger)]`}>{refusal}</div> : null}
     </>;
+    const Beside = bounded ? CardFoot : Fragment;
     const meta = approval.toolCallId ? `tool_call ${approval.toolCallId.replace(/^toolu_/, '').slice(0, 4)} · 1 of 1 pending` : null;
     return (
         <div
             data-approval
             {...(flat ? { 'data-approval-flat': '' } : {})}
-            className={flat ? `text-[13px]${bounded ? ' flex min-h-0 flex-col' : ''}` : 'm-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/5 p-3 text-[13px]'}
+            className={flat ? `text-[13px]${bounded ? ' flex flex-col' : ''}` : 'm-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/5 p-3 text-[13px]'}
         >
             {heading ? (
                 <div className="mb-1 flex items-center gap-2">
@@ -202,7 +204,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
               * Deny off the bottom of the card. The question and the command read whole inside a bounded height, and
               * everything after this block (why, the note, the options) stays in view.
               */}
-            <div data-approval-body="" className={bounded ? 'mb-2 min-h-0 overflow-y-auto' : compact ? 'mb-2' : 'mb-2 max-h-[40vh] min-h-0 overflow-y-auto'}>
+            <div data-approval-body="" className={bounded ? '' : compact ? 'mb-2' : 'mb-2 max-h-[40vh] min-h-0 overflow-y-auto'}>
                 <div className="flex items-start gap-2">
                     <Icon name="circle-help" size="sm" className="mt-0.5 shrink-0 text-[var(--warning)]" />
                     <span data-approval-question className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-[var(--fg-1)] [overflow-wrap:anywhere]">
@@ -233,6 +235,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                     </div>
                 ) : null}
             </div>
+            <Beside>
             {/* Outside the box that scrolls, so it is in view whatever part of the command is. */}
             {(approval.command ?? approval.question).length > LONG_COMMAND ? <div data-approval-length="" className="mb-2 text-xs text-[var(--warning)]">This is {(approval.command ?? approval.question).length.toLocaleString('en-US')} characters long. Scroll to read all of it.</div> : null}
             {/* Asked although the agent is Autonomous (Tynn #439): why, in words, before the answer. */}
@@ -292,6 +295,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                 {noNote || noteShown || !onOpenNote ? null : <Button size="xs" type="button" variant="ghost" icon="pencil" data-approval-note-open="" title={noteFor} disabled={answering !== null} onClick={onOpenNote} className="text-xs">Add a note</Button>}
             </div>
             {growsUp ? null : became}
+            </Beside>
         </div>
     );
 }

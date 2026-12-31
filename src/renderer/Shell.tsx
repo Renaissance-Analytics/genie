@@ -49,7 +49,7 @@ import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, noticeClass, type DeckItem } from '../core/deck.js';
 import { dismissedByTime, isNoticeToast } from '../core/genie-notices.js';
 import { refusedOn, type RefusedAnswer } from '../core/sent-answers.js';
-import { isApprovalToast, TOAST_LIMIT } from '../core/approval-toasts.js';
+import { isApprovalToast } from '../core/approval-toasts.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -793,10 +793,8 @@ function ShellBody({
         if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     }, always);
     // OF THOSE THAT WAIT ONE CARD IS OPEN (Tynn #1744), in a small page of all of them (Tynn #1435), in the column's own order.
-    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
+    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id);
     const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
-    // "+N more" and "Show fewer" are lines as well.
-    const counted = scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length, toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + counted - 1;
     const waiting = scoped ? [] : [...toasts.view.shown, ...notices.view.shown.filter((i) => noticeClass(i) === 'action')], waits = waiting.map((i) => i.id);
     const [foot, setFoot] = useState<HTMLElement | null>(null);
     const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, waits, openCard, waiting.filter(urgent).map((i) => i.id));
@@ -1611,7 +1609,7 @@ function ShellBody({
                 </KeptTabs>
                 </OnPageContext.Provider>
                 </PageFootContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines} counted={counted + Math.max(waits.length - 1, 0)}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     kept={keptWords.current}

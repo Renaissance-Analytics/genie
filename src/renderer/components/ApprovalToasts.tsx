@@ -6,7 +6,7 @@ import { isCouncilRoute } from '../../core/council-page.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import type { DeckItem } from '../../core/deck.js';
-import { CARD_HEIGHT, EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
+import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { KeptWordsContext, type KeptWords } from '../kept-words.js';
 import { ToastFold } from '../toast-fold.js';
@@ -78,7 +78,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
-        <div data-approval-toast={item.id} className={`flex ${CARD_HEIGHT} flex-col overflow-y-auto rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg`}>
+        <div data-approval-toast={item.id} className="flex flex-col rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg">
             <div className="mb-2 flex shrink-0 items-center gap-2 text-[11px] text-[var(--fg-3)]">
                 <span data-approval-toast-agent="" className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'An agent'}</span>
                 <span aria-hidden="true">·</span>

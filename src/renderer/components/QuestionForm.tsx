@@ -8,6 +8,7 @@ import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
 import { carryDraft, draftMessage, draftWritten, questionChanged, questionRead, writeDraft, type QuestionDraft } from '../../core/question-drafts.js';
 import { isRemoteQuestionId } from '../../core/remote-question-id.js';
+import { ReadOn } from './CardFoot.js';
 import type { CopyState } from './ChatProse.js';
 import { copyText, copyWords } from './CopyText.js';
 import { pressOfFeature } from '../../core/feature-press.js';
@@ -275,7 +276,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                         </legend>
                     ) : null}
                     {/* The question is Markdown (§6.3): agents write bold, lists and links into it. Prose: sans, 13px, 1.6. */}
-                    <div data-question-text={i} className="min-w-0 [overflow-wrap:anywhere]">
+                    <div data-question-text={i} {...(i === 0 ? { 'data-read-end': '' } : {})} className="min-w-0 [overflow-wrap:anywhere]">
                         <ContentRenderer clipboardWriter={genieClipboardWriter} value={q.question} format="markdown" lineSpacing={1.6} className={`font-sans text-[13px] text-[var(--fg-1)] ${CONTAINED_PROSE}`} />
                     </div>
                     {files?.(q)}
@@ -354,7 +355,8 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                 </fieldset>
             ))}
             {/* Out to the edges of the box it is in (DeckRow: px-4, pr-10), so nothing shows beside it. */}
-            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-4 -mr-10 flex flex-col gap-2 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2' : 'contents'}>
+            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-4 -mr-10 flex flex-col gap-2 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 in-data-[foot-flows]:relative' : 'contents'}>
+            {pinned ? <ReadOn /> : null}
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
                     {onTell && item.agentId !== null ? <HostButton {...pressOfFeature({ kind: 'inbox.send', to: item.agentId, text: '' })} size="xs" color="blue" type="button" icon="message-square" data-action="question-tell" disabled={sending || !draftWritten(draft)} run={() => { setTelling(true); return onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:opacity-60">{`Send to ${who}`}</HostButton> : null}

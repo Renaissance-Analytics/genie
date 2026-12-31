@@ -2,7 +2,6 @@ import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useReducer, useRef } from 'react';
 import { deckPreview, noticeClass, type DeckItem } from '../../core/deck.js';
 import { EMPTY_NOTICES, NOTICE_INFO_MS, noticeReducer, noticeView, type NoticeStackView } from '../../core/genie-notices.js';
-import { CARD_HEIGHT } from '../../core/approval-toasts.js';
 import { personText } from '../../core/person-text.js';
 import { ToastFold } from '../toast-fold.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
@@ -24,7 +23,7 @@ export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackVie
                 return (
                     <ToastFold key={item.id} id={item.id} needs={action} title={deckPreview(personText(item.title)).preview}>
                     <div data-notice-toast={item.id} data-notice-class={action ? 'action' : 'info'}
-                        className={`flex ${CARD_HEIGHT} flex-col overflow-y-auto has-[[data-question-foot]]:scroll-pb-14 rounded-lg border bg-[var(--bg-1)] text-[13px] shadow-lg ${action ? 'border-[var(--warning)]/50' : 'border-[var(--border-1)]'}`}>
+                        className={`flex flex-col rounded-lg border bg-[var(--bg-1)] text-[13px] shadow-lg ${action ? 'border-[var(--warning)]/50' : 'border-[var(--border-1)]'}`}>
                         <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2 text-[11px] text-[var(--fg-3)]">
                             <Icon name={action ? 'hand' : 'sparkles'} size="xs" className={action ? 'text-[var(--warning)]' : ''} />
                             <span className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'Genie'}</span>
