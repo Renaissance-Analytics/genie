@@ -1,4 +1,4 @@
-import { agentShells } from './agent-shells.js';
+import { agentShells, inBackground } from './agent-shells.js';
 import type { LimitWindow } from './headroom.js';
 import { turnIsOver, type StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
@@ -105,8 +105,7 @@ export function moveHold(rows: readonly TimedEvent[], switchedAt: number, now: n
     const latest = switchedAt + HOLD_LATE_HELPER_MS;
     const lateUntil = ends.reduce((last, x) => (helperIds.has(x.id) ? Math.max(last, x.at) : last), switchedAt) + HOLD_MS;
     const failed = new Set(rows.flatMap(({ event: e }) => (e.kind === 'tool' && e.status === 'failed' ? [e.toolCallId] : [])));
-    // A command waited for in the foreground is a step of whoever waits; a helper in the foreground is at work like any other.
-    const live = [...shells.running.filter((s) => !s.ambient && (s.foreground !== true || s.kind === 'subagent')), ...shells.unreported.filter((s) => !failed.has(s.key))]
+    const live = [...shells.running.filter(inBackground), ...shells.unreported.filter((s) => !failed.has(s.key))]
         .map((s) => { const seen = tasks.get(s.key), from = seen?.from ?? s.startedAt ?? 0, old = from <= switchedAt, isHelper = s.kind === 'subagent';
             const alive = (seen?.step ?? from) + HOLD_MS;
             return { key: s.key, owner: s.owner ?? seen?.owner ?? null, isHelper, old, until: isHelper ? (old ? alive : Math.min(alive, latest)) : old ? switchedAt + HOLD_MS : lateUntil }; })
