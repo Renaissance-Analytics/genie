@@ -19,9 +19,20 @@ export async function systemMouse(page) {
     // Hyprland knows where the window is; the page does not.
     const all = JSON.parse(spawnSync('hyprctl', ['-i', '0', '-j', 'clients'], { encoding: 'utf8' }).stdout), w = all.find((c) => /genie|electron/i.test(c.class + c.title));
     if (!w) throw new Error('Genie’s window is not on the screen');
+    // Started now, its device is not there at once, and a press before that goes nowhere. This code presses nothing.
+    ydotool(['click', '0x00']);
+    const there = () => /ydotool/i.test(spawnSync('hyprctl', ['-i', '0', '-j', 'devices'], { encoding: 'utf8' }).stdout ?? '');
+    for (const end = Date.now() + 15_000; !there();) { if (Date.now() > end) throw new Error('the mouse device did not appear'); await new Promise((r) => setTimeout(r, 100)); }
     const button = (code) => { const r = ydotool(['click', code]); if (r.status !== 0) throw new Error(`the mouse button: exit ${r.status} ${r.stderr ?? ''}`); };
-    return {
-        move: (x, y) => { if (!moveCursor(Math.round(w.at[0] + (x * w.size[0]) / iw), Math.round(w.at[1] + (y * w.size[1]) / ih))) throw new Error('the pointer did not move'); },
-        down: () => button('0x40'), up: () => button('0x80'),
+    // In steps, as a hand moves: the first move after a press is heard where the press was, wherever it goes.
+    let last = null;
+    const move = (x, y) => {
+        const from = last ?? [x, y], steps = last === null ? 1 : 12;
+        for (let i = 1; i <= steps; i += 1) {
+            const at = [from[0] + ((x - from[0]) * i) / steps, from[1] + ((y - from[1]) * i) / steps];
+            if (!moveCursor(Math.round(w.at[0] + (at[0] * w.size[0]) / iw), Math.round(w.at[1] + (at[1] * w.size[1]) / ih))) throw new Error('the pointer did not move');
+        }
+        last = [x, y];
     };
+    return { move, down: () => button('0x40'), up: () => button('0x80') };
 }

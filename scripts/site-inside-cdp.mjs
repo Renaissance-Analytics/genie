@@ -187,11 +187,12 @@ try {
         const went = await edgeAt(); mouse.up(); await sleep(300);
         return { from, by, went };
     };
-    const room = await drag(120), over = await under(room.went - 70), there = await drag(-70);
+    // The chat has a smallest width, so in a small window the edge goes less far.
+    const room = await drag(120), over = await under(room.went - 50), there = await drag(-50);
     mouse.move(there.went + 40, Y); await sleep(500);
     const stays = await edgeAt();
-    check(Math.abs(room.went - room.from - 120) <= 8 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ room, over }));
-    check(Math.abs(there.went - there.from + 70) <= 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
+    check(room.went - room.from >= 60 && room.went - room.from <= 128 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ room, over }));
+    check(Math.abs(there.went - there.from + 50) <= 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
     const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
     mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
     check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
