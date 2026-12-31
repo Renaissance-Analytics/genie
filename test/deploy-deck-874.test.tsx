@@ -175,7 +175,8 @@ describe('in a notice, whose height is set', () => {
 
     it('a price that is in doubt stays beside the answers with its link; one that is not only says where it is from, above', () => {
         const doubt = parts(deck([step('deploy', { kind: 'app', name: 'web' }, costs('12', { asOf: '2026-10-16' }))]).item()), sure = parts(deck().item());
-        expect([doubt.stays.includes('https://cloud.example/prices'), markupText(doubt.stays).includes('prices may be stale')]).toEqual([true, true]);
+        expect(doubt.stays).toContain('href="https://cloud.example/prices"');
+        expect(markupText(doubt.stays)).toContain('prices may be stale');
         expect([markupText(sure.scrolls).includes('The price list of DigitalOcean'), markupText(sure.stays).includes('The price list of DigitalOcean')]).toEqual([true, false]);
     });
 });

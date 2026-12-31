@@ -37,7 +37,7 @@ const BUTTON = '[data-system-icon="Connect"]', MENU = '[data-connect-menu]';
 const ROW = `${MENU} [data-tynn-workstations="shared"] [data-tynn-workstation-row="${HOST_WORKSTATION}"]`;
 const MINE = `${MENU} [data-tynn-workstations="yours"]`;
 const END = new Date(Date.now() + 9 * 86_400_000);
-const DAY = END.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(END.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+const DAY = END.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(END.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 /** Closed and opened again: the list is asked for as it opens. */
 async function openMenu(p) {
     if (await p.evaluate((s) => document.querySelector(s) !== null, MENU)) { await click(p, BUTTON); await gone(p, MENU); }
