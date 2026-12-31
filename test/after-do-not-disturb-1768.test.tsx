@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentRow } from '../src/core/dashboard-view.js';
+import type { DeckItem } from '../src/core/deck.js';
+import { hostsApprovalDeckItem } from '../src/core/hosts-approval.js';
+import { App } from '../src/renderer/App.js';
+import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
+import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
+
+/**
+ * WHAT CAME DURING DO NOT DISTURB IS THERE WHEN IT GOES OFF (Tynn #1768; the owner, 2026-12-31: "approval requests need to appear
+ * after coming out of DND just like FTQ does"), AND NOTHING POPS UP AFTER A RELOAD WHILE IT IS ON (Tynn #1715): the items can be
+ * there before the settings, and what is not known yet is waited for. The real window, over a host that answers when it is told to.
+ */
+registerAppIcons();
+const AGENT = 'agent_atlas';
+const row = { id: AGENT, name: 'atlas', provider: 'claude', workspaceId: 'ws_1', fidelity: 'declared', state: 'working', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null } as unknown as AgentRow;
+const asks = (n: number): DeckItem => ({
+    id: `appr_${n}`, source: 'agent-question', agentId: AGENT, agentName: 'atlas', workspaceId: 'ws_1', title: `npm run step-${n}`, blocking: true, priority: 'high', at: n,
+    answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null,
+});
+const HOSTS = hostsApprovalDeckItem({ added: ['shop.gen'], removed: [], manualBlock: '127.0.0.1 shop.gen', at: 9 });
+const dnd = (on: boolean): FeatureData => ({ ...EMPTY_FEATURES, settings: { values: { do_not_disturb: on } } });
+
+const quiet = <T extends object>(over: object = {}): T => new Proxy(over, {
+    get: (had, name) => name in had ? (had as Record<PropertyKey, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
+}) as T;
+/** A host whose items are there at once, and whose settings are when `settings` or `refuse` says so. */
+function hostWith(first: DeckItem[]) {
+    const estate = (deckItems: DeckItem[]): GenieSnapshot => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }] as never, agents: [row], deckItems });
+    let push: (s: GenieSnapshot) => void = () => {}, tell: (d: FeatureData) => void = () => {};
+    let yes: (d: FeatureData) => void = () => {}, no: (e: Error) => void = () => {};
+    const bridge = {
+        snapshot: async () => estate(first), subscribe: (l: typeof push) => { push = l; return () => {}; },
+        agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
+        features: { ...NO_FEATURES, snapshot: () => new Promise<FeatureData>((a, b) => { yes = a; no = b; }), subscribe: (l: typeof tell) => { tell = l; return () => {}; }, act: () => new Promise(() => {}) },
+    } as unknown as GenieBridge;
+    return {
+        bridge,
+        items: (next: DeckItem[]) => act(async () => { push(estate(next)); }),
+        settings: (d: FeatureData) => act(async () => { yes(d); }),
+        refuse: () => act(async () => { no(new Error('the settings cannot be read')); }),
+        turned: (on: boolean) => act(async () => { tell(dnd(on)); }),
+    };
+}
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let root: Root, page: HTMLDivElement;
+beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.location.hash = '#genie://dashboard'; page = document.createElement('div'); document.body.append(page); root = createRoot(page); });
+afterEach(() => { act(() => { root.unmount(); }); page.remove(); window.location.hash = ''; vi.restoreAllMocks(); });
+const open = async (host: { bridge: GenieBridge }) => { await act(async () => { root.render(<App bridge={host.bridge} />); }); await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); }); };
+/** What stands in the left column: approvals drawn and behind "+N more", then Genie's own notices drawn. */
+const column = () => ({
+    approvals: Number(page.querySelector('[data-approval-toasts]')?.getAttribute('data-total') ?? 0),
+    drawn: [...page.querySelectorAll('[data-approval-toast]')].map((e) => e.getAttribute('data-approval-toast')),
+    notices: page.querySelector('[data-notice-toasts]')?.textContent?.includes('shop.gen') ?? false,
+});
+const NOTHING = { approvals: 0, drawn: [], notices: false };
+
+describe('a window that is loaded while Do Not Disturb is on', () => {
+    it('the items before the settings: nothing pops, neither before the settings are there nor after; it is still found on the agent’s row', async () => {
+        const host = hostWith([asks(1), HOSTS]);
+        await open(host);
+        expect(column()).toEqual(NOTHING);
+        expect(page.querySelector('[data-waiting-badge="approval"]')).not.toBeNull();
+        await host.settings(dnd(true));
+        expect(column()).toEqual(NOTHING);
+        expect(page.querySelector('[data-waiting-badge="approval"]')).not.toBeNull();
+    });
+
+    it('the settings before the items: nothing pops', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.settings(dnd(true));
+        await host.items([asks(1), HOSTS]);
+        expect(column()).toEqual(NOTHING);
+    });
+
+    it('turned off later: what came before the reload and what came since is there, less what is over', async () => {
+        const host = hostWith([asks(1), asks(2), HOSTS]);
+        await open(host);
+        await host.settings(dnd(true));
+        await host.items([asks(2), asks(3), HOSTS]);
+        expect(column()).toEqual(NOTHING);
+        await host.turned(false);
+        expect(column()).toEqual({ approvals: 2, drawn: ['appr_2'], notices: true });
+        // On again: what stands stays, what comes now waits, and is there when it goes off again.
+        await host.turned(true);
+        await host.items([asks(2), asks(3), asks(4), HOSTS]);
+        expect(column().approvals).toBe(2);
+        await host.turned(false);
+        expect(column().approvals).toBe(3);
+    });
+
+    it('the window goes to another computer: nothing pops before that one’s settings are there', async () => {
+        const here = hostWith([]), there = hostWith([asks(1), HOSTS]);
+        await open(here);
+        await here.settings(dnd(false));
+        await open(there);
+        expect(column()).toEqual(NOTHING);
+        await there.settings(dnd(true));
+        expect(column()).toEqual(NOTHING);
+        await there.turned(false);
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
+    });
+});
+
+describe('an approval is never lost to a guess', () => {
+    it('Do Not Disturb is off: it is there as soon as the settings are', async () => {
+        const host = hostWith([asks(1), HOSTS]);
+        await open(host);
+        await host.settings(dnd(false));
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
+    });
+
+    it('the settings cannot be read: it is there', async () => {
+        const host = hostWith([asks(1), HOSTS]);
+        await open(host);
+        await host.refuse();
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
+    });
+});
