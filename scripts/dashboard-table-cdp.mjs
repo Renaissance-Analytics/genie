@@ -146,6 +146,22 @@ const logFd = openSync(join(OUT, 'electron.log'), 'a');
 const app = spawn(electron, ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd], detached: !WIN, windowsHide: false });
 
 const processes = () => (WIN ? '' : spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(' '); return { pid: Number(l.slice(0, i)), args: l.slice(i + 1) }; });
+/** Every process now, each known by its number AND when it began: a number is given out again. */
+function table() {
+    if (!WIN) return (spawnSync('ps', ['-eo', 'pid=,ppid=,lstart=,comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).stdout ?? '').split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), began: m[3], name: m[4] }));
+    const out = spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)|$($_.ParentProcessId)|$($_.CreationDate.Ticks)|$($_.Name)" }'], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout ?? '';
+    return out.split(/\r?\n/).map((l) => l.split('|')).filter((p) => p.length === 4).map(([pid, ppid, began, name]) => ({ pid: Number(pid), ppid: Number(ppid), began, name }));
+}
+/** The programs of one agent's run: what Genie wrote down as it started them, and everything those have started since. */
+function programsOf(agentId) {
+    let records = [];
+    try { records = JSON.parse(readFileSync(join(runtime, 'children.json'), 'utf8')).records.filter((r) => r.kind === 'agent' && r.ownerId === agentId); } catch { /* none written */ }
+    const all = table(), roots = new Set(records.flatMap((r) => r.processes.map((p) => p.pid))), own = all.filter((p) => roots.has(p.pid));
+    for (let more = true; more;) { const next = all.filter((p) => !own.includes(p) && own.some((o) => o.pid === p.ppid)); own.push(...next); more = next.length > 0; }
+    return own;
+}
+const stillThere = (programs) => { const now = table(); return { read: now.length > 10, left: programs.filter((p) => now.some((q) => q.pid === p.pid && q.began === p.began)) }; };
+
 async function endEverything() {
     let left = false;
     rmSync(PLAN_MARKER, { force: true });
@@ -300,7 +316,7 @@ try {
     // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
     // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).
     for (const [i, a] of AGENTS.entries()) {
-        writeFileSync(PLAN_MARKER, JSON.stringify({ owner: process.pid, steps: planOf(a, i) }));
+        writeFileSync(PLAN_MARKER, JSON.stringify({ owner: process.pid, steps: planOf(a, i), child: true }));
         await ev([(id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), a.id]);
         await waitFor(`${a.name}'s session`, [(id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true), a.id], 60_000);
         await ev([(id) => window.genieTest.prompt(id, 'keep going with the plan').then((r) => JSON.stringify(r)), a.id]);
@@ -419,14 +435,18 @@ try {
             look();
             return true;
         }, one.id]);
-        const spot = await at(stopSel);
+        const spot = await at(stopSel), programs = programsOf(one.id), before = stillThere(programs);
+        check(`${tag}.11e CONTROL [${words}] before the press its program and what that started run`, programs.length >= 2 && before.left.length === programs.length, programs);
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y, button: 'none' });
-        for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: 1 });
+        // Twice, as an impatient hand does: the second one starts nothing and opens nothing.
+        for (const nth of [1, 2]) { for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: spot.x, y: spot.y, button: 'left', clickCount: nth }); await sleep(150); }
         const down = await waitFor(`${one.name} stopped`, [(id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? ''), one.id], 20_000);
         await sleep(500);
         const seen = await ev([() => { window.stopSeen.run = false; return { ...window.stopSeen, now: location.hash }; }]);
         proof.seen[`${tag}Stop`] = seen;
-        check(`${tag}.11b [${words}] one press ends the agent: Stopping, then Stopped by you, and it runs no more`, down && seen.words.includes('Stopping') && !(await runs()), seen.words);
+        const stopping = seen.words.findIndex((w) => w.startsWith('Stopping')), gone = stillThere(programs);
+        check(`${tag}.11b [${words}] one press ends the agent: Stopping, then Stopped by you, never Working again, and it runs no more`, down && stopping >= 0 && !seen.words.slice(stopping).some((w) => w.startsWith('Working')) && !(await runs()), seen.words);
+        check(`${tag}.11f [${words}] its program and what that started are gone, by number and start`, gone.read && gone.left.length === 0, gone);
         check(`${tag}.11c [${words}] no row and no column moved, and no page opened`, new Set(seen.places).size === 1 && seen.page === seen.now, { places: seen.places.length, page: seen.now });
         await shot(`${tag}-5-stopped`);
         // Start, where its Stop was: by the keyboard alone.
@@ -492,6 +512,18 @@ try {
     const alone = await widths();
     check('D.0 the board is sized to ~400 px, and there the chat is folded to its 40 px strip', Math.abs(alone.board - 400) <= 8 && alone.chat === 40, alone);
     await lineComesAndGoes('D', 'a board beside the folded chat, ~400 px');
+    // TWO, ONE RIGHT AFTER THE OTHER (Tynn #1771): each its own, both stay in their places, and the others work on.
+    await sizeBoard(1130);
+    const pair = [AGENTS[8], AGENTS[9]], theirs = pair.flatMap((x) => programsOf(x.id)), order = () => ev([() => [...document.querySelectorAll('[role="row"][data-agent]')].map((r) => r.getAttribute('data-agent')).join()]);
+    const wasOrder = await order(), theirsBefore = stillThere(theirs);
+    for (const x of pair) {
+        const p = await ev([(id) => { const r = document.querySelector(`[data-stop-agent="${id}"]`).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, x.id]);
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 });
+    }
+    const bothDown = await waitFor('both stopped', [(ids) => ids.every((id) => /^Stopped by you/.test(document.querySelector(`[role="row"][data-agent="${id}"] [data-column="status"]`)?.textContent ?? '')), pair.map((x) => x.id)], 20_000);
+    const theirsAfter = stillThere(theirs), working = await ev([() => document.querySelectorAll('[data-stop-agent]').length]);
+    check('12. two agents stopped one right after the other: both stopped in their places, their programs gone, the others work on', bothDown && theirs.length >= 4 && theirsBefore.left.length === theirs.length && theirsAfter.read && theirsAfter.left.length === 0 && working === AGENTS.length - 2 && (await order()) === wasOrder, { programs: theirs.length, left: theirsAfter.left, working });
+
     // Asked for (DASHBOARD_TABLE_PICTURES=1): the full board as the person has it, in three windows, light and dark, with one agent they stopped (Tynn #1771).
     if (process.env.DASHBOARD_TABLE_PICTURES === '1') {
         await sizeWindow(1440);

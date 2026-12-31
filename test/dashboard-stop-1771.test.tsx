@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { statePill } from '../src/core/agent-view.js';
 import { chatContext } from '../src/core/chat-view.js';
 import { comingOf, dashboardColumns, fitColumns, statusOf, type AgentRow } from '../src/core/dashboard-view.js';
 import { pressOver } from '../src/core/press-over.js';
 import { Dashboard, type DashboardProps } from '../src/renderer/components/Dashboard.js';
+import { setDashboardFilter } from '../src/renderer/dashboard-filter.js';
 import { hostSays } from '../src/renderer/components/HostButton.js';
 import { PageFootContext } from '../src/renderer/components/PageRefusal.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
@@ -25,12 +26,14 @@ const row = (id: string, over: Partial<AgentRow> = {}): AgentRow => ({
 const stoppedRow = (id: string, over: Partial<AgentRow> = {}): AgentRow => { const { runSince: _, ...rest } = row(id, { state: 'stopped', duration: null, ...over }); return rest; };
 let root: Root, box: HTMLElement, foot: HTMLElement;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); foot = document.createElement('div'); document.body.append(box, foot); root = createRoot(box); });
-afterEach(async () => { await act(async () => { hostSays({ rows: [] }); root.unmount(); }); document.body.innerHTML = ''; });
+afterEach(async () => { vi.useRealTimers(); await act(async () => { setDashboardFilter('stopped', false); hostSays({ rows: [] }); root.unmount(); }); document.body.innerHTML = ''; });
 const board = (rows: AgentRow[], over: Partial<DashboardProps> = {}) => act(async () => { root.render(<PageFootContext value={foot}><Dashboard rows={rows} workspaces={[{ id: 'atlas', path: '/w/atlas', name: 'atlas' }]} onOpenAgent={() => {}} onAddAgent={() => {}} {...over} /></PageFootContext>); });
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const stop = (id: string) => $(`[data-stop-agent="${id}"]`) as HTMLButtonElement | null, start = (id: string) => $(`[data-start-agent="${id}"]`) as HTMLButtonElement | null;
 const status = (id: string) => $(`[data-agent="${id}"] [data-column="status"]`)?.textContent ?? null;
 const press = (el: HTMLElement | null) => { if (!el) throw new Error('nothing to press'); return act(async () => { el.click(); }); };
+/** The stopped agents are listed too, as the person asks with "Stopped". */
+const everyRow = () => { setDashboardFilter('stopped', true); };
 function held() {
     const asked: string[] = [], answers: ((a: Answer) => void)[] = [];
     return { asked, ask: (id: string) => { asked.push(id); return new Promise<Answer>((ok) => { answers.push(ok); }); }, answer: (a?: Answer) => act(async () => { answers.shift()!(a); }) };
@@ -53,8 +56,10 @@ describe('Stop on the row', () => {
         await press(stop('one')); await press(stop('one'));
         expect([h.asked, opened, status('one'), stop('one')!.getAttribute('aria-busy')]).toEqual([['one'], [], 'Stopping', 'true']);
         expect(status('two')).toMatch(/^Working/);
-        await board([stoppedRow('one', { stoppedByYou: true }), row('two')], { onStopAgent: h.ask, onStartAgent: () => undefined });
+        // Answered before the list says it: still Stopping, never Working again.
         await h.answer({ ok: true });
+        expect(status('one')).toBe('Stopping');
+        await board([stoppedRow('one', { stoppedByYou: true }), row('two')], { onStopAgent: h.ask, onStartAgent: () => undefined });
         expect([status('one'), stop('one'), start('one')?.getAttribute('aria-label')]).toEqual([expect.stringMatching(/^Stopped by you/), null, 'Start one']);
     });
 
@@ -67,12 +72,77 @@ describe('Stop on the row', () => {
         expect(stop('one')!.disabled).toBe(false);
         await press(stop('one'));
         expect([h.asked, status('one')]).toEqual([['one', 'one'], 'Stopping']);
-        await h.answer({ ok: true });
-        expect(status('one')).toMatch(/^Working/);
+    });
+
+    it.each([['answered, and still on the list', { ok: true } as Answer], ['never answered', null]])('%s after a few seconds: the row says that it still runs, never Working without a word, and the button tries again', async (_what, answer) => {
+        vi.useFakeTimers();
+        const h = held();
+        await board([row('one')], { onStopAgent: h.ask });
+        await press(stop('one'));
+        if (answer !== null) await h.answer(answer);
+        await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+        expect(status('one')).toBe('Stopping');
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+        expect(status('one')).toBe('Did not stopIt still runs. Press Stop to try again.');
+        await press(stop('one'));
+        expect([h.asked, status('one')]).toEqual([['one', 'one'], 'Stopping']);
+    });
+
+    it('it stays in its place with the stopped agents hidden, counted at once, until the person presses Stopped', async () => {
+        const over = { onStopAgent: () => undefined, onStartAgent: () => undefined }, names = () => [...document.querySelectorAll('[role="row"][data-agent]')].map((r) => r.getAttribute('data-agent'));
+        await board([row('a'), row('b'), row('c'), stoppedRow('old', { stoppedByYou: true })], over);
+        await press(stop('b'));
+        await board([row('a'), stoppedRow('b', { stoppedByYou: true }), row('c'), stoppedRow('old', { stoppedByYou: true })], over);
+        expect([names(), $('[data-dashboard-filter="stopped"]')!.textContent]).toEqual([['a', 'b', 'c'], 'Stopped 2']);
+        await press($('[data-dashboard-filter="stopped"]'));
+        expect(names()).toEqual(['a', 'b', 'c', 'old']);
+        await press($('[data-dashboard-filter="stopped"]'));
+        expect(names()).toEqual(['a', 'c']);
+    });
+
+    it('two stopped one right after the other: each its own, and both stay', async () => {
+        const h = held(), over = { onStopAgent: h.ask, onStartAgent: () => undefined };
+        await board([row('a'), row('b'), row('c')], over);
+        await press(stop('a')); await press(stop('b'));
+        expect([h.asked, ['a', 'b', 'c'].map((id) => status(id)?.slice(0, 7))]).toEqual([['a', 'b'], ['Stoppin', 'Stoppin', 'Working']]);
+        await board([row('a'), stoppedRow('b', { stoppedByYou: true }), row('c')], over);
+        await h.answer({ ok: true }); await h.answer({ ok: true });
+        expect(['a', 'b', 'c'].map((id) => status(id)?.slice(0, 7))).toEqual(['Stoppin', 'Stopped', 'Working']);
+        await board([stoppedRow('a', { stoppedByYou: true }), stoppedRow('b', { stoppedByYou: true }), row('c')], over);
+        expect([start('a') !== null, start('b') !== null, stop('c') !== null]).toEqual([true, true, true]);
+    });
+
+    it('its programs still end: Stopping and nothing to press; some are left: it did not stop, which ones, and Stop again, behind no filter', async () => {
+        const h = held(), over = { onStopAgent: h.ask, onStartAgent: () => undefined };
+        await board([row('one')], over); await press(stop('one'));
+        await board([stoppedRow('one', { stoppedByYou: true, ending: {} })], over);
+        expect([status('one'), stop('one'), start('one')]).toEqual([expect.stringMatching(/^Stopping/), null, null]);
+        await act(async () => { root.render(null); });
+        await board([stoppedRow('two', { stoppedByYou: true, ending: { left: 'node (41)' } })], over);
+        expect([status('two'), start('two')]).toEqual(['Did not stopStill running: node (41). Press Stop to try again.', null]);
+        await press(stop('two'));
+        expect(h.asked).toEqual(['one', 'two']);
+    });
+
+    it('a second click on the same spot does not start it: Start takes one after half a second, or once the pointer has left; the keyboard needs neither', async () => {
+        const asked: string[] = [], over = { onStopAgent: () => undefined, onStartAgent: (id: string) => { asked.push(id); }, onOpenAgent: (id: string) => { asked.push(`page ${id}`); } };
+        const click = (id: string) => act(async () => { start(id)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
+        vi.useFakeTimers();
+        const stoppedOf = async (id: string) => { await board([row(id)], over); await press(stop(id)); await board([stoppedRow(id, { stoppedByYou: true })], over); };
+        await stoppedOf('late'); await click('late');
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); }); await click('late');
+        expect(asked).toEqual([]);
+        await act(async () => { await vi.advanceTimersByTimeAsync(250); }); await click('late');
+        expect(asked).toEqual(['late']);
+        await stoppedOf('left');
+        await act(async () => { start('left')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })); }); await click('left');
+        await stoppedOf('keys');
+        await press(start('keys'));
+        expect(asked).toEqual(['late', 'left', 'keys']);
     });
 
     it('its place is on every row, so nothing moves when it comes or goes, and it is the last thing a narrow board gives up', async () => {
-        await board([row('one'), stoppedRow('two')], { onStopAgent: () => undefined });
+        everyRow(); await board([row('one'), stoppedRow('two')], { onStopAgent: () => undefined });
         const cells = () => [...document.querySelectorAll('[data-column="stop"]')].map((c) => [c.className, c.children.length, c.children[0]!.getAttribute('data-stop-slot') !== null]);
         expect(cells()).toEqual([[expect.any(String), 1, false], [expect.any(String), 1, true]]);
         expect(cells()[0]![0]).toBe(cells()[1]![0]);
@@ -91,7 +161,7 @@ describe('Stopped by you', () => {
     const mine = stoppedRow('one', { stoppedByYou: true });
     it('Start is right there, on the row; one stopped otherwise has none there, and reads as before', async () => {
         const h = held(), opened: string[] = [];
-        await board([mine, stoppedRow('two')], { onStopAgent: () => undefined, onStartAgent: h.ask, onOpenAgent: (id) => { opened.push(id); } });
+        everyRow(); await board([mine, stoppedRow('two')], { onStopAgent: () => undefined, onStartAgent: h.ask, onOpenAgent: (id) => { opened.push(id); } });
         expect([start('two'), status('two')]).toEqual([null, statusOf(stoppedRow('two')).word]);
         await press(start('one'));
         expect([h.asked, opened, start('one')!.getAttribute('aria-busy')]).toEqual([['one'], [], 'true']);

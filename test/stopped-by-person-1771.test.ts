@@ -26,6 +26,7 @@ import { startForWork } from '../src/main/start-on-demand.js';
 import { StoppedByPerson } from '../src/main/stopped-by-person.js';
 import { Store } from '../src/main/store.js';
 import { rmHome } from './helpers/mail.js';
+import { processTable } from './support/process-table.js';
 
 /**
  * AN AGENT THE PERSON STOPPED STAYS STOPPED (Tynn #1771; the owner: "I need a stop agent button in the dashboard so I don't have to go
@@ -49,19 +50,19 @@ async function home() {
 type Home = Awaited<ReturnType<typeof home>>;
 
 /** One Genie on that home. */
-async function genie({ dir, store, atlas, other }: Home, options: { refuse?: () => StartRefused | null } = {}) {
+async function genie({ dir, store, atlas, other }: Home, options: { refuse?: () => StartRefused | null; tree?: ProcessTree; starts?: () => void; stops?: () => Promise<unknown> } = {}) {
     const said: string[] = [], log: string[] = [], runs: { id: AgentId; prompts: string[]; events: DriverEvents }[] = [];
     const driverFor: DriverFor = (record) => ((o) => {
         const run = { id: record.id, prompts: [] as string[], events: o.events };
         runs.push(run);
-        return { start: () => {}, prompt: (content: unknown) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, kill: () => {}, cliSessionId: null };
+        return { start: () => { options.starts?.(); }, ...(options.stops ? { stop: options.stops } : {}), prompt: (content: unknown) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, kill: () => {}, cliSessionId: null };
     }) as SessionDriverFactory;
     const registry = new HostRegistry(store);
     await registry.refresh();
     const settings = await SettingsStore.open(dir), marks = StoppedByPerson.open(dir, (line) => { said.push(line); });
-    const host = new SessionHost({ userData: dir, driverFor, processTree: noProcessTree });
+    const host = new SessionHost({ userData: dir, driverFor, processTree: options.tree ?? noProcessTree, stopGraceMs: 20 });
     const rows = new Registry(store); await rows.load({ name: 'this', healthy: true });
-    rows.setProbe((id) => host.probe(id)); rows.setStoppedByPerson((id) => marks.has(id));
+    rows.setProbe((id) => host.probe(id)); rows.setStoppedByPerson((id) => marks.has(id)); rows.setEnding((id) => host.endingOf(id));
     const inbox = await InboxStore.open(dir, undefined, (id) => (marks.has(id) ? { stoppedByPerson: true } : host.probe(id)));
     const drain = new AgentShutdownDrain({ agents: () => [], notify: () => undefined, hold: () => undefined, release: () => undefined, end: () => undefined, restart: () => undefined } as never);
     const back = new ComesBack({ host, lists: store, drain: () => drain, find: (id) => registry.find(id), start: async (r) => host.start(r, dir), goOn: 'GO ON', say: (l) => { said.push(l); }, log: (l) => { log.push(l); }, changed: () => undefined, marks });
@@ -203,7 +204,7 @@ describe('whoever writes to it knows', () => {
         await g.stop();
         const sent = await g.mail('I need your decision.');
         expect(sent.pauseNotice).toMatch(/^Automatic reply from Genie: the person stopped this agent/);
-        const reply = g.inbox.unread(h.other.id);
+        const reply = g.inbox.stored.filter((m) => m.automaticReply !== undefined);
         expect(reply).toEqual([expect.objectContaining({ from: h.atlas.id, text: sent.pauseNotice, automaticReply: { kind: 'stopped', inReplyTo: sent.id } })]);
         expect(reply[0]!.text).toMatch(/kept.*starts it again/);
         expect(reply[0]!.text).not.toMatch(/paused/);
@@ -212,6 +213,45 @@ describe('whoever writes to it knows', () => {
     it('one that wrote before the stop and waits for an answer reads it as stopped by the person, not as on its way', () => {
         const at = (stopped: boolean) => helperAt({ host: { probe: () => null } as never, known: () => 'here', asked: () => false, toCome: () => true, stoppedByPerson: () => stopped }, 'agent_x' as AgentId);
         expect([at(true), at(false)]).toEqual(['stopped', 'works']);
+    });
+});
+
+describe('it is over when its programs are', () => {
+    it('one of them does not end: the row says which, and Stop pressed again ends it', async () => {
+        const t = processTable(process.pid), h = await home(), g = await genie(h, { tree: t.tree, starts: () => { t.spawn(970_001, process.pid, 'claude.exe'); t.spawn(970_002, 970_001, 'node.exe'); } });
+        await g.start(h.atlas, g.dir);
+        t.unkillable(970_002);
+        expect(g.back.stopForPerson(h.atlas.id)).toBe(true);
+        expect(g.row()).toMatchObject({ state: 'stopped', ending: {} });
+        await g.host.ended(h.atlas.id); await settle();
+        expect(g.row()).toMatchObject({ state: 'stopped', stoppedByYou: true, ending: { left: 'node.exe (970002)' } });
+        t.killable(970_002);
+        expect(g.back.stopForPerson(h.atlas.id)).toBe(true);
+        await expect.poll(() => g.row().ending, { timeout: 5_000 }).toBeUndefined();
+        expect([t.alive(970_001), t.alive(970_002), g.back.stopForPerson(h.atlas.id)]).toEqual([false, false, false]);
+    });
+
+    it('its provider never says that it has ended: Genie ends the programs itself, so a stop always has an end', async () => {
+        const t = processTable(process.pid), h = await home(), g = await genie(h, { tree: t.tree, stops: () => new Promise(() => undefined), starts: () => { t.spawn(971_001, process.pid, 'claude.exe'); } });
+        await g.start(h.atlas, g.dir);
+        g.back.stopForPerson(h.atlas.id);
+        await expect.poll(() => g.row().ending, { timeout: 6_000 }).toBeUndefined();
+        expect([t.alive(971_001), g.row().state]).toEqual([false, 'stopped']);
+    });
+
+    it('while its helpers work: it is stopped with them, and what comes of them afterwards starts nothing', async () => {
+        const h = await home(), g = await genie(h);
+        await g.start(h.atlas, g.dir);
+        const run = g.runs[0]!, task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
+        const helper = { taskId: 'a336841d170a4a15b', toolUseId: 'toolu_sub', taskType: 'local_agent', description: 'Fix the links', ambient: false, isBackgrounded: true };
+        run.events.onUpdate?.({ sessionUpdate: 'tool_call', toolCallId: 'toolu_sub', name: 'Agent', title: 'Agent', kind: 'other', status: 'completed', rawInput: { description: 'Fix the links', run_in_background: true } } as never);
+        run.events.onUpdate?.(task({ event: 'started', ...helper }) as never);
+        run.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
+        await expect.poll(() => g.host.probe(h.atlas.id)?.background).toBe(1);
+        g.back.stopForPerson(h.atlas.id); await g.host.ended(h.atlas.id);
+        run.events.onUpdate?.(task({ event: 'ended', ...helper, status: 'completed' }) as never);
+        await g.mail('are you done?'); await settle();
+        expect([g.running(), g.started(), g.row().state, g.row().stoppedByYou]).toEqual([false, 1, 'stopped', true]);
     });
 });
 
