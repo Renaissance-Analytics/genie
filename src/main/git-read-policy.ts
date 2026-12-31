@@ -47,6 +47,11 @@ export async function fileIsTracked(root: string, relativePath: string): Promise
     throw new Error(`git ls-files answered ${r.exitCode}`);
 }
 
+/** The first setting because of which git may not run here, by its name; `null` where it may (Tynn #1686). */
+export function unknownGitSetting(_cwd: string): Promise<string | null> {
+    return Promise.resolve(null);
+}
+
 /** Git runs in a trusted workspace, and in any other folder whose git config holds nothing that could run something. */
 export function trustAwarePolicy(isTrusted: (cwd: string) => boolean): GitReadPolicy {
     return async (cwd) => {

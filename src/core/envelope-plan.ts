@@ -28,6 +28,8 @@ export interface RepoCandidate {
     readonly originUrl: string | null;
     /** The branch it is on (`git rev-parse --abbrev-ref HEAD`). */
     readonly headRef: string | null;
+    /** The git setting Genie does not know, because of which it ran no git there: its remote and branch are not known (Tynn #1686). */
+    readonly unread?: string;
 }
 
 /** A member of a monorepo: a submodule its `.gitmodules` declares, or a git repo nested at its top level. */
@@ -39,6 +41,8 @@ export interface SubmoduleEntry {
     readonly url: string;
     /** The checkout on disk, when it is a git repository there (a checked-out submodule, a nested clone); else `null`. */
     readonly localPath: string | null;
+    /** As a repo's (Tynn #1686). */
+    readonly unread?: string;
 }
 
 /** A knowledge-shaped entry of a folder that is not itself a repo (a collection or a plain folder). */
@@ -216,6 +220,7 @@ export interface RepoRow {
     /** Its `repos/<name>`. */
     readonly name: string;
     readonly source: RepoSource;
+    readonly unread?: string;
 }
 
 export type Disposition = 'codebase' | 'knowledge' | 'root' | 'ignore';
@@ -361,6 +366,8 @@ export interface PlanRepo {
     readonly local: boolean;
     /** Fork this GitHub repository into the plan's `forkInto` first; the fork's clone URL becomes `url` (item 12). */
     readonly fork?: { readonly owner: string; readonly repo: string };
+    /** Why it has no remote here: the git setting Genie does not know. */
+    readonly unread?: string;
 }
 
 export interface PlanKnowledge {
