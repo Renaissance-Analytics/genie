@@ -130,6 +130,31 @@ describe('the chat: one row from the press to the end', () => {
     });
 });
 
+describe('the list begins after the message', () => {
+    it('an agent starts, and only the first rows of its new run are there: the message stays, before them, until its own row comes', async () => {
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        messages = [agentRow(5)]; over = { thread: { agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true, earlier: true } };
+        desktop.show();
+        expect(mine(), 'never off the screen').toHaveLength(1);
+        expect(order().findIndex((t) => t.includes(TEXT))).toBeLessThan(order().findIndex((t) => t.includes('reply 5')));
+        messages = [agentRow(1), agentRow(2), hostRow(4, desktop.id()), agentRow(5)]; over = {};
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.hasAttribute('data-chat-held'), 'the host’s own row').toBe(false);
+    });
+    it('a chat that was empty before it: the same', async () => {
+        messages = [];
+        desktop.show();
+        await desktop.press();
+        await tell({ kind: 'sent' });
+        messages = [agentRow(5)]; over = { thread: { agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages, loaded: true, earlier: true } };
+        desktop.show();
+        expect(mine()).toHaveLength(1);
+    });
+});
+
 describe('refused, or waiting', () => {
     it('refused: it stays with the reason, and is sent again with the same words and the same id', async () => {
         desktop.show();
