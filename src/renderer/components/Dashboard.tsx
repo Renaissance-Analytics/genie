@@ -53,6 +53,7 @@ import {
     fitBoard,
     type DashboardColumn,
     fixRoute,
+    onlyItsTurn,
     dashboardRows,
     colourState,
     shownState,
@@ -371,7 +372,7 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
     // The run it has now, if any: what Stop ends (Tynn #1771). An older Genie does not say when it began.
-    const run = row.state !== 'stopped' && row.fidelity === 'declared' && (row.runSince !== undefined || row.state !== 'broken');
+    const run = row.fidelity === 'declared' && (row.state === 'stopped' ? onlyItsTurn(row) : row.runSince !== undefined || row.state !== 'broken');
     const atWork = useAtWork(), whyNot = useWhyNot(), ending = { action: 'agent.stop', of: row.id, during: row.runSince } as const;
     const notStopped = run ? whyNot(ending) : null;
     const status = run && atWork(ending) ? STOPPING : notStopped !== null ? { word: 'Did not stop', detail: notStopped, tone: 'bad' as const } : statusOf(row);

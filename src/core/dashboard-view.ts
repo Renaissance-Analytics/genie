@@ -252,6 +252,11 @@ export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'work
 /** It does not work, and nothing went wrong (Tynn #1771): never started, or only its turn was stopped and it still runs. */
 const atRest = (row: AgentRow): boolean => row.notStarted === true || row.runSince !== undefined;
 
+/** Only its turn was stopped: the agent runs, and can be stopped (Tynn #1771). */
+export function onlyItsTurn(row: { readonly state?: string | undefined; readonly runSince?: number | undefined; readonly stoppedByYou?: true | undefined; readonly coming?: unknown; readonly ending?: unknown }): boolean {
+    return row.state === 'stopped' && row.runSince !== undefined && row.stoppedByYou !== true && !row.coming && !row.ending;
+}
+
 /** The state whose colour a row has: its own, except that a stopped one is grey where nothing went wrong (Tynn #1771). Red is for one that ended by itself. */
 export function colourState(row: AgentRow): AgentState {
     if (row.state !== 'stopped') return shownState(row);
