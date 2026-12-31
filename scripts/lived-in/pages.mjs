@@ -30,6 +30,7 @@ const reviewIn = async (kit, answer) => {
 export const PAGES = [
     { id: 'dashboard', route: 'genie://dashboard', ready: '[data-dashboard-table]' },
     { id: 'dashboard-by-status', route: 'genie://dashboard?group=status', ready: '[data-dashboard-table]' },
+    { id: 'dashboard-contacts', route: 'genie://dashboard', ready: '[data-surface="dashboard"]', open: (kit) => kit.press('[data-dashboard-tab="contacts"]'), close: (kit) => kit.press('[data-dashboard-tab="agents"]') },
     { id: 'agent-inbox', route: 'genie://dashboard?inbox=', ready: '[data-surface="dashboard"]' },
     { id: 'mail', route: 'genie://mail', ready: '[data-surface="mail"]' },
     { id: 'hosting-sites', route: 'genie://hosting?tab=sites', ready: '[data-surface="hosting"]' },
