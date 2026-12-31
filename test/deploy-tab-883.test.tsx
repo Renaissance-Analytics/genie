@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Acted, DeployAct, DeployBridge, DeployPage, FoundService, PageAccount, PageBeside, PagePlace, PlaceNow } from '../src/core/deploy-page.js';
 import type { DeployPlanView } from '../src/core/deploy-view.js';
 import { DeployTab, type DeployTabProps } from '../src/renderer/components/DeployPage.js';
+import { whenDeleted } from '../src/renderer/kept-forms.js';
 import { OnlyLookProvider } from '../src/renderer/only-look.js';
 
 /** THE DEPLOYMENT TAB (Tynn #883; pictures f1, f1b, f2, f2b, c0 to c4), over a bridge that is no host. */
@@ -21,13 +22,14 @@ const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement, root: Root;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; Element.prototype.scrollIntoView = () => undefined; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
+/** What was typed is kept by the window; the next test starts with a form nobody typed in. */
+afterEach(() => { act(() => root.unmount()); whenDeleted({ workspace: 'ws-1' })(); document.body.innerHTML = ''; });
 const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
 const click = (el: Element | null | undefined) => act(async () => { if (!el) throw new Error('nothing to click'); (el as HTMLElement).click(); await flush(); });
 const q = (selector: string) => document.body.querySelector(selector);
 const words = () => document.body.textContent ?? '';
 const button = (text: string) => [...document.body.querySelectorAll('button, a, [role="menuitem"]')].find((b) => b.textContent?.trim() === text);
-const field = (label: string) => { const l = [...host.querySelectorAll('label')].find((one) => one.textContent?.trim().startsWith(label)); return (l?.getAttribute('for') ? document.getElementById(l.getAttribute('for')!) : l?.querySelector('input, select')) as HTMLInputElement | null; };
+const field = (label: string) => { const l = [...host.querySelectorAll('label')].find((one) => one.textContent?.trim().startsWith(label)); return (l?.getAttribute('for') ? document.getElementById(l.getAttribute('for')!) : l?.querySelector('input, select') ?? null) as HTMLInputElement | null; };
 const type = (el: Element | null, text: string) => act(async () => {
     if (!el) throw new Error('no such field');
     const select = el instanceof HTMLSelectElement;
