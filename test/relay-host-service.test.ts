@@ -59,6 +59,40 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(r.calls).toEqual(['start ws_me', 'stop']);
     });
 
+    it('Tynn answers before this machine can let anybody in: registered at once, and the link starts when it can, once', async () => {
+        let stands!: () => void;
+        const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
+        await r.service.register();
+        await r.service.apply();
+        expect(r.service.status()).toMatchObject({ workstation: { registered: true }, role: 'pilot', relay: { state: 'off' } });
+        expect(r.calls).toEqual([]);
+        stands();
+        await vi.waitFor(() => expect(r.calls).toEqual(['start ws_me']));
+        await r.service.register();
+        expect(r.calls).toEqual(['start ws_me']);
+    });
+
+    it('it can let people in before Tynn answers: the registration starts the link; with remote access off nothing does', async () => {
+        const r = rig({ ready: Promise.resolve() });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(r.calls).toEqual([]);
+        await r.service.register();
+        expect(r.calls).toEqual(['start ws_me']);
+        let stands!: () => void;
+        const off = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) }, { enabled: false });
+        await off.service.register();
+        stands();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(off.calls).toEqual([]);
+    });
+
+    it('genie-host says that it can only after its remote access, its lock and its shared sites stand', () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        const at = (text: string) => { const i = host.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
+        const stands = at('letsPeopleIn();');
+        for (const before of ['const remoteAccessHost = await RemoteAccessHost.open(', 'remoteAccessHost.remote.setLockAsk(', 'remoteAccessHost.remote.setMachineLock(', 'remoteAccessHost.remote.setSharedSites(']) expect(at(before), before).toBeLessThan(stands);
+    });
+
     it('signed out: not registered, no link, no role; signed in with no answer from Tynn: a drone (fail closed)', async () => {
         const out = rig({}, { signedIn: false });
         await out.service.register();

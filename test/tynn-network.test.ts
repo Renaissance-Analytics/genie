@@ -219,6 +219,27 @@ describe('startRelayHost — this Genie reachable over the Tynn relay', () => {
         expect(host.status()).toEqual({ state: 'off' });
     });
 
+    it('a link that cannot be started: unavailable with the reason, in the log too, never connecting for good', async () => {
+        const relay = fakeRelay(verifyHost);
+        const said: string[] = [];
+        const host = startRelayHost({
+            signedInHere: () => 'user_1',
+            ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+            socket: relay.socket,
+            workstationId: 'ws_me',
+            fingerprint,
+            sign: (d) => sign(null, d, hostKey.privateKey),
+            attach: () => { throw new Error('nothing here to attach it to'); },
+            reconnect: { minMs: 0, maxMs: 0 },
+            log: (line) => { said.push(line); },
+        });
+        await settle();
+        expect(host.status()).toEqual({ state: 'unavailable', reason: 'nothing here to attach it to' });
+        expect(said).toContain('unavailable: the link could not be started: nothing here to attach it to');
+        host.stop();
+        expect(host.status()).toEqual({ state: 'off' });
+    });
+
     it('Tynn will not give a ticket: unavailable, in Tynn’s words, and no socket opened', async () => {
         const relay = fakeRelay(verifyHost);
         const host = startRelayHost({
