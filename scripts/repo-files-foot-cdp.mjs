@@ -95,6 +95,18 @@ try {
         return { files: card.querySelectorAll('[data-git-path]').length, card: card.clientHeight, inCard: card.scrollHeight, column: column.clientHeight, inColumn: column.scrollHeight, footUnderCard: Math.round(foot.bottom - card.getBoundingClientRect().bottom) };
     }, CARD);
 
+    /** What of the list is drawn between the buttons and the end of what is seen of it. */
+    const underFoot = () => page((c) => {
+        const card = document.querySelector(c), foot = card.querySelector('footer').getBoundingClientRect(), found = [];
+        let end = Math.min(innerHeight, card.getBoundingClientRect().bottom);
+        for (let up = card.parentElement; up; up = up.parentElement) if (getComputedStyle(up).overflowY !== 'visible') end = Math.min(end, up.getBoundingClientRect().top + up.clientTop + up.clientHeight);
+        for (let y = foot.bottom + 1; y < end - 1; y += 2) for (const x of [0.15, 0.5, 0.85]) {
+            const li = document.elementFromPoint(foot.left + foot.width * x, y)?.closest('[data-git-path]');
+            if (li) found.push(`${Math.round(y)}: ${li.getAttribute('data-git-path')}`);
+        }
+        return found.slice(0, 4);
+    }, CARD);
+
     // ── THE PANEL, with the chat beside it ──
     await size([1440, 900]);
     await look('dark');
@@ -140,6 +152,7 @@ try {
             check((await ticked()) === 1, `${at}-CONTROL-ticked`, name);
             check(JSON.stringify(before) === JSON.stringify(after), `${at}-nothing-moves-when-a-file-is-ticked`, [before.slice(0, 4), after.slice(0, 4)]);
             check((await spot(STAGE))?.whole === true, `${at}-stage-is-in-view-beside-the-ticked-file`, await spot(STAGE));
+            check((await underFoot()).length === 0, `${at}-no-file-shows-under-the-buttons`, await underFoot());
             await shot(`${at}-ticked`);
             if (width === 1440 && height === 900) { await look('light'); await sleep(500); await shot(`${at}-ticked-light`); await look('dark'); await sleep(500); }
             const pressed = await press(STAGE);
