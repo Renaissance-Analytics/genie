@@ -57,6 +57,14 @@ describe('UsageProbes: an account with no reading is read at once, keyed to it',
         expect(r.probes.state('new')).toBeNull();
     });
 
+    it('keeps when the read that worked was ASKED for, so that it is never taken for newer than it is (Tynn #1643)', async () => {
+        const r = rig({ read: async (a) => { r.advance(MIN); if (a.id === 'bad') throw new Error('no'); return room(68); } });
+        expect(r.probes.readAt('new')).toBeNull();
+        await r.probes.request(account('new'), { manual: true }); await r.probes.request(account('bad'), { manual: true });
+        expect([r.probes.readAt('new'), r.probes.readAt('bad')]).toEqual([T0, null]);
+        r.probes.forget('new'); expect(r.probes.readAt('new')).toBeNull();
+    });
+
     it('an account a real run reported within 15 min is not asked', async () => {
         const r = rig({ last: { busy: T0 - 5 * MIN } });
         expect(await r.probes.request(account('busy'))).toBe('skipped');
