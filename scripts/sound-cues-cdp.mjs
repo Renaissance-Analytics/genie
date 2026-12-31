@@ -427,8 +427,10 @@ try {
         };
         const clearOfButtons = (seen, width) => check(seen.first > 0 && seen.first <= width - buttons, `at ${width} nothing of the first row lies under the window's buttons`, JSON.stringify([seen.first, width - buttons, seen.second]));
         await go(cdp, 'genie://dashboard');
-        await size(900, 800);
-        const bare = await title();
+        // Without a message, in each width where it is measured with one below. How wide the window's own buttons are is not the same in
+        // every run, and with it whether 900 or 1024 is where the bar has one row and hardly room for it (Tynn #1643).
+        const NARROW = [900, 1024], bare = {}, tight = {}, long = {};
+        for (const width of NARROW) { await size(width, 800); bare[width] = await title(); }
         await size(1280, 800);
         const none = await title();
         check(none.chip === null && none.machine !== null, '19. CONTROL: nothing from outside yet, nothing in the title bar; the machine name is there', JSON.stringify(none));
@@ -463,20 +465,25 @@ try {
         check(outsideRows.length === 2 && outsideRows.some((t) => t.includes('atlas') && t.includes('Mail from another workstation') && t.includes('From kai@shop@BetaBox')) && outsideRows.some((t) => t.includes('wren') && t.includes('From lux@blog@GammaBox')) && !outsideRows.some((t) => /agent_|msg_|peer:/.test(t)), '24. the Activity tab: one row per message, its recipient, its sender in words, no id', JSON.stringify(outsideRows));
         await shot(cdp, 'outside-1111-activity');
         // THE LONGEST NAMES the core lets through (40 each), in a window narrower than 1280.
-        await size(900, 800);
-        const tight = await title();
+        for (const width of [...NARROW].reverse()) { await size(width, 800); tight[width] = await title(); }
         const LONG = 'x'.repeat(40);
         await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_3', from: `${LONG}@${LONG}@${LONG}`, station: LONG });
         await sleep(1000);
-        const long = await title();
-        check(long.whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long.chip));
+        long[900] = await title();
+        check(long[900].whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long[900].chip));
         // The machine's name ends its row, whichever row that is: with these names it goes to the second one (Tynn #1317).
-        check(long.chip !== null && long.off.length === 0 && long.machine.right === long.inner && tight.machine.right === tight.inner && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
-        // The message gives way, never what stood there before it (Tynn #1643): its sender's name is cut, and still there.
-        check(bare.machine.left === tight.machine.left && bare.machine.width === tight.machine.width && bare.machine.left === long.machine.left && bare.inbox.left === long.inbox.left && long.sender > 0, '25c. at 900 nothing that was there without a message has moved, and its sender is still named', JSON.stringify({ bare: bare.machine, tight: tight.machine, long: long.machine, sender: [tight.sender, long.sender] }));
-        clearOfButtons(long, 900);
-        await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
-        for (const width of [1024, 1440]) { await size(width, 800); await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2); }
+        for (const width of NARROW) {
+            if (width !== 900) { await size(width, 800); long[width] = await title(); }
+            const [b, t, l] = [bare[width], tight[width], long[width]];
+            check(l.chip !== null && l.off.length === 0 && l.machine.right === l.inner && t.machine.right === t.inner && l.machine.width === t.machine.width, `25. at ${width} with the longest names it truncates; nothing beside it leaves the bar`, JSON.stringify({ tight: t, long: l }));
+            // The message gives way, never the workstation's name (Tynn #1643): the sender's is cut, and still there.
+            check(b.machine.left === t.machine.left && b.machine.width === t.machine.width && b.machine.left === l.machine.left && b.inbox.left === l.inbox.left && l.sender > 0, `25c. at ${width} the workstation's name and the inbox stand where they stood without a message, and its sender is still named`, JSON.stringify({ rows: [b.second, t.second, l.second], bare: b.machine, tight: t.machine, long: l.machine, sender: [t.sender, l.sender] }));
+            clearOfButtons(l, width);
+            await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2);
+        }
+        check(NARROW.some((width) => long[width].second === null), '25d. one of these widths had the bar on one row, where the room is short', JSON.stringify(NARROW.map((width) => [width, long[width].second, buttons])));
+        await size(1440, 800);
+        await shot(cdp, 'outside-1111-1440-title', '[data-title-bar]', 2);
         await size(1280, 800);
 
         // ITS SOUND ROW, in Settings, Notifications & sounds.
