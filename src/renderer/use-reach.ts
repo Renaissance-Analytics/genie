@@ -23,7 +23,6 @@ export interface Reach {
     show(): void;
     turnOn(): void;
     notNow(): void;
-    signIn(): void;
     /** Put the card away; an offer stays unanswered. */
     close(): void;
 }
@@ -77,8 +76,6 @@ export function useReach(remote: RemoteSection | null, values: Readonly<Record<s
     };
     // The reason, from the header: from here on it goes as after Turn on, so that it says when it is reachable.
     const show = (): void => { if (here.kind === 'failed') { setFailure({ reason: here.reason, retries: here.retries, ...(here.signIn ? { signIn: true as const } : {}) }); setTurned(true); } else setSeen('asked'); };
-    // Its code comes back from the browser by itself, or is pasted in Settings, where a refusal is said too.
-    const signIn = (): void => { void run({ kind: 'integrations.tynnSignIn' }); };
     const close = (): void => { setTurned(false); setFailure(null); setRefusal(null); setSeen('shut'); };
     const host = remote?.host ?? '';
     // Signed in again: that reason is over, and it is on its way.
@@ -87,5 +84,5 @@ export function useReach(remote: RemoteSection | null, values: Readonly<Record<s
         ? reachable ? { kind: 'reachable' } : said !== null ? { kind: 'failed', ...said, again: remote?.enabled !== true && lost === null } : { kind: 'working' }
         : here.kind === 'offer' && (seen === 'asked' || (seen === null && !quiet)) ? { kind: 'offer', refusal, busy: answering } : null;
     const mark = turned ? !reachable && said !== null && here.kind !== 'off' : here.kind === 'offer' || here.kind === 'failed';
-    return { host, here, card, mark, row: here.kind === 'none' ? undefined : { host, at: here, onTurnOn: turnOn }, show, turnOn, notNow, signIn, close };
+    return { host, here, card, mark, row: here.kind === 'none' ? undefined : { host, at: here, onTurnOn: turnOn }, show, turnOn, notNow, close };
 }

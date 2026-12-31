@@ -1,9 +1,13 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { ToastFold } from '../toast-fold.js';
+import { ActButton, type AskFeature } from './ActButton.js';
 import { REACH_CARD, type Reach, type ReachCardState } from '../use-reach.js';
 
+const SIGNED_OUT = 'Signed out of Tynn: your other workstations and their agents cannot open it until you sign in again.';
+
 /** The offer to turn remote access on, and how that goes (Tynn #1550; use-reach.ts decides), among the bottom-left cards. */
-export function ReachCard({ card, reach, onSignIn }: { card: ReachCardState; reach: Reach; /** Where the sign-in to Tynn is. */ onSignIn?: (() => void) | undefined }) {
+export function ReachCard({ card, reach, onSignIn, onAction, barSignsIn }: { card: ReachCardState; reach: Reach; /** Goes where the sign-in to Tynn is. */ onSignIn?: (() => void) | undefined; onAction: AskFeature;
+    /** The bar at the top says that the sign-in ended and has Sign in (Tynn #1654), so there is no second one here. */ barSignsIn: boolean }) {
     const { host } = reach;
     const title = card.kind === 'offer' ? 'Remote access is off' : card.kind === 'working' ? 'Turning on remote access' : card.kind === 'reachable' ? `${host} is reachable` : `${host} is not reachable`;
     const bad = card.kind === 'offer' || card.kind === 'failed';
@@ -34,9 +38,9 @@ export function ReachCard({ card, reach, onSignIn }: { card: ReachCardState; rea
                         <p className="break-words text-[var(--fg-3)]">Your other workstations and their agents can now open it and write to its agents.</p>
                     ) : (
                         <>
-                            <p data-reach-reason="" className="break-words text-[var(--fg-2)]">{card.reason}</p>
+                            <p data-reach-reason="" className="break-words text-[var(--fg-2)]">{card.signIn && barSignsIn ? SIGNED_OUT : card.reason}</p>
                             {card.retries ? <p data-reach-next="" className="break-words text-[var(--fg-3)]">Genie tries again by itself.</p> : null}
-                            {card.signIn ? <div className="mt-1"><Button size="xs" color="blue" type="button" data-action="reach-sign-in" onClick={() => { reach.signIn(); onSignIn?.(); }}>Sign in to Tynn</Button></div> : null}
+                            {card.signIn && !barSignsIn ? <div className="mt-1"><ActButton size="xs" color="blue" type="button" data-action="reach-sign-in" ask={{ kind: 'integrations.tynnSignIn' }} onAction={(ask) => { onSignIn?.(); return onAction(ask); }}>Sign in to Tynn</ActButton></div> : null}
                             {card.again ? <div className="mt-1">{turnOn}</div> : null}
                         </>
                     )}

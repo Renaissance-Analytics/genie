@@ -1638,7 +1638,7 @@ function ShellBody({
                     }}
                 />
                 </ErrorBoundary>}
-                {reach?.card ? <ReachCard card={reach.card} reach={reach} onSignIn={() => toPage('genie://settings/tynn')} /> : null}
+                {reach?.card ? <ReachCard card={reach.card} reach={reach} onSignIn={() => toPage('genie://settings/tynn')} onAction={onFeature} barSignsIn={tynnEnded.shown} /> : null}
                 {cardAlerts && onDismissAlert ? <AlertToasts toasts={cardAlerts} onDismiss={onDismissAlert} /> : null}
                 </ToastColumn>
                 </div>
