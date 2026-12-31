@@ -45,7 +45,7 @@ import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
 import { FilesWindow } from './components/FilesWindow.js';
 import { conflictMessage, pauseMessage, resumeMessage } from '../core/files-popout.js';
-import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel } from '../core/dock.js';
+import { dockHolder, ofPanel, pinPanel, routeAfterPin, type PinnedPanel } from '../core/dock.js';
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
@@ -122,6 +122,7 @@ import { GITHUB_ROUTE, type RepoListing } from '../core/github.js';
 import type { TynnLinkApi } from './components/TynnProjectLink.js';
 import { ImportedAgentsModal } from './components/ImportedAgents.js';
 import { NewAgentModal } from './components/NewAgentModal.js';
+import type { NewAgentStart } from '../core/agent-create.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
 import { importedAgentsOffer, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
@@ -171,6 +172,7 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useDockNotices } from './dock-notice.js';
 import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
@@ -1389,8 +1391,12 @@ function DesktopApp({ bridge }: AppProps) {
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     /** A Start or a Restart from a list: why it was refused, or what holds it, is said on the page, where what helps is (Tynn #577). */
-    const startSaid = (agentId: string): Promise<void> => restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); },
-        (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null }));
+    const startSaid = (agentId: string): Promise<void> => {
+        // Asked again: what was said about the last one is over (Tynn #1285).
+        overOnDock((notice) => 'agentId' in notice && notice.agentId === agentId);
+        return restartOne(agentId).then((r) => { if (!r.ok) sayOnDock(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null, agentId }); },
+            (error: unknown) => sayOnDock({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null, agentId }));
+    };
     // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
     const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
     const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
@@ -1749,6 +1755,15 @@ function DesktopApp({ bridge }: AppProps) {
     const [cameWith, setCameWith] = useState<{ workspaceId: string; agents: readonly ImportedAgent[] } | null>(null);
     /** The workspace whose New agent form is open, or `null`. */
     const [newAgentFor, setNewAgentFor] = useState<string | null>(null);
+    // What it starts on (Tynn #1635): asked of the host when the window opens, so a sign-in since then counts.
+    const [newAgentStart, setNewAgentStart] = useState<NewAgentStart | null>(null);
+    useEffect(() => {
+        setNewAgentStart(null);
+        if (newAgentFor === null || !resolvedBridge) return undefined;
+        let here = true;
+        resolvedBridge.workspaces.settings(newAgentFor).then((r) => { if (here && r.ok) setNewAgentStart(r.newAgent ?? null); }, () => undefined);
+        return () => { here = false; };
+    }, [newAgentFor, resolvedBridge]);
     /** Save to repo (Tynn #756): the workspace whose dialog is open. */
     const [saveFor, setSaveFor] = useState<string | null>(null);
     const loadSavePreview = useCallback(() => (saveFor !== null && resolvedBridge?.workspaces.savePreview ? resolvedBridge.workspaces.savePreview(saveFor) : Promise.resolve({ ok: false as const, reason: 'this host cannot save to the repo' })), [saveFor, resolvedBridge]);
@@ -2259,17 +2274,9 @@ function DesktopApp({ bridge }: AppProps) {
     const [pinned, setPinned] = useState<PinnedPanel | null>(null);
     // The docked file panel's dirty buffers (§4.4): the one thing that makes a pin refuse. Reported by the panel.
     const [filesDirty, setFilesDirty] = useState(false);
-    // The dock's notice (§4.4): a handoff or a refusal, said under the title bar for a few seconds.
-    const [dockNotice, setDockNotice] = useState<DockNotice | null>(null);
-    useEffect(() => {
-        if (!dockNotice) return;
-        const t = setTimeout(() => setDockNotice(null), 8_000);
-        return () => clearTimeout(t);
-    }, [dockNotice]);
-    // A held Start's notice (Tynn #1159) goes the moment its agent runs.
-    useEffect(() => {
-        if (dockNotice?.kind === 'held' && snapshot.agents.some((a) => a.id === dockNotice.agentId && a.state !== 'stopped')) setDockNotice(null);
-    }, [dockNotice, snapshot.agents]);
+    // The dock's notice (§4.4): a handoff or a refusal, said under the title bar.
+    const { notice: dockNotice, say: sayOnDock, over: overOnDock } = useDockNotices(snapshot.agents);
+    const panelMoved = (id: string) => (answer: { readonly moved: boolean }) => { if (answer.moved) overOnDock((notice) => ofPanel(notice, id)); return answer; };
     // Which workspace's file panel holds the dock when files are pinned (§4.3). One panel per workspace.
     const [filesWorkspaceId, setFilesWorkspaceId] = useState<string | null>(null);
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
@@ -2287,10 +2294,11 @@ function DesktopApp({ bridge }: AppProps) {
         // An open chat holds the dock: pinning the file panel takes the slot from it, and the chat closes (one slot).
         const holder = dockHolder(pinned, parsed.chat !== null);
         const outcome = pinPanel(holder === 'files' && filesWorkspaceId !== id ? null : holder, 'files', filesDirty);
-        if (outcome.refused !== null) { setDockNotice({ kind: 'refused', reason: outcome.refused, workspaceId: filesWorkspaceId }); return; }
+        if (outcome.refused !== null) { sayOnDock({ kind: 'refused', reason: outcome.refused, workspaceId: filesWorkspaceId }); return; }
         setPinned(outcome.pinned === 'chat' ? null : outcome.pinned);
         setFilesWorkspaceId(outcome.pinned === 'files' ? id : null);
-        if (outcome.replaced !== null) setDockNotice({ kind: 'replaced', replaced: outcome.replaced, pinned: outcome.pinned });
+        overOnDock((notice) => ofPanel(notice, id));
+        if (outcome.replaced !== null) sayOnDock({ kind: 'replaced', replaced: outcome.replaced, pinned: outcome.pinned });
         // A displaced chat must leave the route too, or `chat=` reopens it in the dock on the next navigation.
         const after = routeAfterPin(route, outcome);
         if (after !== route) navigate(after);
@@ -3016,15 +3024,15 @@ function DesktopApp({ bridge }: AppProps) {
             workspaceGone={workspaceGone}
             onDismissWorkspaceGone={() => setWorkspaceGone(null)}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
-            onDismissDockNotice={() => setDockNotice(null)}
+            onDismissDockNotice={() => overOnDock((notice) => notice === dockNotice)}
             onFilesDirtyChange={setFilesDirty}
             onPopOutFiles={filesWindows ? (id) => moveFilePanel(() => filesWindows.popOut(id), () => {
                 // The route says where the panel is: on this workspace, `?files=detached`.
                 if (parsed.surface === 'workspace' && parsed.workspaceId === id && !parsed.detached) navigate(formatRoute({ ...parsed, panel: 'files', file: null, filter: null, detached: true }));
-            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address) : undefined}
+            }, (reason) => sayOnDock({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address).then(panelMoved(id)) : undefined}
             onBringBackFiles={(id) => moveFilePanel(() => filesWindows?.bringBack(id), () => {
                 if (parsed.surface === 'workspace' && parsed.workspaceId === id && parsed.detached) navigate(formatRoute({ ...parsed, panel: 'files', detached: false }));
-            }, (reason) => setDockNotice({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address)}
+            }, (reason) => sayOnDock({ kind: 'refused', reason, workspaceId: id }), () => (window.location.hash.slice(1) || DEFAULT_ROUTE) === address).then(panelMoved(id))}
             onPauseAgent={(agent: string, path: string, why?: 'conflict') => tellAgent(agent, why === 'conflict' ? conflictMessage(path) : pauseMessage(path))}
             onResumeAgent={(agent, path) => tellAgent(agent, resumeMessage(path))}
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
@@ -3167,6 +3175,7 @@ function DesktopApp({ bridge }: AppProps) {
         {newAgentFor !== null && resolvedBridge ? (
             <NewAgentModal
                 workspaceName={workspaceLabel(snapshot.workspaces, newAgentFor)}
+                start={newAgentStart}
                 onCreate={async (input) => {
                     const r = await resolvedBridge.addAgent(newAgentFor, input);
                     if (r.ok) navigate(`genie://agent/${r.id}?tab=settings`);

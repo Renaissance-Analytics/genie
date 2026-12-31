@@ -18,6 +18,7 @@ export type SettingGroup = 'general' | 'agents' | 'workstation' | 'appearance';
 export type SettingScope = 'device' | 'workspace' | 'host';
 
 import { alertSoundFileSettings, alertSoundSettings, legacySoundChoice } from './alerts.js';
+import { providerLogin } from './provider-login.js';
 import { LEGACY_CHANNEL_NAMES } from './update-channel.js';
 
 /** INTERNAL settings are remembered, never drawn and never found by search — state the UI writes, not a choice a person makes. */
@@ -79,8 +80,9 @@ export const SETTINGS: readonly SettingDef[] = [
     // and background processes now; an agent's own shells once they are measured (core/shell-limits.ts).
     { key: 'limit_terminals', group: 'agents', scope: 'workspace', label: 'Terminals per workspace', description: 'How many terminals may be open at once in a workspace — yours and the ones agents open. One more is refused and says why.', type: 'enum', options: ['1', '2', '3', '4', '6', '8', '12', '16', '24'], default: '8' },
     { key: 'limit_processes', group: 'agents', scope: 'workspace', label: 'Background processes per workspace', description: 'How many background processes (queue workers, watchers, servers) may run at once in a workspace. One more is refused and says why.', type: 'enum', options: ['1', '2', '3', '4', '6', '8', '12', '16', '24'], default: '8' },
-    { key: 'default_agent', group: 'agents', scope: 'workspace', label: 'Provider for new agents', description: 'The provider a new agent in this workspace uses unless told otherwise.', type: 'enum', options: ['claude', 'codex'], default: 'claude' },
-    { key: 'approval_gates', group: 'agents', scope: 'workspace', label: 'Approval gates', description: 'Which tool calls park for your approval.', type: 'enum', options: ['all', 'writes', 'none'], default: 'writes' },
+    { key: 'default_agent', group: 'agents', scope: 'workspace', label: 'Provider for new agents', description: 'The provider a new agent in this workspace uses unless told otherwise.', type: 'enum', options: ['claude', 'codex'], optionLabels: { claude: providerLogin('claude')!.name, codex: providerLogin('codex')!.name }, default: 'claude' },
+    // Retired, as `sidebar_width` is (settings-nav.ts RETIRED): kept known here so that what is stored of it stays stored.
+    { key: 'approval_gates', group: 'agents', scope: 'workspace', label: 'Approval gates', description: 'Which tool calls park for your approval.', type: 'enum', options: ['all', 'writes', 'none'], default: 'writes', hidden: true },
     // PRIMARY WORKSPACE (Genie 1's `primary_workspace`, Settings → General): where a new workspace lands, and where a folder
     // picker opened from the workstation starts (core/add-workspace.ts). Drawn as a folder with Browse, not a text box.
     { key: 'primary_workspace', group: 'general', scope: 'host', label: 'Primary workspace', description: 'Default destination for NEW projects created from Genie. Existing projects can live anywhere — this is a default, not a constraint.', type: 'string', default: '', hidden: true },
@@ -102,7 +104,7 @@ export const SETTINGS: readonly SettingDef[] = [
     // WORKSPACE TABS YOU DESIGN (Tynn #282): the tabs between Agents and Settings, their grids and panels, as JSON
     // (core/workspace-tabs.ts reads it forgivingly). Hidden: it is edited on the Workspace view, not in Settings.
     { key: 'workspace_tabs', group: 'workstation', scope: 'workspace', label: 'Workspace tabs', description: 'The tabs you designed in this workspace: their grids and panels.', type: 'string', default: '{"tabs":[]}', hidden: true },
-    { key: 'panel_layout', group: 'workstation', scope: 'workspace', label: 'Terminal layout', description: 'How this workspace’s terminals are laid out: one at a time, two columns, two rows, or a 2×2 grid. Remembered per workspace.', type: 'enum', options: ['single', 'columns', 'rows', 'grid'], default: 'single' },
+    { key: 'panel_layout', group: 'workstation', scope: 'workspace', label: 'Terminal layout', description: 'How this workspace’s terminals are laid out: one at a time, two columns, two rows, or a 2×2 grid. Remembered per workspace.', type: 'enum', options: ['single', 'columns', 'rows', 'grid'], optionLabels: { single: 'One at a time', columns: 'Two columns', rows: 'Two rows', grid: '2×2 grid' }, default: 'single' },
     { key: 'track_cwd', group: 'workstation', scope: 'host', label: 'Track terminal directory', description: 'Let terminals report their working directory so a new one opens where the last was.', type: 'boolean', default: true },
     // SWITCH OFFERS (Tynn #481; core/switch-offer.ts): which of the ACTIVE account's windows, near its limit, make genie-host offer a switch to
     // another known account. Only the offer: holds the provider enforces are untouched. Drawn on Settings → Providers (S11).
@@ -120,7 +122,7 @@ export const SETTINGS: readonly SettingDef[] = [
     { key: 'account_settings_left_seen', group: 'agents', scope: 'host', label: 'What stayed behind, seen', description: 'The notice about deny and ask rules that stay with the main account, once put away.', type: 'string', default: '{}', hidden: true },
     { key: 'rate_limit_refresh', group: 'workstation', scope: 'host', label: 'Rate-limit refresh on the Dashboard', description: 'How often each provider’s rate-limit reading in the Dashboard header may change, in seconds. A reading that arrives sooner is ignored, so many agents reporting at once do not churn the window.', type: 'enum', options: ['30', '60', '120', '300'], default: '60' },
     { key: 'theme', group: 'appearance', scope: 'device', label: 'Theme', description: 'Dark, light, or follow the system.', type: 'enum', options: ['dark', 'light', 'system'], default: 'system' },
-    { key: 'sidebar_width', group: 'appearance', scope: 'device', label: 'Sidebar width', description: 'Pixels.', type: 'string', default: '208' },
+    { key: 'sidebar_width', group: 'appearance', scope: 'device', label: 'Sidebar width', description: 'Pixels.', type: 'string', default: '208', hidden: true },
     // One row per alert kind, DERIVED from the registry — never a hand-kept list.
     ...alertSoundSettings(),
     ...alertSoundFileSettings(),

@@ -13,6 +13,8 @@ const kids = (n: N): N[] => Object.entries(n).flatMap(([k, v]) => (k === 'type' 
 const FIELDS = new Set(['input', 'textarea', 'Input', 'Textarea', 'PromptInput', 'Command.Input', 'Editor', 'CodeEditor', 'CommitComposer', 'NumberInput', 'TagInput', 'Autocomplete', 'Combobox']);
 /** Picked, not typed. */
 const PICKED = /^(?:checkbox|radio|hidden|file|range|color|submit|button)$/;
+/** Only read, always. One that is read-only while its words are sent is typed in as well. */
+const READ_ONLY = new Set(['', 'true']);
 
 export function textFields(files: ReadonlyMap<string, string>): TextField[] {
     const out: TextField[] = [];
@@ -24,7 +26,7 @@ export function textFields(files: ReadonlyMap<string, string>): TextField[] {
                 const tag = src(n.name as N);
                 const attrs = new Map((n.attributes as N[]).filter((a) => a.type === 'JSXAttribute').map((a) => [src(a.name as N), isN(a.value) ? words(a.value) : '']));
                 const type = attrs.get('type') ?? '';
-                if (FIELDS.has(tag) && !PICKED.test(type) && !attrs.has('readOnly')) {
+                if (FIELDS.has(tag) && !PICKED.test(type) && !READ_ONLY.has(attrs.get('readOnly') ?? 'no')) {
                     const mark = [...attrs].find(([k]) => k.startsWith('data-'));
                     const id = attrs.get('name') || attrs.get('aria-label') || attrs.get('label') || (mark ? (mark[1] ? `${mark[0]}=${mark[1]}` : mark[0]) : '') || attrs.get('placeholder') || tag;
                     out.push({ file, line: text.slice(0, n.start).split('\n').length, id, type });

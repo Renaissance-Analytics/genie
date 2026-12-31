@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { costChange, estimateOf, estimateWords, isStale, moneyWords, sourceWords, type StepPrice } from '../src/core/deploy-estimate.js';
+
+/** DEPLOYMENT: WHAT A PLAN COSTS (Tynn #873). The amounts are made up; nothing here says what a provider asks. */
+const NOW = Date.UTC(2026, 11, 30, 12), DAY = 86_400_000;
+const daysAgo = (days: number): string => new Date(NOW - days * DAY).toISOString();
+const usd = (amount: string) => ({ amount, currency: 'USD' });
+const price = (monthly: string | null, over: Partial<Extract<StepPrice, { known: true }>> = {}): StepPrice => ({ known: true, monthly: monthly === null ? null : usd(monthly), once: null, usage: false, how: 'exact', source: 'The provider\'s trial run', asOf: '2026-12-30', ...over });
+const notKnown: StepPrice = { known: false, why: 'Its API gives no prices.', pricesUrl: 'https://cloud.example/pricing' };
+const words = (...prices: StepPrice[]): string => estimateWords(estimateOf(prices, NOW));
+
+describe('the line a person reads', () => {
+    it('CONTROL: prices that are known are added, exactly', () => {
+        expect(words(price('0.10'), price('0.20'), price('12'))).toBe('≈ $12.30 / month');
+        expect(estimateOf([price('0.1'), price('0.2')], NOW).monthly).toEqual([usd('0.3')]);
+        expect(estimateOf([price('5.00'), price('-12.50')], NOW).monthly).toEqual([usd('-7.50')]);
+        expect(estimateOf([price('0.05'), price('-0.10')], NOW).monthly).toEqual([usd('-0.05')]);
+    });
+
+    it('what is paid once stands beside it', () => {
+        expect(words(price('12', { once: usd('5') }))).toBe('≈ $12.00 / month (+ $5.00 once)');
+        expect(words(price(null, { once: usd('5') }))).toBe('≈ $5.00 once');
+    });
+
+    it('a price that is not known is never $0, and the sum says that it is a part', () => {
+        expect(words(notKnown)).toBe('Price not known');
+        expect(words(price('12'), notKnown)).toBe('≈ $12.00 / month, and 1 price not known');
+        expect(words(notKnown, price('12'), notKnown)).toBe('≈ $12.00 / month, and 2 prices not known');
+        expect(estimateOf([price('12'), notKnown, notKnown], NOW)).toMatchObject({ notKnown: 2, pricesUrls: ['https://cloud.example/pricing'] });
+    });
+
+    it.each([['an amount that is no number', price('about 5')], ['an amount with a comma', price('1,000')], ['no currency', price('5', { monthly: { amount: '5', currency: '' } })], ['no amount at all', price(null)]])('%s is not known either', (_what, odd) => {
+        expect(words(odd)).toBe('Price not known');
+        expect(costChange([odd])).toBe('not-known');
+    });
+
+    it('what costs by use is said, and adds nothing to the number', () => {
+        expect(words(price('12'), price(null, { usage: true }))).toBe('≈ $12.00 / month + usage');
+        expect(words(price(null, { usage: true }))).toBe('+ usage');
+        expect(estimateOf([price('12'), price(null, { usage: true })], NOW).monthly).toEqual([usd('12')]);
+    });
+
+    it('two currencies are not added to each other', () => {
+        expect(words(price('12'), price('3', { monthly: { amount: '3', currency: 'EUR' } }), price('1'))).toBe('≈ $13.00 + €3.00 / month');
+    });
+
+    it('less than a cent is not shown as nothing; nothing is', () => {
+        expect([moneyWords(usd('0.0004')), moneyWords(usd('-0.0004')), moneyWords(usd('0.00')), moneyWords(usd('-3'))]).toEqual(['$0.01', '-$0.01', '$0.00', '-$3.00']);
+    });
+
+    it('a plan without steps has no price', () => {
+        expect(words()).toBe('No price');
+    });
+});
+
+describe('where a price is from', () => {
+    it('every source is named with its date, each once', () => {
+        const { sources } = estimateOf([price('1'), price('2'), price('3', { source: 'The price list', asOf: '2026-12-01T08:00:00Z' }), notKnown], NOW);
+        expect(sources.map(sourceWords)).toEqual(['The provider\'s trial run, 2026-12-30', 'The price list, 2026-12-01']);
+    });
+
+    it.each([[59, false], [60, false], [61, true]])('a price of %i days ago: stale is %s', (days, stale) => {
+        expect(isStale(daysAgo(days), NOW)).toBe(stale);
+        expect(sourceWords(estimateOf([price('1', { asOf: daysAgo(days) })], NOW).sources[0]!).includes('prices may be stale')).toBe(stale);
+    });
+
+    it('a date nobody can read is said, and is not taken for a new one', () => {
+        expect(estimateOf([price('1', { source: 'A list', asOf: 'spring' })], NOW).sources.map(sourceWords)).toEqual(['A list, date not known: prices may be stale']);
+    });
+});
+
+describe('whether the bill changes', () => {
+    it('CONTROL: only an exact 0 is no change', () => {
+        expect(costChange([price('0'), price('0.00')])).toBe('none');
+        expect(costChange([])).toBe('none');
+    });
+    it.each([['more', price('5')], ['less', price('-5')], ['part of a cent', price('0.0001')], ['something once', price('0', { once: usd('5') })]])('%s changes it', (_what, one) => {
+        expect(costChange([price('0'), one])).toBe('changes');
+    });
+    it.each([['a price that is not known', notKnown], ['a rounded 0', price('0', { how: 'rounded' })], ['a 0 that was worked out', price('0', { how: 'estimate' })], ['what costs by use', price('0', { usage: true })]])('%s is not known, so it waits for the person', (_what, one) => {
+        expect(costChange([price('0'), one])).toBe('not-known');
+    });
+    it('more and less that make 0 together are changes all the same', () => {
+        expect(costChange([price('5'), price('-5')])).toBe('changes');
+    });
+    it('one that is not known is not covered by another that changes', () => {
+        expect(costChange([price('5'), notKnown])).toBe('not-known');
+    });
+});

@@ -5,7 +5,7 @@ import type { QuestionImageDraft } from '../core/question-images.js';
 import { isHere } from '../core/toolchain.js';
 import { chatSubjectInScope, routeInScope, workspaceHome, WORKSTATION_SCOPE, type WindowScope } from '../core/workspace-window.js';
 import { HibernatedWorkspace } from './components/HibernatedWorkspace.js';
-import { useHostSays } from './components/HostButton.js';
+import { HostButton, useHostSays } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { useActivityFeeds } from './use-activity-feeds.js';
@@ -1135,7 +1135,7 @@ function ShellBody({
                             : dockNotice.reason}
                     </span>
                     {dockNotice.kind === 'refused' && dockNotice.workspaceId && onPopOutFiles ? (
-                        <Button size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} onClick={() => { onPopOutFiles(dockNotice.workspaceId!); onDismissDockNotice?.(); }} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</Button>
+                        <HostButton action="files.window" of={dockNotice.workspaceId} during="notice" size="xs" type="button" data-action="pop-out-files" data-workspace={dockNotice.workspaceId} run={() => onPopOutFiles(dockNotice.workspaceId!)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-2)]">Pop the file panel out</HostButton>
                     ) : null}
                     <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-dock-notice" aria-label="Dismiss" onClick={() => onDismissDockNotice?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
                 </div>
@@ -1423,6 +1423,7 @@ function ShellBody({
                                 loadToolOutput={loadToolOutput}
                                 at={parsed.at}
                                 helper={parsed.helper ?? null}
+                                settingsSection={parsed.section}
                                 layout={parsed.layout}
                                 selectedId={selectedRowId}
                                 turns={agentDetail.turns}

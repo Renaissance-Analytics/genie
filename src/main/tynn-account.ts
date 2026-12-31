@@ -5,6 +5,7 @@ import { isUnchecked, TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersi
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import { TynnTooOldError, tynnTooOld, type TynnTooOld, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
+import { SIGNS_IN_BY_ITSELF } from '../core/cloud-machine.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
 import { PRIVATE_CREDENTIAL_STORE, restrictPrivateFile, type PrivateCredentialStore } from './private-credentials.js';
@@ -130,7 +131,6 @@ export const NO_KEYRING_FOR_TYNN = 'Genie needs a keyring to keep your sign-in s
 const REQUIRED_SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'];
 /** Said where a person would sign a cloud workstation in or out. */
 const SIGNS_ITSELF_IN = 'This workstation signs in to Tynn by itself. No code is needed here.';
-const SIGNED_OUT_IN_TYNN = 'This workstation signs in to Tynn by itself. Sign it out on its page in Tynn.';
 const tokenValid = (s: unknown): s is string => typeof s === 'string' && /^gpk_[0-9A-HJKMNP-TV-Z]{26}\.[a-f0-9]{64}$/i.test(s);
 interface Credential { readonly token: string; readonly host: string; readonly userId: string; readonly scopes: readonly string[] }
 /** Names one sign-in without telling its key: closed once, that one is not said again. */
@@ -563,7 +563,7 @@ export class TynnAccount implements TynnAccountPort {
         }
     }
 
-    signOut(): Promise<SignOutResult> { if (this.#ports.machine) return Promise.resolve({ ok: true, revoked: false, reason: SIGNED_OUT_IN_TYNN }); return this.#serial<SignOutResult>(async () => {
+    signOut(): Promise<SignOutResult> { if (this.#ports.machine) return Promise.resolve({ ok: true, revoked: false, reason: SIGNS_IN_BY_ITSELF }); return this.#serial<SignOutResult>(async () => {
         const credential = this.#credential;
         this.#credential = null; this.#savedUser = null; this.#retry?.cancel(); this.#retry = null; this.#settled(); this.#set(null, this.host(), null);
         await this.#persist(null);

@@ -2,6 +2,7 @@ import { activityRows, deliveryStep, joinToolFrame, repeatsCompaction, resolveTh
 import { compactionStep, type OpenCompaction } from './compaction.js';
 import type { PromptDelivery } from './prompt-delivery.js';
 import type { StreamEvent } from './stream-event.js';
+import { moreOfThought } from './whole-replies.js';
 import { grewTogether } from './agent-push-wire.js';
 
 /**
@@ -231,6 +232,12 @@ export class StreamPrep {
                 const t = this.#out[this.#lastThink]!;
                 if (t.event.kind === 'think' && typeof t.event.estimate !== 'number') replace(this.#lastThink, { ...t, event: { ...t.event, estimate: e.estimate } });
             }
+            return undo;
+        }
+
+        // joinThoughts: more of the newest thought goes to it.
+        if (e.kind === 'think' && e.joins === true && this.#lastThink >= 0) {
+            replace(this.#lastThink, moreOfThought(this.#out[this.#lastThink]!, e));
             return undo;
         }
 
