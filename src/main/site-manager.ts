@@ -495,7 +495,7 @@ export class SiteManager {
         } else {
             const caddy = this.#deps.caddyBin;
             if (caddy === null) {
-                throw new Error(`a ${input.serve.mode} site is served by Genie's bundled Caddy, which this install does not have; reinstall Genie or serve the repo's own dev server (proxy) instead`);
+                throw new Error(`a ${input.serve.mode} site is served by Genie's bundled Caddy, which this install does not have; serve the repo's own dev server (proxy) instead`);
             }
             // The PHP first: a pin Genie cannot honour refuses the start with nothing running and no port taken (never
             // another PHP).

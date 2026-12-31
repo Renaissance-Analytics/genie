@@ -268,6 +268,12 @@ try {
             return [...row.querySelectorAll('[data-account-out-until], [data-account-checked], [data-action="account-resume"]')].map((e) => { e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return { words: e.textContent, whole: b.width > 0 && b.left >= pane.left && b.right <= pane.right && e.scrollWidth <= e.clientWidth + 1 }; });
         }, weekRow);
         check(`L4p-${width}`, whole.length === 3 && whole.every((x) => x.whole), 'until when, what was read and Resume now are each seen whole', whole);
+        const room = await call((sel) => {
+            const at = (e) => e.getBoundingClientRect(), row = document.querySelector(sel), said = at(row.querySelector('[data-account-checked]')), go = at(row.querySelector('[data-action="account-resume"]'));
+            const ask = at(row.closest('[data-account]').querySelector('[data-action="check-usage"]'));
+            return { overTheRow: Math.round(at(row).top - ask.bottom), under: go.top >= said.bottom ? Math.round(go.top - said.bottom) : null };
+        }, weekRow);
+        check(`L4t-${width}`, room.overTheRow >= 4 && room.overTheRow <= 20 && (room.under === null || room.under >= 4), 'no empty space between Check usage now and the first limit, and Resume now does not touch the words over it', room);
         for (const look of ['light', 'dark']) { await looks(look); await shot(`06b-out-just-checked-${width}-${look}`); }
         await looks('light');
     }

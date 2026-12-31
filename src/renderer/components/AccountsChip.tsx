@@ -366,6 +366,7 @@ interface ResumeCall { readonly onResume?: (() => unknown) | undefined }
 
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */
 function ActiveAccount({ account, now, onSignIn, onCheck, onResume, ...key }: KeyCalls & ResumeCall & { account: AccountView; now: number; onSignIn?: (() => unknown) | undefined; onCheck?: (() => unknown) | undefined }) {
+    const ownLine = account.method !== 'key' && !account.cloud;
     return (
         <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -383,10 +384,11 @@ function ActiveAccount({ account, now, onSignIn, onCheck, onResume, ...key }: Ke
                 <div className="flex h-6 min-w-0 items-center">{account.live ? <LiveBadge live={account.live} /> : null}</div>
             </div>
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
-                {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). */}
-                <div className={`flex min-w-0 flex-wrap items-start gap-2 ${account.method === 'key' || account.cloud ? '' : 'max-sm:min-h-16 max-sm:content-start'}`.trim()}>
+                {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). In a narrow window there is
+                    no room beside it: there it has a line of its own at the end, which is kept for it, and no empty one in the middle (Tynn #1643). */}
+                <div className={`flex min-w-0 flex-wrap items-start gap-2 ${ownLine ? 'max-sm:contents' : ''}`.trim()}>
                     <UsageState account={account} onCheck={onCheck} {...key} />
-                    {onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}
+                    {ownLine || onSignIn ? <div data-account-sign-in-place="" className={`flex ${ownLine ? 'max-sm:order-last max-sm:min-h-7' : ''}`.trim()}>{onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}</div> : null}
                 </div>
                 {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} of={account.id} onResume={onResume} />)}
                 <UsageSays account={account} asks={onCheck !== undefined} />
@@ -488,7 +490,7 @@ function OutUntil({ w, now, of, onResume, compact = false }: ResumeCall & { w: L
     return (
         <div data-account-out="" className={`flex flex-col text-[11px] text-[var(--fg-2)] ${compact ? '' : 'pl-14 @max-[18rem]:pl-0'}`}>
             <span data-account-out-until="" className="whitespace-nowrap">Out until {shortDateTime(w.resetsAtMs)}.</span>
-            <div className={`flex flex-wrap content-start items-center gap-x-2 ${compact ? 'min-h-14' : 'min-h-7 @max-[18rem]:min-h-14'}`}>
+            <div className={`flex flex-wrap content-start items-center gap-x-2 gap-y-1.5 ${compact ? 'min-h-14' : 'min-h-7 @max-[18rem]:min-h-14'}`}>
                 {checked ? <>
                     <span data-account-checked="" className="whitespace-nowrap">{now - checked.at < JUST_MS ? 'Just checked' : `Checked ${clockOrDay(checked.at, now)}`}: {usedPct(checked)}% used.</span>
                     {onResume ? <Acts><HostButton action="accounts.resume-limit" of={of} type="button" size="xs" icon="play" className="shrink-0 whitespace-nowrap" data-action="account-resume" title="Its agents go on now, and do not wait for the reset" run={onResume}>Resume now</HostButton></Acts> : null}

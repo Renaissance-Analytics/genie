@@ -23,8 +23,9 @@ describe('the front door\'s Caddy, from GENIE_RESOURCES', () => {
         const resources = await temp();
         const options = await hostHostingOptions(hostMachinePaths({ GENIE_RESOURCES: resources }, home), () => {});
         expect(options.caddyBin).toBeNull();
-        expect(options.noCaddyReason).toContain(join(resources, 'runtime', caddyName));
-        expect(options.noCaddyReason).toMatch(/https:\/\/<name>\.gen in external browsers is off/);
+        // What does not work and what still does, for the person; the path is in the details (Tynn #1648).
+        expect(options.noCaddyReason).toBe('A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.');
+        expect(options.noCaddyDetail).toBe(`There is no Caddy at ${join(resources, 'runtime', caddyName)}`);
     });
 
     it('CONTROL: a Caddy at runtime/caddy runs (from the per-user copy), and there is no reason', async () => {
