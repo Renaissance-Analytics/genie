@@ -113,9 +113,8 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
         const live = ports.host.probe(id as AgentId);
         if (!live || live.running === false) { owed.delete(id); return; }
         const who = ports.account();
-        // Signed out: it stays owed, for the same person to sign in again.
-        if (who === null) return;
-        if (owed.get(id) !== who) { owed.delete(id); return; }
+        // Signed out, or somebody else: who should restart is asked again when a person signs in (`names`), and for that person.
+        if (who === null || owed.get(id) !== who) { owed.delete(id); return; }
         // Said once per wait: an agent parked on a question the person has not answered waits as long as that takes.
         if (live.inTurn === true && !toldWaiting.has(id)) { toldWaiting.add(id); log(`tynn recovery: ${id} holds its key and waits for its turn to end before restarting`); }
         if (live.inTurn === true) return;

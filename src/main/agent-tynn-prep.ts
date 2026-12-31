@@ -364,7 +364,8 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
             const result = await keyOf(held, tynn);
             heard(id, result);
             if (result.status === 'failed') without.set(id, result.code ?? 'refused');
-            else if (result.status !== 'unlinked' && !result.unverified) named.add(id);
+            // Kept, with whose key it is: one that came from an older Genie is asked about only this once.
+            else if (result.status !== 'unlinked' && !result.unverified) { restart.set(id, { held, who }); named.add(id); }
             if (!comesByItself(result)) finished(id);
         }
         await settleOwed();
