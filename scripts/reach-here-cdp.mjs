@@ -32,7 +32,7 @@ const over = async () => {
     console.log(`### reach-here=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
     process.exit(failures.length ? 1 : 0);
 };
-setTimeout(() => { check(false, 'the-17-min-cap'); void over(); }, 17 * 60_000).unref();
+setTimeout(() => { check(false, 'the-23-min-cap'); void over(); }, 23 * 60_000).unref();
 
 const CARD = '[data-reach-card]', HEAD = '[data-action="reach-show"]', MENU = '[data-system-icon="Connect"]', OWN = '[data-this-workstation]';
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => `refused: ${e.message ?? e}`), action);
@@ -118,6 +118,14 @@ try {
 
     // ── TYNN LETS IT ── nothing is pressed again.
     g.state.ticketRefused = null;
+
+    // ── ITS CLOCK IS WRONG ── Tynn answers what it answers a stranger; the card says it is the clock.
+    g.state.clockAhead = 7 * 60_000;
+    check(await until(async () => /clock is 7 minutes ahead, so Tynn does not accept its sign-in\. Set the clock right\./.test(await text(p, CARD) ?? ''), 330_000, 500), '5j-the-clock-is-wrong-and-it-says-so', await text(p, CARD));
+    check(!/Not Found/.test(await text(p, CARD) ?? ''), '5k-and-not-what-tynn-tells-a-stranger');
+    bad = await pictures(p, '05b-clock', CARD);
+    check(bad.length === 0, '5l-whole-in-every-width-and-theme', bad.join(' '));
+    g.state.clockAhead = 0;
     check(await cardIs(p, 'reachable', 330_000), '6-reachable-by-itself', await text(p, CARD));
     check(g.relay.hosts.has(HOST_WORKSTATION), '6b-and-the-relay-has-it');
     await p.shot(join(OUT, '04-reachable-1440-dark.png'));

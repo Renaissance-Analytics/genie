@@ -240,7 +240,7 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
  * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list; `state.mine`: the host's.
- * `state.ticketRefused`: Tynn's words, while it lets the host on no relay. `state.signInEnded`: it knows the host's sign-in no more.
+ * `state.ticketRefused`: Tynn's words, while it lets the host on no relay. `state.clockAhead`: by how many ms the host's clock is ahead of Tynn's. `state.signInEnded`: it knows the host's sign-in no more.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -270,7 +270,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         req.on('end', async () => {
             const path = (req.url ?? '/').split('?')[0];
             const body = sent ? JSON.parse(sent) : null;
-            const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
+            const reply = (status, answer, head = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...head }); res.end(JSON.stringify(answer)); };
             if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
             if (path === '/api/v1/workstations/grants/public-keys') return reply(200, { keys: [jwk] });
             if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
@@ -287,7 +287,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             }
             if (path === '/api/v1/pairing-token' && req.method === 'DELETE' && people.delete(auth.replace(/^Bearer /, ''))) return reply(200, { revoked: true });
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
-            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.ticketRefused ? reply(503, { message: state.ticketRefused }) : state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.clockAhead ? reply(404, { message: 'Not Found' }, { Date: new Date(Date.now() - state.clockAhead).toUTCString() }) : state.ticketRefused ? reply(503, { message: state.ticketRefused }) : state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
             // The host's sign-in ended at Tynn, which answers 404 to that.
             if (person?.side === 'host' && state.signInEnded) return reply(404, { message: 'Not Found' });
