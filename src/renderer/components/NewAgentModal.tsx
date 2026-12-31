@@ -61,8 +61,8 @@ export function NewAgentView({ workspaceName, name, purpose, provider, note, bus
                         {ACP_PROVIDERS.map((p) => <option key={p} value={p}>{providerName(p)}</option>)}
                     </select>
                 </span>
-                {note ? <span data-new-agent-note="" className="text-xs text-[var(--fg-2)]">{note}</span> : null}
-                <span className={muted}>You can switch it later. Its model, mode and permissions are in its Settings once it exists.</span>
+                {/* One room for both, of two lines from the start: the note comes a moment after the window, and nothing may move then. */}
+                <span data-new-agent-hint="" {...(note ? { 'data-new-agent-note': '' } : {})} className={`min-h-[2lh] ${note ? 'text-xs text-[var(--fg-2)]' : muted}`}>{note ?? 'You can switch it later. Its model, mode and permissions are in its Settings once it exists.'}</span>
             </label>
             {error ? <p data-new-agent-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
             <OnlyLookLine />
