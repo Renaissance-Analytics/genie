@@ -894,8 +894,9 @@ function ChatFlyoutBody({
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
                         <span className={`flex min-w-0 items-baseline gap-2 ${oneLine ? 'whitespace-nowrap' : ''}`.trim()}>
                             {oneLine ? <span data-chat-doing="" {...(thread.context?.planView || thread.context?.title ? {} : { title: thread.context?.text })} className="min-w-14 shrink-[4] truncate">{contextWords}</span> : contextWords}
-                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`${oneLine ? 'min-w-0' : 'shrink-0'} truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). Beside words that may take a second line its
+                                name gives way first, whole in the tooltip: a long one left them a column one word wide (Tynn #1643). */}
+                            <span data-chat-account="" {...(oneLine || thread.account.stays ? {} : { style: { minWidth: `min(${accountLine(thread.account).words.length + 2}ch, 6rem)` } })} className={`${oneLine ? 'min-w-0 truncate' : thread.account.stays ? 'min-w-24' : 'shrink-[9999] truncate'} ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : `${moves ? `${moves} ` : ''}${accountLine(thread.account).title}`}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
@@ -942,18 +943,20 @@ function ChatFlyoutBody({
             ) : null}
             {thread && asks ? (
                 // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): a row of its own under the context line, the words whole (squeezed into
-                // that line it read "Spent is out…"), and under Ask me the one click to switch.
+                // that line it read "Spent is out…"), and under Ask me the one click to switch. The button is short, as in the title bar: the words beside it name
+                // the account, and a long name on the button left them no room (Tynn #1643).
                 <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${asks.back && !asks.failed ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
                     <span className="min-w-0 flex-1">{asks.words}</span>
                     {asks.switchTo && onSwitchAccount ? (
                         <HostButton action="accounts.switch" of={asks.switchTo.id} size="xs"
                             type="button"
                             data-action="switch-account"
+                            aria-label={asks.back ? 'Switch back' : `Switch to ${asks.switchTo.label}`}
                             title={`Make ${asks.switchTo.label} the active account: every agent continues on it, on its own conversation`}
                             run={() => onSwitchAccount(asks.switchTo!.id, ...(asks.back ? ['back' as const] : []))}
                             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${asks.back && !asks.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
-                            {asks.back ? 'Switch back' : `Switch to ${asks.switchTo.label}`}
+                            {asks.back ? 'Switch back' : 'Switch'}
                         </HostButton>
                     ) : null}
                 </div>

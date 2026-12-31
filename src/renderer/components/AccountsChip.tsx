@@ -5,7 +5,7 @@ import { holdWords, MOVE_NOW_TITLE, switchingWords, type MoveAfter } from '../..
 import { activeAccountOf, chooseWords, type AccountView, type AccountWindowRow, type ProviderAccountsView } from '../../core/accounts-view.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { apartOf, noneWords, type PerUseQuestion } from '../../core/account-payment.js';
-import { limitLevel, usedPct, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
+import { limitLevel, nearness, usedPct, usedSaid, usedWords, resetsIn, windowWords, type LimitLevel, type WindowReading } from '../../core/headroom.js';
 import { offerWords, targetWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { planName } from '../../core/plan-name.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
@@ -73,7 +73,7 @@ type LiveWindow = Extract<WindowReading, { refreshed: false }>;
 function tightest(account: AccountView): LiveWindow | null {
     const live = account.windows.filter((w): w is LiveWindow => !('unknown' in w) && w.refreshed === false);
     if (live.length === 0) return null;
-    return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
+    return live.reduce((a, b) => (nearness(b) < nearness(a) ? b : a));
 }
 
 /**
@@ -254,7 +254,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {...(offer ? { 'data-offer': offer.id } : {})}
                     aria-haspopup="dialog"
                     aria-expanded={open}
-                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${tight.over ? 'over the limit' : `${usedPct(tight)}% used`} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${stuck ? '. Agents wait for room' : ''}${offer ? '. A switch is offered' : ''}`}
+                    aria-label={`${name}: signed in as ${active.label}${tight ? `, ${usedSaid(tight)} ${windowWords(tight.window)}` : ''}${active.perUse ? `, ${perUseName(active.perUse).toLowerCase()}` : ''}${stuck ? '. Agents wait for room' : ''}${offer ? '. A switch is offered' : ''}`}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}
                     labelClassName="contents"
                     className={`min-w-0 max-w-[22rem] hover:bg-[var(--bg-2)] ${open ? 'bg-[var(--bg-2)]' : ''} ${stuck ? 'ring-1 ring-[var(--danger)]' : offer ? 'ring-1 ring-[var(--warning)]' : ''}`}
