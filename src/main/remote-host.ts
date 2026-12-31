@@ -37,6 +37,7 @@ import {
     PINS_EVENT,
     PINS_METHODS,
     COUNCILS_METHODS,
+    DEPLOY_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
     type CallContext,
@@ -1861,6 +1862,8 @@ export class RemoteHost {
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
         // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
         if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
+        // What an account costs, its logs and the record of what was done (Tynn #883) are of all this host deploys; asking and changing are its person's.
+        if ((DEPLOY_METHODS as readonly string[]).includes(method) && !WORKSPACE_SCOPED_METHODS.includes(method)) return `the accounts, costs, logs and record of the deployments of ${this.#hostName} are its own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.

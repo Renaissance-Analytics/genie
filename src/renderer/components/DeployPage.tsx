@@ -87,7 +87,7 @@ function Empty({ page, touch, onPick }: { page: DeployPage; touch: boolean; onPi
 
 interface ListProps { at: DeployTabProps['open']; host: Deployment; page: DeployPage; may: boolean; guest: boolean; looking: string | null; bridge: DeployBridge; workspaceId: string; touch: boolean; ask: DeployTabProps['ask']; onSave: DeployTabProps['onSave']; go: (view: View) => void }
 function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch, ask, onSave, go }: ListProps) {
-    const press = usePressing(host.act), size = touch ? 'md' : 'sm', clock = useNow(true, undefined, 30_000), [open, setOpen] = useState<string | null>(at?.placeId ?? null), saving = useRef(false);
+    const press = usePressing(host.act), size = touch ? 'md' : 'sm', clock = useNow(true, undefined, 30_000), [open, setOpen] = useState<string | null>(at?.placeId ?? null), saving = useRef(false), [record, setRecord] = useState<{ readonly busy: boolean; readonly no: string | null }>({ busy: false, no: null });
     const seen = (id: string): PlaceNow | null => { const now = host.now.get(id); return typeof now === 'object' ? now : null; };
     const states = new Map(page.places.map((p) => [p.id, placeState(p, seen(p.id), page.plans.some((plan) => plan.placeId === p.id))] as const));
     const places = useSteadyOrder(page.places, (p) => states.get(p.id)!.light, page.places.every((p) => host.now.has(p.id)));
@@ -95,7 +95,13 @@ function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch,
     useEffect(() => { if (!at) return; setOpen(at.placeId); document.querySelector(`[data-deploy-place="${CSS.escape(at.placeId)}"]`)?.scrollIntoView({ block: 'nearest' }); }, [at?.placeId, at?.seq]);
     // The plan a press made stands above the list: it is brought before the person who asked for it.
     useEffect(() => { if (press.plan !== null) document.querySelector(`[data-deploy-waiting="${CSS.escape(press.plan)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [press.plan]);
-    const save = async (): Promise<void> => { if (saving.current) return; saving.current = true; const got = await bridge.record(workspaceId).catch(() => null); saving.current = false; if (got?.ok) onSave?.('deployments.csv', got.csv); };
+    const save = async (): Promise<void> => {
+        if (saving.current) return;
+        saving.current = true; setRecord({ busy: true, no: null });
+        const got = await bridge.record(workspaceId).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }));
+        saving.current = false; setRecord({ busy: false, no: got.ok ? null : got.reason });
+        if (got.ok) onSave?.('deployments.csv', got.csv);
+    };
     return (
         <DeployPageFrame bare={touch} right={may ? <>
             <Button type="button" size={size} icon="sliders-horizontal" data-action="rules" onClick={() => go({ at: 'rules', of: { of: 'workspace' } })}>Rules</Button>
@@ -125,7 +131,7 @@ function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch,
                     <ul className={`divide-y divide-[var(--border-1)] rounded-lg border ${LINE}`}>{page.accounts.map((a) => <Account key={a.id} account={a} workspaces={page.workspaces} costs={host.costs.get(a.id)} clock={clock} may={may} touch={touch} press={press} used={page.places.some((p) => p.accountId === a.id)} />)}</ul>
                 </section>
             )}
-            {onSave ? <div><Button type="button" size={size} variant="ghost" icon="download" data-action="record" onClick={() => { void save(); }}>Save the record</Button></div> : null}
+            {onSave ? <div className="flex flex-wrap items-center gap-3"><Button type="button" size={size} variant="ghost" icon="download" loading={record.busy} data-action="record" onClick={() => { void save(); }}>Save the record</Button>{record.no === null ? null : <p role="alert" data-deploy-record-refused="" className="min-w-40 flex-1 text-[13px] text-[var(--danger)] [overflow-wrap:anywhere]">{record.no}</p>}</div> : null}
         </DeployPageFrame>
     );
 }
@@ -159,10 +165,11 @@ function Waiting({ plan, workspaceId, press, touch }: { plan: PagePlan; workspac
     // It stands here, so it is no card over this page as well.
     const item = useMemo((): DeckItem => ({ id: `${DEPLOY_DECK_PREFIX}${plan.id}`, source: 'agent-question', agentId: null, agentName: null, workspaceId, title: plan.title, blocking: false, priority: 'high', at: plan.at, forwardedFrom: null, answer: { kind: 'inline', options: [] }, deploy: plan.view, ...(plan.said === null ? {} : { why: plan.said }) }), [plan, workspaceId]);
     useOnPage([item]);
+    const key = `plan:${plan.id}`, [answer, setAnswer] = useState<string | null>(null);
     return (
         <Card data-deploy-waiting={plan.id} className="max-w-3xl border-[var(--warning)]">
-            <DeployPlanCard item={item} plan={plan.view} touch={touch} refusal={press.refused?.key === `plan:${plan.id}` ? press.refused.reason : null}
-                onAnswer={(answered, option) => { void press.press(`plan:${plan.id}`, option === DEPLOY_REJECT ? { do: 'reject', planId: plan.id } : { do: 'approve', planId: plan.id, typed: answered.typed ?? [], manage: option === DEPLOY_APPROVE_MANAGE }); }} />
+            <DeployPlanCard item={item} plan={plan.view} touch={touch} refusal={press.refused?.key === key ? press.refused.reason : null} answering={press.busy === key ? answer : null}
+                onAnswer={(answered, option) => { setAnswer(option); void press.press(key, option === DEPLOY_REJECT ? { do: 'reject', planId: plan.id } : { do: 'approve', planId: plan.id, typed: answered.typed ?? [], manage: option === DEPLOY_APPROVE_MANAGE }); }} />
         </Card>
     );
 }
@@ -174,14 +181,14 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
     return (
         <li data-deploy-place={place.id} data-light={asked ? state.light : 'asking'}>
             <div className={`${COLS} min-h-15 py-2`}>
-                <button type="button" aria-expanded={open} data-action="open-place" onClick={onOpen} className="flex min-w-0 items-center gap-3 rounded-md text-left hover:bg-[var(--bg-2)]">
+                <Button size="xs" labelClassName="contents" type="button" aria-expanded={open} data-action="open-place" onClick={onOpen} className="flex h-auto min-w-0 items-center justify-start gap-3 whitespace-normal rounded-md border-0 bg-transparent p-0 text-left font-normal shadow-none hover:bg-[var(--bg-2)]">
                     <CloudMark of={place.provider} />
                     <span className="flex min-w-0 flex-col gap-1">
                         <span className="text-sm font-medium [overflow-wrap:anywhere]">{place.name}</span>
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{place.environment === null ? null : <Env of={place.environment} />}{place.repo === null ? null : <Repo of={place.repo} />}</span>
                         {account === null ? null : <span className={`[overflow-wrap:anywhere] ${MUTED}`}>{CLOUD_NAMES[place.provider]}, {account}</span>}
                     </span>
-                </button>
+                </Button>
                 <span className="flex items-center gap-2 text-[13px]" title={seen?.health.why ?? (typeof now === 'string' ? now : undefined)}>
                     <span className={`size-2 shrink-0 rounded-full ${asked ? DOT[state.light] : `animate-pulse ${DOT.grey}`}`} />
                     <span className={`${NARROW_OFF} ${bad ? 'text-[var(--danger)]' : ''}`}>{asked ? state.says : ''}</span>
