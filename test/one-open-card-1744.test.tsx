@@ -78,7 +78,7 @@ const more = () => act(() => { q('[data-toast-more]')!.click(); });
 const later = () => act(() => { vi.advanceTimersByTime(REST_AT_MOST_MS + 100); });
 const button = (id: string, option: string) => q<HTMLButtonElement>(`[data-toast-id="${id}"] [data-approval-option="${option}"]`)!;
 /** The card in the corner: the one its stack, and its stack in the column, puts first. */
-const corner = () => all('[data-toast-open]').map((e) => e.getAttribute('data-toast-id'));
+const corner = () => all('[data-toast-corner]').map((e) => e.getAttribute('data-toast-id'));
 
 describe('one waiting card is open in a large page', () => {
     it('of three notices that wait, two are lines; one press opens another and folds the first', () => {
@@ -303,7 +303,7 @@ describe('what a person writes in a card', () => {
 describe('a card that is higher than its room', () => {
     const room = { high: 389, card: 499, line: 0 };
     const column = () => q('[data-toast-column]')!;
-    const top = () => Math.round(q('[data-toast-open]')!.getBoundingClientRect().top);
+    const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top);
     const byPerson = (to: number) => act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
@@ -313,7 +313,7 @@ describe('a card that is higher than its room', () => {
             const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
             const scrolled = this.closest<HTMLElement>('[data-toast-column]')?.scrollTop ?? 0;
             if (this.hasAttribute('data-toast-column')) return at(0, room.high);
-            if (this.closest('[data-toast-open]')) return at(room.high - room.card - scrolled, room.card);
+            if (this.closest('[data-toast-corner]')) return at(room.high - room.card - scrolled, room.card);
             // It stays at the top edge while the card behind it is scrolled.
             if (this.hasAttribute('data-urgent')) return at(0, room.line);
             return at(0, 0);

@@ -119,7 +119,7 @@ export function ToastFold({ id, title, needs = false, children }: { id: string; 
     }, [folded]);
     return (
         // The open one lies in the corner, what is more urgent right above it, then the other lines. The order is the column's (ToastColumn).
-        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-open': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? 'sticky top-0 z-10 -order-1' : ''}`}>
+        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-corner': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? 'sticky top-0 z-10 -order-1' : ''}`}>
             {folded ? (
                 <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={title} onClick={() => { pressed.current = true; onOpen(id); }}
                     className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border px-3 text-left text-[12px] shadow-lg ${urgent ? 'border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] font-semibold' : 'bg-[var(--bg-1)]'} ${urgent ? '' : needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>

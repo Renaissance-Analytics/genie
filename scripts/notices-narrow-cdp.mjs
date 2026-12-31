@@ -551,6 +551,9 @@ try {
         check('two-at-1440', now.cards.length === 1 && now.lines.length === 1 && waiting.includes(first) && waiting.includes(other), 'two that wait: one card and one line', now);
         const middleOf = (selector) => until(selector, () => page.evaluate((sel) => { const el = document.querySelector(sel); if (!el || el.disabled) return null; const b = el.getBoundingClientRect(); return b.width > 0 ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, selector));
         const mouse = (type, at) => page.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        // The turn whose command was allowed goes on; a new one asks again.
+        await page.evaluate((id) => window.genieTest.agents.restart(id, 'graceful').then((r) => JSON.stringify(r)), wren.id);
+        await until('the agent to run again', () => page.evaluate((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && !d.session.pendingApproval), wren.id), 60_000);
         const askNow = async (what) => {
             writeFileSync(join(tmpdir(), 'genie-stub-codex-command'), JSON.stringify({ owner: process.pid, command: what }));
             await page.evaluate((id) => window.genieTest.prompt(id, 'go on').then((r) => JSON.stringify(r)), wren.id);
