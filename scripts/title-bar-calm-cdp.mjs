@@ -15,6 +15,9 @@
  *   C3 in no frame of that did the line or the conversation under it move
  *   B5 a switch offer stands under the news in the panel; the news then says less, and Switch and Not now stay where they are
  *   B4 the panel's Switch now: vega goes on on Main, and in no frame did anything in the title bar move
+ *   E  the person switches while atlas has two helpers and a command at work (Tynn #1542): what holds its move is said whole in the Accounts
+ *      panel, in the agent's bar or its menu and in the chat's status line or its menu, with Move now a click away in each; no row comes and
+ *      nothing moves for it; Move now moves atlas and no other
  *   D  both accounts get long names: at 1440, 1000, 760 and 480 the title bar is as high and the page begins where it did, with and without an
  *      account that ran out and its Switch; every icon and button is whole, no part over another, and the window itself has nothing to scroll
  * Pictures of each at 1440 and 480, light and dark.
@@ -320,6 +323,84 @@ try {
     demand(await maybe('the offer gone', async () => !(await there(OFFER)) && /12%/.test((await text(CHIP)) ?? ''), 60_000), 'Main has room again, as before');
     await panel(false);
     for (const width of [1440, 480]) { await size(width); const b = await page.evaluate(BAR); check(`B4d-${width}`, b.says === null && b.height === bars[width].height && JSON.stringify(b.places) === JSON.stringify(bars[width].places), 'the title bar is as it was while they followed', { was: bars[width].places, now: b.places }); }
+
+    // E: a switch the person makes while atlas has helpers and a command at work.
+    const HOLDS = 'when its 2 helpers and its command are done', ROW = `${POP} [data-accounts-holds="${atlas.id}"]`, MENU = '[data-surface="agent"] [data-action="agent-more"]';
+    const switchTo = async (id) => { await panel(true); await click(`${POP} [data-account="${id}"] [data-action="account-switch"]`); await away(); };
+    await size(1440);
+    await until('its turn is over', () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') !== 'true', CHAT), 60_000);
+    await switchTo(AUX); await panel(false);
+    await say(atlas, 'U1643 start two helpers and a command');
+    demand(await maybe('atlas on Aux', async () => runsOf(atlas).at(-1) === auxDir, 90_000), `atlas is on Aux again: ${JSON.stringify(runsOf(atlas))}`);
+    demand(await maybe('they work', async () => (await text('[data-surface="agent"] [data-shells-count]')) === '3', 60_000), 'two helpers and a command of atlas are at work');
+    await until('its turn is over', () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') !== 'true', CHAT), 60_000);
+    /** Its page, with the chat beside it or folded away: where the bar's end and the page under it are. */
+    const pageIn = async (width) => {
+        await size(width);
+        if (await page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-place') === 'over', CHAT)) { await click(`${CHAT} [aria-label="Close chat"]`); await sleep(500); }
+        await away(); await page.evaluate(AT_REST);
+        return page.evaluate((menu) => { const y = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? [r.left, r.top].map(Math.round).join() : null; }; return { bar: document.querySelector('[data-title-bar]').getBoundingClientRect().height, body: y('[data-surface="agent"] [data-view-body]'), views: y('[data-surface="agent"] [data-agent-subviews]'), more: y(menu) }; }, MENU);
+    };
+    const chatWas = {}, pageWas = {}, ran = runsOf(atlas).length, others = runsOf(vega).length;
+    for (const width of [1440, 480]) { pageWas[width] = await pageIn(width); await chatIn(width); chatWas[width] = await page.evaluate(TOP, CHAT); }
+    await size(1440);
+    await switchTo(MAIN);
+    /** Whether all of its words show, and a click reaches its button. */
+    const REACH = (box, press) => {
+        const el = document.querySelector(box), b = el?.querySelector(press) ?? document.querySelector(press); if (!el || !b) return null;
+        b.scrollIntoView({ block: 'nearest' });
+        const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { words: el.textContent, whole: el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth, press: b.textContent,
+            // The words beside or over the button, line by line: none lies under it.
+            clear: [...el.querySelectorAll('span')].filter((s) => !b.contains(s) && s.textContent.trim() && !s.querySelector('span')).every((s) => { const line = document.createRange(); line.selectNodeContents(s); return s.scrollWidth <= s.clientWidth + 1 && [...line.getClientRects()].every((q) => q.right <= r.left || q.left >= r.right || q.bottom <= r.top || q.top >= r.bottom); }), reached: Boolean(hit) && (hit === b || b.contains(hit)) && r.left >= 0 && r.right <= innerWidth };
+    };
+    demand(await maybe('it is held', () => there(ROW), 30_000), 'the panel names atlas');
+    await pictures('09-held-panel', async (width) => {
+        await panel(false); await panel(true);
+        const seen = await page.evaluate(REACH, ROW, '[data-action="move-held"]');
+        check(`E1-${width}`, seen?.words === `atlas switches to Main ${HOLDS}Move now` && seen.whole && seen.clear && seen.reached, 'the panel says whole what holds it, with Move now where a click reaches it and over none of the words', seen);
+    });
+    await panel(false);
+    for (const width of [1440, 480]) {
+        const at = await pageIn(width);
+        check(`E2a-${width}`, JSON.stringify(at) === JSON.stringify(pageWas[width]), 'the title bar, the agent view, its views and its menu button are where they were', { was: pageWas[width], now: at });
+        for (const l of ['light', 'dark']) { await theme(l); await shot(`10-held-page-${width}-${l}`); }
+        await theme('light');
+        await click(MENU); await until('its menu', () => there('[data-menu-move-held]'), 10_000); await sleep(400);
+        const seen = await page.evaluate(REACH, '[data-menu-account]', '[data-menu-move-held]');
+        check(`E2b-${width}`, seen?.words === `Switching to Main ${HOLDS}` && seen.whole && seen.reached, 'its menu says whole what holds it, with Move now under it', seen);
+        for (const l of ['light', 'dark']) { await theme(l); await shot(`11-held-menu-${width}-${l}`); }
+        await theme('light');
+        for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await until('its menu closed', async () => !(await there('[data-menu-move-held]')), 10_000);
+    }
+    // A bar with room for them has the words and the button itself.
+    await pageIn(1920);
+    const wide = await page.evaluate(REACH, '[data-surface="agent"] [data-account-line]', '[data-action="move-held"]');
+    check('E2c', wide?.words === `Switching to Main ${HOLDS}Move now` && wide.whole && wide.reached, 'in a wide window the bar itself says it, with Move now beside it', wide);
+    await shot('12-held-page-1920-light');
+    await chatPictures('13-held-chat', (width, t) => {
+        const was = chatWas[width];
+        check(`E3a-${width}`, t?.second === null && t.says.at(-1) === `· switching to Main ${HOLDS}` && (t.why ?? '').includes(HOLDS), 'the chat says it in its status line, with no second line, and whole in the tooltip', t);
+        check(`E3b-${width}`, t?.oneLine && t.line.height === was.line.height && t.under === was.under && t.log === was.log, 'the line is as high as before, and the conversation begins where it did', { was: [was.line, was.under, was.log], now: [t?.line, t?.under, t?.log] });
+        check(`E3c-${width}`, t?.buttons.map((b) => b.is).join() === (width === 480 ? 'chat-more' : 'move-held') && t.buttons.every((b) => b.whole), width === 480 ? 'its menu is whole, where a click reaches it' : 'Move now is whole, where a click reaches it', t?.buttons);
+    });
+    await chatIn(480);
+    demand(await page.evaluate(HOLD, 'held', [`${CHAT} [data-chat-context]`, `${CHAT} [data-chat-frame]`]), 'the top of the chat is watched');
+    await click(`${CHAT} [data-action="chat-more"]`); await until('its menu', () => there('[data-menu-move-held]'), 10_000); await sleep(400);
+    const inChat = await page.evaluate(REACH, '[data-menu-account]', '[data-menu-move-held]');
+    check('E4a', (inChat?.words ?? '').includes(HOLDS) && inChat.whole && inChat.reached, 'its menu says whole what holds it, with Move now under it', inChat);
+    for (const l of ['light', 'dark']) { await theme(l); await shot(`14-held-chat-menu-480-${l}`); }
+    await theme('light');
+    check('E4b', runsOf(atlas).length === ran && runsOf(vega).length === others, 'until then nothing was started again', { atlas: runsOf(atlas), vega: runsOf(vega) });
+    await click('[data-menu-move-held]'); await away();
+    const moves = await maybe('atlas on Main', async () => runsOf(atlas).length > ran && runsOf(atlas).at(-1) === null, 60_000);
+    check('E4c', moves && runsOf(vega).length === others, 'Move now there: atlas goes on on Main, and vega is not touched', { atlas: runsOf(atlas), vega: runsOf(vega) });
+    const ends = await maybe('its line', async () => { const t = await page.evaluate(TOP, CHAT); return t?.says.at(-1) === '· on Main' ? t : null; }, 60_000);
+    await sleep(1_000);
+    const heldMove = await page.evaluate(HELD, 'held');
+    check('E4d', ends !== null && heldMove.frames > 20 && heldMove.gone === 0 && heldMove.moved.length === 0, 'and in no frame did its status line or the conversation under it move', { ...heldMove, now: ends });
+    await size(1440);
 
     // D: names as people give them. How many rows the title bar has is the window's width alone.
     const rename = async (id, label) => { const r = await page.evaluate((i, l) => window.genieTest.accountsAct({ kind: 'rename', id: i, label: l }), id, label); demand(r?.ok === true, `${label}: ${JSON.stringify(r)}`); };

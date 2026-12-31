@@ -18,8 +18,8 @@ import { confinePathSync } from './workspace-confine.js';
  *   Genie) shares no turn with it; what is left open to them is the instant between that last read and the move.
  */
 export class LeftAlone extends Error {
-    /** `why` reads after the file's name. */
-    constructor(readonly file: string, readonly why: string) { super(`${basename(file)} ${why}. Genie left it as it is.`); }
+    /** `why` reads after the file's name. `stays`: it is the file itself, so the same again ends the same. */
+    constructor(readonly file: string, readonly why: string, readonly stays = false) { super(`${basename(file)} ${why}. Genie left it as it is.`); }
 }
 /** Somebody else changed it since it was read. */
 export class ChangedMeanwhile extends LeftAlone {
@@ -87,7 +87,8 @@ export async function bytesOf(path: string): Promise<Buffer | null> {
                 await new Promise<void>((done) => { setTimeout(done, HELD_DELAYS_MS[attempt]!); });
                 continue;
             }
-            throw new LeftAlone(path, code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false) ? 'is not a file' : couldNotBe('read', path, error));
+            if (code === 'EISDIR' || await stat(path).then((s) => s.isDirectory(), () => false)) throw new LeftAlone(path, 'is not a file', true);
+            throw new LeftAlone(path, couldNotBe('read', path, error));
         }
     }
 }
@@ -95,8 +96,8 @@ export async function bytesOf(path: string): Promise<Buffer | null> {
 /** Its text with the mark at its start, if it has one. */
 function textOf(path: string, bytes: Buffer): string {
     let text: string;
-    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new LeftAlone(path, 'is not UTF-8 text'); }
-    if (text.includes(String.fromCharCode(0))) throw new LeftAlone(path, 'is not UTF-8 text');
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new LeftAlone(path, 'is not UTF-8 text', true); }
+    if (text.includes(String.fromCharCode(0))) throw new LeftAlone(path, 'is not UTF-8 text', true);
     return text;
 }
 

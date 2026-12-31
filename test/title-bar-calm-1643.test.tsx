@@ -139,6 +139,7 @@ describe('no account has room', () => {
 describe('the chat says once that its agent still switches', () => {
     const WHY = 'Back on Account 1: its 5-hour limit has reset.', TOLD: ActiveOutView = { words: `${WHY} This agent follows when it is quiet.`, moveNow: true };
     const MOVES = { label: 'Account 2', movesTo: 'Account 1', whenQuiet: true as const }, BUSY = { text: 'Working · Plan 3/18 · Write the words down', tone: 'ok' as const };
+    const HELD = { label: 'Account 2', movesTo: 'Account 1', holds: { helpers: 2, commands: 1, until: null } };
     const onNow = vi.fn(async () => ({ ok: true })), onStop = vi.fn(async () => ({ ok: true }));
     const chat = async (more: Partial<ChatThread>, { width = 520, stop = true }: { width?: number; stop?: boolean } = {}) => {
         onNow.mockClear();
@@ -158,6 +159,34 @@ describe('the chat says once that its agent still switches', () => {
     it('with its next work: no second one either, and nothing to press', async () => {
         await chat({ context: { text: 'Idle', tone: 'muted' }, account: { label: 'Account 2', movesTo: 'Account 1', withWork: true } }, { stop: false });
         expect([row(), at('[data-chat-account]')!.textContent, line().querySelectorAll('button').length]).toEqual([null, '· switching to Account 1 with its next work', 0]);
+    });
+
+    it('one whose helpers hold its move (Tynn #1542): in the status line as well, with Move now, and whole in the tooltip', async () => {
+        await chat({ account: HELD });
+        expect(row()).toBeNull();
+        expect(at('[data-chat-account]')!.textContent).toBe('· switching to Account 1 when its 2 helpers and its command are done');
+        expect(at('[data-chat-account]')!.title).toContain('Switching to Account 1 when its 2 helpers and its command are done.');
+        expect(host.textContent!.match(/when its 2 helpers/g)).toHaveLength(1);
+        expect([...line().querySelectorAll('button')].map((b) => [b.dataset.action, b.textContent])).toEqual([['move-held', 'Move now'], ['stop-turn', 'Stop this turn']]);
+        await press(at('[data-action="move-held"]')!);
+        expect(onNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('in a narrow chat Move now is in the menu of that line, under what holds it, whole', async () => {
+        await chat({ account: HELD }, { width: 380 });
+        expect([...line().querySelectorAll('button')].map((b) => b.dataset.action)).toEqual(['chat-more', 'stop-turn']);
+        await press(at('[data-action="chat-more"]')!);
+        expect(document.querySelector('[data-menu-account]')!.textContent).toBe('Switching to Account 1 when its 2 helpers and its command are done.');
+        await press([...document.querySelectorAll('[data-menu-move-held]')].at(-1)!);
+        expect(onNow).toHaveBeenCalledTimes(1);
+    });
+
+    it('its line is as high as any other, and one that stays or restarts already has no Move now', async () => {
+        await chat({ account: { label: 'Account 2' } });
+        const before = line().className;
+        await chat({ account: HELD });
+        expect(line().className).toBe(before);
+        for (const over of [{ stays: 'it is signed out' }, { restarting: true as const }]) { await chat({ account: { ...HELD, ...over } }); expect(at('[data-action="move-held"]')).toBeNull(); }
     });
 
     it('nor for any other line that only informs', async () => {

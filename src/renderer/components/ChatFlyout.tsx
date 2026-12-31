@@ -1,6 +1,7 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { accountLine, type MoveAfter } from '../../core/account-move.js';
+import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
 import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
@@ -94,7 +95,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
     agentId: string;
@@ -724,7 +725,9 @@ function ChatFlyoutBody({
     const elsewhereId = scope?.kind === 'elsewhere' ? scope.workspaceId : null;
     const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
     /** Said in the status line, once (Tynn #1643): a line of its own is for what asks something, or says that the agent waits for room. */
-    const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
+    /** Its helpers or its commands hold the move (Tynn #1542). */
+    const held = thread?.account?.holds !== undefined && thread.account.stays === undefined && thread.account.restarting !== true;
+    const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : held ? `${accountLine(thread!.account!).words}.` : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
     const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
     /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
     const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
@@ -898,7 +901,7 @@ function ChatFlyoutBody({
                             </span>
                         </span>
                     ) : contextWords}
-                    {switchNow ? <span className="ml-auto flex shrink-0 items-center"><ChatSwitchNow of={thread?.agentId ?? ''} words={switchNow.words} chatWidth={width} run={switchNow.run} /></span> : null}
+                    {switchNow ? <span {...(held ? { 'data-chat-account-holds': '' } : {})} className="ml-auto flex shrink-0 items-center"><ChatSwitchNow of={thread?.agentId ?? ''} held={held} words={switchNow.words} chatWidth={width} run={switchNow.run} /></span> : null}
                     {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className={switchNow ? '' : 'ml-auto'} /> : switchNow ? <TurnStopPlace /> : null}
                     {onProviderLogin ? (
                         <HostButton action="agent.sign-in" of={thread?.agentId ?? ''} size="xs" labelClassName="contents"

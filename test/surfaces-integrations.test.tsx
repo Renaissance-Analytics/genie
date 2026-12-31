@@ -6,8 +6,7 @@ import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
 import { githubCapabilities, signedOutGithubView, type GithubInstallation, type GithubView } from '../src/core/github.js';
 
 /**
- * INTEGRATIONS IN SETTINGS → WORKSTATION (§6.9). Tynn is optional: signed out shows the sign-in with
- * every gated row still listed and annotated; signed in shows Sign out. GitHub is Genie 1's sign-in and the REAL status
+ * INTEGRATIONS IN SETTINGS → WORKSTATION (§6.9). Tynn is optional: signed out shows the sign-in; signed in shows Sign out. GitHub is Genie 1's sign-in and the REAL status
  * GitHub reports (beta.33 item 25) — no longer two steps the person ticks. A workspace's
  * config sync lives in that workspace's Settings (test/workspace-agent-files.test.tsx); this section points there.
  */
@@ -16,7 +15,7 @@ const integrations: NonNullable<FeatureData['integrations']> = {
     tynnSignedIn: false,
     tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null },
     github: signedOutGithubView(null),
-    gated: [{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true, enabled: false, note: 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }],
+    gated: [],
     lastSync: null,
     mcp: { url: null, verified: null },
 };
@@ -25,20 +24,16 @@ const render = (i: FeatureData['integrations'], section: SectionId = 'tynn') =>
     renderToStaticMarkup(<SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values: {} }, remote: null, integrations: i }} onAction={() => {}} onNavigate={() => {}} section={section} workspaces={[{ id: 'tynn', path: '/w/tynn' }]} />);
 
 describe('Integrations', () => {
-    it('null draws a skeleton; signed out of Tynn shows the sign-in and the gated row ANNOTATED, not dropped', () => {
+    it('null draws a skeleton; signed out of Tynn shows the sign-in', () => {
         expect(render(null)).toContain('data-integrations');
         const html = render(integrations);
         expect(html).toContain('data-action="tynn-sign-in"');
-        expect(html).toContain('data-gated="tynn-sync"');
-        expect(html).toMatch(/Sign in to Tynn to use this/);
         expect(html).not.toMatch(/>Sign out</);
     });
 
-    it('signed in: Sign out, and the gated row enabled with no annotation', () => {
-        const html = render({ ...integrations, tynnSignedIn: true, tynn: { ...integrations.tynn, user: { name: 'Ada', email: 'ada@example.com' } }, gated: [{ ...integrations.gated[0]!, enabled: true, note: null, route: null }] });
+    it('signed in: Sign out', () => {
+        const html = render({ ...integrations, tynnSignedIn: true, tynn: { ...integrations.tynn, user: { name: 'Ada', email: 'ada@example.com' } } });
         expect(html).toMatch(/>Sign out</);
-        expect(html).not.toMatch(/Sign in to Tynn to use this/);
-        expect(html).toContain('data-gated-enabled="true"');
     });
 
     it('Tynn signs in the way Genie 1 did: a browser button, the host shown, a code to paste — and NO token field', () => {

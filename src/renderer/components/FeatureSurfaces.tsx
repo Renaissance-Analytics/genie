@@ -41,7 +41,8 @@ import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { refusalKey, usePutAway } from '../put-away.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, liesOverPage, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
-import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
+import { SIGNS_IN_BY_ITSELF } from '../../core/cloud-machine.js';
+import { hasEffect, NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
 import { ALERT_KINDS, SOUND_GROUPS, isAlertSoundKey, previewSound, type AlertKind } from '../../core/alerts.js';
 import { playPreviewSound } from '../alert-sound.js';
@@ -72,6 +73,7 @@ import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
 import { FormOfEach, useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
+import { ToolsSettingLine } from './ToolsSettingLine.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
 import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type RowActions, type SiteGuest } from './hosting-rows.js';
 import { LostEdits } from './LostEdits.js';
@@ -2501,11 +2503,16 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
 
 export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
     const values = data.settings.values;
+    // A cloud workstation (Tynn #1635): what has no effect there is not shown.
+    const cloud = data.remote?.alwaysOn === true;
     // Who has access is this machine's own (Tynn #1292): a window that shows another machine has no such page.
     const active: SectionId = section === 'access' && !access ? 'remote' : section ?? 'general';
     // SEARCH across every page (§6.9). Transient view state: a query is not a place, so it is not in the route.
     const [q, setQ] = useState(query ?? '');
-    const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null) : null;
+    const results = q.trim() ? searchSettings(q.trim()).filter((def) => sectionOf(def.key) !== null && hasEffect(def.key, cloud)) : null;
+    const toolsLine = <ToolsSettingLine />;
+    // Looked for by the word a person has for it, though no setting here has that name.
+    const asksForTools = q.trim().length > 3 && 'approval gates approvals permissions'.includes(q.trim().toLowerCase());
     const row = (def: SettingDef) => (
         <li key={def.key} data-setting={def.key} className={`${SETTING_ROW} gap-x-4 py-2.5`}>
             <div className={SETTING_WORDS}>
@@ -2520,7 +2527,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
     // The settings a page draws as rows: its keys, in the registry's order. Internal (`hidden`) keys and the alert sounds
     // have their own blocks.
     const rows = (s: SectionId) => {
-        const defs = SETTINGS.filter((def) => sectionOf(def.key) === s && !def.hidden && !isAlertSoundKey(def.key) && !NEW_PROJECT_DEFAULTS.includes(def.key));
+        const defs = SETTINGS.filter((def) => sectionOf(def.key) === s && hasEffect(def.key, cloud) && !def.hidden && !isAlertSoundKey(def.key) && !NEW_PROJECT_DEFAULTS.includes(def.key));
         return defs.length === 0 ? null : <ul className="divide-y divide-[var(--border-1)]" data-skeleton={values === null ? '' : undefined}>{defs.map(row)}</ul>;
     };
     // General's "Defaults for new projects": Primary workspace's own row, then the env file name (Genie 1's pair).
@@ -2563,8 +2570,9 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     {/* One that may only look reads every value, and changes none (Tynn #1265); the menu and the search stay. */}
                     <OnlyLookLine className="px-6 pt-4" />
                     <LookOff>
+                    {results !== null && asksForTools ? <div className="px-6">{toolsLine}</div> : null}
                     {results !== null ? (
-                        results.length === 0 ? (
+                        results.length === 0 ? asksForTools ? null : (
                             <p className="px-6 py-4 text-sm text-[var(--fg-3)]">No setting matches “{q.trim()}”.</p>
                         ) : (
                             <ul data-settings-results className="divide-y divide-[var(--border-1)] px-6" data-skeleton={values === null ? '' : undefined}>
@@ -2595,7 +2603,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                         <PrimaryWorkspaceRow value={values === null ? null : typeof values['primary_workspace'] === 'string' ? (values['primary_workspace'] as string) : ''} onAction={onAction} />
                                         <ul className="divide-y divide-[var(--border-1)] border-t border-[var(--border-1)]" data-skeleton={values === null ? '' : undefined}>{newProjectRows.map(row)}</ul>
                                     </SetSection>
-                                    <SetSection title="Startup and focus" desc="What Genie does when it starts, and Do not disturb.">{rows('general')}</SetSection>
+                                    <SetSection {...(cloud ? { title: 'Focus and history', desc: 'Do not disturb, and what Genie keeps and watches.' } : { title: 'Startup and focus', desc: 'What Genie does when it starts, and Do not disturb.' })}>{rows('general')}</SetSection>
                                     <LicenceRow />
                                 </>
                             ) : null}
@@ -2609,10 +2617,10 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             ) : null}
                             {active === 'keyboard' ? <GenieHotkeys values={values} onAction={onAction} /> : null}
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
-                            {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
+                            {active === 'tynn' ? <SetSection title="Tynn" desc={cloud ? 'The Tynn account this workstation works for, with its projects and IssueWatch.' : 'Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out.'} data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} bySelf={cloud} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
-                            {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
+                            {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}{toolsLine}</SetSection> : null}
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (
                                 <>
@@ -3182,8 +3190,8 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
 }
 
 /**
- * INTEGRATIONS (§6.9). Tynn is OPTIONAL: signed out shows the sign-in and every Tynn-gated row still
- * listed, annotated with the route; signed in shows Sign out. GitHub is its own card (GithubBlock). A workspace's agent files — their status and its Sync now — are in that workspace's own Settings; this
+ * INTEGRATIONS (§6.9). Tynn is OPTIONAL: signed out shows the sign-in;
+ * signed in shows Sign out. GitHub is its own card (GithubBlock). A workspace's agent files — their status and its Sync now — are in that workspace's own Settings; this
  * section says so (the owner, 2026-10-13: a picker here, above Genie start's record of every workspace, read as
  * "I chose one workspace but it updated all workspaces").
  */
@@ -3192,7 +3200,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
  * One button opens Tynn in the browser; the host is shown; the code comes back by itself (genie://) or is pasted. The
  * link stays on screen for a machine without a browser. There is no token to type. Signed in: who, and Sign out.
  */
-function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction'] }) {
+function TynnSignIn({ tynn, onAction, bySelf }: { tynn: NonNullable<FeatureData['integrations']>['tynn']; onAction: SurfaceProps['onAction']; bySelf: boolean }) {
     // Copied through main's clipboard, and it says whether it landed (CopyText).
     const link = useCopyText();
     const tooOldView = useContext(TynnTooOldContext);
@@ -3208,11 +3216,13 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
             ) : tynn.user ? (
                 <div className="flex items-center gap-2">
                     <span className="flex-1">Signed in as <strong>{tynn.user.name}</strong> <span className="text-[var(--fg-3)]">{tynn.user.email}</span></span>
-                    <ActButton type="button" data-action="tynn-sign-out" variant="ghost" size="sm" ask={{ kind: 'integrations.tynnSignOut' }} onAction={onAction}>Sign out</ActButton>
+                    {bySelf ? null : <ActButton type="button" data-action="tynn-sign-out" variant="ghost" size="sm" ask={{ kind: 'integrations.tynnSignOut' }} onAction={onAction}>Sign out</ActButton>}
                 </div>
+            ) : bySelf ? (
+                <span>Not signed in to Tynn.</span>
             ) : (
                 <>
-                    <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
+                    <span className="text-[var(--fg-3)]">Sign in to see your Tynn projects and issues here, and to reach your other computers.</span>
                     <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
                     {tynn.signInUrl ? (
                         <div data-tynn-sign-in-url={tynn.signInUrl} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2.5">
@@ -3230,6 +3240,7 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
                     </ActForm>
                 </>
             )}
+            {bySelf ? <span data-tynn-by-itself="" className="text-xs text-[var(--fg-3)]">{SIGNS_IN_BY_ITSELF}</span> : null}
             {tynn.message ? <span data-tynn-message="" className="text-xs text-[var(--danger)]">{tynn.message}</span> : null}
         </div>
     );
@@ -3298,23 +3309,16 @@ function McpServerBlock({ integrations, onAction }: { integrations: FeatureData[
 }
 
 /**
- * TYNN — the sign-in card (Genie 1's) and the rows Tynn gates. Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
+ * TYNN — the sign-in card (Genie 1's). Tynn is tynn.ai (core/tynn.ts TYNN_HOST): there is no
  * host to change (the owner, 2026-10-21: "tynn is not a changeable host").
  */
-export function TynnBlock({ integrations, onAction }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction'] }) {
+/** `bySelf`: a cloud workstation signs in by itself, so nobody signs it in or out here (Tynn #1635). */
+export function TynnBlock({ integrations, onAction, bySelf = false }: { integrations: FeatureData['integrations']; onAction: SurfaceProps['onAction']; bySelf?: boolean }) {
     if (integrations === null) return <div data-integrations=""><Skeletons rows={2} /></div>;
     return (
         <div data-integrations="" className="flex flex-col gap-2">
             {integrations.keyringNotice ? <p data-keyring-notice="" role="status" className="text-xs text-[var(--fg-2)]">{integrations.keyringNotice}</p> : null}
-            {integrations.keyring && !integrations.tynn.user ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <TynnSignIn tynn={integrations.tynn} onAction={onAction} />}
-                        <ul className="mt-2 divide-y divide-[var(--border-1)]">
-                            {integrations.gated.map((row) => (
-                                <li key={row.id} data-gated={row.id} data-gated-enabled={row.enabled ? 'true' : 'false'} className="flex items-center gap-3 py-1.5 text-sm">
-                                    <span className={row.enabled ? '' : 'text-[var(--fg-3)]'}>{row.label}</span>
-                                    {row.note ? <span className="text-xs text-[var(--fg-3)]">{row.note}</span> : null}
-                                </li>
-                            ))}
-                        </ul>
+            {integrations.keyring && !integrations.tynn.user ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <TynnSignIn tynn={integrations.tynn} onAction={onAction} bySelf={bySelf} />}
         </div>
     );
 }
