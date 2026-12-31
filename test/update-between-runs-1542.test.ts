@@ -14,6 +14,7 @@ import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host
 import { sessionHostPort } from '../src/main/agent-ops-host-port.js';
 import { ComesBack } from '../src/main/comes-back.js';
 import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
+import { SETTING_CUT } from '../src/core/shell-lines.js';
 import { SessionHost } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 import { stopToStartAgain, trustRestart } from '../src/main/trust-restart.js';
@@ -241,6 +242,21 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         await wait(100);
         await g.ends();
         expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+    });
+
+    it('ended for a new tool setting in the middle of its turn, and the update is called off: it is told once that its turn was cut', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        WAYS['a new tool setting that ended its session']!.go(g);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(300);
+        g.drain.release();
+        await expect.poll(() => { g.of(atlas.id)[1]?.events.onTurnEnd?.(END); return times(SETTING_CUT, g.all()); }, { timeout: 10_000 }).toBe(1);
+        for (let n = 0; n < 5; n += 1) { g.last().events.onTurnEnd?.(END); await wait(100); }
+        expect([g.of(atlas.id).length, times(SETTING_CUT, g.all()), times('GO ON', g.all())]).toEqual([2, 1, 0]);
     });
 
     it.each(['goes on', 'is called off'] as const)('ended for a new tool setting, and the person stops it while an update waits that %s: it does not come back', async (how) => {
