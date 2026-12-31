@@ -26,7 +26,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -64,7 +64,7 @@ for (const folder of [runtime, data, temp, workspace, join(root, 'program-data')
 writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'sample-project', repos: [{ name: 'sample-project', slug: 'host', path: '.' }], tynn: { projectId: PROJECT } }, null, 2));
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'sample', path: workspace }]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(NAMES.map((name) => ({ id: AGENTS[name], workspaceId: 'sample', provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' }))));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', [WHATS_NEW_SEEN]: appVersion(ROOT) }));
+seedSettings(genieHome, { theme: 'dark', default_agent: 'codex' });
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
 // The stub writes here which MCP servers each start was really given (its record mode).

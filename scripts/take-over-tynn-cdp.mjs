@@ -26,7 +26,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -90,7 +90,7 @@ writeFileSync(join(workspace, '.mcp.json'), OWN);
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'orbitapi', path: workspace }]));
 const agent = (id, name) => ({ id, workspaceId: 'orbitapi', provider: 'claude', name, instructions: APART ? `.agents/${name}/AGENT.md` : null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' });
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify([agent(ATLAS, 'atlas'), agent(BEACON, 'beacon')]));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', [WHATS_NEW_SEEN]: appVersion(ROOT) }));
+seedSettings(genieHome, { theme: 'dark' });
 
 // The stand-in CLI: as a terminal program it writes down what it was started with and stays; anything else is the usual stub's.
 const stub = join(root, 'claude.mjs');
