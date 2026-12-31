@@ -156,8 +156,17 @@ export interface ActivityEvent {
 
 export interface ActivityDayLine { readonly type: 'day'; readonly key: string; readonly label: string }
 
-/** `workspace`: `all`, a workspace's id, or {@link MACHINE} for what belongs to none. */
-export interface ActivityFilter { readonly kind: ActivityKind; readonly workspace: string }
+export interface ActivityFilter {
+    readonly kind: ActivityKind;
+    /** `all`, a workspace's id, or {@link MACHINE} for what belongs to none. */
+    readonly workspace: string;
+    /** What needs the person above the rest, under a line of its own. It hides nothing. */
+    readonly needsFirst?: boolean | undefined;
+    /** Leave out what was seen. */
+    readonly unseenOnly?: boolean | undefined;
+    /** Only the rows that hold each of these words, anywhere in what they show. */
+    readonly text?: string | undefined;
+}
 
 /** The workspace filter's entry for what belongs to no workspace. */
 export const MACHINE = 'machine';
@@ -165,7 +174,7 @@ export const MACHINE_NAME = 'This workstation';
 
 export interface ActivityViewModel {
     readonly items: readonly (ActivityEvent | ActivityDayLine)[];
-    /** Events per chip, of the workspace filtered to. */
+    /** Events per chip, of the workspace filtered to: how many it would show, so of what is unseen or searched for only, when that is on. */
     readonly counts: Record<ActivityKind, number>;
     /**
      * The workspace filter's entries: each workspace with events, by name, in the order of its newest; the machine last. The one
@@ -176,7 +185,12 @@ export interface ActivityViewModel {
     readonly total: number;
     readonly fresh: number;
     readonly needs: number;
+    /** Anything on the list at all, whatever the filter leaves out. */
+    readonly any: boolean;
 }
+
+/** The line over what needs the person, with `needsFirst`. */
+export const NEEDS_LINE = 'Needs you';
 
 const placeOf = (cue: SoundCue): string => cue.workspaceId ?? MACHINE;
 const subjectKey = (cue: SoundCue, subject: string): string => (cue.agentId ? `agent:${cue.agentId}` : cue.workspaceId ? `workspace:${cue.workspaceId}` : `machine:${subject}`);
@@ -184,11 +198,29 @@ const subjectKey = (cue: SoundCue, subject: string): string => (cue.agentId ? `a
 /** What is on the person's Activity list: all but what they cleared (Tynn #1481). */
 const listed = (cues: SoundCues): SoundCues => cues.filter((c) => c.cleared !== true);
 
-/** The tab's rows and totals for `filter`: newest first, a day line wherever the day changes (none for today at the top). */
+const placeName = (cue: SoundCue, names: CueNames): string => (cue.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(cue.workspaceId, names));
+
+/** Everything a row says, and what its alerts are about: what Search looks through. */
+function wordsOf(cue: SoundCue, names: CueNames): string {
+    const { step, text } = activityContext(cue);
+    return [cueSubject(cue, names), placeName(cue, names), eventOf(cue), cue.what, step, text, ...(cue.about ?? []).flatMap((a) => [a.title, a.repo, a.ref])].filter(Boolean).join(' ').toLowerCase();
+}
+
+/**
+ * The tab's rows and totals for `filter`: newest first, a day line wherever the day changes (none for today at the top); with
+ * `needsFirst`, what needs the person before all of it.
+ */
 export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now: number; names?: CueNames | undefined; waiting?: Waiting | undefined }): ActivityViewModel {
-    const cues = listed(log);
+    const list = listed(log);
     const names = ctx.names ?? {};
     const waiting = ctx.waiting ?? null;
+    const wanted = (filter.text ?? '').toLowerCase().split(' ').filter(Boolean);
+    const cues = list.filter((c) => {
+        if (filter.unseenOnly && c.seen) return false;
+        if (wanted.length === 0) return true;
+        const words = wordsOf(c, names);
+        return wanted.every((w) => words.includes(w));
+    });
     const inPlace = filter.workspace === 'all' ? [...cues] : cues.filter((c) => placeOf(c) === filter.workspace);
     const counts: Record<ActivityKind, number> = { all: inPlace.length, replies: 0, plans: 0, flows: 0, questions: 0, alerts: 0 };
     for (const c of inPlace) { const g = GROUP[c.kind]; if (g) counts[g] += 1; }
@@ -201,11 +233,13 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
         if (!run) return;
         const newest = run.cues[0]!;
         const needs = run.cues.map((c) => activityNeeds(c, waiting)).find((n) => n !== null) ?? null;
-        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: eventOf(newest), workspaceId: newest.workspaceId, workspace: newest.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(newest.workspaceId, names), needs });
+        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: eventOf(newest), workspaceId: newest.workspaceId, workspace: placeName(newest, names), needs });
         run = null;
     };
-    for (const cue of shown) {
-        const label = activityDay(cue.at, ctx.now);
+    const first = filter.needsFirst ? shown.filter((c) => activityNeeds(c, waiting) !== null) : [];
+    const up = new Set(first);
+    for (const cue of [...first, ...shown.filter((c) => !up.has(c))]) {
+        const label = up.has(cue) ? NEEDS_LINE : activityDay(cue.at, ctx.now);
         if (label !== day) {
             close();
             if (day !== null || label !== 'Today') items.push({ type: 'day', key: `day:${label}`, label });
@@ -224,7 +258,9 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
     close();
 
     const byPlace = new Map<string, number>();
-    for (const c of [...cues].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + 1);
+    // Every workspace of the list, also one the other filters leave nothing of: the choice does not shrink while someone types.
+    const kept = new Set(cues);
+    for (const c of [...list].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + (kept.has(c) ? 1 : 0));
     if (filter.workspace !== 'all' && !byPlace.has(filter.workspace)) byPlace.set(filter.workspace, 0);
     const workspaces = [...byPlace].filter(([id]) => id !== MACHINE).map(([id, count]) => ({ id, name: cueWorkspaceName(id, names), count }));
     if (byPlace.has(MACHINE)) workspaces.push({ id: MACHINE, name: MACHINE_NAME, count: byPlace.get(MACHINE)! });
@@ -234,6 +270,7 @@ export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now:
         total: shown.length,
         fresh: shown.filter((c) => !c.seen).length,
         needs: needsCount(shown, waiting),
+        any: list.length > 0,
     };
 }
 
