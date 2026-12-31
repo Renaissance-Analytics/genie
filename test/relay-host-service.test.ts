@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { genieCatalog, RELAY_HOST_ELEMENT } from '../src/main/genie-catalog.js';
 import { RelayHostService, type RelayHostServicePorts } from '../src/main/relay-host-service.js';
-import type { RelayHostStatus } from '../src/main/tynn-network.js';
+import { startRelayHost, type RelayHostStatus } from '../src/main/tynn-network.js';
 
 /*
  * THIS MACHINE ON THE TYNN RELAY, AS A HOST, IS GENIE-HOST'S (Tynn #410, host split P5d.3). Its registration with Tynn, the
@@ -81,6 +81,25 @@ describe('the relay host, in genie-host, with no window', () => {
         await Promise.all([r.service.register(), r.service.apply(), r.service.call('start', [])]);
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(r.calls).toEqual(['start ws_me']);
+    });
+
+    it.each([['remote access is switched off', 'enabled'], ['this machine is signed out', 'signedIn']] as const)('a link that cannot be started is started again by itself, and no more once %s', async (_when, what) => {
+        let tries = 0;
+        const r = rig({ start: ({ workstationId, fingerprint, onStatus }) => startRelayHost({
+            signedInHere: () => 'user_1', workstationId, fingerprint, onStatus, sign: (d) => d,
+            ports: { ticket: async () => ({ ticket: 't1', relayEndpoint: 'wss://relay.example.com' }), keys: async () => [], introspect: async () => false },
+            socket: () => { throw new Error('not dialled'); },
+            attach: () => { tries += 1; throw new Error('nothing here to attach it to'); },
+            ticketRetry: { minMs: 10, maxMs: 10 },
+        }) });
+        await r.service.register();
+        await vi.waitFor(() => expect(tries, 'CONTROL: it is started again').toBeGreaterThan(2));
+        expect(r.service.status().relay).toEqual({ state: 'unavailable', reason: 'nothing here to attach it to' });
+        r.s[what] = false;
+        await (what === 'enabled' ? r.service.apply() : r.service.register());
+        const then = tries;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect([tries, r.service.status().relay]).toEqual([then, { state: 'off' }]);
     });
 
     it('it can let people in before Tynn answers: the registration starts the link; with remote access off nothing does', async () => {
