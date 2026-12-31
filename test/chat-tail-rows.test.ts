@@ -126,6 +126,7 @@ describe('what an update reads', () => {
         ['works', { turnState: 'working' }, []],
         ['is between turns', { turnState: 'idle' }, []],
         ['has a message to answer', { turnState: 'idle' }, [{ id: 'asked', event: { kind: 'message', speaker: 'you', peerName: null, text: 'still there?' }, at: 1_800_000_000_000 }]],
+        ['answered the newest message', { turnState: 'idle' }, [{ id: 'asked', event: { kind: 'message', speaker: 'you', peerName: null, text: 'still there?' }, at: 1_800_000_000_000 }, { id: 'said', event: { kind: 'message', speaker: 'agent', peerName: null, text: 'yes' }, at: 1_800_000_001_000 }, { id: 'over', event: { kind: 'finished', n: 1 }, at: 1_800_000_002_000 }] as unknown as TimedEvent[]],
         ['starts', { running: false, starting: true, turnState: 'stopped' }, []],
         ['restarts on another account', { running: false, starting: true, turnState: 'stopped', account: { label: 'Work', restarting: true } }, []],
     ])('FLAT too for what the agent is doing (Tynn #1549): one that %s', (_what, session, last) => {

@@ -159,6 +159,10 @@ describe('the list begins after the message', () => {
         await act(async () => { sends.send('agent_a', TEXT, { deliver: async () => ({ kind: 'sent' }) }); await new Promise((r) => setTimeout(r, 5)); });
         desktop.show();
         await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+        // Only now does the window know what the chat showed: the next picture of the agent is the one that dropped it.
+        messages = [...messages, mailRow(70)]; over = { sends, thread: { ...(over['thread'] as object), messages } };
+        desktop.show();
+        await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
         expect(mine()).toHaveLength(1);
         expect(order().at(-1)).toContain(TEXT);
     });
