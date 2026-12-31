@@ -51,6 +51,8 @@ export const HOST_ACTIONS = {
     'agent.take-over': opening,
     // Cleared again it is off the list already: safe (Tynn #1481).
     'activity.clear': check,
+    // Its program is brought up again when it is open already.
+    'file.open-external': check,
     'access.read': check,
     // How much is kept beside the agents' chats (Tynn #1526): set again to the same, it is the same.
     'kept.limit': check,
