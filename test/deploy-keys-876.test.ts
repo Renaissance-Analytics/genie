@@ -130,6 +130,31 @@ describe('what was not looked through', () => {
     });
 });
 
+describe('more of it was not looked through than a person can go through', () => {
+    const pointers = (count: number): Record<string, string> => Object.fromEntries(Array.from({ length: count }, (_, i) => [`big/${i}.bin`, `version https://git-lfs.github.com/spec/v1\noid sha256:${String(i).padStart(64, '0')}\nsize 12345\n`]));
+    it('the key that was found is still named, the others are one line with their number, and a yes lets the key pass and not them', async () => {
+        const at = folder(), repo = repository({ ...pointers(501), 'config/live.yml': `a: 1\ntoken: ${DO}\n` }), look = keyLook(at, undefined, repo.env);
+        const read = (commit = repo.commit) => look.look({ workspaceId: 'ws-1', url: URL_, commit, own: none }), keys = await read();
+        expect(places(keys)).toEqual([['config/live.yml', 2, 'a DigitalOcean token']]);
+        expect(keyLines(keys)).toEqual(['config/live.yml, line 2: looks like a DigitalOcean token', 'Not looked through: 501 files in Git LFS or submodules']);
+        look.letPass('ws-1', keys);
+        const next = await read();
+        expect([places(next), keyLines(next)]).toEqual([[], ['Not looked through: 501 files in Git LFS or submodules']]);
+        // The plan's hash is of this answer: other files, as many of them, are another plan.
+        const other = await read(repo.write({ 'big/0.bin': pointers(502)['big/501.bin']! }));
+        expect(keyLines(other)).toEqual(keyLines(next));
+        expect(other).not.toEqual(next);
+        expect(await read()).toEqual(next);
+    }, 60_000);
+    it('CONTROL: as many as a person can go through are named one by one', async () => {
+        const lines = keyLines(await looked(folder(), repository(pointers(500))));
+        expect([lines.length, lines[0]]).toEqual([500, 'Not looked through: big/0.bin, a file in Git LFS']);
+    }, 60_000);
+    it('the sign-in in use is still found beside them', async () => {
+        expect(places(await looked(folder(), repository({ ...pointers(501), 'notes.txt': CANARY }), canary))).toEqual([['notes.txt', 1, 'the sign-in Genie uses here']]);
+    }, 60_000);
+});
+
 describe('a big repository does not hold this computer\'s host', () => {
     it('8 MB with 20 000 places in it: the thread is free meanwhile', async () => {
         const line = `${'x'.repeat(380)} ${AWS}\n`, repo = repository({ 'big.txt': line.repeat(20_000) });
@@ -157,6 +182,14 @@ describe('what the person let pass', () => {
         const third = repo.write({ 'two.pem': 'x', 'cut.pem': `${cut}one` });
         look.letPass('ws-1', await look.look({ workspaceId: 'ws-1', url: URL_, commit: third, own: none }));
         expect(places(await looked(at, repo, none, repo.write({ 'cut.pem': `${cut}another` })))).toEqual([['cut.pem', 1, 'a private key']]);
+    });
+
+    it('a first line of a key that stands alone in the code does not cover the real key below it', async () => {
+        const header = s('-----BEGIN ', 'RSA PRIVATE KEY-----'), at = folder(), harmless = `const HEADER = '${header}';\n`, repo = repository({ 'a.ts': harmless }), look = keyLook(at, undefined, repo.env);
+        const both = repo.write({ 'a.ts': `${harmless}${'// more\n'.repeat(200)}${block('the-real-one', 'RSA PRIVATE KEY')}\n` }), keys = await look.look({ workspaceId: 'ws-1', url: URL_, commit: both, own: none });
+        expect(places(keys)).toEqual([['a.ts', 1, 'a private key'], ['a.ts', 202, 'a private key']]);
+        look.letPass('ws-1', keys?.looked ? { looked: true, found: keys.found.slice(0, 1) } : keys);
+        expect(places(await looked(at, repo, none, both))).toEqual([['a.ts', 202, 'a private key']]);
     });
 
     it('is not asked about again, elsewhere in the repository too; another key is, and so is another workspace', async () => {
@@ -199,6 +232,29 @@ describe('the shapes', () => {
         ['a DigitalOcean token', s('doo', '_v1_', A)], ['a DigitalOcean token', s('dor', '_v1_', A)], ['a Render key', s('rn', 'd_', A)], ['an Azure secret', s('abc', '8Q', '~', A.slice(0, 34))],
         ['a private key', s('-----BEGIN ', 'OPENSSH PRIVATE KEY-----')], ['a private key', s('-----BEGIN ', 'PGP PRIVATE KEY BLOCK-----')], ['a private key', s('-----BEGIN ', 'PRIVATE KEY-----')], ['a GitHub token', s('gh', 'p_', A)], ['a Stripe key', s('sk', '_live_', A)], ['an AI provider’s key', s('sk', '-ant-', A)],
     ])('%s', (what, key) => { expect(keysInText(`see "${key}" here`).map((k) => [k.what, k.at])).toEqual([[what, 5]]); });
+
+    it('each private key is one place, wherever the one before it ends', () => {
+        const RSA = 'RSA PRIVATE KEY', EC = 'EC PRIVATE KEY', begin = (kind: string): string => s('-----BEGIN ', kind, '-----'), end = (kind: string): string => s('-----END ', kind, '-----');
+        const found = (text: string): string[] => keysInText(text).map((k) => k.text);
+        const one = block('one', RSA), two = block('two', RSA), ec = block('three', EC);
+        expect(found(`${one}\n${two}${ec}`)).toEqual([one, two, ec]);
+        // The end of another kind is not its end, and what follows belongs to it, up to the next one that begins.
+        const wrong = `${begin(RSA)}\nbody\n${end(EC)}\nafter\n`;
+        expect(found(`${wrong}${ec}`)).toEqual([wrong, ec]);
+        expect(found(`${begin(RSA)}${begin(RSA)}${one}`)).toEqual([begin(RSA), begin(RSA), one]);
+        // Something else that begins in between is no private key: what stands behind it still counts.
+        const cert = `${begin(RSA)}\n${s('-----BEGIN ', 'CERTIFICATE-----')}\nbody\n`;
+        expect(found(cert)).toEqual([cert]);
+    });
+    it.each<[string, string]>([
+        ['very many that begin and never end', s('-----BEGIN ', 'RSA PRIVATE KEY-----\n').repeat(100_000)],
+        ['one that begins, and very much that is nearly another beginning', s('-----BEGIN ', 'RSA PRIVATE KEY-----\n') + s('-----BEGIN ', 'RSA PRIVATE KEX-----\n').repeat(100_000)],
+        ['one that begins, and very many ends of another kind', s('-----BEGIN ', 'RSA PRIVATE KEY-----\n') + s('-----END ', 'EC PRIVATE KEY-----\n').repeat(100_000)],
+    ])('it takes no longer than the text is long: %s', (_what, text) => {
+        const took = (of: string): number => { const from = performance.now(); keysInText(of); return performance.now() - from; };
+        took(text);
+        expect(took(text)).toBeLessThan(2_000);
+    }, 60_000);
 
     it.each(['password: "x9kQ2mVb7LpT"', s('pk', '_live_', A), s('sk', '_test_', A), 'commit 91b47b04a1b2c3d4e5f60718293a4b5c6d7e8f90', '-----BEGIN PUBLIC KEY-----', 'dop_v1_…', 'https://git.example/a?b=1'])('no key by itself: %s', (text) => { expect(keysInText(text)).toEqual([]); });
 
