@@ -26,8 +26,9 @@ export function Said({ tone, icon, mark, action, children }: { tone: keyof typeo
 export function Logo({ face }: { face: Face }) {
     return face.provider ? <ProviderLogo provider={face.provider} size="sm" title={face.name} /> : <Icon name="user" size="xs" className="shrink-0 text-[var(--fg-4)]" />;
 }
+/** Never cut: who has not voted, or objects, is what a person came for. */
 export function Name({ face }: { face: Face }) {
-    return <span className="inline-flex min-w-0 items-center gap-1.5"><Logo face={face} /><span className={`truncate ${face.here ? '' : 'text-[var(--fg-3)] line-through'}`}>{face.name}</span></span>;
+    return <span className="inline-flex min-w-0 max-w-full items-center gap-1.5"><Logo face={face} /><span data-council-name="" className={`min-w-0 [overflow-wrap:anywhere] ${face.here ? '' : 'text-[var(--fg-3)] line-through'}`}>{face.name}</span></span>;
 }
 
 /** One of a few, none of them chosen beforehand. */

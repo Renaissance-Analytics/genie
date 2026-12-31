@@ -208,15 +208,24 @@ export class CouncilNotices {
         await this.#ask(store, owner.id);
     }
 
+    /** The same before anybody else closes a round whose time is up: what is not known of a member is never taken for silence. */
+    async look(council: string, ref: string): Promise<void> {
+        const store = this.#p.store(), open = store?.awaited(council, ref);
+        if (store && open && (this.#p.now ?? Date.now)() >= Date.parse(open.ask_by)) await this.#askThem(store, council, ref);
+    }
+
     /** Whether each request of this round reached its member, written before the round is weighed; and starts who waits for a place. */
     async #askThem(store: CouncilStore, council: string, ref: string): Promise<void> {
         const asking = this.#p.asking, open = asking ? store.awaited(council, ref) : null;
         if (!asking || !open) return;
-        const now = (this.#p.now ?? Date.now)(), last = !open.extended && now >= Date.parse(open.ask_by), early = now < Date.parse(open.opened_at) + ASKED_WITHIN_MS;
-        const found: Found[] = [];
-        for (const { member, waits } of open.members) {
-            const mail = asking.receipt(`council:${council}:${open.seq}:${member}`);
-            if (mail?.readAt) { if (waits) found.push({ member, at: mail.readAt }); continue; }
+        const now = (this.#p.now ?? Date.now)(), soon = Date.parse(open.opened_at) + ASKED_WITHIN_MS, last = !open.extended && now >= Date.parse(open.ask_by), early = now < soon;
+        const found: Found[] = [], receipt = (member: string) => asking.receipt(`council:${council}:${open.seq}:${member}`);
+        // By the inbox alone, so it is found again when what was kept of it is lost; one that has voted keeps the time it had.
+        const lateAt = ({ member, waits, late }: (typeof open.members)[number]): Found[] => { const at = receipt(member)?.readAt; return at && !late && (waits || Date.parse(at) >= soon) ? [{ member, at }] : []; };
+        found.push(...open.voted.flatMap(lateAt));
+        for (const one of open.members) {
+            const { member } = one, mail = receipt(member);
+            if (mail?.readAt) { found.push(...lateAt(one)); continue; }
             if (early && !last) continue;
             const once = `${council}/${ref}/${open.round}/${member}`, starts = mail !== null && !last && !this.#started.has(once);
             let because = asking.why(member);
@@ -234,7 +243,7 @@ export class CouncilNotices {
             }
             found.push({ member, because: because ?? 'not_taken' });
         }
-        if (found.some((f) => 'at' in f || open.members.find((m) => m.member === f.member)!.waits !== f.because)) await store.noteAsking(council, ref, found);
+        if (found.some((f) => 'at' in f || open.members.find((m) => m.member === f.member)?.waits !== f.because)) await store.noteAsking(council, ref, found);
     }
 
     /** Reads what waits for the owner, and shows it: not when it was overtaken by an answer or a later reading. */

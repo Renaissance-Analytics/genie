@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asksFit, looksAfter, readFolder, whoUses, type Reading } from '../src/core/council-uses.js';
+import { asksFit, looksAfter, readFolder, whoUses, whyNot, type Reading } from '../src/core/council-uses.js';
 import { readUses } from '../src/main/council-uses-host.js';
 
 /* WHO USES A PACKAGE (Tynn #1442): Genie reads it from manifests and lockfiles, so nobody keeps a list. All names are made up. */
@@ -261,4 +261,14 @@ describe('who a package concerns', () => {
         const ring = new Map([['a', folder({ 'package.json': { name: 'a', dependencies: { b: '1' } } }, 'a')], ['b', folder({ 'package.json': { name: 'b', dependencies: { a: '1' } } }, 'b')]]);
         expect([...whoUses(ring, ['a']).because.values()].every((why) => why.length > 0)).toBe(true);
     });
+});
+
+it('why the others are not asked, by the rule the council has', () => {
+    const kit = { packages: ['@kit/button'] }, four = { packages: ['a', 'b', 'c', 'd'] };
+    expect(whyNot('users', kit, ['buttons'], true)).toBe('it does not use @kit/button');
+    expect(whyNot('users', four, ['buttons'], false)).toBe('they do not use a, b, c or 1 more');
+    expect(whyNot('users', { ...kit, new_packages: ['@kit/new'] }, ['buttons'], false)).toBe('they do not use @kit/button or depend on buttons');
+    for (const touches of [undefined, { new_packages: ['@kit/new'] }]) expect(whyNot('users', touches, ['buttons', 'icons'], false)).toBe('they do not depend on buttons or icons');
+    expect(whyNot('subject', { whole_kit: true }, ['buttons'], true)).toBe('it does not depend on buttons');
+    expect([whyNot('users', { whole_kit: true }, ['buttons'], true), whyNot('everyone', kit, ['buttons'], true)]).toEqual([null, null]);
 });

@@ -406,6 +406,7 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { readApart } from './council-uses-apart.js';
 import { councilUses } from './council-uses-host.js';
 import { PinStore, pinsOwnAnswers } from './pin-store.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
@@ -1208,7 +1209,7 @@ async function main(): Promise<void> {
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
     const councilChanges = new Set<() => void>();
     // Who uses a package (Tynn #1442): what each member's own workspace says. A hibernated one is on this computer too.
-    const packagesOf = councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; });
+    const packagesOf = councilUses((agent) => { const at = hostRegistry.anyAgent(agent)?.workspaceId; return at === undefined ? null : hostRegistry.workspace(at)?.path ?? null; }, readApart());
     const councils = new HostCouncils({ home, keychain, uses: packagesOf, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
         // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
         ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
@@ -3320,6 +3321,7 @@ async function main(): Promise<void> {
         asking: { receipt: (key) => own.inbox.keptAs(key), why: hostCannotWake(councilWakes), start: async (id) => { const woke = await votesOnly.starting(id, () => wakeForVote(id)); return woke.ok && woke.started; }, free: (id) => votesOnly.free(id) },
         log: say,
     });
+    councils.looks = (council, ref) => councilNotices.look(council, ref);
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
     const chatsNotSaved = () => host.chatsNotSaved().flatMap(({ agentId, state }) => {
         const agent = hostRegistry.find(agentId);

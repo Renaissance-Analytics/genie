@@ -517,6 +517,7 @@ row_bundles() {
         test -f dist/main/entry.js
         test -f dist/main/main.js
         test -f dist/main/staging-acl-worker.js
+        test -f dist/main/council-uses-worker.js
         test -f dist/main/doctor.js
         test -f dist/main/preload.cjs
         test -f dist/main/doctor-preload.cjs

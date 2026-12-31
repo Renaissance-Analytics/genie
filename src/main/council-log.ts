@@ -145,6 +145,11 @@ export class CouncilLog {
         });
     }
 
+    /** A change to what is kept beside the log, in its turn with the others. No event, and nothing signed. */
+    beside<T>(change: (now: number) => T): Promise<T> {
+        return this.#next(async () => this.#transaction(() => change(Math.floor(this.#o.now() / 1000) * 1000)));
+    }
+
     /** The whole log, and the tables beside it, against the key and the head in the keychain. Changes nothing. */
     verify(): Promise<LogCheck> {
         return this.#next(async () => {

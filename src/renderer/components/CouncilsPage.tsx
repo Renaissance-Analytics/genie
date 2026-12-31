@@ -334,12 +334,12 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
     const look = v.waits ? { icon: 'hourglass', tone: TONE.warn, label: v.waits.label } as const : VERDICT[v.verdict ?? 'none'], said = v.words?.said ?? null;
     return (
         <li data-council-vote={v.member.id} data-verdict={v.verdict ?? 'none'} {...(v.blocking ? { 'data-blocking': '' } : {})} className={`flex flex-col gap-2 px-4 py-3 ${v.blocking ? 'border-l-2 border-[var(--danger)]' : ''}`}>
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 <Name face={v.member} />
                 {v.weight === 1 ? null : <span title="Weight" className="text-xs text-[var(--fg-3)]">×{v.weight}</span>}
                 {v.tier === 'informed' ? <span title="It was only asked: nothing waits for its vote" className="inline-flex text-[var(--fg-4)]"><Icon name="eye" size="xs" /></span> : null}
                 <span className="flex-1" />
-                <span className={`inline-flex items-center gap-1 text-xs font-medium ${look.tone}`}><Icon name={look.icon} size="xs" />{look.label}</span>
+                <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium ${look.tone}`}><Icon name={look.icon} size="xs" />{look.label}</span>
             </div>
             {v.because ? <p data-council-because="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(v.because)}</p> : null}
             {v.waits ? <p data-council-waits="" className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{v.waits.why}</p> : null}
@@ -368,7 +368,7 @@ function Asked({ view: v }: { view: ProposalView }) {
                     </ul>
                 </>
             ) : null}
-            {v.not_asked?.length ? <p data-council-not-asked="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Not asked: ${v.not_asked.map((m) => m.name).join(', ')}`}</p> : null}
+            {v.not_asked?.length ? <p data-council-not-asked="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{`Not asked${v.not_asked_since ? `, ${v.not_asked_since}` : ''}: ${v.not_asked.map((m) => m.name).join(', ')}`}</p> : null}
         </section>
     );
 }

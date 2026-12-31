@@ -32,6 +32,8 @@ export class HostCouncils {
     asks: CouncilsForAgents['request'] | null = null;
     /** The same of a request to change a council's members (council-changes.ts). */
     asksChange: CouncilsForAgents['request_change'] | null = null;
+    /** Whom an open round did not reach (council-notices.ts); null until genie-host has it. */
+    looks: ((council: string, ref: string) => Promise<void>) | null = null;
     /** What the `council` tool is given: an agent's nine actions, by name, and not the desk they are on. */
     readonly forAgents: CouncilsForAgents;
 
@@ -39,7 +41,7 @@ export class HostCouncils {
         this.#options = options;
         this.proofs = new OwnerProofs(options.ownerCheck ?? null, options.now);
         this.#file = join(runtimeDir(options.home), 'councils.db');
-        const desk = this.desk = new CouncilDesk({ store: () => this.existing(), keychain: options.keychain, env: (workspace) => options.env(workspace) });
+        const desk = this.desk = new CouncilDesk({ store: () => this.existing(), keychain: options.keychain, env: (workspace) => options.env(workspace), look: async (council, ref) => { await this.looks?.(council, ref); } });
         this.forAgents = {
             list: (me) => desk.list(me), get: (me, what) => desk.get(me, what), propose: (me, council, input) => desk.propose(me, council, input), vote: (me, ref, vote) => desk.vote(me, ref, vote),
             revise: (me, ref, approach) => desk.revise(me, ref, approach), withdraw: (me, ref) => desk.withdraw(me, ref), ruling: (me, what) => desk.ruling(me, what),

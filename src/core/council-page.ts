@@ -113,6 +113,8 @@ export interface ProposalView {
     readonly touches?: string | null;
     /** Members of the council that are not asked. */
     readonly not_asked?: readonly Face[];
+    /** Why not, by the council's rule: `they do not use @kit/button`. */
+    readonly not_asked_since?: string;
     /** Before a round opens: whom it would ask, as its members' files were when it was proposed. */
     readonly would?: readonly { readonly member: Face; readonly because: string }[];
     readonly by: Face;

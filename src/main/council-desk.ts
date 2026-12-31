@@ -31,6 +31,8 @@ export interface DeskPorts {
     readonly keychain: Pick<Keychain, 'get' | 'set' | 'delete'>;
     /** Every variable of a workspace's env. Rejects when it cannot be read. */
     env(workspaceId: string): Promise<EnvValues>;
+    /** Whom an open round did not reach (council-notices.ts), looked at before a round whose time is up is closed. */
+    look?(council: string, ref: string): Promise<void>;
 }
 
 export type Flagged = { readonly in: 'proposal' | 'ballot'; readonly ballot_id?: number; readonly member: string; readonly field: string };
@@ -286,7 +288,10 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
 
     /** The proposal as it stands now: a round whose time is up is closed by whoever looks first. */
     async #settled(store: CouncilStore, council: string, ref: string): Promise<Proposal> {
-        if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref);
+        if (store.proposal(council, ref)!.state === 'round_open') {
+            await this.#p.look?.(council, ref);
+            if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref);
+        }
         return store.proposal(council, ref)!;
     }
 

@@ -17,7 +17,7 @@
     "workflow": {
       "type": "object",
       "required": ["kind", "version", "digest"],
-      "properties": { "kind": { "$ref": "#/$defs/kind" }, "version": { "$ref": "#/$defs/positive" }, "digest": { "$ref": "#/$defs/digest" } }
+      "properties": { "kind": { "$ref": "#/$defs/kind" }, "version": { "$ref": "#/$defs/positive" }, "digest": { "$ref": "#/$defs/digest" }, "second": { "description": "Of the same version of the workflow with the rules on what a vote costs, where it has them.", "$ref": "#/$defs/digest" } }
     },
     "proposal": {
       "type": "object",

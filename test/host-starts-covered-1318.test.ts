@@ -93,7 +93,7 @@ const { names, sources } = covered(buildEntries(), read);
 describe('every file of Genie’s the host starts is in its identity', () => {
     it('the build finds the ones the host names, and never the window', () => {
         expect(sources.size, 'the host’s sources were read').toBeGreaterThan(500);
-        expect(names).toEqual(['host.js', 'spawn-host.js', 'staging-acl-worker.js']);
+        expect(names).toEqual(['council-uses-worker.js', 'host.js', 'spawn-host.js', 'staging-acl-worker.js']);
     });
 
     it('there is no start it does not cover', () => {

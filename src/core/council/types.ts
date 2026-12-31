@@ -196,7 +196,7 @@ export interface Ruling extends Signed {
     readonly must_understand?: readonly string[];
     readonly council: { readonly id: string; readonly scope: Scope; readonly charter_version: number; readonly charter_digest: string };
     readonly project: string;
-    readonly workflow: { readonly kind: string; readonly version: number; readonly digest: string };
+    readonly workflow: { readonly kind: string; readonly version: number; readonly digest: string; /** Of the same rules with those on what a vote costs, where they have them. */ readonly second?: string };
     readonly proposal: { readonly ref: string; readonly kind: string; /** The approach that was decided on, where no round that closed says it. */ readonly digest?: string };
     readonly state: 'approved' | 'rejected' | 'revoked';
     readonly flags: Flags;

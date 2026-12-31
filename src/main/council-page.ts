@@ -4,7 +4,7 @@ import {
 } from '../core/council-page.js';
 import { oneLine } from '../core/council-deck.js';
 import { costOf, editOf, type CouncilSettings } from '../core/council-settings.js';
-import { asksFit, touchesWords, whyIt, type Reading } from '../core/council-uses.js';
+import { asksFit, touchesWords, whyIt, whyNot, type Reading } from '../core/council-uses.js';
 import { canonicalize, type Charter, type Proposal } from '../core/council/index.js';
 import type { PromptLine } from '../core/elevation.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -245,6 +245,7 @@ export class CouncilPage {
         const round = store.round(council.id, p.ref), charter = store.charter(council.id)!;
         const open = this.#mayRead(store, council.id, visibility, context);
         const asked = store.askedFor(council.id, p.ref), whyOf = new Map(asked?.seats.map((s) => [s.member, whyIt(s.because)]));
+        const since = asked ? whyNot(workflow.asks ?? 'subject', p.touches, p.subjects, asked.not_asked.length === 1) : null;
         const more = { ...(p.evidence.length ? { evidence: p.evidence } : {}), ...p.kind_data };
         const raw = wordsOf(p), env = readOnce((id) => this.#p.env(id));
         const said: ProposalSaid = { title: oneLine(p.title), summary: p.summary, approach: p.approach, pros: p.pros, cons: p.cons, links: p.links, more: Object.keys(more).length ? JSON.stringify(more, null, 2) : null };
@@ -264,7 +265,7 @@ export class CouncilPage {
         const cannot = !possible.length ? null : mayNot ?? (step && unable ? locked(unable) : unseen ? refusedUnseen(possible) : unable ? alone(unable) : null);
         return {
             council: { id: council.id, slug: council.slug, name: council.name }, ref: p.ref, state: p.state, project: p.project, kind: p.kind, subjects: p.subjects, by: this.#face(store, p.initiator),
-            touches: wrote.held === null ? touchesWords(p.touches) : null, ...(asked ? { not_asked: asked.not_asked.map((m) => this.#face(store, m)) } : {}),
+            touches: wrote.held === null ? touchesWords(p.touches) : null, ...(asked ? { not_asked: asked.not_asked.map((m) => this.#face(store, m)), ...(since ? { not_asked_since: since } : {}) } : {}),
             ...(asked && p.state === 'awaiting_owner' ? { would: asked.seats.map((s) => ({ member: this.#face(store, s.member), because: whyIt(s.because) })) } : {}),
             words: wrote, round: round && { round: round.number, digest: round.digest, of: workflow.rounds, deadline: round.deadline },
             // With its votes the owner's to see, another reader has the bar and who was asked.
