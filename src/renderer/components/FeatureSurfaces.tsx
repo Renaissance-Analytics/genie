@@ -1104,7 +1104,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                         };
                         return (
                             <li key={i.id} data-service={i.id} data-service-status={status} data-active={i.active ? 'true' : 'false'} className="flex flex-col gap-1 px-5 py-2">
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2.5">
                                     <span className="text-sm font-medium">{engineName(i)}</span>
                                     <Badge variant="soft" size="sm">{scope.kind === 'shared' ? 'shared' : workspaceLabel(workspaces, scope.workspaceId)}</Badge>
                                     {/* Said on the badge, not on a line of its own, and in one word, no wider than what stood there: the rows below must
@@ -1115,7 +1115,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
-                                    <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
+                                    <HeldLine className="-ml-2.5 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
                                         {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} loading={reading && (a.id === 'start' || a.id === 'stop')} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
                                         <RowMenu items={acts.menu} onRun={run} />
