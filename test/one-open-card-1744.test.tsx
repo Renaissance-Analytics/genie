@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
+import type { DeployPlanView } from '../src/core/deploy-view.js';
 import { sentKey, type RefusedAnswer } from '../src/core/sent-answers.js';
 import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
 import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
@@ -111,13 +112,14 @@ describe('one waiting card is open in a large page', () => {
 });
 
 describe('what happens meanwhile does not put another card under the mouse', () => {
-    it.each([['folded', false], ['with the list open', true]] as const)('a more urgent approval arrives, %s: the open card stays', (_how, listed) => {
+    it.each([['folded', false], ['with the list open', true]] as const)('an approval that ranks before it arrives, %s: the open card stays', (_how, listed) => {
         show([approval(5), approval(6)]);
         if (listed) more();
         const card = q('[data-approval-toast="appr_5"]');
         show([approval(5), approval(6), approval(1)]);
         expect([open(), corner()]).toEqual([['appr_5'], ['appr_5']]);
         expect(q('[data-approval-toast="appr_5"]')).toBe(card);
+        // As urgent as the open one, it waits behind it like the other.
         if (!listed) expect(q('[data-toast-more]')!.textContent).toContain('+2');
     });
 
@@ -170,5 +172,126 @@ describe('what happens meanwhile does not put another card under the mouse', () 
         show(items, { refused: { key: sentKey(items[0]!), reason: 'The disk is full.', note: '' } });
         expect(open()).toEqual(['appr_1']);
         expect(q('[data-approval-refusal]')!.textContent).toContain('The disk is full.');
+    });
+});
+
+describe('something more urgent behind the open card', () => {
+    const plan = (n: number) => approval(n, { blocking: false });
+    /** The lines in the order they are seen, from the open card up. */
+    const above = () => all('[data-toast-line]').map((e) => ({ id: e.getAttribute('data-toast-line'), first: e.closest('[data-toast-id]')!.classList.contains('-order-1') })).sort((a, b) => Number(b.first) - Number(a.first)).map((l) => l.id);
+
+    it('is a line at once, never in "+N more"; it looks urgent and says so', () => {
+        show([plan(1), plan(2), plan(3)]);
+        show([plan(1), plan(2), plan(3), approval(9), approval(8)]);
+        expect([open(), above()]).toEqual([['appr_1'], ['appr_8', 'appr_9']]);
+        const line = q('[data-toast-line="appr_9"]')!;
+        expect([line.hasAttribute('data-urgent'), line.textContent!.startsWith('Urgent: ')]).toEqual([true, true]);
+        expect(q('[data-toast-more]')!.textContent).toContain('+2');
+        openLine('appr_9');
+        expect(open()).toEqual(['appr_9']);
+    });
+
+    it('stands before the lines of every other kind', () => {
+        show([notice(1), notice(2)]);
+        show([notice(1), notice(2), approval(9)]);
+        expect([open(), above()]).toEqual([['genie:ask:1'], ['appr_9', 'genie:ask:2']]);
+        // Both stacks are in the one order of the column: neither is a box of its own.
+        for (const stack of ['[data-approval-toasts]', '[data-notice-toasts]']) expect(q(stack)!.classList.contains('contents'), stack).toBe(true);
+    });
+
+    it('a notice past the third is a line as well', () => {
+        show([notice(1), notice(2), notice(3), notice(4)]);
+        show([notice(1), notice(2), notice(3), notice(4), notice(9, { priority: 'high' }), notice(8, { priority: 'high' })]);
+        expect(open()).toEqual(['genie:ask:1']);
+        expect(above().slice(0, 2)).toEqual(['genie:ask:8', 'genie:ask:9']);
+    });
+
+    it('CONTROL: one that is as urgent is a line like the others, and does not say it', () => {
+        show([notice(1), notice(2)]);
+        expect([q('[data-toast-line="genie:ask:2"]')!.hasAttribute('data-urgent'), q('[data-toast-line="genie:ask:2"]')!.textContent]).toEqual([false, 'Genie asks number 2']);
+    });
+});
+
+describe('answers that rest', () => {
+    it('look it, are told so, and stand where they will be', () => {
+        vi.useFakeTimers();
+        show([notice(1)]);
+        const at = button('genie:ask:1', 'yes'), words = at.className;
+        // `disabled` is what a screen reader says, and what takes no Enter and no Space.
+        expect([at.disabled, at.textContent]).toEqual([true, 'Do 1']);
+        later();
+        expect([button('genie:ask:1', 'yes') === at, at.disabled, at.className]).toEqual([true, false, words]);
+    });
+});
+
+describe('what a person writes in a card', () => {
+    const plan: DeployPlanView = { provider: 'digitalocean', account: 'Main team', service: 'web', environment: null, steps: [{ icon: 'trash-2', does: 'Destroy database', name: 'orders', detail: null, price: 'No cost', short: 'No cost', destroys: true, also: [] }], price: 'Nothing more a month', sources: [], pricesUrls: [], first: [], trial: null, why: 'The rules here.', keys: null, type: ['orders'] } as unknown as DeployPlanView;
+    const write = (field: HTMLInputElement, words: string) => act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const note = () => q<HTMLInputElement>('[data-approval-toast="appr_2"] input[data-approval-note], [data-approval-toast="appr_2"] [data-approval-note] input');
+    const beginNote = (words: string) => { act(() => { q('[data-approval-toast="appr_2"] [data-approval-note-open]')!.click(); }); write(note()!, words); };
+
+    it('a note is there again after "Show fewer" put its card behind "+N more"', () => {
+        show([approval(1), approval(2)]);
+        more();
+        openLine('appr_2');
+        beginNote('only on Mondays');
+        openLine('appr_1');
+        act(() => { q('[data-toast-fewer]')!.click(); });
+        expect(q('[data-approval-toast="appr_2"]')).toBeNull();
+        more();
+        openLine('appr_2');
+        expect(note()!.value).toBe('only on Mondays');
+    });
+
+    it('so is a typed name; and what was written for one request is not in the next of the same agent', () => {
+        const asks = (request: string) => approval(2, { id: 'approval:a_kai', request, deploy: plan } as Partial<DeckItem>), field = () => q<HTMLInputElement>('[data-approval-toast="approval:a_kai"] input[data-deploy-type], [data-approval-toast="approval:a_kai"] [data-deploy-type] input')!;
+        show([approval(1), asks('r1')]);
+        more();
+        openLine('approval:a_kai');
+        write(field(), 'orders');
+        openLine('appr_1');
+        act(() => { q('[data-toast-fewer]')!.click(); });
+        more();
+        openLine('approval:a_kai');
+        expect(field().value).toBe('orders');
+        openLine('appr_1');
+        act(() => { q('[data-toast-fewer]')!.click(); });
+        show([approval(1), asks('r2')]);
+        more();
+        openLine('approval:a_kai');
+        expect(field().value).toBe('');
+    });
+
+    it.each([['a letter', 'a'], ['Enter', 'Enter'], ['Space', ' ']])('its card is answered elsewhere meanwhile: %s typed on goes nowhere, until the person stops or presses something', (_name, key) => {
+        vi.useFakeTimers();
+        const heard: string[] = [], hears = (e: KeyboardEvent) => { heard.push(e.key); };
+        window.addEventListener('keydown', hears);
+        try {
+            show([approval(2), approval(3)]);
+            more();
+            beginNote('and');
+            act(() => { note()!.focus(); });
+            later();
+            show([approval(3)]);
+            expect(open()).toEqual(['appr_3']);
+            expect(q('[data-approval-toast="appr_3"]')!.contains(document.activeElement)).toBe(false);
+            const press = () => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); act(() => { (document.activeElement ?? document.body).dispatchEvent(e); }); return e.defaultPrevented; };
+            expect([press(), press(), heard, answered]).toEqual([true, true, [], []]);
+            act(() => { vi.advanceTimersByTime(1_100); });
+            expect([press(), heard]).toEqual([false, [key]]);
+        } finally { window.removeEventListener('keydown', hears); }
+    });
+
+    it('CONTROL: with nobody typing in it, keys are heard at once', () => {
+        const heard: string[] = [], hears = (e: KeyboardEvent) => { heard.push(e.key); };
+        window.addEventListener('keydown', hears);
+        show([approval(2), approval(3)]);
+        show([approval(3)]);
+        act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
+        window.removeEventListener('keydown', hears);
+        expect(heard).toEqual(['a']);
     });
 });
