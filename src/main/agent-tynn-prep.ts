@@ -360,9 +360,13 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         }
         await settleOwed();
         if (!signedIn) return [...named];
+        // The sign-in ended, or became another person's, while Tynn was asked: that is no word on any key. Who signs in asks again.
+        const who = tynn?.userId?.();
+        const same = (): boolean => tynn?.status().signedIn === true && tynn.userId?.() === who;
         // The keys handed out unverified are checked now; one Tynn refuses is taken away by a restart without it.
         for (const [id, held] of [...unverified]) {
             const result = await keyOf(held, tynn);
+            if (!same()) break;
             if (result.status === 'failed') {
                 if (result.code === 'offline' || isApart(result.code)) continue;
                 heard(id, result);
@@ -372,6 +376,7 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         // A Take Over is not restarted: the agent's page says what is the matter.
         for (const [id, held] of [...opened]) {
             const result = await keyOf(held, tynn);
+            if (!same()) break;
             if (result.status === 'failed') {
                 if (result.code === 'offline' || isApart(result.code)) continue;
                 if (result.key) keep(id, result.key);

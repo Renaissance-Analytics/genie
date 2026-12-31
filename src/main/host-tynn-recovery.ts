@@ -1,11 +1,13 @@
 import type { AgentId, AgentRecord } from '../core/identity.js';
+import type { HelperView } from '../core/helpers.js';
+import { HOLD_MS } from '../core/move-hold.js';
 import type { StopVerdict } from '../core/session.js';
 
 /**
  * TYNN COMES BACK, AND NOBODY HAS TO OPEN A WINDOW (P3.4 cut c; the owner: "this should not happen at all. fix it, don't bandaid it"). The host
  * owns the account and prepares its agents, so it also brings their Tynn tools back. When the account signs in, Tynn answers again, or an older
- * Genie's keys have moved, it restarts each agent that went without, on its conversation, at its next idle: never through a running turn. A
- * stopped agent is left stopped, since its next start prepares it anyway.
+ * Genie's keys have moved, it restarts each agent that went without, on its conversation, at its next idle: never through a running turn or
+ * a helper at work, and never while nobody is signed in. A stopped agent is left stopped, since its next start prepares it anyway.
  *
  * THE ASKING. An account change is one way to hear it. An agent waiting on Tynn is the other reason to look: the account's own retries end, and
  * Tynn's agent endpoints can be down while /me is fine. So while someone waits, this asks again: after 30 s, after 2 min, then every 5 min, and at once when a window links
@@ -23,10 +25,12 @@ export interface HostTynnRecoveryPorts {
     names(asked: { readonly secretsMoved?: boolean }): Promise<string[]>;
     /** Is an agent running without what Tynn answering would give it? */
     waiting(): boolean;
+    /** Somebody is signed in to Tynn now. Without that a new run gets nothing the old one has not, and would only stop its work. */
+    signedIn(): boolean;
     /** Ask Tynn who we are, so a Tynn that is back is heard. */
     recheck(): Promise<unknown>;
     readonly host: {
-        probe(id: AgentId): { readonly running?: boolean | undefined; readonly inTurn?: boolean | undefined } | null;
+        probe(id: AgentId): { readonly running?: boolean | undefined; readonly inTurn?: boolean | undefined; readonly helpers?: readonly Pick<HelperView, 'state' | 'since' | 'last'>[] | undefined } | null;
         subscribe(listener: (id: AgentId) => void): () => void;
         notice(id: AgentId, text: string): boolean;
         stop(id: AgentId, how: { readonly again: true }): boolean;
@@ -76,6 +80,10 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const owed = new Set<string>();
     const restarting = new Set<string>();
     const toldWaiting = new Set<string>();
+    /** A helper that shows no step for HOLD_MS hangs: the agent is looked at again then, as nothing else may say so. */
+    const looks = new Map<string, () => void>();
+    const helperHoldsMs = (helpers: readonly Pick<HelperView, 'state' | 'since' | 'last'>[] = []): number =>
+        Math.max(0, ...helpers.flatMap((h) => (h.state === 'working' ? [(h.last?.at ?? h.since) + HOLD_MS - Date.now()] : [])));
 
     const restart = async (id: string): Promise<void> => {
         const known = ports.record(id);
@@ -104,9 +112,15 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
         if (!owed.has(id) || restarting.has(id)) return;
         const live = ports.host.probe(id as AgentId);
         if (!live || live.running === false) { owed.delete(id); return; }
+        // It stays owed: whoever signs in again brings it (`recover`).
+        if (!ports.signedIn()) return;
         // Said once per wait: an agent parked on a question the person has not answered waits as long as that takes.
         if (live.inTurn === true && !toldWaiting.has(id)) { toldWaiting.add(id); log(`tynn recovery: ${id} holds its key and waits for its turn to end before restarting`); }
         if (live.inTurn === true) return;
+        const holds = helperHoldsMs(live.helpers);
+        if (holds > 0) { if (!looks.has(id)) looks.set(id, schedule(holds, () => { looks.delete(id); settle(id); })); return; }
+        looks.get(id)?.();
+        looks.delete(id);
         toldWaiting.delete(id);
         owed.delete(id);
         restarting.add(id);
@@ -120,10 +134,9 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const recover = (asked: { readonly secretsMoved?: boolean } = {}): Promise<void> => {
         const run = async (): Promise<void> => {
             for (const id of await ports.names(asked)) {
-                if (owed.has(id) || restarting.has(id)) continue;
-                owed.add(id);
-                settle(id);
+                if (!restarting.has(id)) owed.add(id);
             }
+            for (const id of [...owed]) settle(id);
         };
         const next = work.then(run, run).catch((error: unknown) => log(`tynn recovery: ${error instanceof Error ? error.message : String(error)}`));
         work = next;
