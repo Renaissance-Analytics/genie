@@ -29,7 +29,7 @@ function world(setup: { rules?: OwnRules; target?: Partial<KeptTarget>; steps?: 
     const accounts = cloudAccountBook(join(dir, 'accounts.json'), {
         get: async (n: SecretName) => (held.has(n) ? { kind: 'value', value: held.get(n)! } as const : { kind: 'missing' } as const), set: async (n: SecretName, v: string) => { held.set(n, v); return { ok: true } as const; }, delete: async (n: SecretName) => { held.delete(n); return { ok: true } as const; },
     });
-    const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'its price list', asOf: '2026-12-30' } as const;
+    const free = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'its price list', asOf: '2026-12-30' } as const;
     const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
     const shop: ServiceReading = { ref: { id: 'app-1', kind: 'app', name: 'shop' }, environment: 'Production', production: true, repo: null, url: null, pageUrl: null, region: null, resources: [{ id: 'db-1', kind: 'database', name: 'orders' }], lastDeploy: null };
     const other: ServiceReading = { ...shop, ref: { id: 'app-9', kind: 'app', name: 'billing' }, repo: { url: `https://x:${CANARY}@git.example/team/billing.git`, branch: 'main', folder: null }, resources: [{ id: 'db-9', kind: 'database', name: 'invoices' }] };
