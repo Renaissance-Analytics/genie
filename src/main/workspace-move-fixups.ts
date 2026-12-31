@@ -259,22 +259,22 @@ async function relink(path: string, target: string): Promise<void> {
     let kind: 'dir' | 'file' | 'missing' = 'missing';
     try { kind = (await stat(target)).isDirectory() ? 'dir' : 'file'; } catch { /* a dangling link stays dangling */ }
     const beside = `${path}.genie-${randomBytes(4).toString('hex')}`;
-    const fresh = `${beside}-new`;
+    const successor = `${beside}-new`;
     const old = `${beside}-old`;
-    if (process.platform === 'win32') await symlink(target, fresh, kind === 'file' ? 'file' : 'junction');
-    else await symlink(target, fresh);
+    if (process.platform === 'win32') await symlink(target, successor, kind === 'file' ? 'file' : 'junction');
+    else await symlink(target, successor);
     try {
         try {
-            await rename(fresh, path);
+            await rename(successor, path);
         } catch (error) {
             // Windows puts nothing in the place of a junction: the old one steps aside, and back again if the new one may not have it.
             if (!['EPERM', 'EACCES', 'EEXIST', 'EISDIR', 'ENOTEMPTY'].includes(errCode(error))) throw error;
             await rename(path, old);
-            try { await rename(fresh, path); } catch (again) { await rename(old, path); throw again; }
+            try { await rename(successor, path); } catch (again) { await rename(old, path); throw again; }
             await unlinkLink(old);
         }
     } catch (error) {
-        await unlinkLink(fresh).catch(() => undefined);
+        await unlinkLink(successor).catch(() => undefined);
         throw error;
     }
 }
