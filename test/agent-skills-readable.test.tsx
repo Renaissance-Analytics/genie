@@ -62,6 +62,13 @@ describe('grouped by where each comes from', () => {
 });
 
 describe('the page', () => {
+    it('says by name which of the person’s plugins are not used where the agent works, and why, once', () => {
+        const said = (notHere?: string[]) => /<p[^>]*data-plugins-not-here="[0-9]+"[^>]*>([^<]*)</.exec(draw({ extensions: { ...EXT, ...(notHere ? { notHere } : {}) } }))?.[1];
+        expect(said()).toBeUndefined();
+        expect(said(['alpha@synced'])).toBe('alpha: not used here, because the agent works in the folder where it is stored.');
+        expect(said(['alpha@synced', 'kit@hub'])).toBe('alpha, kit: not used here, because the agent works in the folder where they are stored.');
+    });
+
     it('one row per item, each with its FULL name', () => {
         const html = draw();
         expect(html).toContain('data-rail-commands="10"');

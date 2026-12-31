@@ -9,6 +9,7 @@ import { FlowScheduler } from '../src/main/flow-scheduler.js';
 import { FlowStore, type Actor } from '../src/main/flow-store.js';
 import { ProcessBook } from '../src/main/process-book.js';
 import { ProcessScheduler } from '../src/main/process-scheduler.js';
+import { savesSettled } from '../src/main/store.js';
 import { UpdateHold } from '../src/main/update-hold.js';
 
 /**
@@ -151,6 +152,8 @@ describe('flows during an update', () => {
         await expect.poll(() => old.store.get(flow.id)!.inFlight?.notBegun).toEqual(['b']);
         expect(commands).toEqual(['first']);
         old.scheduler.stop();
+        // The new host reads what is on the disk, and the old one ends once its saves are there (genie-host, `savesSettled`).
+        expect(await savesSettled(30_000)).toBe(0);
 
         const h2 = hold(), next = await engine(h2);
         await next.scheduler.resumeInterrupted();
@@ -162,9 +165,14 @@ describe('flows during an update', () => {
 });
 
 describe('scheduled commands and nudges during an update', () => {
+    /** What started commands report as they end; and what is kept of a task's last run, as the next host reads it from the disk. */
+    let ends: ((s: object) => void)[];
+    beforeEach(() => { ends = []; });
+    const kept = async (id: string) => (await ProcessBook.open(dir, { supervisor: { list: () => [], status: () => null, onChange: () => () => {} } as never, envFor: () => ({}), asleep: () => false })).list('ws').find((p) => p.id === id)!.schedule;
+
     it('one that comes due starts nothing and is not recorded as failed; the new host runs it once', async () => {
         const started: string[] = [], nudged: string[] = [];
-        const sup = { start: (s: { id: string }) => { started.push(s.id); return { ...s, state: 'running' }; }, stop: () => true, forget: () => true, list: () => [], status: () => null, onChange: () => () => {} } as never;
+        const sup = { start: (s: { id: string }) => { started.push(s.id); return { ...s, state: 'running' }; }, stop: () => true, forget: () => true, list: () => [], status: () => null, onChange: (tell: (s: object) => void) => { ends.push(tell); return () => {}; } } as never;
         const open = async (h: UpdateHold) => {
             const book = await ProcessBook.open(dir, { supervisor: sup, envFor: () => ({}), asleep: () => false });
             const s = new ProcessScheduler({ book, supervisor: sup, envFor: () => ({}), asleep: () => false, nudge: (_a, text) => { nudged.push(text); return true; }, now, schedule });
@@ -188,7 +196,24 @@ describe('scheduled commands and nudges during an update', () => {
         h2.back();
         await expect.poll(() => nudged).toEqual(['look at the build']);
         expect(started).toEqual([report.id]);
+        // Its end is reported: the run is over once its result is kept.
+        for (const tell of ends) tell({ id: report.id, state: 'exited', exitCode: 0 });
+        await next.s.settled();
         next.s.stop();
+        expect(await kept(report.id)).toMatchObject({ lastRunStatus: 'ok', runs: [{ status: 'ok' }] });
+    });
+
+    it('the host ends while a scheduled command runs: that it was stopped is kept, for the host waits for what is still being saved', async () => {
+        const sup = { start: (s: object) => ({ ...s, state: 'running' }), stop: () => true, forget: () => true, list: () => [], status: () => null, onChange: (tell: (s: object) => void) => { ends.push(tell); return () => {}; } } as never;
+        const book = await ProcessBook.open(dir, { supervisor: sup, envFor: () => ({}), asleep: () => false });
+        const s = new ProcessScheduler({ book, supervisor: sup, envFor: () => ({}), asleep: () => false, nudge: () => true, now, schedule });
+        const report = await book.create({ workspaceId: 'ws', workspacePath: dir, folder: '', restart: 'never', name: 'report', command: 'npm run report', schedule: { cron: '* * * * *', kind: 'command' } } as never);
+        expect(await s.runNow(report.id)).toBe('started');
+        // As genie-host ends: its clocks, what they started, and then the saves (host-shutdown.ts, `savesSettled`).
+        s.stop();
+        for (const tell of ends) tell({ id: report.id, state: 'stopped' });
+        expect(await savesSettled(30_000)).toBe(0);
+        expect(await kept(report.id)).toMatchObject({ lastRunStatus: 'failed', runs: [{ status: 'failed', reason: 'it was stopped before it finished' }] });
     });
 
     it('one the new host ran is not run again by the host after it', async () => {
