@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { activityView, MACHINE_NAME } from '../src/core/activity.js';
+import { EMPTY_ACTIVITY_LOG, logAdd, logCuesFor } from '../src/core/activity-log.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import { isNoticeToast } from '../src/core/genie-notices.js';
+import { issueWatchSoundSignal, readIssueWatchSignal } from '../src/core/issue-watch-signal.js';
 import { SECURITY_HAND_WAIT_MS, SECURITY_NOBODY_MS, SECURITY_OVERDUE_MS, SecurityNoticeBook, securityAlertOf, securityDeckId, type SecurityNoticeFile } from '../src/core/security-notices.js';
+import type { NewCue } from '../src/core/sound-cues.js';
+import { ActivityRecorder } from '../src/main/activity-log-host.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
 import type { IssueWatchDeliveryPorts } from '../src/main/issue-watch-delivery.js';
 import { IssueWatchService, type HostTynn } from '../src/main/issue-watch-host.js';
@@ -54,14 +59,15 @@ async function rig(opts: Opts = {}) {
             workspaceFor: (p) => (awake.has(p) && workspaces[p] ? { id: workspaces[p], name: workspaces[p] } : null),
         },
     });
-    const sounds: string[] = [];
+    const sounds: string[] = [], places: unknown[][] = [];
+    service.onEvent((e) => { if (e.kind === 'sound') places.push([e.sound, e.workspaceId]); });
     service.onEvent((e) => { if (e.kind === 'sound') sounds.push(`${e.sound}${e.alerts ? ` ${e.alerts.map((a) => a.ref).join(' ')}` : ''}`); });
     service.start();
     await settle();
     await emit({ event: 'pusher:connection_established', data: JSON.stringify({ socket_id: '1.2' }) });
     await emit({ event: 'pusher_internal:subscription_succeeded', channel: 'private-App.Models.User.42', data: '{}' });
     return {
-        book, alerts, service, clock, disk, github, reads, sounds, settle,
+        book, alerts, service, clock, disk, github, reads, sounds, places, settle,
         push: (projectId: string, items: unknown[]) => emit({ event: 'issuewatch.delta', channel: 'private-App.Models.User.42', data: JSON.stringify(entry(projectId, items)) }),
         failedCi: (projectId: string) => emit({ event: 'issuewatch.activity', channel: 'private-App.Models.User.42', data: JSON.stringify({ projectId, events: [{ kind: 'ci', state: 'failure', repo: 'acme/app', number: 8, title: 'Build', url: 'https://github.com/acme/app/actions/runs/1' }] }) }),
         sleep: (p: string) => { awake.delete(p); alerts.look(); },
@@ -78,7 +84,7 @@ const nothing = (r: Rig, when: string): void => {
     expect(r.book.items(), `${when}: listed`).toEqual([]);
     expect(needsYouCount(r.book.items()), `${when}: counted`).toBe(0);
 };
-const NOBODY = 'No agent here was asked to fix it.', DAY_OLD = 'Still open on GitHub a day after it arrived.', LEAKED = 'A secret was leaked. Revoke it where it was issued.';
+const NOBODY = 'No agent here was asked to fix it.', DAY_OLD = 'Still open on GitHub.', LEAKED = 'A secret was leaked. Revoke it where it was issued.';
 
 describe('an alert of a project with no awake workspace here', () => {
     it.each([['asleep', BLOG], ['with no workspace here', NOWHERE]])('%s: nothing listed, asked, heard, told or read, however long', async (_what, project) => {
@@ -209,6 +215,145 @@ describe('a workspace is put to sleep and woken while Genie runs', () => {
         r.clock.now = T0 + SECURITY_OVERDUE_MS; await r.run(SECURITY_TICK_MS);
         expect(why(r)).toEqual([DAY_OLD]);
         r.service.stop();
+    });
+});
+
+describe('its day is the time its workspace is awake (Tynn #1693)', () => {
+    /** Awake for hours 0-10, 13-20 and from 23 on: at hour 30 it has been awake for 24. */
+    const twoSleeps = async (r: Rig) => {
+        for (const [down, up] of [[10, 13], [20, 23]] as const) {
+            r.clock.now = T0 + down * HOUR; r.sleep(SHOP); await r.run(SECURITY_TICK_MS); nothing(r, `asleep at hour ${down}`);
+            r.clock.now = T0 + up * HOUR; await r.wake(SHOP);
+            expect(toasts(r), `awake again at hour ${up}`).toEqual([]);
+        }
+    };
+    const book1 = (clock: { now: number }) => {
+        const book = new SecurityNoticeBook({ now: () => clock.now });
+        book.here(new Set([SHOP]));
+        book.add([of1()]);
+        return book;
+    };
+    const of1 = () => securityAlertOf({ ...alert(1), repo: 'acme/app' } as Parameters<typeof securityAlertOf>[0], T0, SHOP);
+    const hand = (book: SecurityNoticeBook, stage: 'queued' | 'has') => book.hand({ keys: ['acme/app:dependabot:1'], agent: { id: 'atlas', name: 'atlas' }, stage });
+    const reasons = (book: SecurityNoticeBook) => book.items().filter((i) => isNoticeToast(i, new Set())).map((i) => i.why?.split('\n')[0]);
+
+    it('an agent has it, its workspace sleeps and wakes twice within 30 hours: the person is asked when it was awake for a day', async () => {
+        const r = await rig({ agents: [agent('atlas', 'shop')] });
+        r.alerts.start();
+        await r.push(SHOP, [alert(1)]);
+        expect(r.given()).toEqual(['atlas']);
+        await twoSleeps(r);
+        r.clock.now = T0 + 30 * HOUR - 1; await r.run(SECURITY_TICK_MS); expect(toasts(r)).toEqual([]);
+        r.clock.now = T0 + 30 * HOUR; await r.run(SECURITY_TICK_MS); expect(why(r)).toEqual([DAY_OLD]);
+        expect(needsYouCount(r.book.items())).toBe(1);
+        // Asked once its day is over, it is asked again as soon as the workspace is awake again.
+        r.clock.now = T0 + 31 * HOUR; r.sleep(SHOP); nothing(r, 'asleep once more');
+        r.clock.now = T0 + 90 * HOUR; await r.wake(SHOP); expect(why(r)).toEqual([DAY_OLD]);
+        r.service.stop();
+    });
+
+    it('a restart of Genie, asleep or awake, changes nothing of that', () => {
+        const disk: { file: unknown } = { file: null }, clock = { now: T0 };
+        const start = (awake: string[]) => { const b = new SecurityNoticeBook({ load: () => disk.file, save: (f) => { disk.file = JSON.parse(JSON.stringify(f)); }, now: () => clock.now }); b.here(new Set(awake)); return b; };
+        let book = start([SHOP]);
+        book.add([of1()]); hand(book, 'has');
+        clock.now = T0 + 10 * HOUR; book.here(new Set());
+        clock.now = T0 + 15 * HOUR; book = start([]);
+        clock.now = T0 + 20 * HOUR; book.here(new Set([SHOP]));
+        clock.now = T0 + 30 * HOUR; book = start([SHOP]);
+        clock.now = T0 + 34 * HOUR - 1; expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 34 * HOUR; expect(reasons(book)).toEqual([DAY_OLD]);
+    });
+
+    it('opened again on GitHub while it slept, its day is a new one, from when it wakes', () => {
+        const clock = { now: T0 }, book = book1(clock);
+        clock.now = T0 + 20 * HOUR; book.githubSays(id(1), { state: 'closed', reason: 'fixed' }); book.here(new Set());
+        clock.now = T0 + 22 * HOUR; book.githubSays(id(1), { state: 'open', reason: null });
+        clock.now = T0 + 30 * HOUR; book.here(new Set([SHOP])); hand(book, 'has');
+        clock.now = T0 + 54 * HOUR - 1; expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 54 * HOUR; expect(reasons(book)).toEqual([DAY_OLD]);
+    });
+
+    it('one that waits for an agent waits for an hour awake: the night is not counted', () => {
+        const clock = { now: T0 }, book = book1(clock);
+        hand(book, 'queued');
+        clock.now = T0 + HOUR / 2; book.here(new Set());
+        clock.now = T0 + 12 * HOUR; book.here(new Set([SHOP])); expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 12.5 * HOUR - 1; expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 12.5 * HOUR; expect(reasons(book)).toEqual(['atlas could not be given it yet.']);
+    });
+
+    it('a clock set back while it sleeps takes nothing from the time it was awake', () => {
+        const clock = { now: T0 }, book = book1(clock);
+        hand(book, 'has');
+        clock.now = T0 + 5 * HOUR; book.here(new Set());
+        clock.now = T0 + 2 * HOUR; book.here(new Set([SHOP]));
+        clock.now = T0 + SECURITY_OVERDUE_MS - 1; expect(reasons(book)).toEqual([]);
+        clock.now = T0 + SECURITY_OVERDUE_MS; expect(reasons(book)).toEqual([DAY_OLD]);
+        // Nor from the hour of an agent it waits for.
+        const other = { now: T0 }, waits = book1(other);
+        hand(waits, 'queued');
+        other.now = T0 + HOUR / 2; waits.here(new Set());
+        other.now = T0 + HOUR / 4; waits.here(new Set([SHOP]));
+        other.now = T0 + HOUR - 1; expect(reasons(waits)).toEqual([]);
+        other.now = T0 + HOUR; expect(reasons(waits)).toEqual(['atlas could not be given it yet.']);
+    });
+
+    it('one an earlier Genie kept has no such count: its day begins when its sleeping workspace first wakes', () => {
+        const clock = { now: T0 }, book = new SecurityNoticeBook({ load: () => ({ alerts: [{ ...kept(1, T0 - 3 * SECURITY_OVERDUE_MS), hands: [{ id: 'atlas', name: 'atlas', stage: 'has', at: T0 }] }], dismissed: [] }), now: () => clock.now });
+        book.here(new Set());
+        book.listed(['acme/app:dependabot:1'], SHOP);
+        clock.now = T0 + 5 * HOUR; book.here(new Set([SHOP])); expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 29 * HOUR - 1; expect(reasons(book)).toEqual([]);
+        clock.now = T0 + 29 * HOUR; expect(reasons(book)).toEqual([DAY_OLD]);
+    });
+});
+
+describe('Activity names the workspace a GitHub event is about (Tynn #1693)', () => {
+    it('every GitHub sound says the workspace of its project here, and none when there is none', async () => {
+        const r = await rig({ awake: [SHOP, BLOG, NOWHERE], agents: [] });
+        await r.push(SHOP, [alert(7)]);
+        await r.push(BLOG, [{ ...alert(9), kind: 'issue', key: 'acme/app:issue:9' }]);
+        await r.failedCi(NOWHERE);
+        expect(r.places).toEqual([['ghsecurity', 'shop'], ['ghissue', 'blog'], ['ghci', undefined]]);
+        r.service.stop();
+    });
+
+    const event = (workspaceId?: string) => issueWatchSoundSignal('ghsecurity', [securityAlertOf({ ...alert(7), repo: 'acme/app' } as Parameters<typeof securityAlertOf>[0], T0, SHOP)], workspaceId);
+    const recorded = (signal: unknown): NewCue => {
+        const added: NewCue[] = [];
+        const recorder = new ActivityRecorder({ store: { add: (c) => { added.push(c); return true; } }, settings: () => ({}), agent: () => undefined, now: () => T0, id: () => 'id1', later: (run) => { run(); } });
+        recorder.engineCallback({ name: 'toolSignal', signal });
+        expect(added).toHaveLength(1);
+        return added[0]!;
+    };
+    const row = (cue: NewCue) => activityView([{ ...cue, seen: false }], { kind: 'all', workspace: 'all' }, { now: T0, names: { agents: {}, workspaces: { shop: 'Storefront' } } }).items.find((i) => i.type === 'event');
+
+    it('its row is GitHub’s, under the workspace’s name, and the workspace’s filter has it', () => {
+        const cue = recorded(event('shop'));
+        expect(row(cue)).toMatchObject({ subject: 'GitHub', workspaceId: 'shop', workspace: 'Storefront' });
+        expect(cue.about?.[0]?.ref).toBe('acme/app#7');
+        expect(activityView([{ ...cue, seen: false }], { kind: 'all', workspace: 'shop' }, { now: T0 }).total).toBe(1);
+        // CONTROL: of no workspace here, it is the machine's, as before.
+        expect(row(recorded(event()))).toMatchObject({ subject: 'GitHub', workspaceId: null, workspace: MACHINE_NAME });
+    });
+
+    it('a workspace that does not read is none', () => {
+        for (const workspaceId of ['', 7, null, {}]) {
+            expect(readIssueWatchSignal({ ...event(), workspaceId })?.workspaceId).toBeNull();
+            expect(recorded({ ...event(), workspaceId }).workspaceId).toBeNull();
+        }
+    });
+
+    it('a guest of that workspace gets none of GitHub’s rows, as before; the owner has them', () => {
+        const state = logAdd(logAdd(EMPTY_ACTIVITY_LOG, recorded(event('shop')), T0), { id: 'reply', kind: 'replied', workspaceId: 'shop', agentId: 'atlas', who: 'atlas', detail: 'Replied', at: T0 }, T0);
+        expect(logCuesFor(state, 'owner').map((c) => c.kind).sort()).toEqual(['ghsecurity', 'replied']);
+        expect(logCuesFor(state, 'guest:pat', 'shop').map((c) => c.kind)).toEqual(['replied']);
+    });
+
+    it('the window knows the names of sleeping workspaces too: a row stays when its workspace falls asleep', () => {
+        const app = readFileSync(join('src', 'renderer', 'App.tsx'), 'utf8');
+        expect(app).toContain('workspaces: Object.fromEntries([...(snapshot.hibernatedWorkspaces ?? []), ...(snapshot.workspaces ?? [])].map(');
     });
 });
 
