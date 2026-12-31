@@ -23,7 +23,7 @@ import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, n
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
-import { timeOrDate } from '../core/clock-words.js';
+import { timedText, type TimedText } from '../core/timed-text.js';
 import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp, type RefusedWindow } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
@@ -1484,13 +1484,13 @@ export class SessionHost {
     }
 
     /** Why an agent is held, and until when — said in its chat when it comes up held (Tynn #556), never silent. */
-    #heldWords(login: Login): string {
+    #heldWords(login: Login): TimedText {
         const provider = login.provider;
         const now = this.#clock(), view = this.#gate.view(login, now);
         const name = provider.charAt(0).toUpperCase() + provider.slice(1);
         const at = view.state === 'paused' ? view.resumeAtMs : view.state === 'retrying' ? view.nextTryAtMs : null;
-        if (at === null) return `Held: the ${name} login needs you before it can go on${view.state === 'needs-person' && view.message ? ` (${view.message})` : ''}. Genie starts this agent once it is sorted.`;
-        return `Held: the ${name} login is at its rate limit. Genie resumes this agent at ${timeOrDate(at, now)} (${resetsIn(at, now).replace(/^resets/, 'resumes')}); Resume now starts it at once.`;
+        if (at === null) return timedText(`Held: the ${name} login needs you before it can go on${view.state === 'needs-person' && view.message ? ` (${view.message})` : ''}. Genie starts this agent once it is sorted.`);
+        return timedText(`Held: the ${name} login is at its rate limit. Genie resumes this agent at `, { at }, ` (${resetsIn(at, now).replace(/^resets/, 'resumes')}); Resume now starts it at once.`);
     }
 
     #holdLogin(login: Login): void {
@@ -2507,7 +2507,8 @@ export class SessionHost {
             // provider that would refuse it — and the chat says why and until when (Tynn #556).
             if (this.#gate.limitedByReading(this.#runLogin(entry), this.#clock())) {
                 session.hold();
-                session.notice(this.#heldWords(this.#runLogin(entry)));
+                const held = this.#heldWords(this.#runLogin(entry));
+                session.notice(held.text, { whole: true, times: held.times });
             }
         } catch (error) {
             this.#running.delete(record.id);
@@ -2839,7 +2840,7 @@ export class SessionHost {
         else this.#activeOut.set(provider, view);
         for (const [id, entry] of this.#running) {
             if (entry.provider !== provider) continue;
-            if (view !== null && this.#heldOnActiveRun(entry, provider)) entry.session.notice(view.words);
+            if (view !== null && this.#heldOnActiveRun(entry, provider)) entry.session.notice(view.words, { whole: true, ...(view.times ? { times: view.times } : {}) });
             this.#emit(id);
         }
     }
@@ -3170,7 +3171,7 @@ export class SessionHost {
             if (again || held !== null) {
                 if (held !== null && entry.moduleSaid !== held) session.notice(held, { chat: true });
                 entry.moduleSaid = held;
-                if ((held !== null || entry.projectPlugin || entry.added) && session.discardWaiting(reloadsPlugins)) session.notice(RELOAD_NOT_SENT, { chat: true });
+                if ((held !== null || entry.projectPlugin || entry.added) && session.discardWaiting(reloadsPlugins)) session.notice(RELOAD_NOT_SENT, { chat: true, whole: true });
                 if (again) {
                     session.carryToNextRun();
                     if (entry.added) this.#sayPlugin(agentId, addedWords(entry.added.name, entry.added.where));
@@ -4339,7 +4340,7 @@ export class SessionHost {
                 if (got !== null && await this.#settleUnread(agentId, got.rows)) got = await this.#inTime(read);
             }
             catch (error) {
-                this.#running.get(agentId)?.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true });
+                this.#running.get(agentId)?.session.notice(`Genie could not read this chat (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))}), so a message that waited here may not have been sent. Press Restart to send it.`, { chat: true, whole: true });
                 return 0;
             }
             if (got === null) return 0;
@@ -4845,7 +4846,7 @@ export class SessionHost {
                 const session = this.#running.get(id)?.session;
                 if (!session?.running) return;
                 session.redeliver(failed.id ?? randomUUID(), failed.text, failed.by, failed.sent, {}, { unwritten: true });
-                session.notice('The provider was busy and this agent had exited, so Genie started it again on the same conversation and sent the last message again.');
+                session.notice('The provider was busy and this agent had exited, so Genie started it again on the same conversation and sent the last message again.', { whole: true });
                 this.#emit(id);
             })().catch(() => { /* the failed prompt is not sent; the person sends it again */ }).finally(() => { again?.over(); });
         }, 0);

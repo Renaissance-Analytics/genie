@@ -80,6 +80,7 @@ import { cueHandledOf, SoundCuesContext, type CueHandled, type SoundCuesView } f
 import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
+import { readTimed } from '../core/timed-text.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
@@ -1611,7 +1612,7 @@ function DesktopApp({ bridge }: AppProps) {
             if (action.kind === 'limit-alert' && action.title && action.body) {
                 playAlertSound(limitAlertSound(action.sound ?? 'synth', soundSettings.current ?? {}), alertVolume(null, clientSoundValues()));
                 // Its notice is a toast of its own (Tynn #1068): with Genie in front, no second, passing one.
-                showAlert({ title: action.title, body: action.body, osOnly: true });
+                showAlert({ title: action.title, body: readTimed(action.body, action.times), osOnly: true });
                 return;
             }
             // MAIL FROM ANOTHER WORKSTATION (Tynn #1111): the exchange shows on the title bar's right side; its sound below.

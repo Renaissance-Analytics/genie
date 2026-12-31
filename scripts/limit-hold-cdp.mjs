@@ -18,6 +18,8 @@
  *      atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
  *      room again (Check usage now); Send all now restarts atlas once and sends both: "Sending 1 of 2…" (shot 07), then each
  *      message's result at the bar, waiting while held (shot 08); Resume now, and both are Sent (shot 09)
+ *   L7 the stream's notice "No Claude account has room: … is out until <time>. What you send waits and goes then." is whole, and in a
+ *      window in another time zone its time is that window's own (Tynn #1735; shots 12)
  *   L5 Settings → Providers: "When the active account runs out", Ask me / Switch to the account with the most room (shot 10)
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -98,6 +100,12 @@ try {
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const atlas = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'atlas' && a.provider === 'claude');
     demand(atlas, 'the seeded claude agent');
+    // Not alone (Tynn #1735): the pictures are of a workspace in use. The others are Codex agents, which no limit here concerns.
+    const places = ['harbour-site', 'invoices'].map((id) => { const path = join(root, id); mkdirSync(path, { recursive: true }); return { id, path }; });
+    writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([...json(join(runtime, 'workspaces.json')), ...places], null, 2));
+    const others = [['ember', 'tynn'], ['lark', 'tynn'], ['meridian', 'harbour-site'], ['briar', 'harbour-site'], ['juno', 'invoices'], ['linden', 'invoices']]
+        .map(([name, workspaceId], i) => ({ ...atlas, id: `agent_${String(i + 1).padStart(32, 'c')}`, name, workspaceId, provider: 'codex' }));
+    writeFileSync(join(runtime, 'agents.json'), JSON.stringify([...json(join(runtime, 'agents.json')), ...others], null, 2));
     const created = new Date(Date.now() - 86_400_000).toISOString();
     writeFileSync(join(runtime, 'accounts.json'), JSON.stringify({ version: 1, active: { claude: SPENT }, accounts: [
         // The machine-default Claude login the book always has (no reading of its own: its room is unknown, never offered).
@@ -325,15 +333,15 @@ try {
 
     // L6: the stream's own line of the week that ran out says the DAY it resets, six days away, whole beside a long account name (Tynn #1735).
     await call((id) => { window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; }, atlas.id);
-    /** The line in the stream: its words, and whether all of them are seen. */
-    const limitLine = () => call((name) => {
-        const row = [...document.querySelectorAll('[data-main]')].filter((e) => /7d window/.test(e.textContent ?? '') && e.textContent.includes(name) && !/Account switched/.test(e.textContent));
+    /** A line in the stream with all of these words: the text that has `end` in it, and whether all of it is seen. */
+    const streamLine = (words, end) => call((words, end) => {
+        const row = [...document.querySelectorAll('[data-main]')].filter((e) => words.every((w) => (e.textContent ?? '').includes(w)) && !/Account switched/.test(e.textContent));
         const at = row.sort((a, b) => a.textContent.length - b.textContent.length)[0];
         // It is of the first turn, and only rows near the view are on the page: up to the top, then look again.
         if (!at) { let box = document.querySelector('[data-main]')?.parentElement; while (box && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement; if (box) box.scrollTop = 0; return null; }
         at.scrollIntoView({ block: 'center' });
         const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT); let node = null;
-        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/resets/.test(n.data)) node = n;
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.includes(end)) node = n;
         if (!node) return { words: at.textContent, whole: false };
         const range = document.createRange(); range.selectNodeContents(node);
         let box = node.parentElement; const cut = [];
@@ -341,17 +349,41 @@ try {
         const last = [...range.getClientRects()].pop();
         const seen = last ? document.elementFromPoint(last.right - 3, last.top + last.height / 2) : null;
         return { words: node.data, whole: cut.length === 0 && last.right <= innerWidth && Boolean(seen && (at.contains(seen) || seen.contains(at))), cut, right: Math.round(last?.right ?? -1), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
-    }, LONG);
+    }, words, end);
+    const limitLine = () => streamLine(['7d window', LONG], 'resets');
     for (const width of [1440, 480]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
         // In a narrow window the chat stands over the page: closed, as a person closes it to read the stream.
         if (width === 480 && await call(() => Boolean(document.querySelector('[data-chat="pinned"] [aria-label="Close chat"]')))) { await press('[data-chat="pinned"] [aria-label="Close chat"]'); await sleep(600); }
         const line = await maybe('the limit line', limitLine, 20_000); await sleep(400); const now = await limitLine();
-        check(`L6-${width}`, line && /resets \w{3}, \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M$/.test(now?.words ?? '') && now.whole, 'the stream says the day the week resets, and the line is whole', now);
+        check(`L6-${width}`, line && /resets \w{3},\s\w{3}\s\d{1,2},\s\d{1,2}:\d{2}\s[AP]M$/.test(now?.words ?? '') && now.whole, 'the stream says the day the week resets, and the line is whole', now);
         for (const look of ['light', 'dark']) { await looks(look); await limitLine(); await sleep(300); await shot(`11-limit-line-${width}-${look}`); }
         await looks('light');
     }
+
+    // L7: the notice that says what becomes of what is sent is whole, and its time is the reader's, wherever the host is (Tynn #1735).
+    const outNotice = () => streamLine(['No Claude account has room', 'Roomy is out until'], 'is out until');
+    /** The instant its words name, as minutes of one same year, read as if they were UTC. */
+    const minutes = (words) => { const m = /is out until (?:\w{3},\s)?(?:(\w{3})\s(\d{1,2}),\s)?(\d{1,2}:\d{2})\s([AP]M)[.] What you send waits and goes then[.]/.exec(words ?? ''); return m?.[1] ? Date.parse(`${m[1]} ${m[2]}, 2026 ${m[3]} ${m[4]} UTC`) / 60_000 : null; };
+    const zoneOf = () => call(() => ({ name: Intl.DateTimeFormat().resolvedOptions().timeZone, behind: new Date().getTimezoneOffset() }));
+    const here = await zoneOf(), YEAR = 365 * 24 * 60;
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(1_000);
+        await maybe('the notice', outNotice, 20_000); await sleep(400); const now = await outNotice();
+        check(`L7a-${width}`, now?.whole && minutes(now.words) !== null, 'the notice is whole, with the day the limit resets', now);
+        for (const look of ['light', 'dark']) { await looks(look); await outNotice(); await sleep(300); await shot(`12-out-notice-${width}-${look}`); }
+        await looks('light');
+    }
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
+    const at = minutes((await outNotice())?.words);
+    await page.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+    await page.send('Page.reload'); await sleep(3_000); await waitForPageProbe(page);
+    await call((id) => { window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; }, atlas.id);
+    await maybe('the notice in Tokyo', outNotice, 30_000); await sleep(400);
+    const there9 = await outNotice(), zone = await zoneOf(), moved = minutes(there9?.words) - at;
+    check('L7b', at !== null && zone.name === 'Asia/Tokyo' && zone.behind !== here.behind && ((moved % YEAR) + YEAR) % YEAR === (((here.behind - zone.behind) % YEAR) + YEAR) % YEAR, 'a window in another time zone says its own time', { here, zone, words: there9?.words, moved });
+    await shot('13-out-notice-tokyo');
+    await page.send('Emulation.setTimezoneOverride', { timezoneId: here.name });
 
     // L5: the setting.
     await page.evaluate(`window.location.hash = '#genie://settings'; true`);

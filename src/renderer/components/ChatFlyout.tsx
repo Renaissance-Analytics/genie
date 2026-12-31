@@ -34,6 +34,7 @@ import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
 import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { readTimed, type TimeInText } from '../../core/timed-text.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -97,7 +98,7 @@ export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
     account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
-    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
+    activeOut?: { readonly words: string; readonly times?: readonly TimeInText[]; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true; readonly calm?: true } | undefined;
     agentId: string;
     name: string;
     fidelity: Fidelity;
@@ -728,7 +729,7 @@ function ChatFlyoutBody({
     /** Its helpers or its commands hold the move (Tynn #1542). */
     const held = thread?.account?.holds !== undefined && thread.account.stays === undefined && thread.account.restarting !== true;
     const moves = thread?.activeOut?.moveNow ? thread.activeOut.words : held ? `${accountLine(thread!.account!).words}.` : null, switchNow = moves !== null && onSwitchNow ? { words: moves, run: onSwitchNow } : null;
-    const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? thread.activeOut : null;
+    const asks = thread?.activeOut && (thread.activeOut.switchTo || !(thread.activeOut.moveNow || thread.activeOut.calm)) ? { ...thread.activeOut, words: readTimed(thread.activeOut.words, thread.activeOut.times) } : null;
     /** One line, its words cut short where they do not fit (all of them are in the tooltips), unless it says what went wrong. */
     const oneLine = thread?.account !== undefined && thread.account.stays === undefined && (thread.account.movesTo !== undefined || thread.account.restarting === true || ['ok', 'cool'].includes(thread.context?.tone ?? 'ok'));
     const blocked = scope?.kind === 'blocked' ? scope.reason : null;

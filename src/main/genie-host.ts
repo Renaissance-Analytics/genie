@@ -2829,7 +2829,7 @@ async function main(): Promise<void> {
             if (out?.kind === 'switch') setTimeout(() => accountsChangedNow?.(), SWITCHED_SAID_MS + 1_000).unref();
             activeOutHost?.setActiveOut(provider, view);
             // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
-            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
+            if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words, { whole: true, ...(view.times ? { times: view.times } : {}) });
             accountsChangedNow?.();
         },
         // Tynn #807: "no room" asks for the other accounts' usage again, as the Accounts panel opening does; each reading

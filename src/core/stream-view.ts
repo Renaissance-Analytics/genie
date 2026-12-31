@@ -11,6 +11,7 @@ import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
 import type { PromptDelivery } from './prompt-delivery.js';
 import type { LiveSession } from './roster.js';
+import { readTimed } from './timed-text.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -568,8 +569,8 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
-            // It is never cut: when it resets stands at its end (Tynn #1735). Any other too long for its line opens on a click: what the person can do stands there (Tynn #1315).
-            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(row.event.headroom ? { clamp: false } : {}), ...(!row.event.headroom && !row.event.commandRun && row.event.message.length > NOTICE_LINE ? { expandable: true, full: row.event.message } : {}), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
+            // It is never cut: when it resets stands at its end (Tynn #1735), nor is one that says what becomes of what was sent. Any other too long for its line opens on a click: what the person can do stands there (Tynn #1315).
+            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : readTimed(row.event.message, row.event.times), lane: null, ...(row.event.headroom || row.event.whole ? { clamp: false } : {}), ...(!row.event.headroom && !row.event.whole && !row.event.commandRun && row.event.message.length > NOTICE_LINE ? { expandable: true, full: row.event.message } : {}), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
 
         case 'approval': {
             // The decision, in one line: `allowed · php artisan migrate --force`. The tool, when the request named one.

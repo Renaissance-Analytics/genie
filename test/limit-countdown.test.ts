@@ -13,7 +13,7 @@ const live = (over: Partial<LiveSession> = {}): LiveSession => ({
     mcpServers: [], contextUsed: null, contextSize: null, lastDelivery: null, collaborators: null, commsAgeSeconds: null, links: null, plan: null,
     ...over,
 } as LiveSession);
-const hhmm = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\u202f/g, ' ');
+const hhmm = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\u202f/g, '\u00a0');
 const full = (at: number) => new Date(at).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' }).replace(/\u202f/g, ' ');
 
 describe('the pill while the login is held', () => {

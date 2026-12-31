@@ -1,7 +1,7 @@
 import { SOUND_CHOICES, soundFile, type AlertSound } from './alerts.js';
-import { timeOrDate } from './clock-words.js';
 import type { DeckItem } from './deck.js';
 import type { AccountHeadroom } from './headroom-board.js';
+import { timedText, type TimeInText } from './timed-text.js';
 
 /**
  * RATE-LIMIT ALERTS THE PERSON ADDS (Tynn #748; the owner, 2026-11-15: "I want to add a new sound event for Rate limit
@@ -106,9 +106,9 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = { '5h': '5-hour', '7d': '
  * service gives none (Tynn issue #770: an account's label is often its email, and no address is drawn in Genie's UI) —
  * the provider rides on the notice as its logo instead.
  */
-export function limitAlertWords(f: LimitAlertFiring, accountName?: string, nowMs: number = Date.now()): { title: string; body: string } {
-    const window = WINDOW_WORDS[f.window] ?? f.window;
-    return { title: `${accountName ? `${accountName}: ` : ''}${f.usedPct}% of the ${window} window used`, body: `Passed your ${f.alert.thresholdPct}% alert. Resets ${timeOrDate(f.resetsAtMs, nowMs)}.` };
+export function limitAlertWords(f: LimitAlertFiring, accountName?: string): { title: string; body: string; bodyTimes: readonly TimeInText[] } {
+    const window = WINDOW_WORDS[f.window] ?? f.window, body = timedText(`Passed your ${f.alert.thresholdPct}% alert. Resets `, { at: f.resetsAtMs }, '.');
+    return { title: `${accountName ? `${accountName}: ` : ''}${f.usedPct}% of the ${window} window used`, body: body.text, bodyTimes: body.times };
 }
 
 /** What is armed: for each `account|window|alert`, the reset time of the window it fired in. */
@@ -173,6 +173,8 @@ export interface LimitAlertSignal {
     readonly sound: string;
     readonly title: string;
     readonly body: string;
+    /** The times in `body`, for the window to word (core/timed-text.ts). Absent from an older host. */
+    readonly bodyTimes?: readonly TimeInText[] | undefined;
     /** The provider whose window it is (`claude`): drawn as its logo, never as a name or an account address. */
     readonly provider: string;
 }
@@ -208,7 +210,7 @@ export class LimitAlertService {
         const now = JSON.stringify(this.#watcher.snapshot());
         if (now !== this.#saved) { this.#saved = now; this.#o.save(this.#watcher.snapshot()); }
         for (const f of fired) {
-            const words = limitAlertWords(f, undefined, (this.#o.now ?? Date.now)());
+            const words = limitAlertWords(f);
             this.#o.emit({ kind: 'limit-alert', id: `${LIMIT_NOTICE_DECK_PREFIX}${f.alert.id}:${f.accountId}:${f.window}:${f.resetsAtMs}`, at: (this.#o.now ?? Date.now)(), expiresAtMs: f.resetsAtMs, alertId: f.alert.id, sound: f.alert.sound, provider: f.provider, ...words });
         }
     }
@@ -226,6 +228,8 @@ export interface LimitNotice {
     readonly id: string;
     readonly title: string;
     readonly body: string;
+    /** The times in `body`, for the window to word (core/timed-text.ts). Absent from an older host. */
+    readonly bodyTimes?: readonly TimeInText[] | undefined;
     readonly at: number;
     /** When the window it names resets; the notice is dropped from then on. */
     readonly expiresAtMs: number;
@@ -272,6 +276,7 @@ export function limitNoticeDeckItem(n: LimitNotice): DeckItem {
         answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' }] },
         forwardedFrom: null,
         detail: n.body,
+        ...(n.bodyTimes ? { detailTimes: n.bodyTimes } : {}),
         ...(n.provider ? { provider: n.provider } : {}),
     };
 }
@@ -317,7 +322,7 @@ export class LimitNoticeBook {
     /** Keep a fired alert's notice (one per id; a repeat of the same id is the same notice). */
     record(signal: LimitAlertSignal): void {
         if (this.#notices.some((n) => n.id === signal.id)) return;
-        this.#notices = [...this.#notices, { id: signal.id, title: signal.title, body: signal.body, at: signal.at, expiresAtMs: signal.expiresAtMs, ...(signal.provider ? { provider: signal.provider } : {}) }].slice(-LIMIT_NOTICE_CAP);
+        this.#notices = [...this.#notices, { id: signal.id, title: signal.title, body: signal.body, ...(signal.bodyTimes ? { bodyTimes: signal.bodyTimes } : {}), at: signal.at, expiresAtMs: signal.expiresAtMs, ...(signal.provider ? { provider: signal.provider } : {}) }].slice(-LIMIT_NOTICE_CAP);
         this.#changed();
     }
 
