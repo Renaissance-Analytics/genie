@@ -228,6 +228,23 @@ describe('a site opens only when this host says it may (Tynn #1261)', () => {
     }
 });
 
+describe('asked for a site while this host still starts (Tynn #1732)', () => {
+    it('says so, and never throws; who asked to hear of a change hears it from then on', async () => {
+        const door = (await relaySite()).sitesDoor({ dial: async () => { throw new Error('not dialled'); } });
+        const heard: string[] = [], tell = new Set<() => void>();
+        const off = door.onAccess!(() => { heard.push('early'); });
+        door.onAccess!(() => { heard.push('gone'); })();
+        const socket = {};
+        expect(door.refusal(socket, 'shop.gen')).toBe('Genie is still starting on this machine. Try again in a moment.');
+        door.open({ siteRefusal: (_c: unknown, name: string) => (name === 'shop.gen' ? null : `not ${name}`), onSiteAccess: (l: () => void) => { tell.add(l); return () => { tell.delete(l); }; } });
+        expect([door.refusal(socket, 'shop.gen'), door.refusal(socket, 'other.gen')]).toEqual([null, 'not other.gen']);
+        for (const l of tell) l();
+        expect(heard).toEqual(['early']);
+        off();
+        expect(tell.size).toBe(0);
+    });
+});
+
 describe('a stream never has more than one window of bytes in flight', () => {
     /** A connected loopback pair: what `a` writes, `b` reads. */
     const pair = async () => {

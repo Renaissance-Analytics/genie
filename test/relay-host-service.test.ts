@@ -72,6 +72,17 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(r.calls).toEqual(['start ws_me']);
     });
 
+    it('asked meanwhile from every side (the sign-in changed, its role read, the switch, a revoke): one link, once it can', async () => {
+        let stands!: () => void;
+        const r = rig({ ready: new Promise<void>((resolve) => { stands = resolve; }) });
+        await Promise.all([r.service.register(), r.service.register(), r.service.readRole(), r.service.apply(), r.service.call('start', []), r.service.call('revalidate', [])]);
+        expect(r.calls).toEqual([]);
+        stands();
+        await Promise.all([r.service.register(), r.service.apply(), r.service.call('start', [])]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(r.calls).toEqual(['start ws_me']);
+    });
+
     it('it can let people in before Tynn answers: the registration starts the link; with remote access off nothing does', async () => {
         const r = rig({ ready: Promise.resolve() });
         await new Promise((resolve) => setTimeout(resolve, 0));
