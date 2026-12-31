@@ -59,6 +59,14 @@ describe('the folders', () => {
         await pass(FOLDERS_AFTER_MS * 10); expect(r.list).toHaveBeenCalledTimes(2);
     });
 
+    it('are known though more is printed before the answer is there', async () => {
+        let answer = (_: readonly { id: string; pid: number; shell: string; cwd?: string }[]) => {};
+        const r = rig([() => new Promise((done) => { answer = done; })]);
+        r.draw(true, 0); await pass(0); r.draw(true, 1);
+        await act(async () => answer([t('a', '/work/shop/api')]));
+        expect(host.textContent).toBe('{"a":"/work/shop/api"}');
+    });
+
     it('stay as they were when the host does not answer, and are none from a host that does not tell them', async () => {
         const r = rig([() => Promise.resolve([t('a', '/work/shop/api')]), () => Promise.reject(new Error('gone')), () => Promise.resolve([t('a')])]);
         r.draw(true, 0); await pass(0);

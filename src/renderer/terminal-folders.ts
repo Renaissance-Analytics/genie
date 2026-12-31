@@ -1,9 +1,22 @@
+import { useEffect, useRef, useState } from 'react';
 import type { GenieBridge } from './bridge.js';
 
 /** How long terminals are quiet before their folders are asked for again: a folder changes only by a command, and a command prints. */
 export const FOLDERS_AFTER_MS = 1_000;
 
 /** The folder of each terminal that reported one, asked for when they come on screen and again once they have printed. `printed` moves with their output. */
-export function useTerminalFolders(_terminals: Pick<GenieBridge['terminals'], 'list'>, _workspaceId: string, _shown: boolean, _printed: number): Readonly<Record<string, string>> {
-    return {};
+export function useTerminalFolders(terminals: Pick<GenieBridge['terminals'], 'list'>, workspaceId: string, shown: boolean, printed: number): Readonly<Record<string, string>> {
+    const [folders, setFolders] = useState<Readonly<Record<string, string>>>({});
+    /** The workspace whose folders have been asked for since its terminals came on screen: the first time does not wait. */
+    const asked = useRef<string | null>(null);
+    useEffect(() => {
+        if (!shown) { asked.current = null; return; }
+        const timer = setTimeout(() => {
+            asked.current = workspaceId;
+            // An answer counts though more was printed meanwhile; none at all leaves what was known, and the next output asks again.
+            terminals.list(workspaceId).then((list) => { if (asked.current === workspaceId) setFolders(Object.fromEntries(list.flatMap((t) => (t.cwd === undefined ? [] : [[t.id, t.cwd]])))); }, () => {});
+        }, asked.current === workspaceId ? FOLDERS_AFTER_MS : 0);
+        return () => clearTimeout(timer);
+    }, [terminals, workspaceId, shown, printed]);
+    return folders;
 }

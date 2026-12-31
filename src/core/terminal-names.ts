@@ -16,6 +16,14 @@ export interface TerminalName {
     readonly title: string;
 }
 
-export function terminalNames(_terminals: readonly FolderTerminal[], _root: string): ReadonlyMap<string, TerminalName> {
-    return new Map();
+/** The last part of a path, whichever system it is from; a path with no parts (`/`) is itself. */
+const lastOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** One name each. `root` is the folder they are started in, for one whose shell reports none. */
+export function terminalNames(terminals: readonly FolderTerminal[], root: string): ReadonlyMap<string, TerminalName> {
+    const folders = terminals.map((t) => lastOf(t.cwd ?? root));
+    return new Map(terminals.map((t, i) => {
+        const folder = folders[i]!, program = lastOf(t.shell), shared = folders.filter((f) => f === folder).length > 1;
+        return [t.id, { name: shared ? `${folder} · ${program}` : folder, title: `${t.cwd ?? `Started in ${root}`} · ${program} (pid ${t.pid}) · ${t.id}` }];
+    }));
 }

@@ -20,6 +20,8 @@ import type { IssueWatchPanelView } from '../../core/issue-watch.js';
 import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
+import { terminalNames } from '../../core/terminal-names.js';
+import { useTerminalFolders } from '../terminal-folders.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
 import { SitePanel } from './SitePanel.js';
 import type { Bounds } from '../../core/site-panel-views.js';
@@ -465,6 +467,10 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
         }));
         return () => { batch.close(); for (const stop of stops) stop(); };
     }, [terminals, workspace.id, terminalMembership]);
+    // The head of a terminal in a tab of one's own says its folder (Tynn #1723).
+    const inTab = onScreen.startsWith('tab:') ? JSON.parse(terminalMembership) as string[] : [];
+    const folders = useTerminalFolders(terminals, workspace.id, inTab.length > 0, inTab.reduce((n, id) => n + terminalOutput(state, id).end, 0));
+    const inTabNames = terminalNames([...state.terminals, ...(state.hidden ?? [])].filter((t) => inTab.includes(t.id)).map((t) => ({ id: t.id, shell: t.shell, pid: t.pid, cwd: folders[t.id] })), workspace.path);
     // SPLITS (§4.6): remembered per workspace and per arrangement; a stored split that does not fit is equal panes.
     const splits = splitsFrom(ops?.settings?.values ?? {}, layout, shown.length);
     const template = gridTemplate(layout, shown.length, splits);
@@ -1070,6 +1076,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                 if (removed) { setLeavingTab(null); if (saved && viewNow.current === `tab:${tab.id}`) onViewChange?.('home'); }
                             }
                         }}
+                        nameOf={(p) => (p.kind === 'terminal' ? (p.ref === null ? undefined : inTabNames.get(p.ref)) ?? { name: 'Terminal', title: p.ref ?? 'Terminal' } : null)}
                         renderPanel={(p) => {
                             // A TERMINAL PANEL IS ONE TERMINAL (beta.33 item 9): the one its cell names, filling the cell.
                             if (p.kind === 'terminal') {
