@@ -84,10 +84,10 @@ export function deployPlanView({ target, steps, first, trial, why, type }: Deplo
     };
 }
 
-/** One line for all of it. `who`: null is the person. */
-export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | 'steps'>, who: string | null, cleansUp: boolean): string {
+/** One line for all of it. `who`: null is the person. `cleansUp`: 'unknown' when nobody knows how that deploy ended. */
+export function deployTitle({ target, steps }: Pick<DeployPlanRead, 'target' | 'steps'>, who: string | null, cleansUp: boolean | 'unknown'): string {
     const { service, environment, deployedBefore } = target, [only] = steps, one = steps.length === 1 && only ? only.kind : null;
-    if (cleansUp) return `Clean up after the failed deploy of ${service}`;
+    if (cleansUp) return `Clean up after the ${cleansUp === 'unknown' ? '' : 'failed '}deploy of ${service}`;
     const does = steps.every((step) => step.kind === 'destroy') ? `destroy ${steps.map((step) => step.resource.name).join(', ')}`
         : one === 'deploy' ? `deploy ${service} ${deployedBefore ? 'again' : 'for the first time'}`
         : one === 'rollback' ? `put an older version of ${service} live`

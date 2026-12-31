@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppLevel } from '../core/app-inbox.js';
@@ -6,6 +5,7 @@ import { cloudAccountBook, type CloudAccountBook } from './deploy-accounts.js';
 import { DeployAudit } from './deploy-audit.js';
 import { newestCommitAt } from './deploy-branch.js';
 import { deployDeck, type DeployDeck } from './deploy-deck.js';
+import { keptMarkKey } from './deploy-mark-key.js';
 import type { CloudProvider } from './deploy-plan.js';
 import type { ProviderAdapter } from './deploy-provider.js';
 import { deployRuleBook, type RuleBook } from './deploy-rule-book.js';
@@ -55,8 +55,7 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     const adapters = new Map<CloudProvider, ProviderAdapter>(ports.adapters.map((adapter) => [adapter.provider, adapter]));
     const sessions = new ProviderSessions({
         fetch: ports.fetch,
-        // Marks are compared only while the values are held, and those are gone with this process too.
-        markKey: randomBytes(32).toString('hex'),
+        markKey: () => keptMarkKey(ports.keychain, ports.log),
         run: async () => ({ ok: false, why: 'refused', reason: 'Genie does not have the program of this provider.' }),
     });
     const runner = new DeployRunner({

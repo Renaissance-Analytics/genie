@@ -29,8 +29,11 @@ export type ResourceKind = 'app' | 'environment' | 'service' | 'database' | 'cac
 
 export interface PlanStep {
     readonly kind: StepKind;
+    /** `providerId`: always there for what is at the provider already. A step without one is about what this plan makes. */
     readonly resource: { readonly kind: ResourceKind; readonly name: string; readonly providerId?: string };
     readonly detail?: string;
+    /** Of a `destroy`: whether data goes with it, as a disk or a database inside an app. Left out counts as yes, and its name must be typed. */
+    readonly data?: boolean;
 }
 
 /** One (repo, branch, provider account, provider environment) Genie manages, as far as approval needs it. */
@@ -112,11 +115,12 @@ function deedOf(step: PlanStep, target: DeployTarget): Deed {
 
 const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying again', back: 'going back to an older version', first: 'the first deploy', make: 'making services', change: 'changing services', set: 'setting variables', destroy: 'destroying services', tidy: 'cleaning up after a failed deploy', notKnown: 'anything whose price is not known or may be stale' };
 
-/** `ownOnly`: all that it destroys is known to be made by the deploy that failed. */
-export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false): { readonly cls: ApprovalClass; readonly why: string } {
+/** Of a cleanup. `ownOnly`: all that it destroys is known to be made by the deploy that failed. `unsafe`: something is known that the person must see first. */
+export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false, unsafe = false): { readonly cls: ApprovalClass; readonly why: string } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     if (plan.target.adopted && !plan.target.managed) return { cls: 'refused', why: 'This service was found at the provider and is read-only: Genie may not change it until the person lets Genie manage it.' };
     if (by === 'genie') {
+        if (unsafe) return { cls: 'approval', why: 'Genie always asks before this one.' };
         // The rules on prices do not hold it back: the bill is as it was before that deploy. What the deletion itself costs does.
         if (rules.deeds.tidy !== 'alone') return { cls: 'approval', why: `The rules here: ask before ${DOING.tidy}.` };
         if (plan.steps.some((step: PlanStep & { readonly price?: StepPrice }) => step.price !== undefined && costsMore(step.price))) return { cls: 'approval', why: 'Cleaning this up costs something itself.' };
