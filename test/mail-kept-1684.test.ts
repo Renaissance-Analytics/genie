@@ -235,6 +235,13 @@ describe('a damaged database', () => {
         expect((await open()).lost()).toBeNull();
     });
 
+    it('one that was cut off before the old file was set aside goes on with what it wrote: the copy is as old as it was then', async () => {
+        const store = await open(); await send(store, 'first'); await store.copyNow(); closeMail(home); damage();
+        const cut = { at: '2026-12-26T11:59:00.000Z', kept: 'mail.db.damaged-1', copyAt: '2026-12-26T08:00:00.000Z', more: 3 };
+        writeFileSync(at('mail-lost.json'), JSON.stringify(cut));
+        expect((await open()).lost()).toEqual({ ...cut, kept: kept() });
+    });
+
     it('CONTROL: mail that opens as it should says nothing', async () => {
         const store = await open(); await send(store, 'x'); closeMail(home);
         const back = await open();
@@ -250,12 +257,13 @@ describe('a damaged database', () => {
 
 describe('the notice of it', () => {
     const none: MailLost = { at: NOW, kept: 'mail.db.damaged-20261226120000000', copyAt: null, more: 0 };
+    const optionsOf = (item: DeckItem) => (item.answer.kind === 'inline' ? item.answer.options : []);
     const why = (lost: MailLost): string => mailLostDeckItem(lost, (at) => at.slice(0, 16)).why ?? '';
 
     it('stays until it is closed, with a button that shows the file', () => {
         const item = mailLostDeckItem(none);
         expect([item.id, item.notice, item.priority, item.title]).toEqual([MAIL_LOST_DECK_ID, 'action', 'high', 'The agents’ mail was damaged']);
-        expect((item.answer as { options: { label: string }[] }).options.map((o) => o.label)).toEqual(['Show the old file', 'Dismiss']);
+        expect(optionsOf(item).map((o) => o.label)).toEqual(['Show the old file', 'Dismiss']);
     });
 
     it('says in plain words what happened, and names no file', () => {
@@ -268,7 +276,7 @@ describe('the notice of it', () => {
 
     it('its two buttons', async () => {
         const item: DeckItem = mailLostDeckItem(none), calls: string[] = [];
-        const [show, dismiss] = (item.answer as { options: { id: string }[] }).options.map((o) => o.id);
+        const [show, dismiss] = optionsOf(item).map((o) => o.id);
         expect([resolveDeckAnswer(item, show!), resolveDeckAnswer(item, dismiss!)]).toEqual([{ kind: 'show-kept-mail' }, { kind: 'dismiss-mail-lost' }]);
         const ports = (window: boolean): DeckAnswerPorts => ({
             deckItems: () => [item], mailLost: { kept: () => none.kept, dismiss: async () => { calls.push('dismiss'); return true; } },
