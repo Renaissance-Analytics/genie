@@ -518,7 +518,7 @@ function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onReplaceKey, programsAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
-    dockKeep, place = 'docked', onInUse, helpers, onOpenHelper,
+    dockKeep, place = 'docked', onInUse, helpers, onOpenHelper, onOpenDeployment,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
