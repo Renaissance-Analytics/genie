@@ -183,16 +183,18 @@ function withoutWord(text: string, word: string): string {
     return parts.slice(1).reduce((out, part, i) => out + (inWord(parts[i]!.at(-1)) || inWord(part[0]) ? word : REDACTED) + part, parts[0]!);
 }
 
-/** Without the values, however the provider spells them. A short one (a port, "true") is only taken out where it stands as a word. */
-function withoutValues(text: string, given: ReadonlySet<string>): string {
-    const long = new Set<string>();
-    let out = text;
+/**
+ * Without the values, however the provider spells them, and without what else is `known`: all at once and the longest first, before anything is
+ * cut by its shape, so none is left in part. A short value (a port, "true") is only taken out where it stands as a word, and last.
+ */
+function withoutValues(text: string, given: ReadonlySet<string>, known: readonly string[]): string {
+    const long = new Set<string>(known), short: string[] = [];
     for (const value of given) {
-        if (value.length < 8) { if (value !== '') out = withoutWord(out, value); continue; }
+        if (value.length < 8) { if (value !== '') short.push(value); continue; }
         const inAddress = new URLSearchParams({ v: value }).toString().slice(2);
         for (const form of [value, JSON.stringify(value).slice(1, -1), inAddress, inAddress.replaceAll('+', '%20'), Buffer.from(value).toString('base64'), ...value.split(/\r?\n/).filter((line) => line.length >= 16)]) long.add(form);
     }
-    return String(redactSecrets(out, longestFirst([...long])));
+    return short.reduce(withoutWord, String(redactSecrets(text, longestFirst([...long]))));
 }
 
 /** Waits for it no longer than the signal lets it. What goes on by itself then holds nobody. */
@@ -341,11 +343,12 @@ export class ProviderSessions {
             done = { ...(error instanceof ProviderProblem ? error.failure : failure('not-understood', seen.wrote ? `The provider answered in a way Genie does not know. ${LOOK_FIRST}` : NOT_UNDERSTOOD)), made: seen.wrote ? 'unknown' : 'nothing' };
         }
         if (!done.ok && done.why === 'sign-in-again') this.forget(account.accountId);
-        const hidden = [...[...seen.own].flatMap((link) => linkTexts(link, step.resource.providerId)), ...seen.links, ...seen.signs];
-        const safe = redactSecrets(done, longestFirst([...hidden, ...await this.#secrets(account)])) as Applied;
+        const hidden = [...[...seen.own].flatMap((link) => linkTexts(link, step.resource.providerId)), ...seen.links, ...seen.signs, ...await this.#secrets(account)];
+        const safe = redactSecrets(done, longestFirst(hidden)) as Applied;
         // The values the step was given are taken out of the words alone: the name of what was made may well be one of them ("orders").
-        const words = (text: string): string => withoutValues(text, given), requestId = safe.requestId ? words(safe.requestId) : safe.requestId;
-        return safe.ok ? { ...safe, requestId: requestId ?? null, ...(safe.stays ? { stays: safe.stays.map(words) } : {}) } : { ...safe, reason: words(safe.reason), ...(requestId ? { requestId } : {}) };
+        const words = (text: string): string => withoutValues(text, given, hidden), requestId = done.requestId ? words(done.requestId) : done.requestId;
+        if (!done.ok) return { ...(safe as typeof done), reason: words(done.reason), ...(requestId ? { requestId } : {}) };
+        return { ...(safe as typeof done), requestId: requestId ?? null, ...(done.stays ? { stays: done.stays.map(words) } : {}) };
     }
 
     /** Every text of the sign-in that could turn up in a reason: the whole, and each text in it. */
