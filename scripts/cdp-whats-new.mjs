@@ -5,10 +5,12 @@
  * about to click, and it opens LATE: only once the window has its feature data. Gate 1121-054848-5be253 (PR #2125) lost
  * windows/sound-picker to it: the mouse at the Settings nav reached the dialog's backdrop.
  *
- * Two parts, both used by every scripts/*-cdp.mjs that clicks:
+ * Three parts, used by every scripts/*-cdp.mjs that clicks:
  *
  *   seedWhatsNewSeen(genieHome)   before the app starts: records the running version as seen in the home's
  *                                 settings.json (other settings kept), so no row races the dialog at all.
+ *   seedSettings(genieHome, {…})  the same with the settings the row wants. A row never writes settings.json itself: that
+ *                                 wrote over the seed, and the dialog was back (the row `pinned`, 2026-12-30).
  *   closeWhatsNew(evaluate)       before a click: if one is open anyway, closes it by its own Close button (as a
  *                                 person does), waits until it has gone, and says so in the row's log.
  *
@@ -34,15 +36,23 @@ export function appVersion(root = ROOT) {
  * Returns the path written.
  */
 export function seedWhatsNewSeen(genieHome, version = appVersion()) {
-    if (typeof version !== 'string' || version === '') throw new Error('seedWhatsNewSeen: no version to record');
+    return seedSettings(genieHome, {}, version);
+}
+
+/**
+ * The settings a check chooses for its home, beside the version that is seen: they go INTO `<genieHome>/runtime/settings.json`.
+ * A check that wrote the file itself wrote over the seed, and What's new opened late over the page it was about to press.
+ */
+export function seedSettings(genieHome, settings = {}, version = appVersion()) {
+    if (typeof version !== 'string' || version === '') throw new Error('seedSettings: no version to record');
     const runtime = join(genieHome, 'runtime');
     mkdirSync(runtime, { recursive: true });
     const file = join(runtime, 'settings.json');
-    let settings = {};
+    let before = {};
     let raw = null;
     try { raw = readFileSync(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
-    if (raw !== null && raw.trim() !== '') settings = JSON.parse(raw);
-    writeFileSync(file, JSON.stringify({ ...settings, [WHATS_NEW_SEEN]: version }, null, 2));
+    if (raw !== null && raw.trim() !== '') before = JSON.parse(raw);
+    writeFileSync(file, JSON.stringify({ ...before, [WHATS_NEW_SEEN]: version, ...settings }, null, 2));
     return file;
 }
 
