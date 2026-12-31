@@ -718,10 +718,10 @@ async function main(): Promise<void> {
     // Before any agent comes back, and again while Genie runs (Tynn #1286).
     void chatDates.look();
     setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
-    // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
     const savedServers = new ModelServers({ file: join(runtime, 'model-servers.json'), secrets: keychain, backend: secrets.kind, log: say });
     /** The model servers a person added (Tynn #1610): on this machine, whichever account is active. */
     const modelServers = new ModelServersHost({ servers: savedServers, rooms: new ServerRooms({ servers: savedServers, folder: join(runtime, 'model-server-names'), log: say }) });
+    // What is pinned for the person (Tynn #1611): this machine's, whichever account is active.
     const pins = await PinStore.open({
         home, log: say, agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         workspaceName: (id) => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; },
