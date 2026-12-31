@@ -116,9 +116,11 @@ export class ServerRooms {
         }));
     }
 
-    async remove(id: string): Promise<ServerRemoved> {
+    /** `stop`: as in {@link change}. */
+    async remove(id: string, stop: () => void = () => undefined): Promise<ServerRemoved> {
         const there = this.o.servers.all.find((s) => s.id === id);
         if (there && (this.#busy(id) || this.#starting.has(id))) return this.#works(there);
+        stop();
         return this.#alone(id, async () => {
             const old = this.o.servers.all.find((s) => s.id === id);
             if (!old) return { ok: true, left: 0 };

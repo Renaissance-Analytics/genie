@@ -86,8 +86,7 @@ export class ModelServersHost {
         const seen = this.#of(server.id);
         if (action.kind === 'stop') { seen.check?.off.abort(); return { ok: true }; }
         if (action.kind === 'remove') {
-            seen.check?.off.abort();
-            const done = await this.o.rooms.remove(server.id);
+            const done = await this.o.rooms.remove(server.id, () => { seen.check?.off.abort(); });
             if (done.ok) { this.#seen.delete(server.id); this.#told(); }
             return done;
         }

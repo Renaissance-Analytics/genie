@@ -46,7 +46,7 @@ async function whole(req: IncomingMessage, most: number): Promise<string | null>
 function back(answer: IncomingMessage, res: ServerResponse, groups: ReadonlyMap<string, ToolGroup>, longest: number): void {
     // Broken off there is broken off here: Codex must not take half an answer for a whole one.
     answer.on('error', () => { res.destroy(); });
-    answer.on('aborted', () => { res.destroy(); });
+    answer.on('close', () => { if (!answer.complete) res.destroy(); });
     if (groups.size === 0 || !/^text[/]event-stream/i.test(answer.headers['content-type'] ?? '')) { answer.pipe(res); return; }
     let held: Buffer[] = [], size = 0;
     // What the server sends can make this throw (nested without measure), and here nobody else catches it.

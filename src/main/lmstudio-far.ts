@@ -7,7 +7,8 @@ import { lookForServer } from './local-servers.js';
  * the same model loaded again is a second copy with its own memory, and the names "model" and "model:2" are given out again.
  *
  *  - Nothing is ever unloaded there: whose copy it is cannot be told. A load can carry how long its copy stays without work
- *    (measured: `ttl_seconds` in the load; in a request it does nothing for a copy that is there).
+ *    (`ttl_seconds` in the load, measured with llmster 0.1.6-1. LM Studio's own page does not list the word. That version refuses a load with
+ *    a word it does not know; an older one was not tried. In a request it does nothing for a copy that is there).
  *  - A copy with enough room is used, whoever loaded it. It is found by its model and its context, each time anew, never by the
  *    name it had before.
  *  - A second copy beside a smaller one only when the person said so.

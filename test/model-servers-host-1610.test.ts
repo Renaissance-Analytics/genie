@@ -18,7 +18,7 @@ beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'servers-host-')); secrets = new Map(); told = 0;
     servers = new ModelServers({ file: join(folder, 'model-servers.json'), backend: 'os', secrets: { get: async (n) => (secrets.has(n) ? { kind: 'value', value: secrets.get(n)! } : { kind: 'missing' }), set: async (n, v) => { secrets.set(n, v); return { ok: true }; }, delete: async (n) => { secrets.delete(n); return { ok: true }; } } });
     tried = vi.fn(async () => GOOD); check = vi.fn(async () => READY);
-    host = new ModelServersHost({ servers, rooms: { check, change: (id, f) => servers.change(id, f), remove: async (id) => { const r = await servers.remove(id); return r.ok ? { ok: true, left: 0 } : r; } }, tryOne: tried, now: () => 1_000 });
+    host = new ModelServersHost({ servers, rooms: { check, change: (id, f) => servers.change(id, f), remove: async (id, stop) => { stop?.(); const r = await servers.remove(id); return r.ok ? { ok: true, left: 0 } : r; } }, tryOne: tried, now: () => 1_000 });
     host.onChange(() => { told += 1; });
 });
 afterEach(() => { rmSync(folder, { recursive: true, force: true }); });
