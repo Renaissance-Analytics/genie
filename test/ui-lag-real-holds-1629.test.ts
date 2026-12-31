@@ -54,7 +54,9 @@ describe('one sample over a whole late moment', () => {
     });
 });
 
-describe('a real hold by native code', () => {
+// On Windows, where the rule says it (above). Linux is no place for it: there the sampler is silent for the whole of a wait for another
+// program (0 samples in 200 ms and more, run 1231-074250-d8f406), so nothing can be said from its silence.
+describe.runIf(process.platform === 'win32')('a real hold by native code', () => {
     const dir = mkdtempSync(join(tmpdir(), 'real-holds-')), big = randomBytes(12_000_000), file = join(dir, 'big.bin');
     writeFileSync(file, big);
     afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -77,7 +79,7 @@ describe('a real hold by native code', () => {
     it.each([
         ['packing data', () => { gzipSync(big); }],
         ['another program it waits for', () => { execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 200)'], { windowsHide: true }); }],
-        ['reading a large file, which silences the sampler on Linux', () => { for (let i = 0; i < 12; i += 1) readFileSync(file); }],
+        ['reading a large file', () => { const end = performance.now() + 120; while (performance.now() < end) readFileSync(file); }],
     ])('%s is Genie\'s', async (_what, hold) => {
         const got = await judged(hold);
         expect(got.ms).toBeGreaterThan(50);
