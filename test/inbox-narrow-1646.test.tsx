@@ -79,6 +79,7 @@ describe('the AgentInbox in a narrow window', () => {
     it('what can be pressed looks like it: no bare words or icons in its bars', async () => {
         await open(ATLAS);
         for (const action of ['inbox-mark-all-read', 'inbox-sort', 'inbox-delete-thread', 'attach-files']) expect([action, find(`[data-action="${action}"]`)!.className.split(' ').includes('border')]).toEqual([action, true]);
+        for (const f of ['all', 'unread', 'waiting', 'stale']) expect([f, find(`[data-inbox-filter="${f}"]`)!.className.split(' ').includes('border')]).toEqual([f, true]);
     });
     it('lies over the whole chat, whose edge to drag reaches into the page: no strip of it takes a press meant for the inbox', async () => {
         const layer = (el: Element) => { const z = el.className.split(' ').find((c) => /^z-[0-9]+$/.test(c)); return z === undefined ? null : Number(z.slice(2)); };
