@@ -281,10 +281,14 @@ export function readFolder(at: string, files: ReadonlyMap<string, string>): Read
     return { makes, uses, unread };
 }
 
+/** What is known of a package, by its name, for each kind of package. Asked for every package of every lockfile, so it is one lookup. */
+type Named<V> = Readonly<Record<Ecosystem, Map<string, V>>>;
+const named = <V>(): Named<V> => ({ npm: new Map(), composer: new Map(), pypi: new Map() });
+const ECOSYSTEMS = Object.keys(NAME_OF) as Ecosystem[];
 /** `npm:@kit/button`, or a name alone for a package of any kind. */
-function meant(named: string): (p: PackageId) => boolean {
-    const m = /^(npm|composer|pypi):(.+)$/.exec(named), only = m?.[1] as Ecosystem | undefined, name = m ? m[2]! : named;
-    return (p) => (only === undefined || p.ecosystem === only) && p.name === NAME_OF[p.ecosystem](name);
+function meant(said: string): PackageId[] {
+    const m = /^(npm|composer|pypi):(.+)$/.exec(said), only = m?.[1] as Ecosystem | undefined, name = m ? m[2]! : said;
+    return ECOSYSTEMS.filter((e) => only === undefined || e === only).map((ecosystem) => ({ ecosystem, name: NAME_OF[ecosystem](name) }));
 }
 
 /** A name as the words in it, each without a plural's s: `Date fields`, `@kit/date-field`. */
@@ -295,9 +299,11 @@ const wordsIn = (name: string): string[] => name.toLowerCase().split(/[^\p{L}\p{
  * names them. A council about a convention has none, whatever else its members share.
  */
 export function looksAfter(readings: ReadonlyMap<string, Reading>, subjects: readonly string[]): readonly string[] {
-    const all = [...readings], said = subjects.map((s) => ({ name: s.trim().toLowerCase(), words: wordsIn(s) })).filter((s) => s.words.length);
-    const shared = all.flatMap(([maker, r]) => r.makes.filter((p) => all.some(([user, o]) => user !== maker && o.uses.some((u) => u.ecosystem === p.ecosystem && u.name === p.name))).map((p) => p.name));
-    return [...new Set(shared)].filter((name) => {
+    const said = subjects.map((s) => ({ name: s.trim().toLowerCase(), words: wordsIn(s) })).filter((s) => s.words.length);
+    const makers = named<Set<string>>(), shared = new Set<string>();
+    for (const [maker, r] of readings) for (const { ecosystem, name } of r.makes) makers[ecosystem].set(name, (makers[ecosystem].get(name) ?? new Set()).add(maker));
+    for (const [user, r] of readings) for (const { ecosystem, name } of r.uses) { const by = makers[ecosystem].get(name); if (by && (by.size > 1 || !by.has(user))) shared.add(name); }
+    return [...shared].filter((name) => {
         // Without its family: every package of a kit has that in its name.
         const own = wordsIn(name.slice(name.lastIndexOf('/') + 1));
         return said.some((s) => s.name === name.toLowerCase() || s.words.every((w) => own.includes(w)));
@@ -313,29 +319,31 @@ export function asksFit(readings: ReadonlyMap<string, Reading>, subjects: readon
 
 /** For each member: why these packages concern it, or nothing. `strange`: names no reading knows. */
 export function whoUses(readings: ReadonlyMap<string, Reading>, packages: readonly string[]): { readonly because: ReadonlyMap<string, readonly Because[]>; readonly strange: readonly string[] } {
-    const all = [...readings.values()], made = new Map<string, Set<string>>(), key = (p: PackageId): string => `${p.ecosystem}:${p.name}`;
-    for (const r of all) for (const m of r.makes) { const has = made.get(key(m)) ?? new Set<string>(); for (const n of m.needs) has.add(key(n)); made.set(key(m), has); }
-    /** Whether a package made here brings one that is meant. */
-    const brings = (from: PackageId, wanted: ReadonlySet<string>): boolean => {
-        const gone = new Set([key(from)]), waits = [key(from)];
-        for (let k = waits.shift(); k !== undefined; k = waits.shift()) for (const next of made.get(k) ?? []) { if (wanted.has(next)) return true; if (!gone.has(next)) { gone.add(next); waits.push(next); } }
-        return false;
-    };
-    const known = new Map<string, PackageId>();
-    for (const r of all) for (const p of [...r.makes, ...r.uses]) known.set(key(p), p);
-    const strange = packages.filter((named) => ![...known.values()].some(meant(named)));
+    /** For a name: which of `packages` it is (their places in the list), and which of them it brings, made here and needing it, itself or through others. */
+    const is = named<number[]>(), brings = named<number[]>(), needers = named<PackageId[]>(), seen = new Set<number>();
+    const add = <T>(to: Named<T[]>, { ecosystem, name }: PackageId, one: T): void => { const has = to[ecosystem].get(name); if (has) has.push(one); else to[ecosystem].set(name, [one]); };
+    for (const r of readings.values()) for (const m of r.makes) for (const n of m.needs) add(needers, n, m);
+    packages.forEach((said, i) => {
+        const gone = named<true>(), waits = meant(said);
+        for (const p of waits) add(is, p, i);
+        for (let p = waits.pop(); p; p = waits.pop()) for (const by of needers[p.ecosystem].get(p.name) ?? []) {
+            if (gone[by.ecosystem].has(by.name)) continue;
+            gone[by.ecosystem].set(by.name, true);
+            add(brings, by, i);
+            waits.push(by);
+        }
+    });
     const because = new Map([...readings].map(([member, r]) => {
-        const found = packages.flatMap((named): Because[] => {
-            const is = meant(named), wanted = new Set([...known.values()].filter(is).map(key));
-            const own = r.makes.find(is);
-            if (own) return [{ kind: 'makes', package: named, file: own.file }];
-            const used = r.uses.find((u) => is(u) && u.through === null) ?? r.uses.find(is);
-            if (used) return [{ kind: 'uses', package: named, file: used.file, through: used.through }];
-            const by = wanted.size ? r.uses.find((u) => u.through === null && brings(u, wanted)) : undefined;
-            return by ? [{ kind: 'uses', package: named, file: by.file, through: by.name }] : [];
-        });
+        const found: { makes?: Because; direct?: Because; uses?: Because; by?: Because }[] = packages.map(() => ({}));
+        for (const { ecosystem, name, file } of r.makes) for (const i of is[ecosystem].get(name) ?? []) { seen.add(i); found[i]!.makes ??= { kind: 'makes', package: packages[i]!, file }; }
+        for (const { ecosystem, name, file, through } of r.uses) {
+            for (const i of is[ecosystem].get(name) ?? []) { seen.add(i); found[i]![through === null ? 'direct' : 'uses'] ??= { kind: 'uses', package: packages[i]!, file, through }; }
+            if (through === null) for (const i of brings[ecosystem].get(name) ?? []) found[i]!.by ??= { kind: 'uses', package: packages[i]!, file, through: name };
+        }
+        const why = found.flatMap((f): Because[] => { const one = f.makes ?? f.direct ?? f.uses ?? f.by; return one ? [one] : []; });
         // Known for one thing is enough to be asked; not known for any other is said when nothing else is.
-        return [member, found.length ? found : r.unread.slice(0, 3).map((u): Because => ({ kind: 'unread', ...u }))] as const;
+        return [member, why.length ? why : r.unread.slice(0, 3).map((u): Because => ({ kind: 'unread', ...u }))] as const;
     }));
+    const strange = packages.filter((_, i) => !seen.has(i));
     return { because, strange };
 }
