@@ -223,7 +223,7 @@ describe('a deploy hook', () => {
     const LINK = 'https://api.cloud.example/hooks/canary-5eed5eed5eed', OTHER = 'https://api.cloud.example/hooks/canary-of-another';
     const step = (over: Partial<ProviderStep> = {}): ProviderStep => ({ kind: 'deploy', resource: { kind: 'environment', name: 'web', providerId: 'env-1' }, with: { commit: '4f2a91c' }, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' }, ...over });
     const handle = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
-    const ports: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map() };
+    const ports: ApplyPorts = { newestCommit: async () => ({ ok: false, why: 'refused', reason: 'x' }), secret: async () => '', operationKey: 'k', made: new Map() };
     const target = (a: Asked) => (a.url.endsWith('/near') ? json({ data: { hook_url: OTHER } }) : a.url.endsWith('/env-1?all=1') ? json({ data: { hook_url: LINK, others: [{ hook_url: OTHER }] } }) : json(a.url.endsWith('/env-2') ? { data: { name: 'other', hook_url: OTHER } } : { data: { name: 'web', hook_url: LINK } }));
     const answers = (hook: () => Response = () => json({})) => (a: Asked) => (a.method === 'POST' ? hook() : target(a));
     const read = async (s: ProviderSession, id: string): Promise<string | null> => (JSON.parse((await s.http({ method: 'GET', url: `https://api.cloud.example/v2/envs/${id}` })).text) as { data: { hook_url: string | null } }).data.hook_url;
@@ -301,7 +301,7 @@ describe('a deploy hook', () => {
 /** A sign-in whose refresh token works once, as DigitalOcean's. */
 describe('a sign-in that renews itself', () => {
     const browser = (spent: string[]): ConnectWay => ({
-        how: 'browser', allows: 'x', registerUrl: null, scopes: [],
+        how: 'browser', allows: 'x', registerUrl: null, scopes: [], pageHost: 'cloud.example', signIn: async () => ({ ok: false, why: 'refused', reason: 'Not in this test.' }),
         open: async (kept, ports) => {
             const { refresh } = JSON.parse(kept!) as { refresh: string };
             if (spent.includes(refresh)) return { ok: false, why: 'sign-in-again', reason: 'This one was used before.' };
@@ -385,7 +385,7 @@ describe('a sign-in that renews itself', () => {
 
 /** What the reviewer found at cbfc1852, each in a test of its own. */
 const plain: ProviderStep = { kind: 'update', resource: { kind: 'app', name: 'web', providerId: 'web' }, with: {}, price: { known: false, why: 'x', pricesUrl: 'https://cloud.example/pricing' } };
-const noValues: ApplyPorts = { secret: async () => '', operationKey: 'k', made: new Map() };
+const noValues: ApplyPorts = { secret: async () => '', newestCommit: async () => ({ ok: true, commit: 'c-1' }), operationKey: 'k', made: new Map() };
 const changing = (w: ReturnType<typeof world>, handle: Parameters<ProviderSessions['apply']>[1], apply: ProviderAdapter['apply'], ports: ApplyPorts = noValues) => w.sessions.apply({ ...w.adapter, apply }, handle, plain, ports, new AbortController().signal);
 const keyed = { accountId: 'a', how: 'key' as const, signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept: KEY }) as const, write: async () => ({ ok: true }) as const } };
 const begun: Applied = { ok: true, state: 'begun', made: null, requestId: null };

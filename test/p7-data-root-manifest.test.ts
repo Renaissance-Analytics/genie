@@ -171,7 +171,7 @@ describe('what a lock or a write leaves inside a state folder is machine, not st
         expect(classifyDataPath('browser/ws-1/main/LOCK.lock')?.kind).toBe('state');
         // Said by state FOLDER rules only, each pattern anchored at the end of a name.
         const saying = DATA_ROOT_RULES.filter((r) => r.transient !== undefined);
-        expect(saying.map((r) => r.path).sort()).toEqual(['agent-archive/', 'agent-credentials/', 'agent-mounts/', 'agent-sync/', 'codex-switched-off/', 'credentials/', 'runtime/inbox/', 'runtime/sessions/']);
+        expect(saying.map((r) => r.path).sort()).toEqual(['agent-archive/', 'agent-credentials/', 'agent-mounts/', 'agent-sync/', 'codex-switched-off/', 'credentials/', 'deploy/', 'runtime/inbox/', 'runtime/sessions/']);
         for (const r of saying) { expect(r.kind).toBe('state'); for (const pattern of r.transient!) { expect(pattern.endsWith('$'), pattern).toBe(true); expect(() => new RegExp(pattern)).not.toThrow(); } }
     });
 });
