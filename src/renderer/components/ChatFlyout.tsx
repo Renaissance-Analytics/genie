@@ -1077,7 +1077,7 @@ function ChatFlyoutBody({
                     } : undefined}
                     onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => Promise.all(queue.undelivered.map((m) => onDiscardDraft(m.id))).then(() => undefined) : undefined}
                 />
-                {(thread?.messages.length ?? 0) > 0 ? <ChatActivityLine activity={thread?.activity} /> : null}
+                {(thread?.messages?.length ?? 0) > 0 ? <ChatActivityLine activity={thread?.activity} /> : null}
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">

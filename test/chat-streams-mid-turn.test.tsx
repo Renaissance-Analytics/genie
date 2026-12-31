@@ -116,7 +116,7 @@ describe('2 — the chat follows a reply as it grows', () => {
             .split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
         expect(src.match(/const followKey = chatFollowKey\(thread\?\.agentId \?\? null, drawn\);/g) ?? []).toHaveLength(1);
         // `drawn`: the thread with what this window has sent in it (Tynn #1718).
-        expect(src).toMatch(/const drawn = thread \? withSends<ChatThreadMessage>\(thread, mine\)/);
+        expect(src).toMatch(/const drawn = thread[?][.]messages \? withSends<ChatThreadMessage>\(thread, mine\)/);
         // The one scroll effect: it follows to the end when the reader is there, keyed on followKey (and on the live
         // window's size, core/chat-window.ts, and what is first in it, so a page of history keeps the reader's place) —
         // never on a message count.

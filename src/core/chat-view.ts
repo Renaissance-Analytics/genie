@@ -641,10 +641,10 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     }
     const drawn = read ? tailMessages(read, rows, start, more) : [];
     // From the rows the messages were read from, never from further back: an update reads the ledger's tail.
-    const activity = read ? chatActivity(read, start > 0 ? read.rows.slice(start) : read.rows, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
+    const tail = !read ? [] : start > 0 ? read.rows.slice(start) : read.rows, activity = read ? chatActivity(read, tail, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
-    const taken = conversation ? commandsTaken(conversation.rows) : [], answered = conversation ? answeredOf(conversation.rows, messages) : null;
+    const taken = commandsTaken(tail), answered = answeredOf(tail, messages);
     return {
         agentId: subjectId,
         name: detail?.agent.name ?? row?.name ?? subjectId,
