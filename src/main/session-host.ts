@@ -1725,12 +1725,12 @@ export class SessionHost {
         const again = this.#startsAgain.get(agentId);
         if (again) again.cut = false;
         void this.#keptBecomes(agentId, 'undelivered').catch(() => undefined);
-        if (cut) this.#keepCut(agentId, cut);
+        if (cut) this.#keepTurnCut(agentId, cut);
         this.#emit(agentId);
         return true;
     }
     /** Its turn was cut and it does not start again: its next start tells it. Written down after its message was looked up: one it had not read goes to it again, and nothing was cut. */
-    #keepCut(agentId: AgentId, cut: OwedWords): void {
+    #keepTurnCut(agentId: AgentId, cut: OwedWords): void {
         void this.#inOrder(agentId, async () => { if (cut.turn && this.#neverBegan.has(agentId)) this.#owedNoMore(agentId, cut); else await this.#keepWords(agentId, cut); }).catch(() => undefined);
     }
     /** Between two runs as the update comes (Tynn #1542): its new run is not started in it, and it comes back after it like the ones that were ready. */
@@ -2955,7 +2955,7 @@ export class SessionHost {
 
     /** An agent Genie itself ended to start it again, and did not start: why, on the agent and in its chat. What waits is kept for the person's Start. */
     async #staysStopped(agentId: AgentId, reason: string, words: string, cut?: ToldThen): Promise<void> {
-        if (cut) this.#keepCut(agentId, this.#owe(agentId, cut.text, cut.by, cut.turn));
+        if (cut) this.#keepTurnCut(agentId, this.#owe(agentId, cut.text, cut.by, cut.turn));
         this.refusals.set(agentId, reason);
         this.#emit(agentId);
         await this.tell(agentId, words);
