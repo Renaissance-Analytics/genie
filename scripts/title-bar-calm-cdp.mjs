@@ -15,11 +15,11 @@
  *   C3 in no frame of that did the line or the conversation under it move
  *   B5 a switch offer stands under the news in the panel; the news then says less, and Switch and Not now stay where they are
  *   B4 the panel's Switch now: vega goes on on Main, and in no frame did anything in the title bar move
- *   D  both accounts get long names: at 1440, 1000, 760 and 480 the title bar is as high and the page begins where it did, with and without an
- *      account that ran out and its Switch; every icon and button is whole, no part over another, and the window itself has nothing to scroll
  *   E  the person switches while atlas has two helpers and a command at work (Tynn #1542): what holds its move is said whole in the Accounts
  *      panel, in the agent's bar or its menu and in the chat's status line or its menu, with Move now a click away in each; no row comes and
  *      nothing moves for it; Move now moves atlas and no other
+ *   D  both accounts get long names: at 1440, 1000, 760 and 480 the title bar is as high and the page begins where it did, with and without an
+ *      account that ran out and its Switch; every icon and button is whole, no part over another, and the window itself has nothing to scroll
  * Pictures of each at 1440 and 480, light and dark.
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -324,37 +324,14 @@ try {
     await panel(false);
     for (const width of [1440, 480]) { await size(width); const b = await page.evaluate(BAR); check(`B4d-${width}`, b.says === null && b.height === bars[width].height && JSON.stringify(b.places) === JSON.stringify(bars[width].places), 'the title bar is as it was while they followed', { was: bars[width].places, now: b.places }); }
 
-    // D: names as people give them. How many rows the title bar has is the window's width alone.
-    const rename = async (id, label) => { const r = await page.evaluate((i, l) => window.genieTest.accountsAct({ kind: 'rename', id: i, label: l }), id, label); demand(r?.ok === true, `${label}: ${JSON.stringify(r)}`); };
-    await rename(MAIN, 'Riverside Print Works, shared storefront team'); await rename(AUX, 'Riverside Print Works, weekend and holiday shift');
-    await until('the long name in the pill', async () => /Riverside/.test((await text(CHIP)) ?? ''), 20_000);
-    const rows = async (name) => {
-        const seen = {};
-        for (const width of [1440, 1000, 760, 480]) {
-            await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
-            check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
-            for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
-            await theme('light');
-        }
-        await size(1440); return seen;
-    };
-    const before = await rows('D1-long-names');
-    // Over its limit, and an agent waits for it: the offer comes beside the pill.
-    reads(1); await panel(false); await say(atlas, 'one more thing');
-    demand(await maybe('it ran out', async () => / is out until /.test((await text(LINE)) ?? ''), 60_000), 'the title bar offers the switch');
-    const out = await rows('D2-ran-out');
-    for (const width of [1440, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
-
     // E: a switch the person makes while atlas has helpers and a command at work.
     const HOLDS = 'when its 2 helpers and its command are done', ROW = `${POP} [data-accounts-holds="${atlas.id}"]`, MENU = '[data-surface="agent"] [data-action="agent-more"]';
     const switchTo = async (id) => { await panel(true); await click(`${POP} [data-account="${id}"] [data-action="account-switch"]`); await away(); };
-    await rename(MAIN, 'Main'); await rename(AUX, 'Aux');
-    await switchTo(AUX);
-    demand(await maybe('atlas on Aux', async () => runsOf(atlas).at(-1) === auxDir, 90_000), `atlas is on Aux again: ${JSON.stringify(runsOf(atlas))}`);
-    reads(0.1);
-    await click(`${POP} [data-account="${MAIN}"] [data-action="check-usage"]`); await away(); await sleep(1_500); await panel(false);
+    await size(1440);
     await until('its turn is over', () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') !== 'true', CHAT), 60_000);
+    await switchTo(AUX); await panel(false);
     await say(atlas, 'U1643 start two helpers and a command');
+    demand(await maybe('atlas on Aux', async () => runsOf(atlas).at(-1) === auxDir, 90_000), `atlas is on Aux again: ${JSON.stringify(runsOf(atlas))}`);
     demand(await maybe('they work', async () => (await text('[data-surface="agent"] [data-shells-count]')) === '3', 60_000), 'two helpers and a command of atlas are at work');
     await until('its turn is over', () => page.evaluate((s) => document.querySelector(s)?.getAttribute('data-chat-busy') !== 'true', CHAT), 60_000);
     /** Its page, with the chat beside it or folded away: where the bar's end and the page under it are. */
@@ -421,6 +398,28 @@ try {
     await sleep(1_000);
     const heldMove = await page.evaluate(HELD, 'held');
     check('E4d', ends !== null && heldMove.frames > 20 && heldMove.gone === 0 && heldMove.moved.length === 0, 'and in no frame did its status line or the conversation under it move', { ...heldMove, now: ends });
+    await size(1440);
+
+    // D: names as people give them. How many rows the title bar has is the window's width alone.
+    const rename = async (id, label) => { const r = await page.evaluate((i, l) => window.genieTest.accountsAct({ kind: 'rename', id: i, label: l }), id, label); demand(r?.ok === true, `${label}: ${JSON.stringify(r)}`); };
+    await rename(MAIN, 'Riverside Print Works, shared storefront team'); await rename(AUX, 'Riverside Print Works, weekend and holiday shift');
+    await until('the long name in the pill', async () => /Riverside/.test((await text(CHIP)) ?? ''), 20_000);
+    const rows = async (name) => {
+        const seen = {};
+        for (const width of [1440, 1000, 760, 480]) {
+            await size(width); await away(); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
+            check(`${name}-${width}`, titleBarWhole(b), 'one row or two, every button whole, no part over another, nothing for the window to scroll', b);
+            for (const look of ['light', 'dark']) { await theme(look); await shot(`${name}-${width}-${look}`); }
+            await theme('light');
+        }
+        await size(1440); return seen;
+    };
+    const before = await rows('D1-long-names');
+    // Over its limit, and an agent waits for it: the offer comes beside the pill.
+    reads(1); await panel(false); await say(atlas, 'one more thing');
+    demand(await maybe('it ran out', async () => / is out until /.test((await text(LINE)) ?? ''), 60_000), 'the title bar offers the switch');
+    const out = await rows('D2-ran-out');
+    for (const width of [1440, 1000, 760, 480]) check(`D3-${width}`, out[width].height === before[width].height && out[width].pageBegins === before[width].pageBegins && out[width].second === before[width].second, 'the page begins where it did before the offer came', { before: [before[width].height, before[width].pageBegins], with: [out[width].height, out[width].pageBegins] });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
