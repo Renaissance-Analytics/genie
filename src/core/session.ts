@@ -767,6 +767,8 @@ export class AgentSession {
     #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
     #startReasonCancel: (() => void) | null = null;
+    /** The stream's line of a failed run whose reason may still come: written with it, so that the stream and the card say the same (Tynn #1530). */
+    #failureLine: (() => void) | null = null;
     /** How the provider process ended, as node reported it. `null` until it exits. */
     #exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     /** When the parked approval was parked, by Genie's clock — the pill's `waiting on you 0:42`. `null` when nothing is parked. */
@@ -1254,6 +1256,7 @@ export class AgentSession {
      * Never rejects: a failed write is counted (`unpersistedEvents`), not thrown, which is what the chain already does.
      */
     async settled(): Promise<void> {
+        this.writeFailure();
         await this.#written();
         if (this.#unsaved.waiting) await this.#unsaved.flush();
     }
@@ -1340,7 +1343,14 @@ export class AgentSession {
     /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
     cliBeingChecked(): void {
         this.#stopStartReasonWait();
-        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.writeFailure(); this.#changed(); });
+    }
+
+    /** Writes the line of a failed run that waited for its reason, with what is known now. */
+    writeFailure(): void {
+        const write = this.#failureLine;
+        this.#failureLine = null;
+        write?.();
     }
 
     /**
@@ -1356,10 +1366,11 @@ export class AgentSession {
             if (now) this.#cliSeenBroken = true;
             this.#startFailure = cliDoesNotRun(tool, problem);
             this.#failure = this.#startFailure.words;
+            this.writeFailure();
             this.#changed();
             return;
         }
-        if (this.#startFailure?.broken === undefined) { if (waited) this.#changed(); return; }
+        if (this.#startFailure?.broken === undefined) { this.writeFailure(); if (waited) this.#changed(); return; }
         // It did not run after this start and does now: that was it, and it is put right.
         if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
         this.#startFailure = this.#asItSaid.card;
@@ -2123,7 +2134,8 @@ export class AgentSession {
                      * provider explains itself), capped so a chatty one cannot flood the thread. A clean exit writes
                      * nothing (test/session.test.ts holds both).
                      */
-                    if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr) });
+                    if (this.#failure) this.#failureLine = () => { if (this.#failure) void this.#emitRow({ kind: 'notice', level: 'error', message: failedRunText(this.#failure, code, signal, this.#stderr) }); };
+                    if (!this.startReasonComing) this.writeFailure();
                     const waiters = this.#exitWaiters;
                     this.#exitWaiters = [];
                     for (const w of waiters) w();
