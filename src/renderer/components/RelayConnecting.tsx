@@ -16,7 +16,7 @@ export function RelayConnecting({ name, state, onRetry, onMachines, signIn = nul
     const view = relayConnectView(name, state);
     // A share link that is over opens nothing however often it is tried (Tynn #1293): the machines instead.
     const away = state.kind === 'failed' && state.over === true && onMachines !== undefined;
-    const signs = !away && state.kind === 'failed' && state.skew === undefined && state.offline !== true && asksSignIn(state.reason) ? signIn : null;
+    const signs = !away && asksSignIn(state) ? signIn : null;
     return (
         <div data-relay-connecting={state.kind} className="flex w-full max-w-sm flex-col items-center gap-5">
             <span className="flex size-12 items-center justify-center rounded-2xl bg-[var(--bg-2)] text-[var(--fg-2)]"><Icon name="monitor" size="md" /></span>
