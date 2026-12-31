@@ -152,6 +152,8 @@ export class MailCopier {
     /** When the first one of a stop began. */
     #firstBegun: number | null = null;
     #startIsOver = false;
+    /** A stop looks again: what it waits for has begun. */
+    #look: (() => void) | null = null;
     /** Why the last try failed, when another program has the file. */
     #held: string | null = null;
 
@@ -264,10 +266,12 @@ export class MailCopier {
             const end = (said: Said): void => { if (this.#worker === worker) this.#worker = null; resolve(said); };
             worker.on('message', (said: Said | Moving) => {
                 this.#moved = performance.now();
-                this.#begun = true;
                 this.#firstBegun ??= this.#moved;
+                const first = !this.#begun;
+                this.#begun = true;
                 if (!('moving' in said)) end(said);
                 else if (said.at !== undefined) this.#step = said.at;
+                if (first) this.#look?.();
             });
             worker.on('error', (error: Error) => end({ failed: error.message }));
             worker.on('exit', () => end({ failed: 'it was stopped' }));
@@ -285,8 +289,10 @@ export class MailCopier {
         let timer: ReturnType<typeof setTimeout> | undefined, over = false, tell = asked + Math.min(tellMs, TELL_FIRST_MS), left = Infinity;
         const late = new Promise<string>((r) => {
             const look = (): void => {
-                const now = performance.now(), waits = this.#worker !== null && !this.#begun, step = STEPS[this.#step] ?? this.#step;
-                const begins = asked + beginsMs - now, all = (this.#firstBegun ?? asked) + longestMs - now, still = this.#moved + standsMs - now;
+                clearTimeout(timer);
+                // The first of a stop alone has that long to begin: one tried again, because another program holds the file, has what is left of the whole.
+                const now = performance.now(), starting = this.#worker !== null && !this.#begun, waits = starting && this.#firstBegun === null, step = STEPS[this.#step] ?? this.#step;
+                const begins = asked + beginsMs - now, all = (this.#firstBegun ?? asked) + longestMs - now, still = starting ? Infinity : this.#moved + standsMs - now;
                 if (waits && begins <= 0) return r(`had not begun within ${beginsMs} ms of the stop`);
                 if (!waits && all <= 0) return r(`was not ready within ${longestMs} ms of the stop, and was given up ${step}`);
                 if (!waits && still <= 0) return r(`stood still for ${standsMs} ms at the stop, ${step}`);
@@ -297,6 +303,7 @@ export class MailCopier {
                 }
                 timer = setTimeout(look, Math.max(1, Math.min(waits ? begins : Math.min(all, still), waiting ? tell - now : Infinity)));
             };
+            this.#look = look;
             look();
         });
         const last = async (): Promise<null> => {
@@ -309,6 +316,7 @@ export class MailCopier {
         };
         const why = await Promise.race([last(), late]);
         over = true;
+        this.#look = null;
         clearTimeout(timer);
         if (why !== null) this.#ports.say(`the copy of the mail for older versions ${this.#held === null ? why : `was not put in place within ${longestMs} ms of the stop, because another program held the file (${this.#held})`}; ${this.#none() ? 'there is no earlier one' : 'the one before stays'}`);
         await this.#worker?.terminate();
