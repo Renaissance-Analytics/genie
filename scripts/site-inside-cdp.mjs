@@ -7,6 +7,7 @@
  *   1 a site alone in its tab     2 two sites beside each other     3 (480) a tab that is scrolled sideways     4 Hosting, a part of Genie missing
  * Checked: the page lies in its box and over nothing else, all of the sidebar and of the tab's bars can be pressed, the page can be used,
  * nothing scrolls sideways, and a page goes with its box in the same frame when its tab is scrolled or the window gets another size.
+ * The chat's edge follows the mouse also over a site, and stays where it is let go (Tynn #1698).
  * `### site-inside <check>=PASS|FAIL`, then `### site-inside=`.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -171,8 +172,32 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
+    // THE CHAT'S EDGE beside a site (Tynn #1698): dragged over it, let go there, and then the mouse goes back without a button.
+    await p.size(...SIZES[3]); await sleep(500); await settled(2);
+    const mouse = (type, x, y, held) => p.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !held ? 'none' : 'left', buttons: held ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+    /** Where the edge is, and what lies under a place. */
+    const at = (handle) => p.evaluate((h) => { const b = document.querySelector(h).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height * 0.6 }; }, handle);
+    const under = (x, y) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, y]);
+    const pull = async (handle, by) => {
+        const from = await at(handle), over = await under(from.x + by, from.y);
+        await mouse('mouseMoved', from.x, from.y, false); await mouse('mousePressed', from.x, from.y, true);
+        for (let n = 1; n <= 8; n += 1) { await mouse('mouseMoved', from.x + (by * n) / 8, from.y, true); await sleep(30); }
+        await sleep(200);
+        const went = await at(handle);
+        await mouse('mouseReleased', from.x + by, from.y, false); await sleep(100);
+        for (let n = 1; n <= 4; n += 1) { await mouse('mouseMoved', from.x + by - (by * n) / 4, from.y, false); await sleep(30); }
+        await sleep(200);
+        const stays = await at(handle), did = { from: Math.round(from.x), by, over, went: Math.round(went.x), stays: Math.round(stays.x) };
+        return { ...did, ok: over === 'WEBVIEW' && Math.abs(went.x - from.x - by) <= 4 && Math.abs(stays.x - went.x) <= 1 };
+    };
+    const there = await pull('[data-chat-resize]', -80), back = await pull('[data-chat-resize]', 80);
+    check(there.ok && Math.abs(back.went - there.from) <= 4 && back.stays === back.went, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, back }));
+    const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
+    await mouse('mousePressed', link.x, link.y, true); await mouse('mouseReleased', link.x, link.y, false);
+    check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
+
     // THE BAR while the chat's edge is moved back and forth over the width where its words turn into icons: two sites beside each other
-    // in a wide window, and the arrow keys. (The mouse is taken by the site beside the edge: Tynn #1698.)
+    // in a wide window, and the arrow keys.
     await p.size(1720, 900); await sleep(500); await settled(2);
     const bar = () => p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
         const b = [...document.querySelectorAll('[data-site-bar]')].find((x) => x.getBoundingClientRect().width > 0), at = b.getBoundingClientRect(), two = ['open-in-your-browser', 'pop'].map((action) => b.querySelector(`[data-site-action="${action}"]`));
