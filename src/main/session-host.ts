@@ -1070,8 +1070,10 @@ export class SessionHost {
     readonly #verdicts = new Map<AgentId, StopVerdict>();
     /** A previous run's processes that a stop could not end: no new run starts beside them. */
     readonly #leftovers = new Map<AgentId, readonly ProcessInfo[]>();
-    readonly #onThreadId: ((agentId: AgentId, threadId: string) => void) | undefined;
-    readonly #onCarryOverSent: ((agentId: AgentId) => void) | undefined;
+    readonly #onThreadId: ((agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void) | undefined;
+    /** Each agent's newest run: an earlier one that still speaks says nothing of its record (Tynn #1685). */
+    readonly #newestRun = new Map<AgentId, string>();
+    readonly #onCarryOverSent: ((agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void) | undefined;
     readonly #onRedockSent: ((agentId: AgentId, at: string) => void) | undefined;
     readonly #comms: ((agentId: AgentId, since: number) => Comms | null) | undefined;
     readonly #heldElsewhere: ((record: AgentRecord) => string | null) | undefined;
@@ -1103,9 +1105,9 @@ export class SessionHost {
          * ever writes a thread id down and every restart begins a new conversation while every
          * test about resume passes.
          */
-        onThreadId?: (agentId: AgentId, threadId: string) => void;
-        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. */
-        onCarryOverSent?: (agentId: AgentId) => void;
+        onThreadId?: (agentId: AgentId, threadId: string, provider: AgentRecord['provider']) => void;
+        /** A provider switch's carry-over went with a turn that replied (Tynn story #380): the record's is cleared. `sent` is which one. */
+        onCarryOverSent?: (agentId: AgentId, sent: NonNullable<AgentRecord['carryOver']>) => void;
         onRedockSent?: (agentId: AgentId, at: string) => void;
         /**
          * The agent's record AS IT IS NOW (the registry's), for what is decided per call rather than at start — a Claude
@@ -1897,7 +1899,7 @@ export class SessionHost {
                 if (own) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
                     else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
-                        current.heldGenie = { text: record.provider === 'codex' ? own.codexPromptText ?? own.promptText : own.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
+                        current.heldGenie = { text: record.provider === 'codex' ? own.codexPromptText ?? own.promptText : own.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => { if (this.#newestRun.get(record.id) === current.runId) this.#markGenieWords?.(record.id); } };
                         this.#holdAll(current);
                     }
                 }
@@ -1976,6 +1978,7 @@ export class SessionHost {
         const asksBack = record.provider === 'claude' && record.threadId !== null && (cutBefore === undefined ? hasThreadLog(this.#store(), record.id) : !nothingToAsk(cutBefore.cut));
         const startedAt = this.#clock();
         const runId = randomUUID();
+        this.#newestRun.set(record.id, runId);
         const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd, ...(asksBack ? { readingCut: { known: cutBefore } } : {}), ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
@@ -2032,7 +2035,7 @@ export class SessionHost {
             clock: () => this.#clock(),
             ...(record.threadId ? { resumeSessionId: record.threadId } : {}),
             // A provider switch's carry-over, attached once to this run's first prompt that goes (Tynn story #380).
-            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id) } : {}),
+            ...(record.carryOver ? { carryOver: record.carryOver, onCarryOverSent: () => this.#onCarryOverSent?.(record.id, record.carryOver!) } : {}),
             ...(record.redockAt ? { redockAt: record.redockAt, onRedockSent: (at: string) => this.#onRedockSent?.(record.id, at) } : {}),
             ...(this.#processTree ? { processTree: this.#processTree } : {}),
             onSpawned: (processes) => this.#lifecycle?.spawned(record.id, entry.run, processes),
@@ -2149,7 +2152,8 @@ export class SessionHost {
                     this.unusableThreadIds.set(record.id, threadId);
                     return;
                 }
-                this.#onThreadId?.(record.id, threadId);
+                if (this.#newestRun.get(record.id) !== runId) return;
+                this.#onThreadId?.(record.id, threadId, record.provider);
             },
             onEvent: (event: StreamEvent, meta) => {
                 // A TURN TOOK ITS NUMBER: kept on the record now, so a turn cut off before it ends is never numbered again.

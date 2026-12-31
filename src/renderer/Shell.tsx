@@ -122,6 +122,7 @@ import { SafeModeBanner } from './components/SafeModeBanner.js';
 import { mcpRetryOf } from './components/StartHeld.js';
 import { HangNoticeBar } from './components/HangNoticeBar.js';
 import { RendererNoticeBar } from './components/RendererNoticeBar.js';
+import { TynnEndedBar, useTynnEnded } from './components/TynnEndedBar.js';
 import type { Attachment } from '../core/prompt-content.js';
 import type { ChatSendOutcome } from '../core/chat-send.js';
 import type { GAppListing, GAppsApi } from '../core/gapps.js';
@@ -757,6 +758,8 @@ function ShellBody({
     // A read-only share's terminals send nothing that acts (Tynn #691), wherever one is drawn. One object per bridge.
     const shownTerminals = useMemo(() => (readOnly ? readOnlyTerminals(terminals) : terminals), [readOnly, terminals]);
     const parsed = parseRoute(route);
+    // This machine's own sign-in: a window that drives another, or a pop-out, does not say it.
+    const tynnEnded = useTynnEnded(remote || scoped ? null : features.integrations);
     // WHAT WAITS ABOUT WHAT THE PAGE IS ON (Tynn #519, #867) is given to it. While the page draws it, it is no card over it: the
     // page says so itself (on-page.ts), and no stack below is given it.
     const councilWaiting = parsed.surface === 'councils' ? councilWaitingHere(snapshot.deckItems, parsed.council, parsed.ref) : NO_DECK_ITEMS;
@@ -1113,6 +1116,9 @@ function ShellBody({
 
             {takeOvers.map((ask) => <TakeOverNotice key={ask.agentId} ask={ask} name={snapshot.agents.find((a) => a.id === ask.agentId)?.name ?? 'the agent'} onAgain={onTakeOver} onClose={onDismissTakeOver} />)}
 
+            {/* TYNN ENDED THIS SIGN-IN (Tynn #1587): until they sign in again or close it. */}
+            {tynnEnded.shown ? <TynnEndedBar onSignIn={() => onNavigate('genie://settings/tynn')} onClose={tynnEnded.close} /> : null}
+
             {/* SOMEONE IS CONNECTED TO THIS MACHINE (Tynn #726): on the machine being reached, never on a window driving another. */}
             {remote ? null : <ConnectedHereBanner remote={features.remote} onAction={onFeature} onNavigate={onNavigate} />}
 
@@ -1234,7 +1240,8 @@ function ShellBody({
                                 // Signed in to GitHub as the GitHub sign-in read it (main/github-account.ts); `null` until read.
                                 githubConnected: features.integrations ? features.integrations.github.status === 'signed-in' : null,
                                 // Signed in to Tynn when the integrations section says so; `null` until it has been read.
-                                tynnSignedIn: features.integrations?.tynnSignedIn ?? null,
+                                // Not called optional beside the bar that says Tynn ended it.
+                                tynnSignedIn: tynnEnded.shown ? null : features.integrations?.tynnSignedIn ?? null,
                             }}
                             onAddWorkspace={onAddWorkspace}
                             onAddWorkspaceFromGit={onAddWorkspaceFromGit}

@@ -12,8 +12,7 @@ import type { StopVerdict } from '../core/session.js';
  * or the machine wakes. With nobody waiting, nothing is scheduled. A restart comes only once the host holds the key (`names`, agent-tynn-prep.ts): until then the running
  * agent is not touched, so asking often costs a question and no one's session. An agent should not sit without its tools for long after Tynn is back.
  *
- * THE THREAD. With no window, the host only queues an agent's thread id for the next window, so the registry may not know it yet. `threadOf` is what
- * the host heard: resuming from the registry alone would quietly start a new conversation.
+ * THE THREAD is the one on the agent's record, which this host writes as it hears it, window or not (session-record.ts).
  */
 export const RECOVERY_STEPS_MS: readonly number[] = [30_000, 120_000, 300_000];
 const BACK_NOTICE = 'Tynn is available again. Genie restarted this session on the same conversation to bring its Tynn tools up to date.';
@@ -35,7 +34,6 @@ export interface HostTynnRecoveryPorts {
         deliverOwed(id: AgentId): Promise<number>;
     };
     record(id: string): AgentRecord | null;
-    threadOf(id: string): string | null;
     cwdFor(record: AgentRecord): string;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly log?: (line: string) => void;
@@ -76,9 +74,8 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const toldWaiting = new Set<string>();
 
     const restart = async (id: string): Promise<void> => {
-        const known = ports.record(id);
-        if (!known) { log(`tynn recovery: no record for ${id}`); return; }
-        const record: AgentRecord = { ...known, threadId: ports.threadOf(id) ?? known.threadId };
+        const record = ports.record(id);
+        if (!record) { log(`tynn recovery: no record for ${id}`); return; }
         log(`tynn recovery: restarting ${record.name} on ${record.threadId ?? 'a new conversation'}`);
         const agent = id as AgentId;
         ports.host.stop(agent);

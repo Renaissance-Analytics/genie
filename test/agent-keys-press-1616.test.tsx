@@ -58,8 +58,8 @@ describe.each([
     });
 
     it('names the agent it failed for, with the reason', () => {
-        draw(view(item({ lines: [{ label: 'birch', text: 'Tynn refused the agent request (422).' }] }), () => {}));
-        expect(place.textContent).toMatch(/birch.*Tynn refused the agent request/s);
+        draw(view(item({ lines: [{ label: 'birch', text: 'Tynn did not accept the request for this agent’s key (422).' }] }), () => {}));
+        expect(place.textContent).toMatch(/birch.*Tynn did not accept the request/s);
     });
 
     it('says whose keys, without anything opened first', () => {

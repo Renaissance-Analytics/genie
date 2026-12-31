@@ -20,15 +20,15 @@ type Remote = { id: string; name: string; external_id: string; status: string; c
 /** Tynn, with what it was asked. `refuse`: the names it makes no key for. `hold`: a mint waits for this. */
 function fakeTynn() {
     const agents: Remote[] = [];
-    const state = { signedIn: true, away: false, minted: 0, refuse: new Set<string>(), hold: null as Promise<void> | null, asked: [] as string[] };
+    const state = { signedIn: true, user: 'user-7', away: false, minted: 0, refuse: new Set<string>(), refuseWith: 422, hold: null as Promise<void> | null, holdList: null as Promise<void> | null, asked: [] as string[] };
     const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => JSON.parse(JSON.stringify(body)) as unknown });
     const base = `/api/v1/projects/${PROJECT}/agents`;
     const tynn = {
-        status: () => ({ signedIn: state.signedIn }), userId: () => (state.signedIn ? 'user-7' : null), savedUserId: () => 'user-7',
+        status: () => ({ signedIn: state.signedIn }), userId: () => (state.signedIn ? state.user : null), savedUserId: () => state.user,
         request: async (path: string, init: { method: string; body?: any }) => {
             state.asked.push(`${init.method} ${path}`);
             if (state.away) throw new Error('socket closed');
-            if (path === base && init.method === 'GET') return answer(200, { project_id: PROJECT, agents });
+            if (path === base && init.method === 'GET') { const body = JSON.parse(JSON.stringify({ project_id: PROJECT, agents })); await state.holdList; return answer(200, body); }
             if (path === base && init.method === 'POST') {
                 const row: Remote = { id: `remote-${agents.length + 1}`, name: init.body.name, external_id: init.body.external_id, status: 'active', config: null, tokens: [] };
                 agents.push(row);
@@ -37,7 +37,7 @@ function fakeTynn() {
             if (path === '/api/v1/projects/agent-token' && init.method === 'POST') {
                 await state.hold;
                 const row = agents.find((a) => a.name === init.body.agent_name);
-                if (!row || state.refuse.has(row.name)) return answer(422, {});
+                if (!row || state.refuse.has(row.name)) return answer(state.refuseWith, {});
                 const publicId = String(state.minted += 1).padStart(26, '0');
                 row.tokens.push({ id: `key-${state.minted}`, public_id: publicId, active: true, last_used_at: null });
                 return answer(200, { token: `rpk_${publicId}.${'a'.repeat(64)}`, agent: { id: row.id, name: row.name }, mcp_url: 'https://tynn.ai/mcp/tynn' });
@@ -152,6 +152,74 @@ describe('Genie looks at every agent’s key after a sign-in', () => {
     });
 });
 
+describe('another account is another sign-in, also with no signed-out moment that the look could see', () => {
+    /** Two people have keys on this computer for the same agents; those of the second one are revoked. */
+    async function twoPeople() {
+        const keys = host();
+        for (const a of crew) await keys(a, join(dir, 'workspace'));
+        const first = new Set(t.agents.flatMap((a) => a.tokens.map((k) => k.id)));
+        t.state.user = 'user-8';
+        for (const a of crew) await keys(a, join(dir, 'workspace'));
+        for (const a of t.agents) for (const k of a.tokens) if (!first.has(k.id)) { k.active = false; k.last_used_at = '2026-12-01T00:00:00Z'; }
+        t.state.user = 'user-7';
+        const again = host();
+        await again.recovery(); await again.looked();
+        expect(crew.map((a) => again.keyState(a.id)), 'CONTROL: the first one’s keys work').toEqual([null, null, null]);
+        return again;
+    }
+
+    it('the keys of the one who is signed in now are looked at', async () => {
+        const keys = await twoPeople();
+        t.state.user = 'user-8';
+        await keys.recovery(); await keys.looked();
+        expect(crew.map((a) => keys.keyState(a.id))).toEqual(['revoked', 'revoked', 'revoked']);
+        const asked = t.state.asked.length;
+        await keys.recovery(); await keys.looked();
+        expect(t.state.asked.length, 'once for each sign-in').toBe(asked);
+    });
+
+    it('changed while the look for the first one is under way: it goes on for the new one, all of them', async () => {
+        const keys = await twoPeople();
+        let go = () => {};
+        t.state.holdList = new Promise((r) => { go = r; });
+        const before = t.state.asked.length, looking = keys.look();
+        await expect.poll(() => t.state.asked.length).toBeGreaterThan(before);
+        t.state.user = 'user-8';
+        t.state.holdList = null; go();
+        await looking;
+        expect(crew.map((a) => keys.keyState(a.id))).toEqual(['revoked', 'revoked', 'revoked']);
+    });
+
+    it('signed out and in again while a look is under way: what it had already looked at is looked at again', async () => {
+        const keys = host();
+        for (const a of crew) await keys(a, join(dir, 'workspace'));
+        let go = () => {};
+        t.state.holdList = new Promise((r) => { go = r; });
+        const again = host(), before = t.state.asked.length, looking = again.look();
+        await expect.poll(() => t.state.asked.length).toBeGreaterThan(before);
+        t.state.signedIn = false; await again.recovery();
+        // Taken out of Tynn in between: all keys ended.
+        for (const a of t.agents) for (const k of a.tokens) { k.active = false; k.last_used_at = '2026-12-01T00:00:00Z'; }
+        t.state.signedIn = true; t.state.holdList = null; go();
+        await looking; await again.looked();
+        expect(crew.map((a) => again.keyState(a.id))).toEqual(['revoked', 'revoked', 'revoked']);
+    });
+});
+
+describe('what Tynn did not accept is said in words', () => {
+    it.each([
+        [422, 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
+        [429, 'Tynn cannot take the request for this agent’s key just now (429). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
+        [503, 'Tynn cannot take the request for this agent’s key just now (503). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.'],
+    ])('answered %i, on the agent’s own page too', async (status, words) => {
+        await allRevoked();
+        const keys = host();
+        await keys.look();
+        t.state.refuse.add('birch'); t.state.refuseWith = status;
+        expect(await keys.renew(crew[1])).toMatchObject({ ok: false, reason: words });
+    });
+});
+
 describe('the one line', () => {
     it('says how many agents need a new key and which, asks for one press, and counts as waiting on the person', async () => {
         await allRevoked();
@@ -159,6 +227,8 @@ describe('the one line', () => {
         const it = item()!;
         expect(it.title).toBe('3 agents need a new Tynn key');
         expect(it.why).toContain('no longer work');
+        // Pressed, it restarts agents (host-tynn-recovery.ts): said before, not after.
+        expect(it.why).toContain('An agent that is running then restarts as soon as it is idle, which ends what it still runs in the background.');
         for (const a of crew) expect(it.why).toContain(a.name);
         expect(options(it)).toEqual(['Make new keys']);
         expect((it as any).press).toEqual({ option: PRESS });
@@ -209,7 +279,7 @@ describe('the one line', () => {
         await attach.answer(ITEM, PRESS);
         expect(crew.map((a) => keys.keyState(a.id))).toEqual([null, 'revoked', null]);
         expect(item()!.title).toBe('1 agent needs a new Tynn key');
-        expect(item()!.lines).toEqual([{ label: 'birch', text: expect.stringContaining('422') }]);
+        expect(item()!.lines).toEqual([{ label: 'birch', text: 'Tynn did not accept the request for this agent’s key (422). Try again in a few minutes. If it stays, report it with that number at github.com/Renaissance-Analytics/genie/issues.' }]);
         expect((item() as any).press).toEqual({ option: PRESS });
         t.state.refuse.clear();
         await attach.answer(ITEM, PRESS);
@@ -283,6 +353,7 @@ describe('the one line', () => {
         const { attach, item } = await line();
         t.state.signedIn = false; await attach.refresh();
         expect(item()!.why).toContain('Sign in to Tynn first');
+        expect(item()!.why, 'nothing to press, nothing restarts').not.toContain('restarts');
         expect((item() as any).press).toBeUndefined();
         await expect(attach.answer(ITEM, PRESS)).rejects.toThrow(/no such action/);
         expect(t.state.minted).toBe(3);
