@@ -216,6 +216,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     const who = item.agentName ?? 'The agent';
     // No longer asked, and not because this very form is sending its answer now.
     const leftOver = item.stale === 'no-longer-asked' && (!sending || telling);
+    const leftWords = (wrote: boolean): string => `${isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} ${wrote ? 'What you wrote is still here.' : 'It stays until you close it.'}`;
     // Genie 1's toggle (core/deck-resolve.ts `toggleChoice`): a picked option clicked again clears.
     const pick = (i: number, label: string, multi: boolean) => {
         change({ selections: selections.map((s, j) => (j !== i ? s : toggleChoice(s, label, multi))), notes });
@@ -247,7 +248,9 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     return (
         <form ref={formRef} data-deck-form={item.id} data-question-version={read.revision ?? 0} onSubmit={submit} className={`flex min-w-0 ${fill ? 'w-full' : wide ? 'max-w-[160ch]' : 'max-w-[72ch]'} flex-col gap-4 font-sans text-[13px]`}>
             {leftOver ? (
-                <p role="status" data-question-left="" className={`${NOTICE} sticky top-0 z-[5]`}>{isRemoteQuestionId(item.id) ? 'This question is no longer asked, or its machine is not connected.' : 'This question is no longer asked: it was answered, dismissed or withdrawn.'} {draftWritten(draft) ? 'What you wrote is still here.' : 'It stays until you close it.'}</p>
+                // The two sentences lie on each other, one of them unseen (and not read out): the field under them stays where it is
+                // when one gives way to the other, also where one of them needs a line more.
+                <p role="status" data-question-left="" data-room={leftWords(!draftWritten(draft))} className={`${NOTICE} sticky top-0 z-[5] grid before:invisible before:[grid-area:1/1] before:content-[attr(data-room)]`}><span className="[grid-area:1/1]">{leftWords(draftWritten(draft))}</span></p>
             ) : null}
             {!leftOver && changed ? (
                 <div role="status" data-question-changed="" className={`${NOTICE} sticky top-0 z-[5] flex flex-wrap items-center gap-x-3 gap-y-1`}>
