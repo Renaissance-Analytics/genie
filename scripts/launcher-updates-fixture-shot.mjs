@@ -175,7 +175,7 @@ app.whenReady().then(async () => {
             const host = document.querySelector('#ulist [data-track="host"]'), earlier = host && host.querySelector('.earlier');
             const tracks = [...document.querySelectorAll('#ulist [data-track]')].map((r) => { const b = r.querySelector('button'), y = r.querySelector('.why'); return { track: r.getAttribute('data-track'), button: b && b.textContent, off: b && b.disabled, fits: !b || b.scrollWidth <= b.clientWidth, why: y && y.textContent }; });
             const pill = document.getElementById('ready-pill');
-            const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, said: (() => { const e = document.getElementById('host-said'); return !e || e.hidden ? null : e.textContent; })(), foot: box(document.querySelector('#s-host .foot')) };
+            const waited = { rows: [...document.querySelectorAll('#host-agents li .grow')].map((g) => g.firstChild.textContent), ready: document.getElementById('host-ready')?.textContent ?? null, said: (() => { const e = document.getElementById('host-said'); return e?.textContent || null; })(), bar: box(document.getElementById('host-bar')), foot: box(document.querySelector('#s-host .foot')) };
             return { waited, tracks, pill: pill.closest('[hidden]') ? null : pill.textContent, all: { text: all.textContent, off: all.disabled, shown: all.getClientRects().length > 0 }, screen: ['s-list', 's-host', 's-error', 's-back'].filter((i) => !document.getElementById(i).hidden), hostRow: host && { ...box(host), button: host.querySelector('button') && host.querySelector('button').textContent, why: host.querySelector('.why') ? host.querySelector('.why').textContent : null, earlier: earlier && { text: earlier.textContent, fits: earlier.scrollWidth <= earlier.clientWidth, height: box(earlier).bottom - box(earlier).top } },
                 vw: innerWidth, vh: innerHeight, docHeight: document.documentElement.scrollHeight, foot: box(all), list: { client: list.clientHeight, scroll: list.scrollHeight }, phpRow: box(php), phpText: php ? php.textContent : null, phpButton: Boolean(php && php.querySelector('button')),
                 names: names ? { count: names.children.length, client: names.clientHeight, scroll: names.scrollHeight } : null };
@@ -242,5 +242,7 @@ for (const m of measured) {
     if (!m.open) check(!NAMES.some((n) => (m.phpText ?? '').includes(n)) && /Used by 38 processes/.test(m.phpText ?? ''), `${m.name}: the row says how many, naming none`, (m.phpText ?? '').slice(0, 160));
     else check(m.clicked && m.names?.count === 38 && m.names.scroll > m.names.client, `${m.name}: Show all lists all 38 in a list that scrolls`, m.names);
 }
+const bars = ['host-stopping-14', 'host-stopping-says-14', 'host-swapping-14'].map((name) => measured.find((m) => m.name === name)?.waited.bar?.top);
+check(bars.every((top) => top > 0 && top === bars[0]), 'the progress bar stays where it is when the host says what it is at', bars);
 console.log(failed === 0 ? '\nUPDATES FIXTURE OK' : `\nUPDATES FIXTURE: ${failed} FAILED`);
 process.exit(failed === 0 ? 0 : 1);

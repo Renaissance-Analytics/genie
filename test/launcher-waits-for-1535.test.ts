@@ -20,7 +20,8 @@ function load() {
         rows: () => [...document.querySelectorAll('#host-agents li')].map((li) => li.querySelector('.grow')?.firstChild?.textContent),
         ready: () => { const e = document.getElementById('host-ready') as unknown as HTMLElement; return e.hidden ? null : e.textContent; },
         lead: () => document.getElementById('host-lead')!.textContent,
-        said: () => { const e = document.getElementById('host-said') as unknown as HTMLElement; return e.hidden ? null : e.textContent; },
+        said: () => { const e = document.getElementById('host-said') as unknown as HTMLElement; return e.textContent === '' ? null : e.textContent; },
+        placeKept: () => { const e = document.getElementById('host-said') as unknown as HTMLElement; return !e.hidden && parseInt(e.style.minHeight, 10) >= 40; },
     };
 }
 const all = { count: 4, names: ['atlas', 'bolt', 'cedar', 'dune'] };
@@ -55,11 +56,11 @@ describe('the window during a host update', () => {
     it('while the host stops it says what the host is at (Tynn #1684), and only then', () => {
         const p = load(), words = 'Saving a copy of the agents’ mail. On a busy disk this can take a minute.';
         p.draw('stopping', { ...all, waiting: [], ready: 4 });
-        expect(p.said()).toBeNull();
+        expect([p.said(), p.placeKept()], 'its place is there before it speaks').toEqual([null, true]);
         p.draw('stopping', { ...all, waiting: [], ready: 4 }, words);
         expect(p.said()).toBe(words);
         p.draw('starting', { ...all, waiting: [], ready: 4 }, words);
-        expect(p.said()).toBeNull();
+        expect([p.said(), p.placeKept()]).toEqual([null, true]);
     });
 
     it('an older host says nothing of it: every agent is listed, as before', () => {
