@@ -108,13 +108,14 @@ try {
     }, CARD);
 
     /**
-     * Every box in the panel, and the panel, that scrolls or is cut off sideways, with what reaches furthest out of it. Not the lines of a diff:
+     * Every box in the panel, and every one around it that a person can scroll, that is too narrow for what it holds, with what reaches furthest out of it. Not the lines of a diff:
      * they scroll in their own box, because a line of code is not broken.
      */
     const sideways = () => page((sel) => {
         const panel = document.querySelector(sel), found = [], px = (n) => Math.round(n);
         const called = (e) => [e.tagName.toLowerCase(), ...[...e.attributes].filter((a) => a.name.startsWith('data-')).map((a) => a.name), (e.textContent ?? '').trim().slice(0, 24)].filter(Boolean).join(' ');
-        for (const box of [panel, ...panel.querySelectorAll('*')]) {
+        const around = []; for (let up = panel; up; up = up.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(up).overflowX)) around.push(up);
+        for (const box of [...around, ...panel.querySelectorAll('*')]) {
             const how = getComputedStyle(box);
             if (how.overflowX === 'visible' || box.clientWidth === 0 || box.scrollWidth <= box.clientWidth + 1 || box.closest('[data-git-diff] pre, input, textarea') !== null) continue;
             // A word that is shortened with three dots is meant to be.
