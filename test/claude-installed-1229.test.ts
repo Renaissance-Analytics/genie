@@ -375,6 +375,23 @@ describe('a check of many waits a few seconds for each', () => {
             expect(await tc.probeTool!('codex')).toMatchObject({ tool: 'codex', installed: null, unanswered: true });
         } finally { rmSync(home, { recursive: true, force: true }); }
     }, 60_000);
+
+    // Genie looks after its Composer by itself, half a minute after its start: that says nothing of Codex, which was then asked for a second minute.
+    it.skipIf(process.platform === 'darwin')('one that is silent is asked once, also when Genie saw to its Composer meanwhile', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'genie-1769-')), answers: Array<(h: ProviderHealth) => void> = [];
+        try {
+            const tc = nativeFeatureToolchain({
+                home, providerHealth: new ProviderHealthBook((provider) => new Promise((r) => { answers.push((h) => r({ ...h, provider })); })), busy: () => {},
+                activity: async () => ({ agents: [], processes: [], services: [] }) as never, download: async () => { throw new Error('offline'); },
+            });
+            const row = tc.probeTool!('codex');
+            await vi.waitFor(() => expect(answers).toHaveLength(1), 20_000);
+            await tc.composer!.pass!().catch(() => null);
+            answers[0]!(silent);
+            const said = await Promise.race([row, vi.waitFor(() => { if (answers.length < 2) throw new Error('not yet'); return 'asked again'; }, 20_000)]);
+            expect(said).toMatchObject({ tool: 'codex', installed: null, unanswered: true });
+        } finally { rmSync(home, { recursive: true, force: true }); }
+    }, 60_000);
 });
 
 describe('Update and Repair on one that did not answer', () => {
