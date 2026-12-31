@@ -604,7 +604,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
     const broken = !coming && detail.session?.turnState === 'failed';
     /** Claude Code did not start: the desktop chat's own card, above the composer where it is always in view. */
     const start = coming ? null : detail.session?.failure?.start ?? null;
-    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming && comingSaid?.phase === 'starting' && !detail.refusal ? coming.detail : null;
+    const heldWords = detail.refusal && detail.refusalHeld === true ? detail.refusal : coming && comingSaid?.phase !== 'not-started' && !detail.refusal ? coming.detail : null;
     // SIGNED OUT is put right on the machine Genie runs on, whose browser opens the sign-in page, and what is that machine's own
     // takes full control of it: said by its name, never a button here that could only refuse.
     const instead = start && hostName ? insteadOnPhone(start, hostName, readOnly ? 'look' : fullControl ? 'all' : 'workspace') : undefined;
@@ -684,7 +684,7 @@ export function MobileAgent({ detail, kept = null, coming: comingSaid = null, se
             <TynnKeyStrip key={detail.agent.id} state={detail.tynnKey} onRenew={readOnly ? undefined : onRenewTynnKey} className="px-4 py-2" touch={TOUCH} />
             <TynnSyncStrip key={`${detail.agent.id} sync`} agentId={detail.agent.id} sync={detail.tynnSync} onSettle={readOnly ? undefined : onSettleSync} className="px-4 py-2" touch={TOUCH} />
             {kept ? <KeptAnswer {...kept} touch /> : null}
-            {heldWords ? <StartHeld words={heldWords} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
+            {heldWords ? <StartHeld words={heldWords} spin={detail.refusalHeld === true || comingSaid?.phase === 'starting' || comingSaid?.phase === 'ending'} className="shrink-0 border-b border-[var(--border-1)] px-4 py-2" />
                 : detail.refusal ? <p data-refusal className="shrink-0 border-b border-[var(--border-1)] px-4 py-2 text-xs text-[var(--danger)]">{detail.refusal}</p> : null}
             {held ? (
                 <div data-mobile-limit className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-4 py-2 text-xs">

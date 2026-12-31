@@ -560,7 +560,7 @@ function AgentViewBody({
     }, [files, workspace, agent.name]);
     // The row can lag the session: an agent that runs is not about to start.
     const coming = session?.running === true ? null : comingSaid;
-    const heldWords = startHeld && startRefusal ? startRefusal : coming?.phase === 'starting' && !startRefusal ? coming.words : null;
+    const heldWords = startHeld && startRefusal ? startRefusal : coming && coming.phase !== 'not-started' && !startRefusal ? coming.words : null;
     const pill = statePill(session, now ?? (() => Date.now()), { turns, coming, takeOver: agent.fidelity === 'observed' ? takeOver : null });
     const actions = headerActions(session, agent.fidelity, providerSignedOut === true);
     // A CALL THAT HAS GONE SILENT (Tynn #950): in the stream, at the call's own entry — never in the bar, which carries the
@@ -835,7 +835,7 @@ function AgentViewBody({
                 const barEnd = (
                     <>
                         <span data-bar-status="" className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
-                    <FidelityDot fidelity={agent.fidelity} state={coming ? comingStatus(coming).state : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
+                    <FidelityDot fidelity={agent.fidelity} state={coming ? (coming.phase === 'stopped-by-you' || coming.phase === 'ending' ? 'sleeping' : comingStatus(coming).state) : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
                     <span data-provider-chip={agent.provider} title={`${providerName(agent.provider)} · ${agent.fidelity === 'observed' ? 'pty' : 'ACP'}`} className="flex shrink-0 items-center text-[var(--fg-3)]"><ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-2)]" /></span>
                     <span data-pill={pill.word} title={pill.title ?? pill.word} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs ${PILL_TONE[pill.tone]}`}>
                         <span className="size-1.5 rounded-full bg-current" />
@@ -1072,7 +1072,7 @@ function AgentViewBody({
                 plan, one had 66 px at a 1280 px window with the chat open: a letter to a line. A tall one scrolls here. */}
             {active === 'stream' ? (
                 <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
-                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                    {heldWords ? <StartHeld words={heldWords} spin={startHeld || coming?.phase === 'starting' || coming?.phase === 'ending'} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                         : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram && !looking ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (

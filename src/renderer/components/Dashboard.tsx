@@ -54,6 +54,7 @@ import {
     type DashboardColumn,
     fixRoute,
     dashboardRows,
+    colourState,
     shownState,
     statusOf,
     windowEntriesFor,
@@ -396,10 +397,10 @@ function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceC
             onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"], [data-column="stop"]')) return; onOpen(row.id); }}
             className={`${SUBGRID} ${ROW_EDGE} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             // The reveal: the rest dims to .32; the row and its peers carry a 2px violet left border (the board).
-            style={{ ...stateStyle(shownState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
+            style={{ ...stateStyle(colourState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
         >
             <div data-column="agent" className="flex min-w-0 items-center gap-2">
-                <FidelityDot fidelity={row.fidelity} state={shownState(row)} />
+                <FidelityDot fidelity={row.fidelity} state={colourState(row)} />
                 {/* The whole name (Tynn #769): its track is as wide as the longest name; only a pathological one is capped, and says itself on hover. */}
                 <span data-agent-name="" title={row.name} className="max-w-[28ch] truncate font-medium">{row.name}</span>
                 {emoji ? <span data-row-emoji={emoji} className="shrink-0 animate-pulse" aria-label="what it just did">{emoji}</span> : null}
@@ -1080,7 +1081,7 @@ export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onSta
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                 {columns.map((column) => column === 'stop'
-                    ? <div key={column} data-column-header="stop" title={COLUMN_LABEL.stop} aria-label={COLUMN_LABEL.stop} className="-ml-2 flex items-center justify-end pr-1.5 [&_svg]:size-2.5 [&_svg]:fill-current"><Icon name="square" size="xs" /></div>
+                    ? <div key={column} data-column-header="stop" className="relative"><span className="sr-only">{COLUMN_LABEL.stop}</span></div>
                     : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>

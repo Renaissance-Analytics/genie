@@ -247,6 +247,12 @@ export function shownState<S extends string>(row: BackgroundFacts<S>): S | 'work
     return workingInBackground(row) ? 'working' : row.state;
 }
 
+/** The state whose colour a row has: its own, except that one the person stopped is grey (Tynn #1771): nothing went wrong there. */
+export function colourState(row: AgentRow): AgentState {
+    const phase = row.stoppedByYou === true ? standing(row)?.phase : undefined;
+    return phase === 'stopped-by-you' || phase === 'ending' ? 'sleeping' : shownState(row);
+}
+
 export interface StatusCell {
     /** The word. `Working`/`Cooling`/`Idle` for declared; `Active`/`Quiet` for observed. */
     word: string;
