@@ -28,7 +28,7 @@ async function open(value: string, all: ThreadMail[] = mail) {
     const went: (string | null)[] = [];
     const draw = (at: string | null): void => { root.render(
         <InboxFlyout value={at} inbox={{ ...inbox, threads: inboxThreads(all, (id) => id.replace('agent_', '')) }} loadThread={async (req) => ({ key: req.key ?? pairKey('human', mail.find((m) => m.id === req.messageId)!.from), messages: mail.filter((m) => pairKey(m.from, m.to) === (req.key ?? ATLAS)) as never, more: false, limit: 50, focus: null })}
-            searchThread={async (key, query) => ({ key, query, hits: [], total: 0 })} loadQuestion={async () => null} send={async () => {}} attachment={async () => null} markAllRead={() => {}} deleteThread={() => {}} onNavigate={(to) => { went.push(to); draw(to); }} />); };
+            searchThread={async (key, query) => ({ key, query, hits: [], total: 0 })} loadQuestion={async () => null} send={async () => {}} pickFiles={async () => []} attachment={async () => null} markAllRead={() => {}} deleteThread={() => {}} onNavigate={(to) => { went.push(to); draw(to); }} />); };
     await act(async () => { draw(value); });
     return went;
 }
