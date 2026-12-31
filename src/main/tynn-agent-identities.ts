@@ -8,7 +8,7 @@ import { isWider, splitShared, type SharedAgentSettings, type WiderSettings } fr
 import { TYNN_HOST } from '../core/tynn.js';
 import { TYNN_AGENT_KEY } from '../core/tynn-agent-key.js';
 import { tynnConflictWords, type TynnConflict, type TynnConflictWhy } from '../core/tynn-conflict.js';
-import { tynnKeyWords, type TynnKeyState } from '../core/tynn-key-state.js';
+import { tynnKeyWords, tynnRefusedWords, type TynnKeyState } from '../core/tynn-key-state.js';
 import { isOnlyMaintainer } from './tynn-shared-settings.js';
 import type { TynnAgentToken, TynnSessionPort } from './tynn-agent-token.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
@@ -280,7 +280,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
                 const apart = response.ok ? null : await answeredApart(response);
                 // Nothing was done: a key asked for this way was not made.
                 if (apart) throw new ProvisionFailure(apart, tynnKeyWords(apart), undefined, true);
-                if (!response.ok) throw new ProvisionFailure(response.status >= 500 ? 'offline' : 'refused', `Tynn refused the agent request (${response.status}).`, undefined, response.status >= 400 && response.status < 500 && response.status !== 408, undefined, response.status);
+                if (!response.ok) throw new ProvisionFailure(response.status >= 500 ? 'offline' : 'refused', tynnRefusedWords(response.status), undefined, response.status >= 400 && response.status < 500 && response.status !== 408, undefined, response.status);
                 const value = object(await response.json()); currentAccount();
                 if (!value) throw new ProvisionFailure('refused', 'Tynn returned invalid agent data.');
                 return value;
