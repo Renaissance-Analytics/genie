@@ -185,7 +185,7 @@ const bridge: PreloadBridge = {
             window.addEventListener('message', given);
             return (ipcRenderer.invoke('genie:workbook-over', id) as Promise<WorkbookReadEnd>).finally(() => { window.removeEventListener('message', given); });
         },
-        stop: (id) => { ipcRenderer.send('genie:workbook-stop', id); },
+        stop: (id, answered) => { ipcRenderer.send('genie:workbook-stop', id, answered); },
     },
     features: {
         setBrowserBounds: (bounds) => ipcRenderer.invoke(FEATURE_CHANNELS.browserBounds, bounds) as Promise<void>,

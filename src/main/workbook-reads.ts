@@ -1,29 +1,38 @@
-import { LONGEST_READ_MS, MEASURE_EVERY_MS, MOST_READER_MB, type WorkbookReadEnd } from '../core/workbook-read.js';
+import { LONGEST_READ_MS, MEASURE_EVERY_MS, MOST_READER_MB, READ_AT_ONCE, type WorkbookReadEnd, type WorkbookTurn } from '../core/workbook-read.js';
+
+/** Why it is gone, where nobody ended it. */
+export type ReaderEnd = 'memory' | 'crashed' | 'not-started';
 
 /** A process that reads one workbook. */
 export interface ReaderProcess<Port> {
     /** Its end of the channel to the page. */
     give(port: Port): void;
-    onExit(listener: () => void): void;
+    onExit(listener: (why: ReaderEnd) => void): void;
     /** The memory it takes now, in MB; `null` when that is not known. */
     memoryMb(): number | null;
     /** At once, also in the middle of its work. */
     end(): void;
+    /** It has answered and ends by itself; it is ended when it does not. */
+    leave(): void;
 }
 
 export interface WorkbookReadsPorts<Port> {
     readonly start: () => ReaderProcess<Port>;
+    /** To the page, over the channel of its workbook. */
+    readonly tell: (port: Port, turn: WorkbookTurn) => void;
 }
 
-interface Reading { readonly over: Promise<WorkbookReadEnd>; readonly settle: (end: WorkbookReadEnd) => void; reader: { end(): void } | null; cancel: () => void }
+interface Reading { readonly over: Promise<WorkbookReadEnd>; readonly settle: (end: WorkbookReadEnd) => void; reader: { end(): void; leave(): void } | null; cancel: () => void }
 
 /**
  * THE PROCESSES THAT READ WORKBOOKS (Tynn #1660), kept by the window's main process. A workbook is read in a process of its
- * own, with its own limits of time and memory: one process for one file.
+ * own, with its own limits of time and memory: one process for one file, {@link READ_AT_ONCE} at once.
  */
 export class WorkbookReads<Port> {
     readonly #ports: WorkbookReadsPorts<Port>;
     readonly #readings = new Map<number, Map<string, Reading>>();
+    readonly #waiting: { readonly owner: number; readonly id: string; readonly port: Port }[] = [];
+    #running = 0;
 
     constructor(ports: WorkbookReadsPorts<Port>) {
         this.#ports = ports;
@@ -37,19 +46,27 @@ export class WorkbookReads<Port> {
     begin(owner: number, id: string, port: Port): void {
         // Nobody waits for it: the tab was closed before its port came.
         const reading = this.#readings.get(owner)?.get(id);
-        if (!reading || reading.reader) return;
+        if (!reading || reading.reader || this.#waiting.some((w) => w.owner === owner && w.id === id)) return;
+        if (this.#running < READ_AT_ONCE) { this.#start(reading, owner, id, port); return; }
+        this.#waiting.push({ owner, id, port });
+        this.#ports.tell(port, 'waiting');
+    }
+
+    #start(reading: Reading, owner: number, id: string, port: Port): void {
         let reader: ReaderProcess<Port>;
-        try { reader = this.#ports.start(); } catch { this.#end(owner, id, 'ended'); return; }
+        try { reader = this.#ports.start(); } catch { this.#end(owner, id, 'not-started'); return; }
         reading.reader = reader;
+        this.#running += 1;
         const late = setTimeout(() => { this.#end(owner, id, 'late'); }, LONGEST_READ_MS);
-        const measured = setInterval(() => { if ((reader.memoryMb() ?? 0) > MOST_READER_MB) this.#end(owner, id, 'ended'); }, MEASURE_EVERY_MS);
+        const measured = setInterval(() => { if ((reader.memoryMb() ?? 0) > MOST_READER_MB) this.#end(owner, id, 'memory'); }, MEASURE_EVERY_MS);
         reading.cancel = () => { clearTimeout(late); clearInterval(measured); };
-        reader.onExit(() => { this.#end(owner, id, 'ended'); });
+        reader.onExit((why) => { this.#end(owner, id, why); });
         reader.give(port);
     }
 
-    stop(owner: number, id: string): void {
-        this.#end(owner, id, 'stopped');
+    /** `answered`: the page has what it asked for. */
+    stop(owner: number, id: string, answered = false): void {
+        this.#end(owner, id, 'stopped', answered);
     }
 
     /** The window is gone, and with it everybody who waited. */
@@ -69,13 +86,24 @@ export class WorkbookReads<Port> {
         return made;
     }
 
-    #end(owner: number, id: string, end: WorkbookReadEnd): void {
+    #end(owner: number, id: string, end: WorkbookReadEnd, answered = false): void {
         const own = this.#readings.get(owner), reading = own?.get(id);
         if (!own || !reading) return;
         own.delete(id);
         if (own.size === 0) this.#readings.delete(owner);
         reading.cancel();
-        reading.reader?.end();
         reading.settle(end);
+        if (reading.reader === null) return;
+        if (answered) reading.reader.leave(); else reading.reader.end();
+        this.#running -= 1;
+        while (this.#running < READ_AT_ONCE) {
+            const next = this.#waiting.shift();
+            if (!next) return;
+            // Closed while it waited: the next one.
+            const its = this.#readings.get(next.owner)?.get(next.id);
+            if (!its) continue;
+            this.#ports.tell(next.port, 'reading');
+            this.#start(its, next.owner, next.id, next.port);
+        }
     }
 }

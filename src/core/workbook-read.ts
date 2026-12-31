@@ -5,16 +5,23 @@
 export const LONGEST_READ_MS = 20_000;
 /** The most memory that process may take, in MB, and how often it is measured. */
 export const MOST_READER_MB = 1_536, MEASURE_EVERY_MS = 200;
+/** So many at once, in all windows together: the others wait for their turn. */
+export const READ_AT_ONCE = 2;
 /** The page's message to its preload; the port comes with it. */
 export const WORKBOOK_PORT = 'genie-workbook-port';
 
-/** Why the process is gone before it answered: ended by the clock, by itself, or because nobody waits for it. */
-export type WorkbookReadEnd = 'late' | 'ended' | 'stopped';
+/**
+ * Why there is no process any more: over its time, over its memory, ended by itself, never started, or because it answered or
+ * nobody waits for it.
+ */
+export type WorkbookReadEnd = 'late' | 'memory' | 'crashed' | 'not-started' | 'stopped';
+/** Two are read already, or it is this one's turn: said over its own channel, before the process has the other end. */
+export type WorkbookTurn = 'waiting' | 'reading';
 
 /** What the preload gives the page. */
 export interface WorkbookReader {
     /** Settles when the process for `id` is gone. Asked before its port is sent. */
     over(id: string): Promise<WorkbookReadEnd>;
-    /** It answered, or nobody waits for it any more. */
-    stop(id: string): void;
+    /** It answered and ends by itself, or nobody waits for it any more and it is ended. */
+    stop(id: string, answered: boolean): void;
 }

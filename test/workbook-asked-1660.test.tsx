@@ -69,7 +69,7 @@ describe('a workbook that would not open here again', () => {
         expect(await o.saves()).toBe(false);
         expect(o.written).toEqual([]);
         expect(o.dirty.at(-1)).toBe(true);
-        expect(o.asked()).toContain(`${path} is not saved yet. Genie could not open it again as it is now: the file would be 8.0 MiB, and Genie opens files under 8.0 MiB.`);
+        expect(o.asked()).toContain(`${path} is not saved yet: the file would be 8.0 MiB, and Genie opens files under 8.0 MiB. If you save it anyway, Genie will not open this file again. A spreadsheet program on this computer, such as Excel or LibreOffice, still does.`);
     });
 
     it('"Save it anyway" writes all of it against the file that was read, and it is not asked again', async () => {

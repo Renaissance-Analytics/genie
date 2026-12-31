@@ -166,7 +166,7 @@ import { TERMINAL_NEEDS_YOU } from '../core/terminal-surface.js';
 import { clearGenieRunning, markGenieRunning } from './genie-running-file.js';
 import { followWorkspaceColors, WorkspaceColors, type Kept } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
-import { serveWorkbookReads } from './workbook-reads-electron.js';
+import { readerEnds, serveWorkbookReads } from './workbook-reads-electron.js';
 import { installContextMenu, type MenuWebContents } from './context-menu.js';
 
 /**
@@ -257,6 +257,7 @@ const crashRecorder = new WindowCrashRecorder({
     header: () => crashHeader(app.getVersion(), agentEngineLink?.client.welcome?.build ?? app.getVersion()),
     // The main window's page, as last sampled: what it had grown to when it ended (an oom, the owner's 2026-11-06).
     rendererMb: () => pageMemory.mb(),
+    ownEnd: (details) => readerEnds.has(details),
 });
 if (launch.kind === 'boot') crashRecorder.install(process, app);
 /** Window main's heartbeat to genie-host's hang watchdog (hang-watchdog.ts): started once the engine link is up. */
@@ -1199,7 +1200,7 @@ async function boot(): Promise<void> {
     stallWatchdog.start();
     watchOutboundCalls(diagnosticsChannel, stallWatchdog);
     ipcMain.on('genie:renderer-stall', (event, report: unknown) => stallWatchdog.renderer(report, windowNameOf(event.sender)));
-    app.on('child-process-gone', (_event, details) => stallWatchdog.processGone(details));
+    app.on('child-process-gone', (_event, details) => { if (!readerEnds.has(details)) stallWatchdog.processGone(details); });
     app.on('render-process-gone', (_event, contents, details) => stallWatchdog.processGone({ type: `renderer:${windowNameOf(contents)}`, reason: details.reason, exitCode: details.exitCode }));
     for (const w of BrowserWindow.getAllWindows()) watchWindowHang(w);
     app.on('browser-window-created', (_event, w) => watchWindowHang(w));

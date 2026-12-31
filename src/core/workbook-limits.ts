@@ -25,10 +25,12 @@ export function lettersIn(value: unknown, most: number): number {
  * is under those of its cells, its letters and its parts too.
  */
 export function tooBigToOpen(bytes: Uint8Array, schema: unknown): string | null {
-    const { fileBytes, sheets } = WORKBOOK_LIMITS;
+    const { fileBytes, sheets, mergedRanges } = WORKBOOK_LIMITS;
     if (bytes.length >= fileBytes) return `the file would be ${mib(bytes.length)}, and Genie opens files under ${mib(fileBytes)}.`;
     const list = typeof schema === 'object' && schema !== null && 'sheets' in schema && Array.isArray(schema.sheets) ? schema.sheets : [];
-    return list.length > sheets ? `it has ${count(list.length)} sheets, and the limit is ${count(sheets)} sheets.` : null;
+    if (list.length > sheets) return `it has ${count(list.length)} sheets, and the limit is ${count(sheets)} sheets.`;
+    const merged = list.reduce((sum: number, sheet: unknown) => sum + (typeof sheet === 'object' && sheet !== null && 'mergedRegions' in sheet && Array.isArray(sheet.mergedRegions) ? sheet.mergedRegions.length : 0), 0);
+    return merged > mergedRanges ? `it has ${count(merged)} merged ranges, and the limit is ${count(mergedRanges)} merged ranges.` : null;
 }
 
 /** holy-sheet has one reason for all five of its archive limits, so which one it was is read here. */

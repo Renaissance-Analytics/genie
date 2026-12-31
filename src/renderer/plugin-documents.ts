@@ -3,7 +3,7 @@ import { Agent as SheetAgent, ArchiveRefused, MissingPartException, ReadLimitExc
 import { Agent as DocAgent } from '@particle-academy/last-word';
 import { csvToWorkbook, workbookFromRead, workbookToCSV, type CellData, type WorkbookData } from '@particle-academy/fancy-sheets';
 import type { Deck } from '@particle-academy/fancy-slides';
-import { WORKBOOK_LIMITS, archiveLimitWords, count, lettersIn, mib } from '../core/workbook-limits.js';
+import { WORKBOOK_LIMITS, archiveLimitWords, count, lettersIn, mib, tooBigToOpen } from '../core/workbook-limits.js';
 import { pluginFileExtension, type VettedFancyEditor } from '../core/plugin-editors.js';
 import { formatsInFile, shownFormat } from './sheet-formats.js';
 
@@ -124,8 +124,14 @@ export function workbookRefusal(error: unknown, bytes: Uint8Array): Error | null
     }
     if (error instanceof ArchiveRefused && error.reason === 'archive_limit') return new Error(TOO_BIG + archiveLimitWords(bytes));
     if (error instanceof MissingPartException) return new Error('This workbook can’t be opened: one of its sheets is named in the file but is not in it. The file may be damaged.');
-    if (error instanceof RangeError) return new Error(`${TOO_BIG}it takes too much memory to read.`);
+    // Memory only where it is said: any other error of this kind is one of the reading itself.
+    if (error instanceof RangeError) return new Error(/allocation failed/i.test(error.message) ? `${TOO_BIG}it takes too much memory to read.` : 'This workbook can’t be opened: Genie could not read it to its end. The file is as it was.');
     return null;
+}
+
+/** Why Genie could not open the file again once `bytes`, made of `workbook`, are in it; `null` when it can. */
+export function notOpenedAgain(path: string, bytes: Uint8Array, workbook: WorkbookData): string | null {
+    return tooBigToOpen(bytes, pluginFileExtension(path) === '.csv' ? null : workbook);
 }
 
 export function bytesFromWorkbook(path: string, workbook: WorkbookData, source: WorkbookSource): Uint8Array {
