@@ -7,7 +7,7 @@ import { LoginHost } from '../src/main/login-host.js';
 const scratch = mkdtempSync(join(tmpdir(), 'genie-shell-line-login-'));
 
 /** What goes into a shell line: every caller named, and what a sign-in's line may hold. */
-function host(binary: string | null) {
+function host(binary: string | null, platform: NodeJS.Platform = binary?.includes(':') ? 'win32' : 'linux') {
     const opened: string[] = [];
     const logins = new LoginHost({
         terminals: { open: ((options: { command?: string }) => { opened.push(options.command ?? ''); return { id: `t${opened.length}`, pid: 1, shell: 'cmd', scrollback: '' }; }) as never, onExit: (() => () => {}) as never, close: (() => true) as never },
@@ -15,6 +15,7 @@ function host(binary: string | null) {
         runStatus: vi.fn(async () => 1),
         onSignedIn: () => {},
         binaryFor: () => binary,
+        lookup: { platform, env: { PATH: '' }, isFile: (path) => path === binary, readText: () => '' },
         // P7: the login's scratch is the caller's; one made here, never the OS temp folder by default.
         scratch: () => scratch,
     });
@@ -24,10 +25,10 @@ function host(binary: string | null) {
 // Codex: Claude signs in in the browser now (Tynn #1011), so a refused 'claude' would pass for that, not for the quoting.
 describe('a provider sign-in: the resolved path goes inside double quotes, so nothing in it may leave them', () => {
     it.each([
-        ['a quote that closes them', 'C:\\tools" & calc & "'],
-        ['a line break', 'C:\\tools\nclaude'],
-        ['a carriage return', 'C:\\tools\rclaude'],
-        ['a variable cmd expands inside quotes', 'C:\\%COMSPEC%\\claude.exe'],
+        ['a quote that closes them', 'C:\\tools" & calc & "\\codex.cmd'],
+        ['a line break', 'C:\\tools\n\\codex.cmd'],
+        ['a carriage return', 'C:\\tools\r\\codex.cmd'],
+        ['a variable cmd expands inside quotes', 'C:\\%COMSPEC%\\codex.cmd'],
         ['a substitution a POSIX shell runs inside quotes', '/opt/$(touch /tmp/x)/claude'],
         ['the older substitution', '/opt/`touch /tmp/x`/claude'],
         ['a backslash at the end, which eats the closing quote', '/opt/claude\\'],
@@ -39,7 +40,8 @@ describe('a provider sign-in: the resolved path goes inside double quotes, so no
     });
 
     it.each([
-        ['a Windows path with spaces', 'C:\\Program Files\\Codex\\codex.exe', '"C:\\Program Files\\Codex\\codex.exe" login'],
+        ['a Windows path with spaces', 'C:\\Program Files\\Codex\\codex.cmd', '"C:\\Program Files\\Codex\\codex.cmd" login'],
+        ['a program on Windows, which no shell starts, so cmd reads nothing in it', 'C:\\%COMSPEC%\\codex.exe', 'C:\\%COMSPEC%\\codex.exe login'],
         ['a POSIX path', '/usr/local/bin/codex', '"/usr/local/bin/codex" login'],
         ['no override: the CLI on PATH, and no quote at all', null, 'codex login'],
     ])('CONTROL: %s runs', (_, binary, line) => {
@@ -78,10 +80,8 @@ describe('who can ask for a shell line at all', () => {
     it('these, each decided on. A new one fails here until someone has read what reaches it', () => {
         const callers = walk('src/main').filter((file) => /\bshell: true\b/.test(code(file))).sort();
         expect(callers).toEqual([
-            // A held login's account (Tynn #699) and a sign-in's status (Tynn #479, now run in the host, no longer in main.ts):
-            // the same status line, from login-host's statusCommandFor (checked path), through Node's own shell: true.
-            'src/main/genie-host.ts',
-            // Constant lines and a checked path (above).
+            // Constant lines and a checked path (above): a sign-in, and the status genie-host asks after it and for a held login
+            // (Tynn #479, #699). On Windows only a batch file goes there; a program or a script is started itself (Tynn #1730).
             'src/main/login-host.ts',
             // An agent's `command`. It is a shell line on purpose, and the person approves that text.
             'src/main/mcp-tools-more.ts',
