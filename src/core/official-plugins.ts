@@ -60,7 +60,7 @@ export const OFFICIAL_PLUGINS: readonly OfficialPlugin[] = [
                     sheetName: { type: 'string' },
                     headers: { type: 'array', items: { type: 'string' } },
                     rows: { type: 'array', description: 'Flat rows (each an array of cell values) when not using sheets.', items: { type: 'array' } },
-                    csv: { type: 'string', description: 'CSV text; the first row is the headers.' },
+                    csv: { type: 'string', description: 'CSV text; the first row is the headers. Every field is a value: one that starts with = stays text, and so does a number with leading zeros (007). Give formulas in rows or sheets.' },
                     sheets: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, columns: { type: 'array' }, rows: { type: 'array' } } } },
                 },
             })],
