@@ -117,8 +117,8 @@ describe('FilesHost file operations over a real folder', () => {
     });
 
     it('never overwrites: a taken name is refused in words and the file is untouched', async () => {
-        expect(await host.create('tynn', 'src/a.ts', 'file')).toEqual({ ok: false, reason: 'src/a.ts already exists' });
-        expect(await host.create('tynn', 'src', 'folder')).toEqual({ ok: false, reason: 'src already exists' });
+        expect(await host.create('tynn', 'src/a.ts', 'file')).toEqual({ ok: false, reason: 'a file of that name is there already' });
+        expect(await host.create('tynn', 'src', 'folder')).toEqual({ ok: false, reason: 'a folder of that name is there already' });
         expect(await readFile(join(root, 'src', 'a.ts'), 'utf8')).toBe('A');
     });
 

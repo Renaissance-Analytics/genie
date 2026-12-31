@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@particle-academy/react-fancy';
 
@@ -20,6 +20,16 @@ export function PageRefusal({ action, onPutAway, children }: { action: string; o
         <div role="alert" className="flex max-w-[min(28rem,100%)] shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
             <Button size="xs" type="button" variant="ghost" icon="x" data-action={action} aria-label="Dismiss" className="shrink-0" onClick={onPutAway} />
+        </div>
+    );
+}
+
+/** The same in a box of a panel's own, in its flow: what is below it moves down, and nothing lies under it (the file panel). */
+export function PanelRefusal({ action, onPutAway, children, ...named }: { action: string; onPutAway: (event: MouseEvent) => void; children: ReactNode } & Readonly<Record<`data-${string}`, string>>) {
+    return (
+        <div {...named} role="alert" className="m-3 flex items-start gap-2 rounded-lg border border-[var(--danger)] p-2 text-xs">
+            {children}
+            <Button size="xs" type="button" variant="ghost" icon="x" data-action={action} aria-label="Dismiss" onClick={onPutAway} />
         </div>
     );
 }

@@ -1,4 +1,5 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
+import { createPortal } from 'react-dom';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { waitsWords, type AtWork } from '../../core/at-work.js';
@@ -7,7 +8,7 @@ import type { LiveSession } from '../../core/roster.js';
 import { useReadHere, useShownComputer } from '../shown-computer.js';
 import { refusalReason } from '../site-actions.js';
 import { Working, type Theirs } from '../working.js';
-import { PageRefusal, PageRefusals } from './PageRefusal.js';
+import { PageRefusal, PageRefusals, PanelRefusal } from './PageRefusal.js';
 import { SaidAtButton } from './SaidAt.js';
 
 export { NO_ANSWER_MS } from '../working.js';
@@ -29,6 +30,8 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     busyWords?: string | undefined;
     /** Why not is said beside what was pressed; at the foot of the page, after this name, only where it would cover something with a meaning of its own or an action on another thing (another agent's row). */
     refusedAtFoot?: string | undefined;
+    /** Why not is said here, in a box of the panel's own, where a bubble would lie over its other buttons (the file panel). Null: the place is not drawn yet. */
+    refusedIn?: HTMLElement | null | undefined;
     /** What the host lists it as, where the button keeps a name of its own: of several that ask the same, the one pressed says why not. */
     listed?: AtWork | undefined;
     /** Why not is said elsewhere, by whoever draws it: for a window whose page lies over everything it draws there (the Genie browser). */
@@ -192,7 +195,7 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, listed, quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
+export function HostButton({ action, of, refusedOf, during, run, underWay: said = false, busyWords, refusedAtFoot, refusedIn, listed, quietly, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during, refusedOf, listed), { me, refused } = asked;
     const underWay = said || asked.theirs;
@@ -206,7 +209,7 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={!quietly && ((refused !== null && refusedAtFoot === undefined) || (waits && asked.held === null))} onOpenChange={() => {}} placement="bottom">
+        <Popover open={!quietly && ((refused !== null && refusedAtFoot === undefined && refusedIn === undefined) || (waits && asked.held === null))} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
                 <Button {...button} {...(asked.waits !== undefined ? { title: waitsWords(asked.waits) } : {})} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
@@ -215,6 +218,8 @@ export function HostButton({ action, of, refusedOf, during, run, underWay: said 
             )}</SaidAtButton>
             {refused !== null && refusedAtFoot !== undefined
                 ? <PageRefusals><div data-action-refused={action} className="max-w-full"><PageRefusal action="refusal-dismiss" onPutAway={asked.clear}><span id={`${me}why`}>{refusedAtFoot}: {refusalWords(refused)}</span></PageRefusal></div></PageRefusals>
+                : refused !== null && refusedIn !== undefined
+                ? refusedIn && createPortal(<PanelRefusal data-action-refused={action} action="refusal-dismiss" onPutAway={(event) => { event.stopPropagation(); asked.clear(); }}><span id={`${me}why`} className="min-w-0 flex-1 [overflow-wrap:anywhere]">{refusalWords(refused)}</span></PanelRefusal>, refusedIn)
                 : <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />}
         </Popover>
     );

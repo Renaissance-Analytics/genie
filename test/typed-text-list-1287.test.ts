@@ -6,9 +6,15 @@ import { drawnAnewByValue, textFields } from './helpers/text-fields-scan.js';
 
 /**
  * EVERY FIELD A PERSON TYPES IN IS ON THE LIST (Tynn #1287), with what becomes of its words. OPEN is how many are kept only for as
+<<<<<<< HEAD
  * long as their form is open: it may only go down. A new form's own field counts when it comes; none that was kept is given up for it (102: the names of a cloud account, Tynn #752; 103: those of a new AWS profile, Tynn #1462; 61: most forms keep their words now; 52: those of the Hosting page, Tynn #1360; 54: the amount and currency of a deployment rule, Tynn #883).
  */
 const OPEN = 54;
+=======
+ * long as their form is open: it may only go down. A new form's own field counts when it comes; none that was kept is given up for it (102: the names of a cloud account, Tynn #752; 103: those of a new AWS profile, Tynn #1462; 61: most forms keep their words now; 52: those of the Hosting page, Tynn #1360; 53: the vote weights of a council, there before and not seen by the scan, Tynn #1285).
+ */
+const OPEN = 53;
+>>>>>>> feat/deploy-tool-875
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
 const found = textFields(SOURCES);
@@ -51,7 +57,10 @@ describe('what the scan finds', () => {
         expect(ids('<Input name="n" label="L" /><input aria-label="Say" placeholder="p" /><Textarea label="L" /><input data-field="x" /><textarea placeholder="p" /><input />')).toEqual(['n', 'Say', 'L', 'data-field=x', 'p', 'input']);
     });
     it('CONTROL: what is picked or only read is no typed text', () => {
-        expect(ids('<input type="checkbox" name="a" /><input type="hidden" name="b" /><Input readOnly name="c" /><Select name="d" />')).toEqual([]);
+        expect(ids('<input type="checkbox" name="a" /><input type="hidden" name="b" /><Input readOnly name="c" /><Input readOnly={true} name="e" /><Select name="d" />')).toEqual([]);
+    });
+    it('a field that is read-only while its words are sent', () => {
+        expect(ids('<Input readOnly={busy} name="n" />')).toEqual(['n']);
     });
     it('a key that a newer value changes, and not one that only says which', () => {
         const keys = (body: string) => drawnAnewByValue(new Map([['a.tsx', `function A() { return <>${body}</>; }`]]));

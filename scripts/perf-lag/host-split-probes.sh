@@ -363,7 +363,7 @@ probe "the-trust-set-is-the-machines" src/main/host-https-fetch.ts \
     test/host-https-fetch.test.ts "a CA in the OS store answers"
 
 probe "a-redirect-is-refused" src/main/host-https-fetch.ts \
-    "            if (status >= 300 && status < 400) {" "            if (status === 999) {" \
+    "            if (status >= 300 && status < 400 && !options.redirectAsAnswer) {" "            if (status === 999) {" \
     test/host-https-fetch.test.ts "a redirect is REFUSED"
 
 probe "only-https" src/main/host-https-fetch.ts \
