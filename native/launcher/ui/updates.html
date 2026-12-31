@@ -89,6 +89,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       <p class="muted center" id="host-lead"></p>
       <ul class="agents" id="host-agents"></ul>
       <p class="muted center" id="host-ready" hidden></p>
+      <p class="muted center" id="host-said" style="line-height:20px;min-height:40px"></p>
       <div class="phases" id="phases"><span class="ph">1 · Pausing agents</span><span class="ph">2 · Swapping the host</span><span class="ph">3 · Bringing them back</span></div>
       <div class="bar" id="host-bar" style="--p:10%"><div class="fill"></div></div>
       <div class="foot split">
@@ -396,6 +397,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
       ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'
       : coming ? (ready === 1 ? 'Your agent is' : ready + ' agents are') + ' coming back.'
       : (ready === 1 ? 'Your agent is' : 'All ' + ready + ' agents are') + ' stopped at a safe point.';
+    // What the host is at while it stops, in its own words (Tynn #1684). Its place is there from the start, so nothing jumps when it speaks.
+    var said = phase === 'stopping' && h.said ? h.said : '';
+    setText($('host-said'), said);
     drawAgents($('host-agents'), (waiting || names).map(function (name) {
       var li = el('li', paused ? 'done' : 'now');
       li.appendChild(el('span', 'av', initial(name)));
