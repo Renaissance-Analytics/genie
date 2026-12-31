@@ -24,7 +24,7 @@ const NOT_REMOVED: readonly [string, Said][] = [
     ['another 410', { status: 410, body: { error: 'link_expired', message: 'Gone.' } }], ['a 410 that says nothing', { status: 410 }], ['a 404', { status: 404, body: { message: 'Not Found' } }],
     ['the word with another status', { status: 409, body: GONE }], ['Tynn is down', { status: 503, body: { message: 'Down.' } }], ['no answer', 'no-answer'], ['signed out', { status: 401 }],
 ];
-const res = (said: Said) => { if (said === 'no-answer') throw new Error('the network is not there'); return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } }; };
+const res = (said: Said) => { if (said === 'no-answer') throw new Error('the network is not there'); return { ok: said.status < 300, status: said.status, headers: new Headers(), json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } }; };
 
 let dir: string, file: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-removed-1293-')); file = join(dir, 'workstation.json'); });
@@ -185,7 +185,7 @@ describe('the calls this machine signs', () => {
         });
         await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
         await new Promise((r) => setTimeout(r, 30));
-        expect([asked, opened, link.status()]).toEqual([2, 1, { state: 'unavailable', reason: 'removed' }]);
+        expect([asked, opened, link.status()]).toEqual([2, 1, { state: 'unavailable', reason: 'removed', last: true }]);
         link.stop();
         expect(removed).toHaveBeenCalledTimes(1);
     });

@@ -15,7 +15,7 @@ type TynnRequest = Parameters<typeof readWorkstationRole>[0];
  */
 export interface RelayHostServicePorts {
     /** The Tynn account in use, once it is open. */
-    readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; readonly request: TynnRequest } | null;
+    readonly account: () => { host(): string; status(): { signedIn: boolean; tooOld?: { readonly reason: string } }; signInLost?(): { readonly reason: string; readonly signIn: boolean; readonly retries: boolean } | null; readonly request: TynnRequest } | null;
     readonly workstation: Pick<WorkstationPort, 'identity' | 'ensure' | 'legacyDone' | 'markRemoved' | 'addAgain'>;
     /** This machine has its own key and its own sign-in (Tynn #1567): it is reached whether or not that sign-in stands. */
     readonly managed?: boolean;
@@ -118,7 +118,12 @@ export class RelayHostService {
         const now = account.status();
         if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
-            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', role: null };
+            // So is a sign-in that ended by itself, or that Tynn could not be asked about (Tynn #1574): the person did not sign out.
+            const lost = now.tooOld ? null : account.signInLost?.() ?? null;
+            this.#workstation = {
+                registered: false, reason: now.tooOld?.reason ?? lost?.reason ?? 'sign in to Tynn to register this machine',
+                ...(now.tooOld ? { last: true as const } : !lost ? { signedOut: true as const } : lost.signIn ? { last: true as const, signIn: true as const } : lost.retries ? {} : { last: true as const }), role: null,
+            };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;

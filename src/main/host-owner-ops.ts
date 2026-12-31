@@ -77,6 +77,8 @@ export interface HostOwnerSources {
         readonly stored: (host: string) => Promise<string | null>;
         /** Genie 1's settings, from the database the window located; null = not known here. */
         readonly v1Settings: () => Readonly<Record<string, string>> | null;
+        /** A workstation of this account that this host met and whose Genie is too old for it (Tynn #1574). */
+        readonly tooOld: (workstationId: string) => boolean;
     };
 }
 
@@ -118,7 +120,13 @@ export function hostOwnerOps(sources: HostOwnerSources): HostOwnerOps {
             host: () => tynn.account()?.host() ?? null,
             workstations: async () => {
                 const a = account();
-                return connectableWorkstations((path, init) => a.request(path, init), await thisMachine(a.host()));
+                const listed = await connectableWorkstations((path, init) => a.request(path, init), await thisMachine(a.host()));
+                if (!listed.ok) return listed;
+                return { ok: true, workstations: listed.workstations.map((w) => ({
+                    ...w,
+                    ...(w.mine && tynn.tooOld(w.id) ? { tooOld: true as const } : {}),
+                    ...(w.mine && !w.local && w.notReachable === 'signed_out' ? { tynnUrl: `${a.host()}/workstations/${encodeURIComponent(w.id)}` } : {}),
+                })) };
             },
         },
     };

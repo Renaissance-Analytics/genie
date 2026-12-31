@@ -1,6 +1,8 @@
+import { clockOff } from '../core/tynn-clock.js';
 import { DEVICE_REMOVED, GRANT_UNANSWERED, NOT_ALLOWED } from '../core/relay-connect.js';
 import { withTynnVersion } from '../core/tynn-api-version.js';
 import type { ServerTransport } from '../core/remote-protocol.js';
+import { notReachableOf, type NotReachable } from '../core/not-reachable.js';
 import { isTynnTooOld, TynnTooOldError, tynnTooOld } from '../core/tynn-too-old.js';
 import { verifyMemberGrant, type GrantCheck, type TynnJwk } from './relay-grant.js';
 import { relayHostLink, type RelayHostLinkDeps } from './relay-host.js';
@@ -44,6 +46,8 @@ export interface TynnWorkstation {
     readonly sessionOnly?: true | undefined;
     /** Until when it may be opened again (Tynn #1319), `null` = until it is cancelled. Absent: a Tynn where a link is good for one visit. */
     readonly accessUntil?: string | null | undefined;
+    /** Why it is not connected, as Tynn knows it (Tynn #1574). Only for `mine`; absent = connected, or Tynn does not know. */
+    readonly notReachable?: NotReachable | undefined;
 }
 
 /** `refusedByTynn`: Tynn refused THIS caller (401/404/419 — it never says why), as against Tynn unreachable or broken. */
@@ -91,6 +95,9 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
         // that cannot be opened (its owner locked the machine) still lasts, so it stays, without Open.
         const oneVisit = r.session_only === true, link = oneVisit || r.share_origin === 'link';
         if (oneVisit && r.connectable !== true) continue;
+        // Never a link's, whatever the row says: mail between a person's own machines goes by this.
+        const mine = !link && r.source === 'owner' && r.registered_by_you === true;
+        const why = mine ? notReachableOf(r.not_reachable) : null;
         byId.set(r.id, {
             id: r.id,
             name: typeof r.name === 'string' && r.name !== '' ? r.name : r.id,
@@ -98,9 +105,9 @@ export async function connectableWorkstations(request: SessionRequest, thisMachi
             connectable: r.connectable === true,
             local: r.is_local === true,
             source: typeof r.source === 'string' ? r.source : null,
-            // Never a link's, whatever the row says: mail between a person's own machines goes by this.
-            mine: !link && r.source === 'owner' && r.registered_by_you === true,
+            mine,
             online: typeof r.online === 'boolean' ? r.online : null,
+            ...(why ? { notReachable: why } : {}),
             ...(link ? { sessionOnly: true as const } : {}),
             ...(link && 'access_until' in r ? { accessUntil: typeof r.access_until === 'string' ? r.access_until : null } : {}),
         });
@@ -160,7 +167,7 @@ export interface RelayHostPorts {
 }
 
 /** The host's own calls to Tynn: its proof header, no session, no cookies. */
-export function relayHostPorts(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response> }): RelayHostPorts {
+export function relayHostPorts(input: { tynnHost: string; workstationId: string; authHeader: () => string | Promise<string>; fetch: (url: string, init?: RequestInit) => Promise<Response>; /** Nobody sits at this machine, so nobody is asked to set its clock. */ cloud?: boolean; now?: () => number }): RelayHostPorts {
     const base = input.tynnHost.replace(/\/+$/, '');
     return {
         async ticket() {
@@ -174,6 +181,9 @@ export function relayHostPorts(input: { tynnHost: string; workstationId: string;
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) throw new TynnTooOldError(tooOld);
             if (saysRemoved(res.status, body)) throw new WorkstationRemovedError(REMOVED_FROM_TYNN);
+            // Tynn tells a proof from a wrong clock no more than it tells a stranger; the person who can set it right is told here (Tynn #1574).
+            const clock = clockOff(res.status, res.headers.get('date'), (input.now ?? Date.now)());
+            if (clock) throw new Error(`This ${input.cloud ? 'workstation' : 'computer'}'s clock is ${clock.by} ${clock.ahead ? 'ahead' : 'behind'}, so Tynn does not accept its sign-in.${input.cloud ? '' : ' Set the clock right.'}`);
             if (!res.ok || typeof body.ticket !== 'string' || typeof body.relay_endpoint !== 'string') {
                 throw new Error(typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused a relay ticket (${res.status})`);
             }
@@ -231,7 +241,8 @@ export type RelayHostStatus =
     | { readonly state: 'reachable'; readonly relay: string }
     /** The link was up and was lost at `since` (epoch ms), for `reason`; it is being redialled (Tynn #940). */
     | { readonly state: 'reconnecting'; readonly since: number; readonly reason: string }
-    | { readonly state: 'unavailable'; readonly reason: string };
+    /** `last`: Genie does not try again by itself; the reason says what has to be done. */
+    | { readonly state: 'unavailable'; readonly reason: string; readonly last?: true };
 
 export interface RelayHostHandle {
     status(): RelayHostStatus;
@@ -285,9 +296,9 @@ export function startRelayHost(input: {
         if (stopped) return null;
         const reason = error instanceof Error ? error.message : String(error);
         // Too old for Tynn (Tynn #1106): asking again cannot help until Genie is updated. Said, and not asked again.
-        if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
+        if (isTynnTooOld(error)) { set({ state: 'unavailable', reason, last: true }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
         // Taken off Tynn (Tynn #1293): asking again cannot help until somebody adds it again.
-        if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
+        if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason, last: true }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
         const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
         set({ state: 'unavailable', reason });
         input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
@@ -315,7 +326,7 @@ export function startRelayHost(input: {
                     // So does one that was taken off Tynn (Tynn #1293), until somebody adds it again.
                     if ((isTynnTooOld(error) || error instanceof WorkstationRemovedError) && !stopped) {
                         stopped = true;
-                        set({ state: 'unavailable', reason: error.message });
+                        set({ state: 'unavailable', reason: error.message, last: true });
                         input.log?.(`unavailable: ${error.message}${isTynnTooOld(error) ? ' (not asking Tynn again until Genie is updated)' : ''}`);
                         if (error instanceof WorkstationRemovedError) input.onRemoved?.();
                         queueMicrotask(() => { link?.close(); detach?.(); detach = null; });

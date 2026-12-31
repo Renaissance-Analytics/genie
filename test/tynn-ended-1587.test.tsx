@@ -261,6 +261,21 @@ describe('the window', () => {
         expect([bar(), host.textContent?.includes(WAITING)]).toEqual([null, false]);
     });
 
+    it('Tynn’s settings say what is missing until then, not that Tynn is optional; a sign-out of their own, and a first visit, keep today’s words (Tynn #1574)', () => {
+        const there = { route: 'genie://settings/tynn', servable: ['settings'] };
+        const page = (): string => host.querySelector('[data-settings-tynn]')!.textContent!;
+        show(features('one'), there);
+        const open = page();
+        expect(open).toContain('Until you sign in again, your Tynn projects and issues are not shown here, and your other computers cannot be reached. Everything else works as before.');
+        expect(open).not.toMatch(/optional|fully usable/i);
+        // The bar closed, it is as true as before.
+        press('tynn-ended-close');
+        expect(page()).toBe(open);
+        show(features(null), there);
+        expect(page()).toMatch(/optional/i);
+        expect(page()).not.toContain('Until you sign in again');
+    });
+
     it('closed, it stays closed after a restart of the window; the next one that ends is said', () => {
         show(features('one'));
         press('tynn-ended-close');

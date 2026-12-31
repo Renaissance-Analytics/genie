@@ -20,6 +20,7 @@ let tools: Registration[];
 let roster: AgentRecord[];
 const callers: Record<string, Caller> = {};
 const xsend = vi.fn();
+let away: Array<{ station: string; why: string }> = [];
 
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-xstation-mcp-'));
@@ -39,6 +40,7 @@ beforeEach(async () => {
         userActive: () => true, glow: () => true, thumbsUp: () => {},
         crossStation: {
             peers: async () => [{ address: 'bolt@p8x@laptop', name: 'bolt', workspace: 'p8x', station: 'laptop', reachable: true }],
+            away: async () => away,
             send: xsend,
         },
     });
@@ -56,6 +58,13 @@ describe('agentinbox across workstations', () => {
         const peers = (await inboxTool({ action: 'list' })).peers as Array<{ address: string; station?: string }>;
         expect(peers.map((p) => p.address)).toEqual(['bolt@p8x', 'bolt@p8x@laptop']);
         expect(peers[1]!.station).toBe('laptop');
+    });
+
+    it('list: a workstation of yours that cannot be reached is named with the reason; with none, nothing is added (Tynn #1574)', async () => {
+        expect(await inboxTool({ action: 'list' })).not.toHaveProperty('unreachable');
+        away = [{ station: 'loft', why: 'Genie is not running there.' }];
+        expect((await inboxTool({ action: 'list' })).unreachable).toEqual(away);
+        away = [];
     });
 
     it('send to name@workspace@station goes through the cross-station host and says what happened', async () => {

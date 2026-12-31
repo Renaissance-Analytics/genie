@@ -9,7 +9,7 @@ import type { GAppListing } from '../../core/gapps.js';
 import { GAppStoreFlyout, type GAppStoreActions } from './GAppStore.js';
 import type { UpdateChip } from '../../core/update-chip.js';
 import { GenieLogo } from './GenieLogo.js';
-import { ConnectMenu } from './ConnectMenu.js';
+import { ConnectMenu, type HereRow } from './ConnectMenu.js';
 import { CONNECT_LABEL } from '../../core/connect-machine.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 import type { ConnectProgress } from '../../core/connect-machine.js';
@@ -139,7 +139,11 @@ export interface TitleBarProps {
      * beside the workstation name, so they are on every view. A workspace-share window has none. Absent = no pills.
      */
     accountPills?: RateLimitPillsProps | undefined;
+    /** This machine cannot be reached (Tynn #1550): opens the offer, or why not. Absent = it can, or the person chose to leave it off. */
+    reach?: { readonly onShow: () => void } | undefined;
     connect?: {
+        /** This machine's own row, on top. */
+        here?: HereRow | undefined;
         workstations: TynnWorkstationList | null;
         onOpenWorkstation?: ((workstation: TynnWorkstationRow) => void | Promise<unknown>) | undefined;
         onOpenLink?: (() => void) | undefined;
@@ -474,6 +478,7 @@ export function TitleBar(props: TitleBarProps) {
                         <Popover.Content className="[-webkit-app-region:no-drag]">
                             {/* Stays open while a machine opens, so its step and then "opened" or the reason with Retry show. */}
                             <ConnectMenu
+                                here={connect.here}
                                 workstations={connect.workstations}
                                 onOpenWorkstation={connect.onOpenWorkstation}
                                 refresh={connect.refresh}
@@ -562,6 +567,14 @@ export function TitleBar(props: TitleBarProps) {
                         </Button>
                     ) : null}
                 </div>
+            ) : null}
+            {props.reach && !remote ? (
+                <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="reach-show" title="Your other workstations cannot reach this computer" onClick={props.reach.onShow}
+                    // no-drag: in the bar's drag region a click is the OS's.
+                    className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--warning)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] hover:bg-[var(--warning)]/25">
+                    <Icon name="monitor" size="xs" />
+                    Not reachable
+                </Button>
             ) : null}
             {/*
               * THE UPDATE (the owner: "in the header, not buried in the deck page"). The button opens the update window — what is

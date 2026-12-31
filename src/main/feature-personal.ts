@@ -373,7 +373,11 @@ export async function applyPersonalFeatureAction(services: PersonalFeatureServic
             // Publisher checks decide whether unsigned plugins are admitted (ADF B5): re-read the folder under the new rule.
             if (action.key === 'publisher_checks_off') await services.pluginsRefresh();
             // The host's switch (Tynn #820): the listener starts or stops with it, now.
-            if (action.key === 'remote_access') await ports.remoteAccess?.apply();
+            if (action.key === 'remote_access') {
+                // Whoever used the switch has decided, so it is not offered again (Tynn #1550).
+                await services.settings.set('remote_access_asked', true);
+                await ports.remoteAccess?.apply();
+            }
             break;
         case 'settings.setSoundFile': {
             // Your own file for an alert (Tynn #766 B2): picked in the window over the host's disk (Tynn #835).

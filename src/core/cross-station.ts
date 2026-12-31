@@ -21,9 +21,10 @@ import { isOsAgent } from './os-agent.js';
 
 /**
  * One of the owner's workstations as Tynn lists it. `online: false` = Tynn says it is not connected now (absent = unknown).
+ * `why`: why it is not connected, in the words its owner reads (core/not-reachable.ts); absent = connected, or not known.
  * `mine`: Tynn says THIS account registered it as its owner; only such a station is ever dialled (the review of #2180).
  */
-export interface StationRow { readonly id: string; readonly name: string; readonly online?: boolean | null; readonly mine?: boolean }
+export interface StationRow { readonly id: string; readonly name: string; readonly online?: boolean | null; readonly mine?: boolean; readonly why?: string }
 /**
  * `opensFrom`: the SHARED workspaces (core `sharedWorkspaceId`, a Tynn project) whose agents may open a conversation with
  * this one, or `all`. Never slugs: the same slug on two stations is not the same workspace.

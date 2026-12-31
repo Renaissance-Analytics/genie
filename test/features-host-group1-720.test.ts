@@ -107,6 +107,8 @@ describe('host feature group one with no window (Tynn #720)', () => {
         await act({ kind: 'settings.set', key: 'publisher_checks_off', value: true });
         await act({ kind: 'settings.set', key: 'remote_access', value: true });
         expect(refreshPlugins).toHaveBeenCalledTimes(1); expect(applyRemote).toHaveBeenCalledTimes(1);
+        // Whoever used the switch has decided: this machine is not offered it again (Tynn #1550).
+        expect(settings.get('remote_access_asked')).toBe(true);
     });
     it('knowledge search reads owned records and keeps the caller query', async () => {
         knowledge.add({ title: 'Redis owned', scope: { kind: 'system' }, source: 'user' });

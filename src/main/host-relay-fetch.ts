@@ -37,7 +37,8 @@ export function relayFetchOver(send: HostHttpsFetch, timeoutMs: number = RELAY_F
         const text = await res.text();
         const refused = tynnTooOldFromText(res.status, text);
         if (refused) tooOld.note(refused);
-        const type = res.headers.get('content-type');
-        return new Response(NO_BODY.has(res.status) ? null : text, { status: res.status, headers: type ? { 'content-type': type } : {} });
+        // Its time, too: whose clock is wrong is seen by it (core/tynn-clock.ts).
+        const kept = ['content-type', 'date'].flatMap((name): [string, string][] => { const value = res.headers.get(name); return value ? [[name, value]] : []; });
+        return new Response(NO_BODY.has(res.status) ? null : text, { status: res.status, headers: kept });
     };
 }

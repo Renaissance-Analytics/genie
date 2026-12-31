@@ -239,7 +239,8 @@ if (process.env.STAND_IN_TAILSCALE) {
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
- * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
+ * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list; `state.mine`: the host's.
+ * `state.ticketRefused`: Tynn's words, while it lets the host on no relay. `state.clockAhead`: by how many ms the host's clock is ahead of Tynn's. `state.signInEnded`: it knows the host's sign-in no more.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -269,7 +270,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         req.on('end', async () => {
             const path = (req.url ?? '/').split('?')[0];
             const body = sent ? JSON.parse(sent) : null;
-            const reply = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
+            const reply = (status, answer, head = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...head }); res.end(JSON.stringify(answer)); };
             if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
             if (path === '/api/v1/workstations/grants/public-keys') return reply(200, { keys: [jwk] });
             if (path === '/api/v1/workstations/grants/introspect') return reply(200, { active: state.active });
@@ -286,8 +287,10 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             }
             if (path === '/api/v1/pairing-token' && req.method === 'DELETE' && people.delete(auth.replace(/^Bearer /, ''))) return reply(200, { revoked: true });
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
-            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
+            if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.clockAhead ? reply(404, { message: 'Not Found' }, { Date: new Date(Date.now() - state.clockAhead).toUTCString() }) : state.ticketRefused ? reply(503, { message: state.ticketRefused }) : state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
+            // The host's sign-in ended at Tynn, which answers 404 to that.
+            if (person?.side === 'host' && state.signInEnded) return reply(404, { message: 'Not Found' });
             if (!person) return reply(404, { message: 'Not Found' });
             if (path === '/api/v1/me') return reply(200, { id: person.id, name: person.name, email: person.email });
             if (path === '/api/v1/projects') return reply(200, { data: [] });
@@ -297,7 +300,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation, ...(person.side === 'host' && state.local !== undefined ? { is_local: state.local } : {}) }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: state.others ?? [] });
-                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: false, access_until: state.until ?? null } : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : [] });
+                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: false, access_until: state.until ?? null } : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : state.mine ?? [] });
             }
             if (person.side !== 'host' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });
@@ -365,20 +368,22 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
         const me = {
             name, ...dirs, port, app, version: appVersion(app), page: null,
-            async start() {
+            async start(as) {
                 const log = openSync(join(out, `electron-${name}.log`), 'a');
                 me.child = WIN
                     ? spawn(process.execPath, [SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], windowsHide: true })
                     : spawn('dbus-run-session', ['--', 'bash', join(ROOT, 'scripts', 'with-test-keyring.sh'), process.execPath, SELF, '--side', spec], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: true });
-                return me.attach();
+                return me.attach(as);
             },
-            async attach() {
+            /** `signedIn: false`: Tynn does not know its sign-in any more, so it is not waited for. */
+            async attach({ signedIn: expected = true } = {}) {
                 const target = await until(async () => mainWindow(await targets()), 120_000, 500);
                 if (!target) throw new Error(`${name}: the window never appeared on its debugger port`);
                 me.page = await Page.connect(target.webSocketDebuggerUrl);
                 await waitForPageProbe(me.page);
                 await me.page.size(1440, 900);
                 if (await until(() => me.page.evaluate(`Boolean(document.querySelector('[data-action="whats-new-close"]'))`), 4_000)) await closeWhatsNew((e) => me.page.evaluate(e));
+                if (!expected) { say(`${name}: Genie ${me.version} is up, not signed in`); return me.page; }
                 const signedIn = await until(() => me.page.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)'));
                 if (signedIn !== person.name) throw new Error(`${name}: not signed in to the stand-in Tynn (${String(signedIn)})`);
                 say(`${name}: Genie ${me.version} is up, signed in as ${signedIn}`);
@@ -394,8 +399,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
             /** `between`: run while nothing of it is there. */
-            async restart(between = () => {}) {
-                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(); }
+            async restart(between = () => {}, as) {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(as); }
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
@@ -408,7 +413,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
                 between();
                 rmSync(`${spec}.again`);
-                return me.attach();
+                return me.attach(as);
             },
             async end() {
                 me.page?.close();

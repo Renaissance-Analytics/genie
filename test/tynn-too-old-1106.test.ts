@@ -306,7 +306,7 @@ describe('the relay: its own Tynn calls', () => {
         await settle();
         expect(asks).toBe(1);
         const last = statuses.at(-1)!;
-        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.68') });
+        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.68'), last: true });
         host.stop();
     });
 });
@@ -381,7 +381,7 @@ describe('remote access and sign-in read "update Genie", never "unreachable"', (
         };
         const service = new RelayHostService(ports);
         await service.register();
-        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.68'), role: null });
+        expect(service.status().workstation).toEqual({ registered: false, reason: tooOldReason('2.0.0-beta.68'), last: true, role: null });
     });
 
     it('Settings reads it: integrations.tynn.tooOld, and no second "message" line', () => {

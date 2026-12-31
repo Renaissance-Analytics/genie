@@ -5,6 +5,7 @@ import {
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
 import { resolveAddress, SYSTEM_WORKSPACE, type Participant } from '../core/inbox.js';
 import type { AgentRecord } from '../core/identity.js';
+import { NOT_REACHABLE_UNKNOWN, tooOldWords } from '../core/not-reachable.js';
 import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-store.js';
 
 /**
@@ -32,7 +33,12 @@ import type { InboxMessage, InboxStore, StationArrivalLimits } from './inbox-sto
  */
 
 /** A DEFINITE refusal by the other station, in its words (cross-station-link.ts): settled, never retried. */
-export class StationRefused extends Error {}
+export class StationRefused extends Error {
+    constructor(message: string, readonly tooOld = false) { super(message); }
+}
+/** Its Genie is older than this one can speak with (Tynn #1574): its mail waits for the update. */
+export class StationOutdated extends Error {}
+export const saysTooOld = (error: unknown): boolean => error instanceof StationOutdated || (error instanceof StationRefused && error.tooOld);
 /** The other workstation does not take this one message now (core/cross-station.ts `NotNow`): it stays, and others may go. */
 export class StationLater extends Error {}
 
@@ -126,6 +132,8 @@ export class CrossStationHost {
     readonly #rosters = new Map<string, RosterEntry[]>();
     /** What `list` read of each station a moment ago: its roster, or `null` when it did not answer. */
     readonly #listed = new Map<string, { roster: RosterEntry[] | null; at: number }>();
+    /** The stations met whose Genie is too old, until one answers (Tynn #1574). */
+    readonly #outdated = new Set<string>();
     readonly #busy = new Map<string, Promise<void>>();
     readonly #again = new Set<string>();
     readonly #tries = new Map<string, number>();
@@ -224,7 +232,7 @@ export class CrossStationHost {
             // Backing off, or offline as Tynn says (finding 2): kept for the next try, no link now.
             if (this.#timers.has(station.id) || station.online === false) {
                 if (!this.#timers.has(station.id)) this.#retryLater(station.id);
-                return { ok: true, messageId: message.id, delivered: false, queued: true, note: queuedNote(station.online === false ? 'Tynn says it is not connected' : 'it did not answer a moment ago') };
+                return { ok: true, messageId: message.id, delivered: false, queued: true, note: queuedNote(station.online === false ? station.why?.replace(/[.]$/, '') ?? 'Tynn says it is not connected' : 'it did not answer a moment ago') };
             }
         }
         const attempt = (async () => {
@@ -269,9 +277,11 @@ export class CrossStationHost {
                 try {
                     roster = rosterFrom(await link.call('xstation.roster', {}));
                     this.#rosters.set(row.id, roster);
+                    this.#outdated.delete(row.id);
                     this.#p.log(`cross-station: ${row.name} (${row.id}) lists ${roster.length} agent(s)`);
                 } finally { link.close(); }
             } catch (error) {
+                this.#met(row.id, error);
                 this.#p.log(`cross-station: ${row.name} gave no roster: ${error instanceof Error ? error.message : String(error)}`);
             }
             this.#listed.set(row.id, { roster, at: this.#now() });
@@ -286,6 +296,27 @@ export class CrossStationHost {
             }
         }
         return out;
+    }
+
+    #met(station: string, error: unknown): void {
+        if (saysTooOld(error)) this.#outdated.add(station);
+    }
+
+    /** Whether that station's Genie was too old when this host last met it. */
+    tooOld(station: string): boolean {
+        return this.#outdated.has(station);
+    }
+
+    /** The owner's other workstations that could not be reached for the last list, each with the reason the person reads too. */
+    async away(): Promise<{ readonly station: string; readonly why: string }[]> {
+        const self = this.#p.self(), rows = await this.#stationRows();
+        if (rows === null || self === null) return [];
+        return rows.filter((r) => r.id !== self && r.mine === true).flatMap((r) => {
+            const why = r.online === false ? r.why ?? NOT_REACHABLE_UNKNOWN
+                : this.#outdated.has(r.id) ? tooOldWords(r.name)
+                : this.#listed.get(r.id)?.roster === null ? NOT_REACHABLE_UNKNOWN : null;
+            return why === null ? [] : [{ station: stationWord(r.id, rows), why }];
+        });
     }
 
     /** Try that station now (when nothing is trying it already). */
@@ -331,6 +362,7 @@ export class CrossStationHost {
             link = await this.#p.link(station);
         } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
+            this.#met(station, error);
             for (const m of mail) await this.#p.inbox.outboundTried(m.id, reason);
             this.#p.log(`cross-station: ${station} could not be reached: ${reason}; ${mail.length} message(s) and ${owed.length} receipt(s) wait`);
             this.#retryLater(station);

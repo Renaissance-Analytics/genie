@@ -65,6 +65,7 @@ import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
 import { formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
+import { useReach } from './use-reach.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { deckApproval, refusalWords } from '../core/approval-answering.js';
@@ -1676,6 +1677,8 @@ function DesktopApp({ bridge }: AppProps) {
         shownHost.act(action).then((answer) => ({ ok: true as const, ...(formStaysOpen(action, answer) ? { stays: true } : {}) }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
     useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
+    // Whether the person's other workstations can reach THIS machine (Tynn #1550): never in a window that shows another one.
+    const reach = useReach(features.remote, features.settings.values, remote.bound === null && remote.state?.connected !== true && resolvedBridge ? featureAct : null);
     // Asked for from the menu, where there is no button to say it at.
     useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
@@ -2690,6 +2693,7 @@ function DesktopApp({ bridge }: AppProps) {
     const connectingTo = connectDialog ? (
         <ConnectDialog
             key={connectDialog}
+            here={reach?.row}
             mode={connectDialog}
             onClose={() => setConnectDialog(null)}
             onSwitch={setConnectDialog}
@@ -2823,6 +2827,7 @@ function DesktopApp({ bridge }: AppProps) {
             } : null}
             // The host picker's other ways (Tynn #640): a dialog, never the settings page.
             onOpenConnectOther={() => setConnectDialog('other')}
+            reach={reach}
             remoteConnect={{
                 state: remote.state, remembered: remote.remembered, onConnect: remote.connect, onDisconnect: remote.disconnect,
                 known: remote.known, onForgetHost: remote.forget, onReconnect: remote.reconnect,
