@@ -21,7 +21,7 @@ export type Deed = 'again' | 'back' | 'first' | 'make' | 'change' | 'set' | 'des
 export type RuleName = Deed | 'notKnown' | 'over';
 export interface DeployRules {
     readonly deeds: Readonly<Record<Deed, Leave>>;
-    /** Whatever it is, when a price is not known. */
+    /** Whatever it is, when a price is not known, or may be stale. */
     readonly notKnown: Leave;
     /** Whatever it is, when it changes the bill by more than `amount` a month, or once. */
     readonly over: { readonly amount: Money; readonly then: Leave };

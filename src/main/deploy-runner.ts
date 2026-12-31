@@ -230,7 +230,7 @@ export class DeployRunner {
         const read = await sessions.call(adapter, handle, (s) => adapter.plan(s, want, live.live), this.#stop.signal);
         if (!read.ok) return failed(read);
         const keys = read.plan.steps.length === 0 ? undefined : await this.#keysIn(want, target, handle);
-        const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price)), keys });
+        const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price), this.#now()), keys });
         const text = canonicalJson(plan);
         if (secretsIn(want, values, REFUSE_FROM).some((v) => text.includes(JSON.stringify(v).slice(1, -1)))) return no('This plan would show a secret value, so Genie did not make it.');
         return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: [...read.plan.first, ...ownKeyFirst(plan.keys, adapter, account.how)], want, target, adapter, account: handle, whose: account.identity.id };
