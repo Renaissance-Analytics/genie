@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PRESETS } from '../src/core/council/index.js';
 import { notAskedWords, type Unasked } from '../src/core/council-unasked.js';
+import type { DeckItem } from '../src/core/deck.js';
 import { CouncilNotices, councilMailer } from '../src/main/council-notices.js';
 import type { CouncilOwner, NewWorkflow } from '../src/main/council-store.js';
 import { HostCouncils } from '../src/main/host-councils.js';
@@ -92,7 +93,7 @@ async function rig(over: { workflow?: NewWorkflow; policy?: 'escalate' | 'procee
     };
 }
 
-const text = (item: { title: string; lines?: readonly { label: string; text: string }[] | undefined; why?: string | undefined }): string => [item.title, ...(item.lines ?? []).map((l) => `${l.label}: ${l.text}`), item.why ?? ''].join('\n');
+const text = (item: DeckItem): string => [item.title, ...(item.lines ?? []).map((l) => `${l.label ?? ''}: ${l.text}`), item.why ?? ''].join('\n');
 
 describe('a member that was never asked', () => {
     it('is not silent: no reminder, no extra time in its name, and the owner decides at the deadline and is told why', async () => {
