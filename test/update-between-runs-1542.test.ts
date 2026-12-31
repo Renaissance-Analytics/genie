@@ -1,4 +1,5 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cpSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -919,7 +920,8 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
     const next = async (unattended = true) => {
         const at = join(tmpdir(), `genie-1745-${mintAgentId()}`);
         copies.push(at);
-        await cp(dir, at, { recursive: true });
+        // In one go, as a kill leaves it; without the locks and the half-written files that come and go with its last writes.
+        cpSync(dir, at, { recursive: true, filter: (from) => !/\.lock|\.tmp$/.test(from) });
         const was = dir;
         dir = at;
         try {
