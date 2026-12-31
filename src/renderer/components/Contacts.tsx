@@ -144,7 +144,7 @@ function Person({ name, email, workstation }: { name: string; email: string; wor
 /** The same inside a button, which may hold no block of its own: the kit's Avatar is one, so its look is drawn here. */
 function PersonInButton({ name, email, workstation }: { name: string; email: string; workstation: string }) {
     return <>
-        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-zinc-600 select-none dark:bg-zinc-700 dark:text-zinc-300">{initials(name)}</span>
+        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-3)] text-xs font-medium text-[var(--fg-2)] select-none">{initials(name)}</span>
         <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[13px] leading-[18px] font-semibold" title={name}>{name}</span>
             <span className={`${TONE} flex min-w-0 flex-col @min-[560px]:flex-row`}>
@@ -506,7 +506,7 @@ export function RelationshipPage({ state, contact, workspaces }: { state: Contac
                         {unsaved ? <p data-contact-unsaved="" className="text-xs text-[var(--warning-text)]">{NOT_SAVED}</p> : <p className={TONE}>{cutting ? `This cannot be undone. It is over for you and ${first} at once; a new one needs a new invitation.` : 'Over for both of you at once. A new one needs a new invitation.'}</p>}
                     </div>
                     {cutting ? <>
-                        <Button type="button" size="sm" variant="ghost" className={OUTLINE} data-action="contacts-cut-keep" onClick={() => setCutting(false)}>Keep it</Button>
+                        {unsaved ? null : <Button type="button" size="sm" variant="ghost" className={OUTLINE} data-action="contacts-cut-keep" onClick={() => setCutting(false)}>Keep it</Button>}
                         <HostButton action="contacts.cut" of={contact.id} size="sm" color="red" data-action="contacts-cut-confirm" run={cut}>Cut it</HostButton>
                     </> : <Button type="button" size="sm" variant="ghost" color="red" icon="x" data-action="contacts-cut" onClick={() => setCutting(true)}>Cut</Button>}
                 </div>

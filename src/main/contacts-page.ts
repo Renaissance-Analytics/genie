@@ -35,7 +35,8 @@ const CHOOSE = 'Choose what they may use.';
 const NO_AGENTS = 'Genie cannot read your agents right now. Nothing was sent. Try again in a moment.';
 const STARTING = 'Genie is still starting; try again in a moment.';
 const no = (reason: string): Refusal => ({ ok: false, reason });
-const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** What went wrong, to stand inside a sentence: without a full stop of its own. */
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/[.]+$/, '');
 type Body = Record<string, unknown> | null;
 type Asked = { readonly ok: true; readonly body: Body } | (Refusal & { readonly trouble: ContactsTrouble | null });
 
