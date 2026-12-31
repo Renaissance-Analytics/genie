@@ -70,13 +70,17 @@ export interface SuddenEnds { readonly order: number; readonly safeMode: boolean
 
 /** How far ahead of its own clock Tynn takes an order. */
 export const CLOCK_AHEAD_MS = 5 * 60 * 1000;
-/** The order of a change now: after the one before it, also when the clock was put back a little, and always after the last one Tynn took. One from a clock that was far ahead is not followed: Tynn did not take it. */
+/** So many changes after the last order Tynn took, one is still counted on from that, however far behind the clock is by then: two changes never have one order. */
+const COUNTED_ON = 1_000;
+/** The latest order Tynn takes now, as far as this machine knows. */
+const latestTaken = (told: number | undefined, now: number): number => Math.max(now + CLOCK_AHEAD_MS, told === undefined ? 0 : told + COUNTED_ON);
+/** The order of a change now: after the one before it, also when the clock was put back, and always after the last one Tynn took. One from a clock that was far ahead is not followed: Tynn did not take it. */
 export function nextOrder({ changedAt: before, toldOrder: told }: Pick<SafeModeRecord, 'changedAt' | 'toldOrder'>, now: number): number {
-    return Math.max(now, told === undefined ? 0 : told + 1, before !== undefined && before <= now + CLOCK_AHEAD_MS ? before + 1 : 0);
+    return Math.max(now, told === undefined ? 0 : told + 1, before !== undefined && before <= latestTaken(told, now) ? before + 1 : 0);
 }
 /** Whether Tynn would not take this record's order: it is from a clock that has been put back since, or before what Tynn has. */
 export const orderIsStale = ({ changedAt: at, toldOrder: told }: Pick<SafeModeRecord, 'changedAt' | 'toldOrder'>, now: number): boolean =>
-    at !== undefined && told !== at && (at > now + CLOCK_AHEAD_MS || (told !== undefined && at < told));
+    at !== undefined && told !== at && (at > latestTaken(told, now) || (told !== undefined && at < told));
 
 export interface SafeModeItem {
     readonly id: string;
