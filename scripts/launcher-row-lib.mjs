@@ -339,7 +339,7 @@ export function pressKey(key) {
 }
 /** Windows: the person's hand on the tray and on the launcher's question (scripts/tray-hand.ps1): `{ ok, front, said }`. */
 export function trayHand(what, args = {}) {
-    const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'tray-hand.ps1'), '-Do', what, ...Object.entries(args).flatMap(([name, value]) => [`-${name}`, String(value)])], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'tray-hand.ps1'), '-Do', what, ...Object.entries(args).flatMap(([name, value]) => value === true ? [`-${name}`] : [`-${name}`, String(value)])], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
     try { return JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { return { ok: false, front: null, said: `the hand did not answer: ${`${r.error?.message ?? ''} ${r.stderr ?? ''} ${r.stdout ?? ''}`.trim().slice(0, 300)}` }; }
 }
 /** The window in front: `{ title, process, pid }`, or null when it cannot be read. */

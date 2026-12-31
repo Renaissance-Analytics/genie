@@ -2,10 +2,11 @@
 #   front                 what is in front
 #   keys  -Of <pid>       -Keys, only while the launcher's question ("Genie", of that process) is in front
 #   panel                 a click on Genie's icon in the tray, which opens the panel
-#   entry -Name <words>   a click on the panel's entry whose words begin so
+#   entry -Name <words>   a click on the panel's entry whose words begin so, once nothing else lies over it (-Quick: at once, as a person in a
+#                         hurry). It says what lay under the pointer, and is ok when the panel went away over the click
 #   click -Name <title>   a click on the title bar of the window with that title
 # One line of JSON: { ok, front, said }.
-param([Parameter(Mandatory = $true)][string]$Do, [int]$Of = 0, [string]$Name = '', [string]$Keys = '')
+param([Parameter(Mandatory = $true)][string]$Do, [int]$Of = 0, [string]$Name = '', [string]$Keys = '', [switch]$Quick)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type -TypeDefinition @'
@@ -50,20 +51,27 @@ function Named($root, [string]$begins, [string]$kind = '') {
   }
   $null
 }
-# To a place as a hand goes there, over the window it is in, and there only once nothing of another program lies over it: the icon's own tip stays
-# up for a moment after the pointer left it, over the last entry of a short panel, and takes the click.
-function GoTo($e) {
-  $r = $e.Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2; $over = 'nothing'
+# What lies under a place on the screen: its name and whose it is.
+function Under([double]$x, [double]$y) {
+  try { $c = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $x, $y)).Current } catch { return [ordered]@{ name = ''; process = 'unread'; pid = 0 } }
+  $n = ''; try { $n = (Get-Process -Id $c.ProcessId -ErrorAction Stop).ProcessName } catch { }
+  [ordered]@{ name = $c.Name; process = $n; pid = $c.ProcessId }
+}
+# To an entry of the panel as a hand goes there, over the panel. Says what lies there as it arrives, and unless it is in a hurry waits until that is
+# the entry: the tip of the tray's icon stays up for a moment after the pointer left the icon, and takes the click.
+function GoTo($e, [bool]$quick) {
+  $r = $e.Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2; $seen = @()
   $w = New-Object TrayHand+R; [void][TrayHand]::GetWindowRect([TrayHand]::FindWindow([NullString]::Value, 'Genie tray'), [ref]$w)
   $fx = ($w.L + $w.Ri) / 2; $fy = $w.T + 20
-  foreach ($i in 0..20) { [void][TrayHand]::SetCursorPos([int]($fx + ($x - $fx) * $i / 20), [int]($fy + ($y - $fy) * $i / 20)); Start-Sleep -Milliseconds 30 }
+  if (-not $quick) { foreach ($i in 0..20) { [void][TrayHand]::SetCursorPos([int]($fx + ($x - $fx) * $i / 20), [int]($fy + ($y - $fy) * $i / 20)); Start-Sleep -Milliseconds 30 } }
+  else { [void][TrayHand]::SetCursorPos([int]$x, [int]$y) }
   foreach ($i in 1..40) {
-    $at = $null; try { $at = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $x, $y)).Current } catch { }
-    if ($at -and $at.ProcessId -eq $e.Current.ProcessId) { return '' }
-    if ($at) { $over = "$($at.Name) ($($at.ProcessId))" }
+    $u = Under $x $y; $words = "$($u.process) '$($u.name)'"
+    if ($seen.Count -eq 0 -or $seen[-1] -ne $words) { $seen += $words }
+    if ($quick -or $u.pid -eq $e.Current.ProcessId) { break }
     Start-Sleep -Milliseconds 250
   }
-  "$over lies over it"
+  [ordered]@{ free = ($u.pid -eq $e.Current.ProcessId); seen = ($seen -join ', then ') }
 }
 function ClickOn($e) { $r = $e.Current.BoundingRectangle; $x = $r.X + $r.Width / 2; $y = $r.Y + $r.Height / 2; Click $x $y; "$([int]$x),$([int]$y)" }
 function Window([string]$class, [string]$title) {
@@ -118,9 +126,11 @@ switch ($Do) {
     $e = $null
     foreach ($i in 1..40) { $e = Named (Window '' 'Genie tray') $Name; if ($e) { break }; Start-Sleep -Milliseconds 250 }
     if ($null -eq $e) { Done $false "the panel has no entry $Name" }
-    $over = GoTo $e
-    if ($over) { Done $false "the entry ${Name}: $over" }
-    Done $true "the entry at $(ClickOn $e)"
+    $to = GoTo $e $Quick.IsPresent
+    if (-not $to.free -and -not $Quick) { Done $false "not clicked, under the pointer: $($to.seen)" }
+    $said = "the entry at $(ClickOn $e), under the pointer: $($to.seen)"
+    foreach ($i in 1..20) { if (-not (PanelUp)) { Done $true $said }; Start-Sleep -Milliseconds 250 }
+    Done $false "$said; the panel is still there"
   }
   default { throw "no such thing to do: $Do" }
 }
