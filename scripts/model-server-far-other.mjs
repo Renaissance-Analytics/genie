@@ -1,5 +1,6 @@
 // Tynn #1610, a test machine only: the other computer. It starts and stops its servers when the machine that tests against it says so.
 //   L=<folder with ollama/> node scripts/model-server-far-other.mjs <mark>     listens on 18610 of the test network, for scripts/model-server-far-live.ts
+import { execSync, spawn } from 'node:child_process';
 import { openSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 if (process.env.GENIE_TEST_MACHINE !== '1') throw new Error('only on a test machine');
