@@ -20,6 +20,8 @@ export interface DeployPlanCardProps {
     /** The item goes back with what was typed. */
     onAnswer: (item: DeckItem, optionId: string) => void;
     refusal?: string | null | undefined;
+    /** The answer that is on its way, where the card stays until it has ended. On the Deck it leaves when it is pressed. */
+    answering?: string | null | undefined;
     /** In a card of a set height: the steps scroll, the answers do not. */
     bounded?: boolean | undefined;
     touch?: boolean | undefined;
@@ -48,7 +50,7 @@ export function DeployPlanCard(props: DeployPlanCardProps) {
 }
 
 /** Hook-free, so a test can press it. */
-export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bounded = false, touch = false, typed, onType, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
+export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answering = null, bounded = false, touch = false, typed, onType, off, looking }: DeployPlanCardProps & { typed: Readonly<Record<string, string>>; onType: (name: string, text: string) => void; off: boolean; looking: boolean }) {
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm';
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'}`}>
@@ -77,8 +79,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, bound
                 ))}
                 {refusal ? <p data-approval-refusal="" role="alert" className="shrink-0 text-xs text-[var(--danger)]">{refusal}</p> : null}
                 <div className="flex shrink-0 items-center gap-2">
-                    <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} disabled={off || waits} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
-                    <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} disabled={off} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
+                    <Button type="button" size={size} color="blue" data-approval-option={DEPLOY_APPROVE} loading={answering === DEPLOY_APPROVE} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, DEPLOY_APPROVE)}>Approve</Button>
+                    <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                 </div>
             </>}
         </div>
