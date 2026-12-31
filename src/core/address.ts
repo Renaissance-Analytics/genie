@@ -44,7 +44,7 @@ export interface AddressContext {
 
 const OS_WORKSPACE = '__genie__';
 /** The words after the workstation that are pages, not workspaces. */
-const PAGES = ['dashboard', 'mail', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
+export const PAGE_WORDS = ['dashboard', 'mail', 'deck', 'hosting', 'compliance', 'settings', 'knowledge', 'flows', 'toolchain', 'inbox', 'browser', 'councils', 'takeover', 'genie'] as const;
 /**
  * A workspace's named views as address words: every view route.ts knows (`home` is written `dashboard`). Taken from
  * route.ts, never listed twice: a list kept here missed ArtBoard and Storage, and their tabs landed on the Dashboard.
@@ -86,7 +86,7 @@ export function addressed({ workspaces, hibernatedWorkspaces }: { readonly works
 
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
 export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, string> {
-    const taken = new Set<string>(PAGES);
+    const taken = new Set<string>(PAGE_WORDS);
     const out = new Map<string, string>();
     for (const w of workspaces) {
         const base = slugify(w.name ?? folderOf(w.path));
