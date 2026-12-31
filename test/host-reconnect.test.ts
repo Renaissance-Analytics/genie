@@ -5,6 +5,7 @@ import { relayConnectView } from '../src/core/relay-connect.js';
 import { inMemoryPair, type ClientTransport } from '../src/core/remote-protocol.js';
 import { hostReconnect, type HostHold } from '../src/renderer/host-reconnect.js';
 import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.js';
+import { redialer } from '../src/renderer/remote-redial.js';
 
 /*
  * A DRONE THAT RESTARTS IS RECONNECTED BY ITSELF (Tynn #651; the owner, 2026-11-12: "updating drone machines need to
@@ -316,6 +317,96 @@ describe('Tynn took the access back (Tynn #1587)', () => {
         closed.keep.accessChanged();
         await closed.clock.advance(60_000);
         expect([closed.dials(), closed.holds]).toEqual([0, []]);
+    });
+});
+
+/**
+ * THE CONNECTION IS LOST JUST AS IT COMES BACK (Tynn #1736): the drop is heard before the dial that brought the connection has said so.
+ * It was not taken, the dial then said "connected", and the window stood there with a dead connection and nobody dialling.
+ */
+describe('a connection lost before its dial has said that it connected (Tynn #1736)', () => {
+    /** Each dial brings a connection; the first `lost` of them are lost before the dial says so, in the way `how` tells. */
+    const flaky = (lost: number, how: (keep: ReturnType<typeof hostReconnect>) => void) => {
+        const clock = manualClock(), holds: HostHold[] = [], at: number[] = [];
+        let gaveUp = 0;
+        const keep = hostReconnect({
+            dial: async () => { at.push(clock.now()); if (at.length <= lost) how(keep); return 'connected'; },
+            schedule: clock.schedule, now: clock.now, onHold: (h) => holds.push(h), onGiveUp: () => { gaveUp += 1; },
+        });
+        return { clock, holds, keep, at, dials: () => at.length, gaveUp: () => gaveUp };
+    };
+    it('after a drop: it is dialled again, and never said to be up in between', async () => {
+        const c = flaky(1, (k) => k.dropped());
+        c.keep.dropped();
+        await c.clock.advance(60_000);
+        expect([c.dials(), c.holds]).toEqual([2, ['restarting', null]]);
+        expect(c.clock.pending(), 'no dial follows one that holds').toBe(0);
+    });
+    it('again and again: as a dial that failed, slower each time, and given up after five minutes', async () => {
+        const c = flaky(Infinity, (k) => k.dropped());
+        c.keep.dropped();
+        await c.clock.advance(60 * 60_000);
+        const gaps = c.at.slice(1).map((t, i) => t - c.at[i]!);
+        expect(gaps.slice(0, 4)).toEqual([1_000, 2_000, 4_000, 8_000]);
+        expect(c.at.at(-1)!).toBeLessThan(6 * 60_000);
+        expect([c.holds, c.gaveUp(), c.clock.pending()]).toEqual([['restarting', null], 1, 0]);
+    });
+    it('after an end with a reason: the same', async () => {
+        const c = flaky(2, (k) => k.ended());
+        c.keep.ended();
+        await c.clock.advance(60_000);
+        expect([c.dials(), c.holds]).toEqual([3, ['ended', null]]);
+    });
+    it('only a lost line is called a restart: one that ended for a reason while it was dialled after a restart says that', async () => {
+        const c = flaky(1, (k) => k.ended());
+        c.keep.dropped();
+        await c.clock.advance(60_000);
+        expect([c.dials(), c.holds]).toEqual([2, ['restarting', 'ended', null]]);
+    });
+    it('after the access changed, and by Retry: dialled again as after any drop', async () => {
+        for (const begin of ['accessChanged', 'retryNow'] as const) {
+            const c = flaky(1, (k) => k.dropped());
+            c.keep[begin]();
+            await c.clock.advance(60_000);
+            expect([begin, c.dials(), c.holds.at(-1), c.clock.pending()]).toEqual([begin, 2, null, 0]);
+        }
+    });
+    it('while the machine was too old', async () => {
+        const c = flaky(1, (k) => k.dropped());
+        c.keep.skewed();
+        await c.clock.advance(60_000);
+        expect([c.dials(), c.holds]).toEqual([2, ['skew', 'restarting', null]]);
+    });
+    it('A CLEAR NO STAYS A NO (Tynn #1587): the way in that asking again gave is taken back at once: not asked about a second time', async () => {
+        const c = flaky(Infinity, (k) => k.accessChanged());
+        c.keep.accessChanged();
+        await c.clock.advance(60 * 60_000);
+        expect([c.dials(), c.holds, c.clock.pending()]).toEqual([1, ['changed', null], 0]);
+    });
+    it('A CLEAR NO STAYS A NO: an end that is over for good is told to nobody here, and nothing dials after it', async () => {
+        const c = flaky(1, () => {});
+        c.keep.dropped();
+        await c.clock.advance(60 * 60_000);
+        expect([c.dials(), c.holds, c.clock.pending()]).toEqual([1, ['restarting', null], 0]);
+    });
+    it('Disconnect and a closed window end it, also just then', async () => {
+        for (const leave of ['cancel', 'stop'] as const) {
+            const c = flaky(1, (k) => { k.dropped(); k[leave](); });
+            c.keep.dropped();
+            await c.clock.advance(60 * 60_000);
+            expect([leave, c.dials(), c.clock.pending()]).toEqual([leave, 1, 0]);
+        }
+    });
+    it('a machine that is no Tynn workstation: the same (remote-redial.ts), and one that holds is not dialled again', async () => {
+        const clock = manualClock();
+        let dials = 0;
+        const keep = redialer({ dial: async () => { dials += 1; if (dials === 1) keep.dropped(); return true; }, schedule: clock.schedule, delay: () => 500 });
+        keep.dropped();
+        await clock.advance(60_000);
+        expect([dials, clock.pending()]).toEqual([2, 0]);
+        keep.dropped();
+        await clock.advance(60_000);
+        expect(dials, 'CONTROL: a later drop').toBe(3);
     });
 });
 
