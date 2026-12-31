@@ -21,7 +21,7 @@ const tobias: Contact = {
     rights: { on: 'yours', control: true, whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }] },
 };
 const view = (over: Partial<ContactsView> = {}): ContactsView => ({
-    machine: 'Studio PC', contacts: [mara, tobias], invitations: [], trouble: null,
+    machine: 'Studio PC', contacts: [mara, tobias], unsaved: [], invitations: [], trouble: null,
     agents: [{ id: 'agent_1', name: 'front-desk', workspaceIds: ['shop'] }, { id: 'agent_2', name: 'docs-writer', workspaceIds: ['docs'] }], ...over,
 });
 /** They ask to come here. */
@@ -88,10 +88,42 @@ describe('the tab', () => {
         for (const said of ['Mara Lindqvist', 'mara@example.com', 'Harbour PC', 'Client', 'stock-keeper', 'price-list']) expect(words(rows[0]!)).toContain(said);
         expect(words(rows[1]!)).toContain('Service Member');
     });
-    it('offers no Knock, no Pause and no email invitation yet; their places are kept', async () => {
+    it('offers no Knock, no Pause and no email invitation yet, and keeps no empty place for them', async () => {
         await page(); await open();
         expect(words()).not.toMatch(/Knock|Pause|by email/);
-        expect(document.body.querySelectorAll('[data-contact-agent] [data-place="act"]')).toHaveLength(3);
+        const agents = [...document.body.querySelectorAll('[data-contact-agent]')];
+        expect(agents).toHaveLength(3);
+        for (const at of agents) { expect(at.querySelector('[data-place]')).toBeNull(); expect(at.className).not.toContain('grid'); }
+    });
+    it('an agent’s name uses the width there is, and goes on in the next line where that is not enough', async () => {
+        await page(view({ contacts: [{ ...mara, theirs: [{ id: 'agent_k', name: 'answers-the-questions-of-new-customers', workspace: 'Workshop website and shop' }] }] })); await open();
+        for (const what of ['[data-agent-called]', '[data-agent-at]']) {
+            const at = q(`[data-contact-agent] ${what}`)!;
+            expect(at.className).toContain('[overflow-wrap:anywhere]');
+            expect(at.className).not.toContain('truncate');
+        }
+    });
+    it('a contact whose cut was not saved says so in the list and on its page, and offers nothing there but to cut it again', async () => {
+        const NOTE = 'Cut here, but not saved yet. Cut it again.';
+        await page(view({ unsaved: ['rel_2'] })); await open();
+        expect(words(q('[data-contact="rel_2"]'))).toContain(NOTE);
+        expect(words(q('[data-contact="rel_1"]')), 'CONTROL').not.toContain(NOTE);
+        await press('[data-contact="rel_2"] [data-action="contacts-open"]');
+        expect(words(q('[data-relationship="rel_2"]'))).toContain(NOTE);
+        expect(q('[data-ask-every-time] button')!.disabled).toBe(true);
+        await press('[data-action="contacts-cut"]');
+        expect(words(q('[data-relationship="rel_2"]'))).toContain(NOTE);
+        await press('[data-action="contacts-back"]'); await press('[data-contact="rel_1"] [data-action="contacts-open"]');
+        expect(words(q('[data-relationship="rel_1"]')), 'CONTROL').not.toContain(NOTE);
+        expect(choice('front-desk').disabled, 'CONTROL').toBe(false);
+        await page(view({ unsaved: ['rel_1'] })); await open(); await press('[data-contact="rel_1"] [data-action="contacts-open"]');
+        expect(choice('front-desk').disabled).toBe(true);
+    });
+    it('in the button that opens a contact stands only what a button may hold', async () => {
+        await page(); await open();
+        const head = q('[data-contact="rel_1"] [data-contact-head]')!;
+        expect(words(head)).toContain('Mara Lindqvist');
+        expect([...head.querySelectorAll('div, p, h1, h2, ul, li, section')].map((e) => e.outerHTML.slice(0, 80))).toEqual([]);
     });
     it('a connection that ended and a Knock nobody answered are said in words, with whom it was; the others say nothing', async () => {
         const knock = (over: Partial<Contact['knocks'][number]>): Contact['knocks'][number] => ({ id: 'k1', state: 'unreachable', sent: true, ours: mara.ours[0]!, theirs: mara.theirs[0]!, note: null, message: null, paused: null, at: '2026-12-30T10:00:00Z', ...over });
@@ -453,7 +485,7 @@ describe('one relationship', () => {
         expect(q('[data-relationship]')).toBeNull();
     });
     it('a cut that nobody took keeps the page open, with why, and can be done again', async () => {
-        const reason = 'It is over here only until Genie closes.';
+        const reason = 'This is cut only until Genie is started again.';
         const { api } = await into('rel_1', { cut: async () => { throw new Error(reason); } });
         await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
         expect(q('[data-relationship="rel_1"]')).not.toBeNull();

@@ -22,10 +22,10 @@ const relationship = (over: object = {}) => ({
 const invitation = (over: object = {}) => ({ id: 'rel_9', role: 'team', agents: [], rights: { on: 'yours', capability: 'readonly', whole: false, workspaces: [{ id: 'shop', name: 'Shop front' }], asked_each_visit: false }, expires_at: '2027-01-05T10:00:00Z', created_at: '2026-12-29T10:00:00Z', ...over });
 
 type Said = { status: number; body?: unknown } | 'no-answer' | Error;
-function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
+function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean; unsaved?: readonly string[] } = {}) {
     const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
     const list = parseContacts({ relationships: [relationship()] })!;
-    const book = { known: () => over.known ?? true, listed: () => (over.known === false ? [] : list), refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
+    const book = { known: () => over.known ?? true, listed: () => (over.known === false ? [] : list), unsaved: () => over.unsaved ?? [], refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
     const show = vi.fn(async (): Promise<ContactResult> => ({ ok: true }));
     const api = contactsPage({
         ready: async () => {},
@@ -46,6 +46,11 @@ function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signed
 }
 const INDEX = `GET ${AT}`;
 const list = (...invitations: object[]): Said => ({ status: 200, body: { relationships: [relationship()], invitations } });
+
+it('says which contacts are cut here and not saved', async () => {
+    expect((await page({ [INDEX]: list() }, { unsaved: ['rel_1'] }).api.read(true)).unsaved).toEqual(['rel_1']);
+    expect((await page({ [INDEX]: list() }).api.read(true)).unsaved).toEqual([]);
+});
 
 describe('an answer that was lost', () => {
     /** Tynn took the call, and its answer never came. */

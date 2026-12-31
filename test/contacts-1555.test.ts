@@ -288,13 +288,17 @@ describe('the contact store', () => {
         await b.store.refresh();
         expect(b.store.mayWrite('r1', DESK, KEEPER), 'CONTROL').toBe(true);
         await mkdir(join(file, 'in-the-way'), { recursive: true });
-        await expect(b.store.cut('r1')).rejects.toThrow('It is over here as long as Genie runs, but it could not be written down and Tynn did not answer. Cut it again in a while, or it is back when Genie starts again.');
+        const cutting = b.store.cut('r1');
+        expect(b.store.unsaved(), 'while it is tried, nobody says that it failed').toEqual([]);
+        expect(b.store.listed().map((c) => c.id), 'and it is in the list as long').toEqual(['r1']);
+        await expect(cutting).rejects.toThrow('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn did not answer. Cut it again in a while.');
         // Nobody of it may do anything, and it is still in the list, so that it can be cut again.
         expect([b.store.contacts(), b.store.mayWrite('r1', DESK, KEEPER)]).toEqual([[], false]);
-        expect(b.store.listed().map((c) => c.id)).toEqual(['r1']);
+        expect([b.store.listed().map((c) => c.id), b.store.unsaved()]).toEqual([['r1'], ['r1']]);
+        expect(b.changed.mock.calls.length, 'whoever shows the list is told that it failed').toBeGreaterThan(1);
         await rm(file, { recursive: true, force: true });
         expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
-        expect(b.store.listed()).toEqual([]);
+        expect([b.store.listed(), b.store.unsaved()]).toEqual([[], []]);
         // Tynn alone is enough too.
         const other = join(home, 'other.json'), heard = await book({ file: other, cut: async () => ({ status: 200, body: { cut: true } }) });
         await heard.store.refresh();
