@@ -60,14 +60,14 @@ $Rows = @(
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'account-cards-stay', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'file-at-line', 'kept-files', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
-    'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
+    'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host', 'stop-remembers',
     'links',
     'installer-over',
     'installer-over-faults',
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'agent-key-renew-guest', 'agent-keys-again', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'browser-buttons', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -568,8 +568,12 @@ function Row-machine-pages { Two-Genies 'machine-pages' 'scripts/machine-pages-c
 function Row-dashboard-buttons { Two-Genies 'dashboard-buttons' 'scripts/dashboard-buttons-cdp.mjs' }
 function Row-workspace-buttons { Two-Genies 'workspace-buttons' 'scripts/workspace-buttons-cdp.mjs' }
 function Row-add-workspace { Two-Genies 'add-workspace' 'scripts/add-workspace-cdp.mjs' }
+function Row-inbox-buttons { Two-Genies 'inbox-buttons' 'scripts/inbox-buttons-cdp.mjs' }
+function Row-browser-buttons { Two-Genies 'browser-buttons' 'scripts/browser-buttons-cdp.mjs' }
+function Row-files-buttons { Two-Genies 'files-buttons' 'scripts/files-buttons-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-agent-keys-again { Two-Genies 'agent-keys-again' 'scripts/agent-keys-again-cdp.mjs' }
+function Row-alerts-awake { Two-Genies 'alerts-awake' 'scripts/alerts-awake-cdp.mjs' }
 function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
 function Row-machine-lock { Two-Genies 'machine-lock' 'scripts/machine-lock-cdp.mjs' }
 function Row-lock-this-machine { Two-Genies 'lock-this-machine' 'scripts/lock-this-machine-cdp.mjs' }
@@ -594,6 +598,8 @@ function Row-quit-keeps-host {
         foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k], 'Process') }
     }
 }
+# AFTER EVERY WAY OF STOPPING GENIE THE AGENTS THAT RAN COME BACK (Tynn #1602): Quit, the tray, `genie shut-down`, the host alone.
+function Row-stop-remembers { Need-Build; Need-Tracks; Need-TestMachine; Run 'stop-remembers-cdp' { node scripts/stop-remembers-cdp.mjs (Join-Path $Out 'stop-remembers') } }
 # A data root attached to a rebuilt machine (host split P7.3, Tynn #419): a real genie-host on Credential Manager, no window.
 function Row-rebuilt-machine { Need-Install; Need-TestMachine; Run 'rebuilt-machine' { node scripts/rebuilt-machine.mjs } }
 
@@ -902,6 +908,7 @@ function Ceiling([string]$name) {
         { $_ -in 'ui-lag', 'renderer-crash' } { return 480 }
         { $_ -in 'safe-mode', 'hang' } { return 600 }
         'quit-keeps-host' { return 780 }
+        'stop-remembers' { return 1380 }
         'cli-drain' { return 1560 }
         'move-workspace' { return 1260 }
         'package' { return 1500 }
@@ -916,10 +923,10 @@ function Ceiling([string]$name) {
         'version-skew' { return 2100 }
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
-        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons' } { return 960 }
-        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere' } { return 1020 }
+        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
+        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
-        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace' } { return 1200 }
+        { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         'links' { return 1800 }
         'installer-over' { return 3300 }

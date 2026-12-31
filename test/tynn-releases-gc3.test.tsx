@@ -273,7 +273,7 @@ describe('the Releases panel around the release decision', () => {
         const dec = $('[data-release-waiting="v3"] [data-release-decision]')!;
         expect(dec.getAttribute('data-release-decision')).toBe('signed');
         expect(dec.querySelector('[data-decision-signer]')?.textContent).toContain('Release Signer');
-        expect(dec.querySelector('[data-decision-signer]')?.textContent).toContain('2026-12-12');
+        expect(dec.querySelector('[data-decision-signer]')?.textContent).toContain(new Date('2026-12-12T10:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }));
         expect(dec.querySelector('[data-decision-problem]')).toBeNull();
         // Signed and valid: nothing left to sign, so no link even though Tynn sent the page.
         expect(dec.querySelector('[data-decision-sign-link]')).toBeNull();

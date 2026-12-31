@@ -38,7 +38,7 @@ import type { FrontDoorStatus } from '../main/compose.js';
 import type { PairRequest } from '../core/pair-confirm.js';
 import type { PinEnded } from '../core/remote.js';
 import type { DriveMode } from '../core/connected-here.js';
-import type { AnnotatedRow, SyncResult } from '../core/integrations.js';
+import type { SyncResult } from '../core/integrations.js';
 import type { GithubView } from '../core/github.js';
 import type { PluginEntry } from '../main/plugin-host.js';
 import type { Device } from '../main/remote-devices.js';
@@ -267,10 +267,13 @@ export interface IntegrationsSection {
     /** This Genie's Tynn account: where, who (null signed out), the sign-in link kept on screen, and Tynn's last word. */
     readonly tynn: { readonly host: string; readonly user: { readonly name: string; readonly email: string } | null; readonly signInUrl: string | null; readonly message: string | null;
         /** Genie too old for Tynn (Tynn #1106): Tynn answered 426. Absent from an older host. */
-        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null };
+        readonly tooOld?: import('../core/tynn-too-old.js').TynnTooOld | null;
+        /** Tynn ended this sign-in, nobody signed out (Tynn #1587): which one, so that it is said until it is closed. Absent: it did not. */
+        readonly ended?: string };
     /** GitHub as this Genie's sign-in read it from GitHub (main/github-account.ts): never the token. */
     readonly github: GithubView;
-    readonly gated: readonly AnnotatedRow[];
+    /** Always empty; an older window reads it as a list (Tynn #1635). */
+    readonly gated: readonly never[];
     readonly lastSync: { workspaceId: string; results: readonly SyncResult[] } | null;
     /** Genie's own MCP server (§6.9): where it listens, and whether a real server/discover answered at boot (§6.4). */
     readonly mcp: { url: string | null; verified: { ok: true; versions: readonly string[] } | { ok: false; reason: string } | null; tools?: readonly import('../core/mcp-tool-summaries.js').McpToolRow[];

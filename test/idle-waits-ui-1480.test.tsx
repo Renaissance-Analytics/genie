@@ -45,6 +45,12 @@ describe('the Accounts panel', () => {
         expect([idle, buttons]).toEqual(['25 agents switch to Account 2 with their next work', 0]);
     });
 
+    it('one that its helpers hold (Tynn #1542) is named, with what holds it and "Move now"; a note, no warning', () => {
+        const { lines, html, buttons } = banner(still(1, { agentId: 'agent_x', name: 'atlas', holds: { helpers: 3, commands: 0, until: null } }));
+        expect([lines, buttons, html.includes('amber')]).toEqual([[], 1, false]);
+        expect(document.querySelector('[data-accounts-holds="agent_x"]')?.textContent).toBe('atlas switches to Account 2 when its 3 helpers are doneMove now');
+    });
+
     it('one is said as one', () => {
         expect(banner(still(1, { withWork: true })).lines).toEqual(['1 agent switches to Account 2 with its next work']);
     });
