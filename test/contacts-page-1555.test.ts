@@ -242,7 +242,7 @@ describe('what is read', () => {
         expect(asked).toEqual([]);
     });
     it.each<[string, Said, object]>([
-        ['not reached', 'no-answer', { kind: 'offline', why: 'the network is not there' }],
+        ['not reached', 'no-answer', { kind: 'offline', why: 'Check your connection, then try again' }],
         ['an answer that is none', { status: 200, body: 'a page' }, { kind: 'offline', why: 'Tynn’s answer could not be read' }],
         ['a Tynn without contacts', { status: 404, body: { message: 'Not Found' } }, { kind: 'not-yet' }],
         ['a session that is over', { status: 401 }, { kind: 'signed-out' }],

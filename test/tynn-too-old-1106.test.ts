@@ -325,6 +325,7 @@ describe('only Tynn-dependent features stop', () => {
         'src/main/genie-host.ts', // hands the latch to the contacts, whose calls are Tynn's (Tynn #1555)
         'src/main/host-contacts.ts',
         'src/main/host-relay-fetch.ts',
+        'src/main/tynn-unreached.ts', // what a person reads when Tynn did not answer (Tynn #1555)
         'src/main/managed-machine.ts',
         'src/main/tynn-account.ts',
         'src/main/tynn-network.ts',
