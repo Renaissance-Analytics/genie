@@ -1441,7 +1441,7 @@ async function main(): Promise<void> {
      */
     const runningVersion = build.split('+')[0] ?? build;
     /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
-    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json'), log: (line) => { say(line); lifecycleLog(line); } });
     /** Nor does mail start a stopped agent. */
     const heldWakes = new HeldWakes();
     updateHold.joinWakes(heldWakes);

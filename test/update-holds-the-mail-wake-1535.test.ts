@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +33,7 @@ async function place() {
 }
 
 /** One Genie on that folder. */
-async function genie({ dir, ws, store, atlas }: { dir: string; ws: string; store: Store; atlas: AgentRecord }) {
+async function genie({ dir, store, atlas }: { dir: string; store: Store; atlas: AgentRecord }) {
     const registry = new HostRegistry(store);
     await registry.refresh();
     const inbox = await InboxStore.open(dir), settings = await SettingsStore.open(dir), runs: string[][] = [];
@@ -45,13 +45,13 @@ async function genie({ dir, ws, store, atlas }: { dir: string; ws: string; store
             return { start: () => {}, kill: () => {}, cliSessionId: null, prompt: (c: unknown) => { prompts.push(typeof c === 'string' ? c : JSON.stringify(c)); setTimeout(() => { events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null }); }, 0); } } as unknown as SessionDriver;
         },
     });
-    const held = new HeldWakes(), hold = new UpdateHold({ file: join(dir, 'update-hold.json') });
+    const held = new HeldWakes(), log: string[] = [], hold = new UpdateHold({ file: join(dir, 'update-hold.json'), log: (l) => { log.push(l); } });
     const off = wireHostMailWake({ inbox, host, registry, settings, osaDir: dir, log: () => undefined, held });
     hold.joinWakes(held);
     const end = async () => { off(); await host.stopAll(); await host.settled(); };
     tidy.push(end);
     return {
-        host, hold, runs, end, begins: (why: 'upgrade' | 'quit' = 'upgrade') => { hold.begin(why); host.holdForShutdown(); }, calledOff: () => { host.releaseAfterShutdown(); hold.over(); },
+        host, hold, runs, end, inbox, registry, log, begins: (why: 'upgrade' | 'quit' = 'upgrade') => { hold.begin(why); host.holdForShutdown(); }, calledOff: () => { host.releaseAfterShutdown(); hold.over(); },
         mail: (text: string) => inbox.send({ from: HUMAN, to: atlas.id as AgentId, text }), all: () => runs.flat().join('\n'),
     };
 }
@@ -118,6 +118,63 @@ describe('mail for a stopped agent while an update waits', () => {
         if (where === 'here') { g.hold.stopped(at.atlas.id); g.calledOff(); } else { await old.end(); g = await genie(at); g.hold.stopped(at.atlas.id); g.hold.back(); }
         await wait(800);
         expect(g.runs).toHaveLength(0);
+    }, 30_000);
+
+    it.each(['the mail was read', 'the agent is gone', 'its workspace sleeps'] as const)('%s meanwhile: nothing is started', async (what) => {
+        for (const where of ['called off', 'in the new Genie'] as const) {
+            const at = await place(), old = await genie(at);
+            old.begins();
+            await old.mail('the letter');
+            await wait(100);
+            const now = async (g: typeof old) => {
+                if (what === 'the mail was read') { expect((await g.inbox.receive({ participant: at.atlas.id as AgentId })).messages).toHaveLength(1); return; }
+                if (what === 'the agent is gone') await at.store.writeAgents([]); else await at.store.writeWorkspaces([{ id: 'ws', path: at.ws, asleep: true }]);
+                await g.registry.refresh();
+            };
+            let g = old;
+            if (where === 'called off') { await now(g); g.calledOff(); } else { await old.end(); g = await genie(at); await now(g); g.hold.back(); }
+            await wait(800);
+            expect([where, g.runs.length]).toEqual([where, 0]);
+        }
+    }, 30_000);
+
+    it.each([['{"since": 1, "wak', 'it is no JSON'], ['{}', 'it does not say since when']])('what was written down cannot be read (%s): nobody is started, the log says it, and the mail stays unread', async (text, why) => {
+        const at = await place(), old = await genie(at);
+        old.begins();
+        await old.mail('the letter');
+        await wait(100);
+        await old.end();
+        await writeFile(join(at.dir, 'update-hold.json'), text);
+        const next = await genie(at);
+        next.hold.back();
+        await wait(800);
+        expect(next.runs).toHaveLength(0);
+        expect(next.log).toEqual([`what waited for the last update could not be read, so none of it is started, and mail stays unread: ${why}`]);
+        expect(next.inbox.unread(at.atlas.id as AgentId).map((m) => m.text)).toEqual(['the letter']);
+        // The next mail starts it, with both.
+        await next.mail('another letter');
+        await vi.waitFor(() => { expect(next.all()).toContain('another letter'); }, { timeout: 8_000 });
+    }, 30_000);
+
+    it('no update was on: the log says nothing', async () => {
+        expect((await genie(await place())).log).toEqual([]);
+    });
+
+    it('an older Genie reads the rest of it as before: who mail came for stands beside that, not in it', async () => {
+        const at = await place(), g = await genie(at);
+        g.begins();
+        await g.mail('the letter');
+        await wait(100);
+        const { wakes, ...rest } = JSON.parse(await readFile(join(at.dir, 'update-hold.json'), 'utf8')) as Record<string, unknown>;
+        expect(wakes).toEqual([at.atlas.id]);
+        expect(rest).toEqual({ since: expect.any(Number) as number, landed: [], fired: {} });
+        // And one that an older Genie wrote is read here.
+        await g.end();
+        await writeFile(join(at.dir, 'update-hold.json'), JSON.stringify(rest));
+        const next = await genie(at);
+        next.hold.back();
+        await wait(300);
+        expect([next.log, next.runs.length]).toEqual([[], 0]);
     }, 30_000);
 
     it('CONTROL: with no update it is started at once', async () => {

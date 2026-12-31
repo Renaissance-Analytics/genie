@@ -102,7 +102,8 @@ export function wireHostMailWake(p: {
         if (woke.reason !== 'no such agent' && woke.reason !== 'it has a session that is not running') p.log(woke.name ? `a notice for ${woke.name} waits: ${woke.reason}` : `a notice waits: ${woke.reason}`);
         return false;
     };
-    p.held?.onWake((agentId) => { void wake(agentId); });
+    // Read meanwhile: nothing is left to start it for.
+    p.held?.onWake((agentId) => { if (p.inbox.unread(agentId as AgentId).length > 0 || p.issueWatch?.waits?.(agentId) === true) void wake(agentId); });
     const offMail = wireInboxPush({
         inbox: p.inbox,
         host: p.host,

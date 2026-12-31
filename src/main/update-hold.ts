@@ -59,7 +59,10 @@ export class UpdateHold {
     /** What this host made up for, for a clock that comes later; `null` = its agents are not back yet, or nothing was owed. */
     #late: Owed | null = null;
 
-    constructor(options: { file: string; now?: () => number }) {
+    readonly #log: (line: string) => void;
+
+    constructor(options: { file: string; now?: () => number; log?: (line: string) => void }) {
+        this.#log = options.log ?? (() => undefined);
         this.#file = options.file;
         this.#now = options.now ?? Date.now;
         this.#owed = this.#read();
@@ -137,9 +140,13 @@ export class UpdateHold {
     #read(): Owed | null {
         try {
             const v = JSON.parse(readFileSync(this.#file, 'utf8')) as { since?: unknown; landed?: unknown; fired?: unknown; wakes?: unknown };
-            if (typeof v.since !== 'number') return null;
+            if (typeof v.since !== 'number') throw new Error('it does not say since when');
             const fired = Object.entries(v.fired ?? {}).filter((e): e is [string, number] => typeof e[1] === 'number');
             return { since: v.since, landed: Array.isArray(v.landed) ? v.landed as Landed[] : [], fired: new Map(fired), wakes: Array.isArray(v.wakes) ? v.wakes.filter((w): w is string => typeof w === 'string') : [] };
-        } catch { return null; }
+        } catch (error) {
+            // None there is the usual start: no update was on.
+            if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') this.#log(`what waited for the last update could not be read, so none of it is started, and mail stays unread: ${error instanceof SyntaxError ? 'it is no JSON' : error instanceof Error ? error.message : String(error)}`);
+            return null;
+        }
     }
 }

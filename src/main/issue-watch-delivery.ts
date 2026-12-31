@@ -126,6 +126,9 @@ export class IssueWatchDelivery {
         this.#pending.set(agentId, { workspace: out.workspace, events: [...out.events, ...(later?.events ?? [])] });
     }
 
+    /** Something waits for this agent, not told yet. */
+    waits(agentId: string): boolean { return this.#pending.has(agentId); }
+
     /** Whether a stopped agent is woken for it: `push` wakes, as mail does; `next-turn` waits for it to be running. */
     wakes(agentId: string): boolean {
         const agents = this.#ports.agents();

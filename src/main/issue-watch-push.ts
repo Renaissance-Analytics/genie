@@ -3,7 +3,7 @@ import type { IssueWatchDelivery } from './issue-watch-delivery.js';
 import { wireInboxPush, type InboxPushPorts } from './inbox-push.js';
 
 /** The part of IssueWatch's delivery queue its push reads. */
-export type IssueWatchQueue = Pick<IssueWatchDelivery, 'onQueued' | 'due' | 'settled' | 'wakes'>;
+export type IssueWatchQueue = Pick<IssueWatchDelivery, 'onQueued' | 'due' | 'settled' | 'wakes'> & Partial<Pick<IssueWatchDelivery, 'waits'>>;
 
 /**
  * ISSUEWATCH'S PUSH (Tynn #806; the host split, P5c). What changed reaches an agent through the SAME delivery as mail —
