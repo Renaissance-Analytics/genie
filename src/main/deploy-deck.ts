@@ -3,7 +3,7 @@ import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, deployLines, deployPlanView, deployTitle, type DeployPlanRead } from '../core/deploy-view.js';
 import { managedWords, type DeployRules } from '../core/deploy-rules.js';
 import type { CloudAccountBook } from './deploy-accounts.js';
-import { typedNamesNeeded } from './deploy-approval.js';
+import { mayHoldData, typedNamesNeeded } from './deploy-approval.js';
 import type { DeployItem, DeployRunner } from './deploy-runner.js';
 import type { KeptTarget, TargetBook } from './deploy-targets.js';
 
@@ -35,7 +35,7 @@ export function planRead(item: DeployItem, { accounts, targets, rulesFor }: Pick
     const unmanaged = target !== null && target.adopted && !target.managed && !item.plan.steps.some((s) => s.kind === 'destroy' && s.resource.providerId === target.service?.id);
     return {
         target: { provider, account: accounts.list().find((account) => account.id === accountId)?.label ?? CLOUD_NAMES[provider], service: target?.name ?? 'a service', environment: target?.environment ?? null, deployedBefore },
-        steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan),
+        steps: item.plan.steps, first: item.first, trial: item.trial, why: item.why, keys: item.plan.keys, type: typedNamesNeeded(item.plan), mayHold: mayHoldData(item.plan),
         ...(unmanaged ? { unmanaged: { means: managedWords(rulesFor(target)), commit: item.want.kind === 'deploy' ? item.want.commit : null } } : {}),
     };
 }

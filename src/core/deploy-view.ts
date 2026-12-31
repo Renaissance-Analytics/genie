@@ -52,6 +52,8 @@ export interface DeployPlanView {
     readonly manage: { readonly now: string; readonly on: string; readonly means: string } | null;
     /** The names to type before it can be approved: data that would be lost. */
     readonly type: readonly string[];
+    /** Those of them that may hold data: the plan does not say. An older host sends none. */
+    readonly mayHold?: readonly string[];
 }
 
 /** What of a step is read here; main/deploy-provider.ts `ProviderStep` has more. */
@@ -70,6 +72,7 @@ export interface DeployPlanRead {
     readonly trial: string | null;
     readonly why: string;
     readonly type: readonly string[];
+    readonly mayHold?: readonly string[];
     readonly keys?: KeysRead | undefined;
     /** The service is not managed by Genie. `means`: what the rules let agents do once it is. `commit`: the one that is deployed. */
     readonly unmanaged?: { readonly means: string; readonly commit: string | null } | undefined;
@@ -82,7 +85,7 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
 /** A deploy and a variable say what they are by themselves. */
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 
-export function deployPlanView({ target, steps, first, trial, why, type, keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
+export function deployPlanView({ target, steps, first, trial, why, type, mayHold = [], keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
     const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys);
     return {
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
@@ -90,7 +93,7 @@ export function deployPlanView({ target, steps, first, trial, why, type, keys, u
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
         })),
-        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, mayHold, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, lines },
         manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${target.service}`, on: `From now on Genie manages ${target.service}`, means: unmanaged.means },
     };
 }

@@ -73,7 +73,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, 
     const destroyed = plan.steps.filter((step) => step.destroys), waits = plan.type.some((name) => typed[name]?.trim() !== name), size = touch ? 'md' : 'sm', yes = plan.manage && manage ? DEPLOY_APPROVE_MANAGE : DEPLOY_APPROVE, doubt = plan.pricesUrls.length > 0;
     const sources = plan.sources.map((source) => <span key={source} data-deploy-source="" className={MUTED}>{source}</span>);
     const names = looking ? null : plan.type.map((name) => (
-        <label key={name} className="flex flex-col gap-1 text-[13px]"><span>Its data is lost for good. Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
+        <label key={name} className="flex flex-col gap-1 text-[13px]"><span>{plan.mayHold?.includes(name) ? 'It may hold data, which is lost for good.' : 'Its data is lost for good.'} Type <span className="font-mono text-[var(--danger)] [overflow-wrap:anywhere]">{name}</span></span><Input size={size} data-deploy-type={name} aria-label={`Type ${name}`} autoComplete="off" value={typed[name] ?? ''} onValueChange={(text: string) => onType(name, text)} /></label>
     ));
     // An older host sends none.
     const keys = plan.keys ? (

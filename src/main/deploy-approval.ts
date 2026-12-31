@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { makePlan, type Plan } from './deploy-plan.js';
+import { makePlan, type Plan, type PlanStep } from './deploy-plan.js';
 
 /**
  * DEPLOYMENT: APPROVALS (Tynn #871; spec .ai/plans/specs/deployment.md §4.3, §4.5).
@@ -33,9 +33,15 @@ interface Held {
     used: boolean;
 }
 
+const holdsData = (step: PlanStep): boolean => step.kind === 'destroy' && (step.data === true || DATA_KINDS.has(step.resource.kind));
 /** The names a person must type to approve this plan: of all it destroys that holds data, or that does not say. */
 export function typedNamesNeeded(plan: Plan): string[] {
-    return [...new Set(plan.steps.filter((step) => step.kind === 'destroy' && (step.data !== false || DATA_KINDS.has(step.resource.kind))).map((step) => step.resource.name))];
+    return [...new Set(plan.steps.filter((step) => holdsData(step) || (step.kind === 'destroy' && step.data !== false)).map((step) => step.resource.name))];
+}
+/** Those of them that no step says holds data: it may. */
+export function mayHoldData(plan: Plan): string[] {
+    const sure = new Set(plan.steps.filter(holdsData).map((step) => step.resource.name));
+    return typedNamesNeeded(plan).filter((name) => !sure.has(name));
 }
 
 export class ApprovalBook {
