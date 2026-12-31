@@ -3972,6 +3972,7 @@ async function main(): Promise<void> {
         providerProblem: (provider) => providerHealth.problem(provider),
         providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
+        providerNow: (provider) => (providerHealth.latest(provider) === null ? 'not-looked' : !providerHealth.installed(provider) ? 'missing' : !providerHealth.signedIn(provider) ? 'signed-out' : 'here'),
         attention: own.attention,
         approvals,
         deckItems: featureDeckItems,
