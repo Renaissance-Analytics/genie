@@ -59,6 +59,7 @@ import { reattachWithState, type ReattachState } from '../reattach.js';
 import { ReattachBanner } from './ReattachBanner.js';
 import { PanelHostContext, PluginPane, type PluginPanelView } from './PluginPane.js';
 import { HostButton } from './HostButton.js';
+import { ToolsSettingLine } from './ToolsSettingLine.js';
 import type { Theirs } from '../working.js';
 import { ArtBoardPanel } from './ArtBoardPanel.js';
 import { useArtboardWaiting } from '../artboard-waiting.js';
@@ -897,6 +898,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                                     </li>
                                 );
                             })}
+                            <li><ToolsSettingLine agents={rows.filter((a) => a.workspaceId === workspace.id)} /></li>
                         </ul>
                     )}
                 </section>

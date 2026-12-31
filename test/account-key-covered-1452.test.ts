@@ -1,8 +1,9 @@
+import { warmLockIdentity } from '@particle-academy/prism-harness';
 import { InMemoryTransport, ToolDefinition, type JsonObject } from '@particle-academy/prism-mcp-server';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, threadKeyFor } from '../src/core/identity.js';
 import { putBackMissed } from '../src/core/put-back.js';
 import { readWholeHistory, ThreadStore } from '../src/core/thread-store.js';
@@ -20,6 +21,9 @@ const rules = () => import('../src/core/account-key.js');
 const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
 
 let dir: string;
+// As the host does before it takes work (genie-host.ts): on Windows the first write to any chat otherwise starts a PowerShell program
+// that reads this machine's boot, and waits for it, 5 s on a test machine: all the time the first test here has.
+beforeAll(async () => { await warmLockIdentity(); }, 30_000);
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'genie-1452-covered-')); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 

@@ -53,7 +53,7 @@ import { doctorHoldNow } from './genie-running-file.js';
 import { genieRunningFile } from '../core/genie-running.js';
 import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
-import { trustRestart as trustRestartOf } from './trust-restart.js';
+import { stopToStartAgain, trustRestart as trustRestartOf } from './trust-restart.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
@@ -106,7 +106,7 @@ import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
-import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, SWITCHED_SAID_MS, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -136,6 +136,7 @@ import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
 import { SafeMode } from './safe-mode-host.js';
+import { SessionRecord } from './session-record.js';
 import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
 import { TerminalHost } from './terminal-host.js';
 import { TerminalsService } from './terminals-host.js';
@@ -1363,8 +1364,6 @@ async function main(): Promise<void> {
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
     let tynnRecovery: ReturnType<typeof hostTynnRecovery> | null = null;
     let windowsLinked = 0;
-    /** Thread ids heard while no window may be there to record them: a restart resumes this conversation. */
-    const threadsHeard = new Map<string, string>();
     /*
      * GENIE'S OWN PROCESSES ARE NOT CREATED ON THIS HOST'S THREAD (Tynn #535): the Genie browser's start held this host 238 ms
      * on the Linux runner, and the updater's is started here too (Windows creates a process synchronously on the calling
@@ -2406,6 +2405,8 @@ async function main(): Promise<void> {
             }
             else if (action.kind === 'move-now') {
                 // Tynn #1084: "Restart on <active> now": the person's go for the agents still on another account.
+                const refused = host.moveRefused();
+                if (refused !== null) return { ok: false, reason: refused };
                 const moved = host.moveNow(action.provider, action.agentId as AgentId | undefined, action.fresh === true ? { fresh: true } : {});
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
@@ -2438,7 +2439,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)) ?? activeOutNow?.switched(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2645,6 +2646,7 @@ async function main(): Promise<void> {
     files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null, gitTree: gitTreeStatus, repoStatus, log: say });
     stores.onEvent((event) => { if (event.store === 'registry') files?.visibilityChanged(); });
     const engineHostOptions = engine.hostOptions();
+    const sessionRecord = new SessionRecord((line) => { say(line); lifecycleLog(line); });
     // Every action and tool signal, to the activity recorder, whether or not a window is connected (Tynn #1139).
     engine.observeCallbacks((callback) => activityRecorder.engineCallback(callback));
     // GENIE INSTALLS ITS PLAYWRIGHT BROWSERS ITSELF (Tynn #846): the stable set at launch when it has none, a version a
@@ -2789,7 +2791,9 @@ async function main(): Promise<void> {
         },
         tell: (provider, out) => {
             const view = out === null ? null : activeOutView(out, provider);
-            if (view === null) activeOutViews.delete(provider); else activeOutViews.set(provider, view);
+            // That it switched is news for a while (`switched`), after what there is to say of the way back.
+            if (view === null || out?.kind === 'switch') activeOutViews.delete(provider); else activeOutViews.set(provider, view);
+            if (out?.kind === 'switch') setTimeout(() => accountsChangedNow?.(), SWITCHED_SAID_MS + 1_000).unref();
             activeOutHost?.setActiveOut(provider, view);
             // It has happened, so nobody is held on the active account any more: the agents it was made for are told.
             if (out?.kind === 'switch' && view !== null) for (const id of switchedFor) activeOutHost?.notice(id, view.words);
@@ -2932,6 +2936,8 @@ async function main(): Promise<void> {
         }),
         userData: home,
         ...engineHostOptions,
+        // On the agents' records by this host's own hand; no window hears them (Tynn #1685).
+        ...sessionRecord.tells,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
         builtInMcpServers: BUILT_IN_MCP_SERVERS,
         // An agent's record, read per call (genie#1188), from this host's own registry: no window pushes records (Tynn #954).
@@ -2980,7 +2986,6 @@ async function main(): Promise<void> {
         },
         // An agent's helpers keep their names, and an end not told yet is told, across a restart (Tynn #1426).
         helperLinks,
-        onThreadId: (agentId, threadId) => { threadsHeard.set(agentId, threadId); engineHostOptions.onThreadId(agentId, threadId); },
         // A linked window still hears the report; the recovery is the host's own (above).
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),
         // What Codex would not start with (Tynn #1246): the entries left out, on the agent's record, and whether a damaged one can go off.
@@ -3128,6 +3133,7 @@ async function main(): Promise<void> {
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
     await phoneRegistry.assignMissingDefaults();
+    sessionRecord.ready(phoneRegistry);
     // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1005): after each registry write, at start, and when the account signs in again.
     let putOnAgent: ((agentId: string, settings: SyncedHere) => Promise<SyncAnswer>) | null = null;
     const settingsQueue = agentSettingsNow = agentSyncQueue({
@@ -3459,11 +3465,7 @@ async function main(): Promise<void> {
                 cliDrains.delete(scoped);
             }
         },
-        stop: async (id) => {
-            host.stop(id as AgentId);
-            const verdict = await host.ended(id as AgentId);
-            return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-        },
+        ...stopToStartAgain(host),
         start: async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
@@ -3767,11 +3769,7 @@ async function main(): Promise<void> {
                     cliDrains.delete(scoped);
                 }
             },
-            stop: async (id) => {
-                host.stop(id as AgentId);
-                const verdict = await host.ended(id as AgentId);
-                return verdict && !verdict.verified && verdict.survivors.length > 0 ? { ok: false, reason: verdict.reason } : { ok: true };
-            },
+            ...stopToStartAgain(host),
             start: async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
@@ -3978,6 +3976,7 @@ async function main(): Promise<void> {
         providerProblem: (provider) => providerHealth.problem(provider),
         providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
+        providerNow: (provider) => (providerHealth.latest(provider) === null ? 'not-looked' : !providerHealth.installed(provider) ? 'missing' : !providerHealth.signedIn(provider) ? 'signed-out' : 'here'),
         attention: own.attention,
         approvals,
         deckItems: featureDeckItems,
@@ -4057,13 +4056,12 @@ async function main(): Promise<void> {
         watchWake: wallClockJumps,
         names: (asked) => agentKeys.recovery(asked),
         waiting: () => agentKeys.waiting(),
-        recheck: async () => { await hostTynn?.recheck(); },
+        account: () => hostTynn?.userId() ?? null, recheck: async () => { await hostTynn?.recheck(); },
         host: {
-            probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id) => host.stop(id),
-            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id),
+            probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id), onlyTry: (id) => host.onlyTry(id),
         },
-        record: (id) => hostRegistry.find(id),
-        threadOf: (id) => threadsHeard.get(id) ?? null,
+        record: (id) => phoneRegistry.find(id as AgentId) ?? hostRegistry.find(id),
         cwdFor: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome,
         log: say,
     });

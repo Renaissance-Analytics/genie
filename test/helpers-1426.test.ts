@@ -248,6 +248,19 @@ describe('across a restart', () => {
         expect(new Helpers(after.takeMemo()!).settle(1e12)).toEqual([]);
     });
 
+    it('a failure by the limit is not told while the helper is brought back, nor with its finish; one that stays is told (Tynn #1542)', () => {
+        const failed = () => { const h = new Helpers(feed(begun(), 5000, ...ends('h1', 'failed')).takeMemo()!); h.hold(new Set(), new Set(['h1'])); return h; };
+        const back = failed();
+        expect([back.view(), back.settle(1e9)]).toEqual([[], []]);
+        feed(back, 6000, ...starts('h1', 'sm1'));
+        back.release(7000);
+        feed(back, 8000, ...ends('h1'));
+        expect(back.settle(8000 + FINISHED_AFTER_MS)).toEqual([expect.not.objectContaining({ failedAt: expect.anything() })]);
+        const stays = failed();
+        stays.release(1e6);
+        expect(stays.settle(1e6)).toEqual([expect.objectContaining({ outcome: 'failed' })]);
+    });
+
     it('is written only when what is kept changed: a step is not', () => {
         const h = begun();
         expect(h.takeMemo()).toHaveLength(1);

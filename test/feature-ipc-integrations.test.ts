@@ -12,7 +12,7 @@ import type { PtyPort } from '../src/main/terminal-host.js';
 
 /**
  * TYNN, GITHUB, CONFIG SYNC IN THE SNAPSHOT (§6.9). Tynn is the OPTIONAL identity layer: a token makes
- * Genie signed in; signed out, Tynn-gated rows are annotated with the route to sign in, never dropped.
+ * Genie signed in; signed out, it is not, and no line stands there that does nothing (Tynn #1635).
  * GitHub is the account's REAL status (main/github-account.ts: Genie 1's device-flow sign-in, its login carried over) —
  * no longer two steps the person ticked (the owner, 2026-10-20: "functional not some dumb list"). Config sync writes the
  * four targets of a workspace and reports each.
@@ -41,7 +41,7 @@ afterEach(async () => {
 });
 
 describe('integrations in the snapshot', () => {
-    it('signed out of Tynn and GitHub by default (no account wired: doctor mode), no sync yet; gated rows are ANNOTATED, never dropped', async () => {
+    it('signed out of Tynn and GitHub by default (no account wired: doctor mode), no sync yet', async () => {
         const snap = await featureSnapshot(services, state());
         expect(snap.integrations).toEqual({
             tynnSignedIn: false,
@@ -49,7 +49,8 @@ describe('integrations in the snapshot', () => {
             tynn: { host: 'https://tynn.ai', user: null, signInUrl: null, message: null, tooOld: null },
             // No GitHub account port: signed out, saying why, and NOT blocking (GitHub is optional; signed out is not a fault).
             github: expect.objectContaining({ status: 'signed-out', user: null, device: null, installations: null, signal: null, message: expect.stringMatching(/cannot sign in to GitHub here/) }),
-            gated: [{ id: 'tynn-sync', label: 'Sync work items with Tynn', tynn: true, enabled: false, note: 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }],
+            // No line that does nothing (Tynn #1635); a window older than this still reads a list.
+            gated: [],
             lastSync: null,
             // The endpoint composeServices was given flows into the section; nothing has probed it in this test.
             mcp: { url: 'http://127.0.0.1:51717/mcp/abc', verified: null, tools: [] },
@@ -134,7 +135,6 @@ describe('Tynn sign-in through the account', () => {
         const good = await handleFeatureAction(services, { kind: 'integrations.tynnCode', code: 'good' }, s, ports);
         expect(good.integrations!.tynnSignedIn).toBe(true);
         expect(good.integrations!.tynn).toEqual({ host: 'https://tynn.ai', user: { name: 'Ada', email: 'ada@example.com' }, signInUrl: null, message: null, tooOld: null });
-        expect(good.integrations!.gated[0]).toMatchObject({ enabled: true, note: null });
         expect(calls).toEqual(['open', 'code:stale', 'code:good']);
     });
 
