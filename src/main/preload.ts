@@ -2,6 +2,7 @@ import type { FilesWaiting } from '../core/unsaved-files.js';
 import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
+import { WORKBOOK_PORT, type WorkbookReadEnd } from '../core/workbook-read.js';
 import { LOCAL_FRAME_CHANNELS, type LocalFramePort } from '../core/local-frame.js';
 import { FEATURE_CHANNELS, type PreloadBridge } from '../renderer/bridge.js';
 import type { FeatureData } from '../renderer/features.js';
@@ -173,6 +174,18 @@ const bridge: PreloadBridge = {
                 },
             },
         },
+    },
+    workbooks: {
+        over: (id) => {
+            // The page's end of its channel comes as a message: a port crosses to main from here only, not over the bridge.
+            const given = (event: MessageEvent<unknown>): void => {
+                const port = event.source === window && typeof event.data === 'object' && event.data !== null && Reflect.get(event.data, WORKBOOK_PORT) === id ? event.ports[0] : undefined;
+                if (port) ipcRenderer.postMessage('genie:workbook-begin', id, [port]);
+            };
+            window.addEventListener('message', given);
+            return (ipcRenderer.invoke('genie:workbook-over', id) as Promise<WorkbookReadEnd>).finally(() => { window.removeEventListener('message', given); });
+        },
+        stop: (id, answered) => { ipcRenderer.send('genie:workbook-stop', id, answered); },
     },
     features: {
         setBrowserBounds: (bounds) => ipcRenderer.invoke(FEATURE_CHANNELS.browserBounds, bounds) as Promise<void>,

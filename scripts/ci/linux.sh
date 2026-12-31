@@ -42,7 +42,8 @@ ROWS=(
     deps electron-binary
     typecheck unit build bundles sounds
     seed no-pty smoke layout local-door-break local-door host-late-ready files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart
-    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files lived-in-pages question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot lived-in-pages question-note-images question-draft-kept site-panel site-panel-locked browser-process site-open-in-your-browser spawn-host safe-mode hang renderer-crash rebuilt-machine cli-drain move-workspace
+    finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew tynn-tab helpers
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host stop-remembers
@@ -645,6 +646,7 @@ row_question-visuals() { need_build && need_display && on_display timeout 420 no
 row_question-window-fills() { need_build && need_display && on_display timeout 420 node scripts/question-window-fills-cdp.mjs; }
 row_file-at-line() { need_build && need_display && on_display timeout 420 node scripts/file-at-line-cdp.mjs; }
 row_kept-files() { need_build && need_display && on_display timeout 540 node scripts/kept-files-cdp.mjs; }
+row_repo-files-foot() { need_build && need_display && on_display timeout 640 node scripts/repo-files-foot-cdp.mjs; }
 row_lived-in-pages() { need_build && need_display && on_display timeout 1620 node scripts/ci/counted-row.mjs lived-in-pages node scripts/lived-in-pages-cdp.mjs "$OUT/lived-in-pages"; }
 # Tynn #1105: an image pasted or dropped into a question's note reaches the asking agent's mail as an attachment.
 row_question-note-images() { need_build && need_display && on_display timeout 420 node scripts/question-note-images-cdp.mjs; }
@@ -783,6 +785,49 @@ row_package-fuse() {
     npx --yes @electron/fuses read --app "$app" | tee "$OUT/fuses.txt"
     grep -q "EnableCookieEncryption is Enabled" "$OUT/fuses.txt"
 }
+
+# THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), each counted: a row in which no check ran is red. test/app-check-rows-1530.test.ts
+# is red until a new check of the app is a row here and in windows.ps1, or says there why not.
+# Each opens a Genie of its own, with a home in the temp folder: a folder for them, emptied before the next one, and no browsers downloaded into
+# it. Without that they fill /tmp (error 122), and the next row is red for it.
+app_check_room() { APP_CHECK_TMP=/tmp/gac; rm -rf "$APP_CHECK_TMP" && mkdir -m 700 "$APP_CHECK_TMP"; }
+app_check_left() { echo "LEFT IN TEMP $(du -sm "$APP_CHECK_TMP" 2>/dev/null | cut -f1) MB; of /tmp $(df -m --output=used,avail /tmp | tail -1 | xargs | sed 's/ / MB used, /') MB free"; return "$1"; }
+app_check() { need_build && need_display && app_check_room || return; local code=0; on_display env GENIE_PLAYWRIGHT_AUTO_INSTALL=0 TMPDIR="$APP_CHECK_TMP" timeout "$1" node scripts/ci/counted-row.mjs "$2" node "${@:3}" || code=$?; app_check_left $code; }
+app_check_signed_in() { need_build && need_display && need_keyring && app_check_room || return; local code=0; on_display env GENIE_PLAYWRIGHT_AUTO_INSTALL=0 TMPDIR="$APP_CHECK_TMP" timeout "$1" dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/ci/counted-row.mjs "$2" node "${@:3}" || code=$?; app_check_left $code; }
+# A finished call says so at once (#1296).
+row_finished-call() { app_check 420 finished-call scripts/finished-call-cdp.mjs "$OUT/finished-call"; }
+# The agent view with the chat and the plan open, from a small window to a wide one (#1297, #1306).
+row_agent-narrow() { app_check 420 agent-narrow scripts/agent-narrow-cdp.mjs "$OUT/agent-narrow"; }
+# A narrow window (#1306, #1356).
+row_narrow-window() { app_check 600 narrow-window scripts/narrow-window-cdp.mjs "$OUT/narrow-window"; }
+# Words and buttons in a narrow column, in its four places (#1306).
+row_narrow-words() { app_check 840 narrow-words scripts/ci/each-way.mjs queued,first-run,tabs,notice scripts/narrow-words-cdp.mjs {} "$OUT/narrow-words/{}"; }
+# Notices in a narrow window (#1306, #1435).
+row_notices-narrow() { app_check 600 notices-narrow scripts/notices-narrow-cdp.mjs "$OUT/notices-narrow"; }
+# A notice under Do Not Disturb, and the letters that answer a request (#1342).
+row_notices-letters() { app_check 600 notices-letters scripts/notices-letters-cdp.mjs "$OUT/notices-letters"; }
+# An approval's buttons stay under the mouse (#1332).
+row_approval-buttons() { app_check 420 approval-buttons scripts/approval-buttons-cdp.mjs "$OUT/approval-buttons"; }
+# An approval answers the request it was shown for (#1332).
+row_approval-request() { app_check 420 approval-request scripts/approval-request-cdp.mjs "$OUT/approval-request"; }
+# What waits has its own room on the Dashboard's row, with one, a long name and many (#1337).
+row_dashboard-badge() { app_check 600 dashboard-badge scripts/ci/each-way.mjs one,long,many scripts/dashboard-badge-cdp.mjs "$OUT/dashboard-badge/{}" {}; }
+# Genie's own errors in its window, with Try again (#1361, #1523).
+row_own-errors() { app_check 420 own-errors scripts/own-errors-cdp.mjs "$OUT/own-errors"; }
+# Genie knows every tool of the newest published Claude Code (#1192, #1523).
+row_claude-tools() { app_check 420 claude-tools scripts/claude-tools-newest.mjs; }
+# A member asks to change its council (#1288, #1394).
+row_council-change() { app_check_signed_in 840 council-change scripts/council-change-cdp.mjs "$OUT/council-change"; }
+# Take Over and the agent's own Tynn (#1230, #1356).
+row_take-over-tynn() { app_check_signed_in 840 take-over-tynn scripts/take-over-tynn-cdp.mjs "$OUT/take-over-tynn"; }
+# What uses the computer, and who started it (#1439).
+row_computer-load() { app_check_signed_in 600 computer-load scripts/computer-load-cdp.mjs "$OUT/computer-load"; }
+# An agent's Tynn key that no longer works (#1289). Linux only: it signs in with a keychain made for the run, which Windows does not have.
+row_agent-key-renew() { app_check_signed_in 1140 agent-key-renew scripts/agent-key-renew-cdp.mjs "$OUT/agent-key-renew"; }
+# The Tynn tab, and its rules button (#1366, #1416). Linux only, for the same keychain.
+row_tynn-tab() { app_check_signed_in 1140 tynn-tab scripts/tynn-tab-cdp.mjs "$OUT/tynn-tab"; }
+# What an agent's helpers do, above the message box and on the phone page (#1426). Linux only: it ends what it started, and reads what runs, with programs of Linux.
+row_helpers() { app_check_signed_in 840 helpers scripts/helpers-cdp.mjs "$OUT/helpers"; }
 
 # TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283): the share link checks and the others that start a second Genie, each with its
 # stand-in relay and Tynn (scripts/two-genies-relay.mjs), a home, a session bus and a keyring of its own. They ran by hand before a
@@ -1048,6 +1093,10 @@ ceiling() {
         dashboard-still) echo 720 ;;
         pinned) echo 840 ;;
         deck-card) echo 480 ;;
+        finished-call|agent-narrow|approval-buttons|approval-request|own-errors|claude-tools) echo 480 ;;
+        narrow-window|notices-narrow|notices-letters|dashboard-badge|computer-load) echo 660 ;;
+        narrow-words|council-change|take-over-tynn|helpers) echo 900 ;;
+        agent-key-renew|tynn-tab) echo 1200 ;;
         toolchain-remove) echo 1200 ;;
         toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
@@ -1071,6 +1120,7 @@ ceiling() {
         question-visuals|question-window-fills|file-at-line|question-note-images|question-draft-kept) echo 480 ;;
         kept-files) echo 600 ;;
         lived-in-pages) echo 1680 ;;
+        repo-files-foot) echo 660 ;;
         esc-unsend) echo 300 ;;
         usage-on-switch) echo 540 ;;
         limit-hold) echo 540 ;;
@@ -1306,7 +1356,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
+        case " finished-call agent-narrow narrow-window narrow-words notices-narrow notices-letters approval-buttons approval-request dashboard-badge own-errors claude-tools council-change take-over-tynn computer-load agent-key-renew tynn-tab helpers local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still pinned deck-card toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices alerts-awake connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end chat-activity ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so account-cards-stay usage-on-switch limit-hold account-switch-truth title-bar-calm panel-notices sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills file-at-line kept-files repo-files-foot question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host stop-remembers cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest agent-keys-again mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start phone-pinned toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links machine-pages dashboard-buttons workspace-buttons add-workspace inbox-buttons git-address inbox-narrow browser-buttons site-inside lived-in-pages files-buttons " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

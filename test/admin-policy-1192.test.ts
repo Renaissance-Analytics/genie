@@ -33,6 +33,12 @@ const registry = (settings: Partial<Record<'HKLM' | 'HKCU', string | null>>) => 
 const FILES = (['linux', 'darwin', 'win32'] as const).flatMap((platform) => policyPlaces(platform, CONFIG).filter(({ kind }) => kind === 'file').map(({ where }) => [platform, where] as const));
 const FOLDERS = (['linux', 'darwin', 'win32'] as const).flatMap((platform) => policyPlaces(platform, CONFIG).filter(({ kind }) => kind === 'folder').map(({ where }) => [platform, where] as const));
 
+describe('a file of an administrator’s with nothing in it', () => {
+    it.each(FILES)('on %s, the file %s: could not be read', async (platform, where) => {
+        for (const text of ['', ' ']) expect(await machine(platform, { files: { [where]: text }, ...(platform === 'win32' ? { run: registry({}) } : {}) }).policy()).toEqual({ override: where, shell: { where, unread: true }, bypass: where });
+    });
+});
+
 describe('the administrator’s override', () => {
     it('the places, on each system', () => {
         const of = (platform: NodeJS.Platform) => policyPlaces(platform, CONFIG).map(({ kind, where }) => `${kind} ${where}`);

@@ -149,9 +149,10 @@ export interface ServiceAdding {
 
 /**
  * Docker's state for the container, `docker-not-running` when Docker itself is not there to ask, or `unknown` when Genie
- * could not ask it (Tynn #922: the spawn host lost, a timeout); neither is ever read as `absent`.
+ * could not ask it (Tynn #922: the spawn host lost, a timeout); neither is ever read as `absent`. `reading`: something changed since
+ * Docker answered last, and its next answer is not here yet (Tynn #1629).
  */
-export type ServiceStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running';
+export type ServiceStatus = 'running' | 'exited' | 'absent' | 'unknown' | 'docker-not-running' | 'reading';
 
 /** The end of one engine's own output, as `docker logs --tail` gave it when the person asked (H6). */
 export interface ServiceLogs {
@@ -167,6 +168,8 @@ export interface ServiceView {
     readonly status: ServiceStatus;
     /** With `docker-not-running`: Docker's own reason (the daemon is down, or not installed); with `unknown`: why it could not be asked. */
     readonly note?: string;
+    /** With `reading`: what it was before. */
+    readonly before?: ServiceStatus;
 }
 
 /** An Add-a-memory form open in the Knowledge surface. */

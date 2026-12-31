@@ -56,6 +56,12 @@ export const WORKSPACE = 'sample';
 const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+/** Which Codex is chosen for a Genie of a pair. `null`: none, also when this script was itself started with one chosen (an earlier row of the same run left it). */
+export function withCodex(env, codex, stub) {
+    const { GENIE2_CODEX_BINARY: _left, ...rest } = env;
+    return codex === null ? rest : { ...rest, GENIE2_CODEX_BINARY: codex ?? stub };
+}
+
 export async function until(read, ms = 60_000, every = 300) {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -351,8 +357,8 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const stub = given.codex ?? join(ROOT, 'scripts', 'stub-codex.mjs');
         if (given.codex !== null) chmodSync(stub, 0o755);
         const env = {
-            ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
-            ...(given.codex === null ? {} : { GENIE2_CODEX_BINARY: stub }), TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
+            ...withCodex(process.env, given.codex, stub), HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+            TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
             PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
         };
         if (WIN) {

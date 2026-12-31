@@ -15,7 +15,9 @@ export interface PluginOptions {
     /** Where an administrator's settings stand in the guard's place, the session goes on and the driver says so. */
     readonly continueWithoutPolicy: true;
 }
-export const pluginOptions = (of: Omit<PluginOptions, 'continueWithoutPolicy'>): PluginOptions => ({ marketplaces: of.marketplaces, disabled: [...new Set(of.disabled)], allowed: of.allowed, continueWithoutPolicy: true });
+/** The names the driver takes; with any other it starts nothing. */
+const ID = /^[^@\s]+@[^@\s]+$/;
+export const pluginOptions = (of: Omit<PluginOptions, 'continueWithoutPolicy'>): PluginOptions => ({ marketplaces: of.marketplaces, disabled: [...new Set(of.disabled)].filter((id) => ID.test(id)), allowed: of.allowed, continueWithoutPolicy: true });
 
 /** What the driver says, with a problem or with a turn's end. Read by its `code` and `reason`, never by words. */
 export interface PluginProblem {
@@ -49,16 +51,23 @@ const IN_EITHER: Readonly<Record<string, string>> = {
 };
 const inEither = (...of: unknown[]): string | null => { const known = of.find((v): v is string => typeof v === 'string' && Object.hasOwn(IN_EITHER, v)); return known === undefined ? null : IN_EITHER[known]!; };
 
+/** Whether a start can leave it out by that name; one from a folder has none. */
+export const canBeLeftOut = (source: string): boolean => ID.test(source) && !/@(?:inline|skills-dir|builtin)$/.test(source);
+/** What Claude Code calls the plugins of a claude.ai account (Tynn #1541). A name only: what is one of them, its place decides. */
+export const fromAccount = (source: string): boolean => source.endsWith('@synced');
+const pluginFrom = ({ path, source }: NonNullable<PluginProblem['plugin']>): string => (fromAccount(source) ? `the plugins of a claude.ai account (${path})`
+    : canBeLeftOut(source) ? `the marketplace “${source.slice(source.lastIndexOf('@') + 1)}” (${path})` : `the folder ${path}`);
+
 /** `missing`: the session goes on without it, unless the agent's setting needs what is missing. `ended`: it is over; what Genie does not know is that too. */
-export type GuardReport = { readonly kind: 'missing'; readonly unprotected: readonly string[] } | { readonly kind: 'ended'; readonly words: string };
+export type GuardReport = { readonly kind: 'missing'; readonly unprotected: readonly string[] } | { readonly kind: 'ended'; readonly words: string; /** Over a plugin that was loaded: which, as the driver has it. */ readonly plugin?: PluginProblem['plugin'] | null };
 
 export function guardReportOf(problem: PluginProblem | undefined, goesOn: boolean): GuardReport | null {
     if (problem === undefined || problem === null) return null;
     const { code, reason, unprotected, plugin } = problem, known = inEither(code, reason);
     if (known !== null) return { kind: 'ended', words: known };
     if (code === 'plugin_not_allowed') {
-        const which = plugin ? `the plugin “${plugin.name}” (${plugin.path}, from ${plugin.source})` : 'a plugin';
-        return { kind: 'ended', words: `Claude Code loaded ${which}, which this agent’s tool setting does not let in, so the session was ended. The plugin’s own code may have run when it was loaded. Remove it or switch it off, then restart the agent.` };
+        const which = plugin ? `the plugin “${plugin.name}”, which comes from ${pluginFrom(plugin)}` : 'a plugin', out = plugin !== undefined && (canBeLeftOut(plugin.source) || fromAccount(plugin.source));
+        return { kind: 'ended', words: `Claude Code loaded ${which}. This agent’s tool setting does not let it in, so the session was ended. The plugin’s own code may have run when it was loaded.${out ? '' : ' Remove it, or set the agent to “all tools”.'}`, plugin: plugin ?? null };
     }
     // The second, where the session does not go on: a restart would end the same way.
     if (code === 'plugin_guard_not_effective' && (reason === 'policy_displaced' || (reason === 'our_policy_not_in_force' && !goesOn))) return { kind: 'ended', words: ADMINISTRATORS };
@@ -106,6 +115,10 @@ export function startFailureWords(failure: DriverStartFailure | undefined, probl
     return 'Claude Code answered its start with an error, or with something Genie does not know, so the agent did not start. Restart the agent to try again.';
 }
 
+/** To the agent, when the message its run was ended over is in its conversation already, and so is not sent a second time. */
+export const ANSWER_NOW = 'Genie started your session again while the last message in this conversation was still unanswered. Answer it now.';
+/** To the agent, where it had begun on the message, so that is not given to it again. */
+export const SYNCED_CUT = 'Genie started your session again because Claude Code had fetched newer plugins from the person’s claude.ai account. Your turn was cut mid-way. Check the state of anything you were changing, then carry on from where you left off.';
 /** After a session the guard ended, or that did not start. The first only where the driver says that no tool ran. */
 export const NO_TOOL_RAN = 'The agent ran no tool for your last message. It is kept, and goes to the agent when you restart it, so you do not need to send it again.';
 export const TOOL_MAY_HAVE_RUN = 'The agent may have run a tool for your last message before the session ended. Look at what it did before you send it again.';

@@ -24,6 +24,14 @@ export function clockOrDay(at: number, now: number): string {
     return new Date(at).toDateString() === new Date(now).toDateString() ? clockAmPm(at) : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/**
+ * WHEN SOMETHING WILL BE, IN WORDS (Tynn #1089, #1735): `3:40 PM` when that is today, `Sat, Oct 31, 3:40 PM` on any other day. A weekly
+ * limit's "resets 7:15 PM" read as minutes away, six days early. Every reset of a limit is said by this.
+ */
+export function timeOrDate(at: number, now: number): string {
+    return new Date(at).toDateString() === new Date(now).toDateString() ? clockAmPm(at) : shortDateTime(at);
+}
+
 /** `Sat, Oct 31, 3:40 PM` — the exact time set small under a relative one. */
 export function shortDateTime(at: number): string {
     return plain(new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }));

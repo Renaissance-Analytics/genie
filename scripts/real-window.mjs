@@ -22,10 +22,10 @@ export function screenFor(width, height, { run = (args) => execFileSync('powersh
     return { width: w, height: h };
 }
 
-/** In Genie's own window process: the size of what is in the window. `null`: none is shown. */
-const SIZE = (width, height) => {
+/** In Genie's own window process: the size of what is in the window that shows the page at `here`; a question that waits has a window of its own. `null`: none is shown. */
+const SIZE = (width, height, here) => {
     const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron');
-    const w = BrowserWindow.getAllWindows().find((x) => x.isVisible());
+    const w = BrowserWindow.getAllWindows().find((x) => x.isVisible() && x.webContents.getURL() === here);
     if (!w) return null;
     if (w.isMaximized()) w.unmaximize();
     w.setMinimumSize(300, 300); w.setPosition(0, 0); w.setContentSize(width, height);
@@ -42,9 +42,15 @@ export function sizer({ page, main, screen, win = WIN, settle = (ms) => new Prom
     const size = async (width, height = 900) => {
         if (!screen || screen.width < width || screen.height < height) { given.add(width); await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); return; }
         await page.send('Emulation.clearDeviceMetricsOverride');
-        if (await main.evaluate(SIZE, width, height) === null) throw new Error('Genie shows no window: one started with `windowsHide` stays hidden');
-        let now = 0;
-        for (let i = 0; i < 50; i++) { now = await page.evaluate(() => window.innerWidth); if (now === width) { real.add(width); return; } await settle(100); }
+        let now = 0, shown = true;
+        for (let i = 0; i < 50; i++) {
+            // Asked again each second: right after the screen has changed Windows may still hold the window to the size it had.
+            // One that is not there yet, or goes to another page just now, is looked for at once.
+            if (i % 10 === 0 || !shown) shown = await main.evaluate(SIZE, width, height, await page.evaluate(() => window.location.href)) !== null;
+            if (!shown) { await settle(100); continue; }
+            now = await page.evaluate(() => window.innerWidth); if (now === width) { real.add(width); return; } await settle(100);
+        }
+        if (!shown) throw new Error('Genie shows no window: one started with `windowsHide` stays hidden');
         throw new Error(`the window is ${now} wide, not ${width}`);
     };
     const list = (widths) => [...widths].sort((a, b) => b - a).join(', ') || 'none';

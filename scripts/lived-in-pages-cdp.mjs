@@ -17,6 +17,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until, whyOf } from './crash-cdp-lib.mjs';
 import { LOOKS, PAGES, WIDTHS } from './lived-in/pages.mjs';
 import { AGENTS, asksFor, seedLivedIn, SHOP, TABS } from './lived-in/world.mjs';
+import { screenFor, sizer } from './real-window.mjs';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
 
@@ -44,13 +45,15 @@ async function finish() {
 
 try {
     seedLivedIn(h);
+    const screen = screenFor(1920, 1080);
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'lived-in' });
-    const { cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'lived-in' });
-    const page = async (fn, ...args) => {
-        const f = await callFunction((method, params) => cdp.send(method, params), fn, args);
+    const { cdp, inspector } = await attach({ port: PORT, inspect: INSPECT, label: 'lived-in' });
+    const callsIn = (at) => async (fn, ...args) => {
+        const f = await callFunction((method, params) => at.send(method, params), fn, args);
         if (f.error || f.result.exceptionDetails) throw new Error(JSON.stringify(f.error ?? f.result.exceptionDetails).slice(0, 400));
         return f.result.result.value;
     };
+    const page = callsIn(cdp);
     await closeWhatsNew((expression) => cdp.evaluate(expression));
 
     const has = (selector) => page((s) => document.querySelector(s) !== null, selector);
@@ -75,7 +78,8 @@ try {
         let was = null;
         await until(async () => { const now = await page(() => (document.querySelector('main') ?? document.body).innerText.replace(/[0-9]+/g, '#').length); const same = now === was; was = now; return same; }, 6_000, 350);
     }
-    const size = async ([width, height]) => { await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(450); };
+    const sized = sizer({ page: { send: (method, params) => cdp.send(method, params), evaluate: page }, main: { evaluate: callsIn(inspector) }, screen });
+    const size = async ([width, height]) => { await sized(width, height); await sleep(450); };
     async function look(to) {
         await page((theme) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: theme }).then(() => true), to);
         if (!(await until(() => page((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000, 100))) throw new Error(`the ${to} look did not come`);
@@ -146,6 +150,8 @@ try {
         } catch (error) { wrong.push(error instanceof Error ? error.message : String(error)); }
         check(wrong.length === 0 && taken === WIDTHS.length * LOOKS.length, p.id, `${taken} pictures, ${Math.round((Date.now() - began) / 1000)} s${wrong.length ? `: ${wrong.join('; ')}` : ''}`);
     }
+    const widths = sized.said();
+    check(widths.ok, 'real-widths', widths.words);
 } catch (error) {
     check(false, 'the-walk-threw', error instanceof Error ? error.stack ?? error.message : String(error));
 }

@@ -38,6 +38,7 @@ describe('what the scan sees', () => {
         ['a tint whose border is lost', '<Button className="border-[var(--danger)] bg-[var(--danger)]/10 dark:bg-[var(--danger)]/10">a</Button>', 'edge border-[var(--danger)]'],
         ['a tint whose text is lost', '<Button className="bg-[var(--danger)]/10 text-[var(--danger)] dark:bg-[var(--danger)]/10">a</Button>', 'edge text-[var(--danger)]'],
         ['a swatch that is grey in the dark', '<Button className="bg-[var(--ws)]">a</Button>', 'background bg-[var(--ws)]'],
+        ['a solid colour on a ghost, which keeps the ghost’s soft text (Tynn #1720)', '<Button variant="ghost" className="bg-[var(--primary)] text-white">a</Button>', 'background bg-[var(--primary)]'],
         ['a solid colour that names a dark one too', '<Button className="bg-blue-500 dark:bg-blue-600">a</Button>', 'background bg-blue-500'],
     ])('%s', (_name, source, finding) => {
         expect(scan(source)).toEqual([finding]);
@@ -45,7 +46,8 @@ describe('what the scan sees', () => {
 
     it.each([
         ['Fancy’s own colour', '<Button color="violet" className="px-3 text-xs text-[12px]">a</Button>'],
-        ['a ghost', '<Button variant="ghost" className="bg-[var(--primary)] text-white">a</Button>'],
+        ['a tinted ghost, which has no dark background of its own', '<Button variant="ghost" className="bg-[var(--accent)]/15 text-[var(--fg-1)]">a</Button>'],
+        ['a ghost with a solid colour and its own text in both themes', '<Button variant="ghost" className="bg-[var(--fg-1)] text-[var(--bg-0)] dark:text-[var(--bg-0)]">a</Button>'],
         ['a plain one', '<Button className="bg-[var(--bg-2)] text-[var(--fg-1)]">a</Button>'],
         ['only while the mouse is on it', '<Button className="hover:bg-[var(--primary)]">a</Button>'],
         ['a tint with its dark side', '<Button className="bg-blue-500/10 dark:bg-blue-500/20">a</Button>'],
