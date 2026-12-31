@@ -54,7 +54,7 @@ import type { UpdateFailedRecord } from './update-failed.js';
  * `stop-unverified`: an agent's stop could not be verified — a process of its run is still running, or the machine could
  * not be read (hosting plan 1.1/1.3). Not a crash: a Deck item, because "Stop" must never quietly mean "probably".
  */
-export type MainErrorKind = 'uncaught-exception' | 'unhandled-rejection' | 'stop-unverified' | 'containment-unready' | 'agent-host' | 'update-failed' | 'host-copy' | 'edits-lost';
+export type MainErrorKind = 'uncaught-exception' | 'unhandled-rejection' | 'stop-unverified' | 'containment-unready' | 'agent-host' | 'update-failed' | 'host-copy' | 'edits-lost' | 'edits-left-over';
 
 export const MAIN_ERROR_DECK_PREFIX = 'genie:main-error:';
 /** The Deck item that says how many distinct errors were replaced to keep the list bounded. */
@@ -77,7 +77,7 @@ export interface MainError {
     readonly settled?: boolean;
     /** `update-failed` only: the record it was made from, which Dismiss clears. */
     readonly update?: UpdateFailedRecord;
-    /** `edits-lost` only: every file. */
+    /** `edits-lost` and `edits-left-over` only: every file. */
     readonly files?: readonly string[];
 }
 
@@ -98,6 +98,7 @@ const KIND_LABEL: Record<MainErrorKind, string> = {
     'update-failed': 'update not installed',
     'host-copy': 'host copy not made',
     'edits-lost': 'unsaved edits lost',
+    'edits-left-over': 'unsaved edits left over',
 };
 
 /** The most of a message and of a stack that is kept: they are compared, logged and held for as long as Genie runs. */
@@ -172,6 +173,7 @@ export function mainErrorTitle(e: MainError): string {
     if (e.kind === 'host-copy') return (e.settled ? [HOST_COPY_WORDS.madeTitle, ...HOST_COPY_WORDS.madeText] : [HOST_COPY_WORDS.title, ...HOST_COPY_WORDS.text]).join('\n');
     if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', e.update?.from ? `Genie still runs ${e.update.from}.` : 'Genie still runs the version it had.'].join('\n');
     if (e.kind === 'edits-lost') return `Your edits in ${e.message} were not saved when Genie closed, and are lost.`;
+    if (e.kind === 'edits-left-over') return `Unsaved edits in ${e.message} are still kept. Their workspace has not been in Genie for 30 days.\nTo use them, add the workspace again. They stay until you remove them.`;
     const times = e.count === 1 ? '' : ` — ${e.count} times`;
     // prism-acp 0.21's supervisor could not be built or verified: its drivers refuse to start rather than run uncontained.
     if (e.kind === 'containment-unready') return `Agents cannot start contained: ${e.message.replace(/\.$/, '')}${times}. Until this is fixed an agent will not start, so none is left running uncontained. Each step is in ~/.genie/runtime/lifecycle.log.`;
@@ -186,6 +188,8 @@ export const OPEN_UPDATE_LOG_OPTION = 'open-update-log';
 /** Opens the launcher's Updates window, where the update can be asked again. */
 export const OPEN_UPDATES_OPTION = 'open-updates';
 const DISMISS = [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }];
+/** Not `dismiss`: that can be answered without a press (genie-notices.ts), and this gives edits up. */
+const REMOVE_LEFT_OVER = [{ id: 'remove-left-over', label: 'Remove these edits', tone: 'neutral' as const }];
 const OPEN_LOG = { id: 'open-log', label: 'Open the log', tone: 'neutral' as const };
 const OPEN_UPDATE_LOG = { id: OPEN_UPDATE_LOG_OPTION, label: 'Open the log', tone: 'neutral' as const };
 const OPEN_UPDATES = { id: OPEN_UPDATES_OPTION, label: 'Updates', tone: 'neutral' as const };
@@ -282,6 +286,16 @@ export class MainErrorBook {
         this.#changed();
     }
 
+    /** Unsaved edits of a workspace that has been gone for 30 days (Tynn #1360): one item, with the files as they are now; none is no item. */
+    editsLeftOver(paths: readonly string[]): void {
+        this.#errors = this.#errors.filter((e) => e.kind !== 'edits-left-over');
+        if (paths.length > 0) {
+            const { error } = this.#keep('edits-left-over', namesOf(paths));
+            this.#errors = this.#errors.map((e) => (e.id === error.id ? { ...e, files: paths } : e));
+        }
+        this.#changed();
+    }
+
     list(): readonly MainError[] {
         return this.#errors;
     }
@@ -331,7 +345,7 @@ export class MainErrorBook {
             priority: 'high',
             at: e.firstAt,
             // Actions that do something (Tynn #693): the copy made now, the log opened; then Dismiss.
-            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...(e.update.launcher ? [OPEN_UPDATES] : []), ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
+            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...(e.update.launcher ? [OPEN_UPDATES] : []), ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : e.kind === 'edits-left-over' ? REMOVE_LEFT_OVER : DISMISS },
             forwardedFrom: null,
             ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message, detailAs: 'output' as const } : e.kind === 'update-failed' ? { detail: e.message } : e.files && namesOf(e.files) !== e.files.join(', ') ? { detail: e.files.join('\n') } : {}),
             ...(e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? { detail: `Genie kept running, but an operation may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} Open the log for technical details. If this affected your work, choose Report to describe what happened.` } : {}),
@@ -370,11 +384,13 @@ export class MainErrorBook {
 
 /**
  * THE PERSON'S DISMISS. A failed update is kept on the machine until then (Tynn #1361), so its record is cleared first: when that
- * fails, `clearUpdate` throws why, and the item stays. `clearLost`: the same for the edits that were lost.
+ * fails, `clearUpdate` throws why, and the item stays. `clearLost`: the same for the edits that were lost. `removeLeftOver`: the item's one
+ * button removes the edits it names.
  */
-export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>, clearLost: () => void = () => {}): Promise<boolean> {
+export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>, clearLost: () => void = () => {}, removeLeftOver: () => void = () => {}): Promise<boolean> {
     const known = book.list().find((e) => e.id === id), record = known?.update;
     if (known?.kind === 'edits-lost') clearLost();
+    if (known?.kind === 'edits-left-over') { book.dismiss(id); removeLeftOver(); return true; }
     if (!record) return book.dismiss(id);
     await clearUpdate(record);
     // A later failure may have come meanwhile: that one has not been read.

@@ -47,6 +47,16 @@ describe('a workspace that is gone', () => {
         expect([due, open().unsaved('')]).toEqual([['a.txt'], ['a.txt']]);
     });
 
+    it('one that a panel shows by now does not go with them', () => {
+        const shelf = typed();
+        shelf.workspaces('', []);
+        now += 31 * DAY;
+        shelf.workspaces('', []);
+        shelf.take(HERE, 'p2');
+        shelf.removeDue();
+        expect(shelf.unsaved('')).toEqual(['a.txt']);
+    });
+
     it('they go when the person says so: those that were named, and no other', () => {
         const shelf = typed();
         shelf.workspaces('', ['orbit']);

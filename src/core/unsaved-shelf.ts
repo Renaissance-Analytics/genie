@@ -40,7 +40,7 @@ export const UNSAVED_DELAY_MS = 300;
 const CHARS_A_PAUSE = 1_000_000;
 export const pauseAfter = (chars: number): number => Math.round(UNSAVED_DELAY_MS * Math.max(1, chars / CHARS_A_PAUSE));
 
-/** How long the edits of a workspace that is gone are kept, and a file of the shelf that could not be read. */
+/** How long the edits of a workspace that is gone are kept without a word, and a file of the shelf that could not be read. */
 export const LEFT_OVER_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Edits that go when Genie does. One name on one machine is one, whatever is held of it. */
@@ -91,6 +91,8 @@ export interface ShelfOptions {
     readonly shared?: boolean;
     /** What is held, or not handed over, may be another now. */
     readonly changed?: () => void;
+    /** The files with edits whose workspace has been gone for LEFT_OVER_MS, each time that is another list. */
+    readonly due?: (paths: readonly string[]) => void;
 }
 
 export const sizeOf = (f: UnsavedFile): number => f.text.length + f.read.text.length;
@@ -101,6 +103,9 @@ export class UnsavedShelf {
     readonly #letGo = new Map<string, Map<string, string>>();
     /** What each panel says it has not handed over. */
     readonly #notHanded = new Map<string, readonly LostEdit[]>();
+    /** Of a workspace that has been gone too long: said to the person, and removed by them only. */
+    readonly #due = new Set<Held>();
+    #dueSaid = '[]';
     readonly #disk: UnsavedDisk;
     readonly #options: ShelfOptions;
 
@@ -213,19 +218,28 @@ export class UnsavedShelf {
     }
 
     /**
-     * All the workspaces a machine has, from a list that was read whole. The edits of one that is not among them are kept for LEFT_OVER_MS,
-     * should it come back; those of one that is there have no limit. Time alone removes nothing.
+     * All the workspaces a machine has, from a list that was read whole. Once one is not among them for LEFT_OVER_MS, its edits are named to
+     * the person (`due`), and stay until `removeDue`; those of one that is there have no limit.
      */
     workspaces(machine: string, there: readonly string[]): void {
         const now = this.#now();
         for (const held of this.#of(machine)) {
+            this.#due.delete(held);
             const { goneSince, ...edit } = held.edit;
             if (there.includes(edit.workspaceId)) { if (goneSince !== undefined) this.#dated(held, edit); continue; }
             // A page shows it, or it is on its way to the disk.
             if (held.panel !== null || held.writing !== null) continue;
             if (goneSince === undefined || goneSince > now) this.#dated(held, { ...edit, goneSince: now });
-            else if (now - goneSince >= LEFT_OVER_MS) this.#remove(held);
+            else if (now - goneSince >= LEFT_OVER_MS) this.#due.add(held);
         }
+        this.#sayDue();
+    }
+
+    /** The person gives up the edits that were named to them. */
+    removeDue(): void {
+        for (const held of [...this.#due]) if (held.panel === null) this.#remove(held);
+        this.#sayDue();
+        this.#options.changed?.();
     }
 
     /** Genie goes: what is still on its way, or was refused, is written now. */
@@ -306,7 +320,15 @@ export class UnsavedShelf {
         this.#held.set(edit.id, held);
     }
 
+    #sayDue(): void {
+        const paths = [...new Set([...this.#due].map((h) => h.edit.path))].sort(), said = JSON.stringify(paths);
+        if (said === this.#dueSaid) return;
+        this.#dueSaid = said;
+        this.#options.due?.(paths);
+    }
+
     #remove(held: Held): void {
+        this.#due.delete(held);
         this.#held.delete(held.edit.id);
         if (held.written !== null || held.writing !== null) this.#disk.remove(held.edit.id);
     }

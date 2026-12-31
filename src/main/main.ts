@@ -104,7 +104,7 @@ import { openUnsavedFiles } from './unsaved-file-store.js';
 import { registerUnsavedFiles } from './unsaved-files-ipc.js';
 import { AskWindows, closePorts, windowOf } from './close-windows.js';
 import { CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_LAUNCHER_CLOSES, WHEN_THE_PERSON_CLOSES } from '../core/close-question.js';
-import type { LostEdit } from '../core/unsaved-shelf.js';
+import type { LostEdit, UnsavedShelf } from '../core/unsaved-shelf.js';
 import { UnsavedCount } from './unsaved-count.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { FormDraftStore } from './form-draft-store.js';
@@ -360,6 +360,7 @@ let closing: CloseQuestion | null = null;
 let unsavedCount: UnsavedCount | null = null;
 /** The files whose edits were lost at the last close, until the person closes that line. Set with it. */
 let lostEdits: LostEdits | null = null;
+let unsavedShelf: UnsavedShelf | null = null;
 /** It was answered, and this is the quit that follows. */
 let unsavedAnswered = false;
 
@@ -1703,7 +1704,8 @@ async function boot(): Promise<void> {
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
     // WHAT IS TYPED IN A FILE AND NOT SAVED, on this device (Tynn #1360), by the machine and workspace it is on. A panel is known by its
     // window too: one that is gone without a word holds nothing any more.
-    const unsavedFiles = openUnsavedFiles(app.getPath('userData'), { changed: () => { unsavedCount?.changed(); } });
+    const unsavedFiles = openUnsavedFiles(app.getPath('userData'), { changed: () => { unsavedCount?.changed(); }, due: (paths) => { mainErrors.editsLeftOver(paths); } });
+    unsavedShelf = unsavedFiles;
     process.on('exit', () => unsavedFiles.flush());
     app.on('will-quit', () => unsavedFiles.flush());
     const unsavedWindows: AskWindows = new AskWindows(() => windowsWithFiles());
@@ -2058,7 +2060,7 @@ async function boot(): Promise<void> {
         },
         mainErrors: {
             deckItems: () => mainErrors.deckItems(),
-            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at), () => { lostEdits?.dismiss(); }),
+            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at), () => { lostEdits?.dismiss(); }, () => { unsavedShelf?.removeDue(); }),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
             openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {
