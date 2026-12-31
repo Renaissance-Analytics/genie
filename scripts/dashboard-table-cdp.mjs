@@ -24,7 +24,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -87,7 +87,7 @@ writeFileSync(join(runtime, 'agents.json'), JSON.stringify(AGENTS.map((a) => ({
     id: a.id, workspaceId: a.ws, provider: 'codex', name: a.name, instructions: null, threadId: null,
     createdAt: nowIso, lastUsedAt: null, mode: 'manual', accessScope: 'none',
 })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', whats_new_seen_version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version }, null, 2));
+seedSettings(genieHome, { theme: 'dark' });
 
 /** Each agent's own plan: 9 steps, 2 done, step 3 in progress, its text long enough to need the width. */
 const TARGETS = ['NOW: engine release notes for the beta line, then the changelog', 'Move the billing tables to the new schema', 'Reconcile the invoices against the ledger export', 'Prune stale pages', 'Quarantine the flaky upload test'];
@@ -291,10 +291,10 @@ try {
     const seen = JSON.parse(await ev(`window.genieTest.snapshot().then((s) => JSON.stringify({ agents: (s.agents ?? []).filter((a) => a.name !== 'genie').length }))`));
     if (seen.agents < AGENTS.length) throw new Error(`the seed was not read: ${JSON.stringify(seen)}`);
     await ev(`window.location.hash = '#genie://dashboard'; true`);
-    // Tynn #1134: the Dashboard opens on its Agents tab, beside an Activity tab, and the notice strip is not over the table.
+    // Tynn #1134: the Dashboard opens on its Agents tab, beside Activity and, since Tynn #1611, Pinned, and the notice strip is not over the table.
     await waitFor('the Dashboard tabs', `Boolean(document.querySelector('[data-dashboard-tab="agents"]') && document.querySelector('[data-dashboard-table]'))`, 15_000);
     const tabs = JSON.parse(await ev(`JSON.stringify({ tabs: [...document.querySelectorAll('[data-dashboard-tab]')].map((t) => [t.getAttribute('data-dashboard-tab'), t.getAttribute('data-selected')]), strip: Boolean(document.querySelector('[data-surface="dashboard"] [data-sound-activity], [data-surface="dashboard"] [data-cue-group]')), table: Boolean(document.querySelector('[data-dashboard-table]')) })`));
-    check('0c. the Dashboard opens on its Agents tab, with an Activity tab beside it and no notice strip over the table', JSON.stringify(tabs.tabs) === JSON.stringify([['agents', 'true'], ['activity', 'false']]) && !tabs.strip && tabs.table, tabs);
+    check('0c. the Dashboard opens on its Agents tab, with Activity and Pinned beside it and no notice strip over the table', JSON.stringify(tabs.tabs) === JSON.stringify([['agents', 'true'], ['activity', 'false'], ['pinned', 'false']]) && !tabs.strip && tabs.table, tabs);
 
     // Each agent's turn publishes ITS plan (the marker is rewritten before each prompt) and keeps streaming: twenty working
     // rows. Waited on the session, not the board: a board too narrow for Current target does not draw it (Tynn #769).

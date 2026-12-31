@@ -9,6 +9,7 @@ import { startForwarder } from '../src/main/local-forwarder.js';
 const USE = '- Use the `apply_patch` tool to edit files (NEVER try `applypatch` or `apply-patch`, only `apply_patch`): {"command":["apply_patch","*** Begin Patch\\\\n*** Update File: path/to/file.py\\\\n@@ def example():\\\\n- pass\\\\n+ return 123\\\\n*** End Patch"]}';
 const ONCE = '- Do not waste tokens by re-reading files after calling `apply_patch` on them. The tool call will fail if it didn\'t work. The same goes for making folders, deleting folders, etc.';
 const NOW = '- To change a file, use the shell tool, for example `sed -i \'s/old/new/\' file`, or write the whole file anew. There is no `apply_patch` tool. Then read the changed lines and compare them with what was asked: a command without an error may still have changed the wrong thing.';
+const ON_WINDOWS = "- To change a file, use the shell tool. It is PowerShell. Use exactly this, with your file and your words: `$f = (Resolve-Path 'file').Path; $r = [IO.StreamReader]::new($f, [Text.UTF8Encoding]::new($false, $true), $true); $t = $r.ReadToEnd(); $e = $r.CurrentEncoding; $r.Close(); [IO.File]::WriteAllText($f, $t.Replace('old', 'new'), $e)`. Do not use `Set-Content`, `Out-File` or `>` on a file that is there: they change its line ends or its encoding. There is no `apply_patch` tool. Then read the changed lines and compare them with what was asked: a command without an error may still have changed the wrong thing.";
 const text = (...lines: string[]): string => ['# How you work', ...lines, '- Be exact.'].join('\n');
 const body = (instructions: string, tools: unknown[] = [{ type: 'function', name: 'exec_command' }], input: unknown[] = []): string => JSON.stringify({ model: 'm', instructions, tools, input: [...input, { type: 'message', role: 'user', content: [{ type: 'input_text', text: USE }] }] });
 const carry = (b: string, system: NodeJS.Platform = 'linux') => { const c = carryRequest(b, 'lmstudio', system); if (!c.ok) throw new Error(c.reason); return { first: JSON.parse(c.body).input[0].content[0].text as string, last: JSON.parse(c.body).input.at(-1).content[0].text as string, note: c.note }; };
@@ -16,6 +17,10 @@ const carry = (b: string, system: NodeJS.Platform = 'linux') => { const c = carr
 describe('how a file is changed', () => {
     it('both sentences are there once and the tool is not: the model is told the way that works, and to look again', () => {
         expect(carry(body(text(USE, 'More.', ONCE)))).toEqual({ first: text(NOW, 'More.'), last: USE, note: undefined });
+    });
+
+    it('on Windows: the one command that was measured there; it keeps the line ends and the encoding of the file', () => {
+        expect(carry(body(text(USE, 'More.', ONCE)), 'win32')).toEqual({ first: text(ON_WINDOWS, 'More.'), last: USE, note: undefined });
     });
 
     it('also when they come in a later instruction', () => {
@@ -40,14 +45,14 @@ describe('how a file is changed', () => {
 
     it('instructions that never name it: nothing is said', () => { expect(carry(body('Be exact.'))).toMatchObject({ first: 'Be exact.', note: undefined }); });
 
-    it.each(['win32', 'darwin'] as const)('%s, where no words were measured: Codex writes its own, the log says it, and the person is told', (system) => {
+    it.each(['darwin'] as const)('%s, where no words were measured: Codex writes its own, the log says it, and the person is told', (system) => {
         const seen = carry(body(text(USE, ONCE)), system);
         expect(seen).toMatchObject({ first: text(USE, ONCE), last: USE });
         expect(seen.note).toContain(system);
         expect(changesUntried(system)).toBe('A model may say here that it changed a file when it did not. Look at the file.');
     });
 
-    it('measured: nothing to tell', () => { expect(changesUntried('linux')).toBeUndefined(); });
+    it.each(['linux', 'win32'] as const)('%s, measured: nothing to tell', (system) => { expect(changesUntried(system)).toBeUndefined(); });
 });
 
 it('the forwarder writes the line once for a run, without a word of the request', async () => {

@@ -13,6 +13,7 @@
  *   const remote = await g.connect();                 the viewer's window of the host, let in at the host's own screen; or
  *   const remote = await g.dial(); await g.allow();   the same in two steps: nothing answers for the person at the host
  *   g.state.grant = {...}; g.state.seconds = 5;       what the next grant says, and how long it lasts
+ *   g.host.signInCode()                              a code for a new sign-in to the stand-in Tynn, good once
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
@@ -28,7 +29,7 @@
  * STAND_IN_TAILSCALE, when a row sets it, is the program those processes run where Genie looks for tailscale.exe.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
@@ -39,7 +40,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
-import { appVersion, closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { appVersion, closeWhatsNew, seedSettings } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
@@ -55,6 +56,12 @@ export const WORKSPACE = 'sample';
 const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:issue-queue', 'genie:board', 'genie:inbox'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+/** Which Codex is chosen for a Genie of a pair. `null`: none, also when this script was itself started with one chosen (an earlier row of the same run left it). */
+export function withCodex(env, codex, stub) {
+    const { GENIE2_CODEX_BINARY: _left, ...rest } = env;
+    return codex === null ? rest : { ...rest, GENIE2_CODEX_BINARY: codex ?? stub };
+}
+
 export async function until(read, ms = 60_000, every = 300) {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -252,7 +259,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
     const state = { grant, seconds: 900, active: true, minted: 0, enrolled: new Map(), unknown: new Set() };
 
     // ── TYNN ──
-    const people = new Map();
+    const people = new Map(), codes = new Map();
     const thumbprint = (k) => createHash('sha256').update(`{"crv":"${k.crv}","kty":"${k.kty}","x":"${k.x}"}`, 'utf8').digest('base64url');
     const mint = (person, pop) => {
         state.minted += 1;
@@ -276,6 +283,14 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             const anyone = await open?.(req.method, path);
             if (anyone) return reply(anyone[0], anyone[1]);
             const auth = String(req.headers.authorization ?? '');
+            // A sign-in code (`side.signInCode()`), good once: who it is for, and the sign-in this computer keeps from now on.
+            const code = /(?:^|;)[ ]*genie_token=([A-Za-z0-9]{64})/.exec(String(req.headers.cookie ?? ''))?.[1];
+            if (path === '/api/v1/me' && auth === '' && codes.has(code)) {
+                const { person: who, pairing } = codes.get(code);
+                codes.delete(code); people.set(pairing, who);
+                return reply(200, { id: who.id, name: who.name, email: who.email, pairing_token: pairing, pairing_scopes: SCOPES });
+            }
+            if (path === '/api/v1/pairing-token' && req.method === 'DELETE' && people.delete(auth.replace(/^Bearer /, ''))) return reply(200, { revoked: true });
             // The host's own proof, not a sign-in; the stand-in does not check it (its key is what the member checks).
             if (auth.startsWith('Workstation ') && path === `/api/v1/workstations/${HOST_WORKSTATION}/relay-ticket`) return state.removed ? reply(410, { error: 'workstation_removed', message: 'This machine was removed from Tynn.' }) : reply(200, { ticket: 'ticket-1', relay_endpoint: relay.url });
             const person = people.get(auth.replace(/^Bearer /, ''));
@@ -335,16 +350,15 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         writeFileSync(join(workspace, 'project.json'), `${JSON.stringify({ name: 'sample-project' }, null, 2)}\n`);
         writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify(name === 'host' ? [{ id: WORKSPACE, path: workspace }] : []));
         writeFileSync(join(runtime, 'agents.json'), JSON.stringify((given.agents ?? []).map((a) => ({ workspaceId: WORKSPACE, provider: 'codex', instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none', ...a }))));
-        writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', remote_access: name === 'host' }));
-        seedWhatsNewSeen(genieHome, appVersion(app));
+        seedSettings(genieHome, { theme: 'dark', default_agent: 'codex', remote_access: name === 'host' }, appVersion(app));
         writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: person.id, scopes: SCOPES }), { mode: 0o600 });
         const dirs = { home, genieHome, runtime, temp, workspace };
         given.seed?.(dirs);
         const stub = given.codex ?? join(ROOT, 'scripts', 'stub-codex.mjs');
         if (given.codex !== null) chmodSync(stub, 0o755);
         const env = {
-            ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
-            ...(given.codex === null ? {} : { GENIE2_CODEX_BINARY: stub }), TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
+            ...withCodex(process.env, given.codex, stub), HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
+            TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
             PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
         };
         if (WIN) {
@@ -377,10 +391,17 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                 return me.page;
             },
             targets,
+            /** What Tynn's page shows after a sign-in: the code this side's person types, for a new sign-in of this computer. */
+            signInCode() {
+                const code = randomBytes(32).toString('hex'), n = String(codes.size + people.size).padStart(2, '0');
+                codes.set(code, { person: { ...person, side: name }, pairing: `gpk_01ARZ3NDEKTSV4RRFFQ69G5F${n}.${randomBytes(32).toString('hex')}` });
+                return code;
+            },
             log: () => { try { return readFileSync(join(genieHome, 'logs', 'genie-host.log'), 'utf8'); } catch { return ''; } },
             /** On Windows the keychain is the machine's, so an end and a start keep it; here it lives as long as the session. */
-            async restart() {
-                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); return me.start(); }
+            /** `between`: run while nothing of it is there. */
+            async restart(between = () => {}) {
+                if (WIN) { if (!(await me.end())) throw new Error(`${name}: something of it did not end`); between(); return me.start(); }
                 me.page?.close();
                 let hostPid = null;
                 try { hostPid = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
@@ -391,6 +412,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
                     await until(() => ours().length === 0, 5_000);
                 }
                 if (ours().length > 0) throw new Error(`${name}: something of it did not end`);
+                between();
                 rmSync(`${spec}.again`);
                 return me.attach();
             },

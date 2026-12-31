@@ -12,6 +12,8 @@ const ONCE = '- Do not waste tokens by re-reading files after calling `apply_pat
 /** Only where it was measured: another system has other tools. */
 const NOW: Partial<Record<NodeJS.Platform, string>> = {
     linux: '- To change a file, use the shell tool, for example `sed -i \'s/old/new/\' file`, or write the whole file anew. There is no `apply_patch` tool. Then read the changed lines and compare them with what was asked: a command without an error may still have changed the wrong thing.',
+    // Reads the file in its own encoding and writes it in that; a file that is not in Unicode is an error, and stays as it was.
+    win32: "- To change a file, use the shell tool. It is PowerShell. Use exactly this, with your file and your words: `$f = (Resolve-Path 'file').Path; $r = [IO.StreamReader]::new($f, [Text.UTF8Encoding]::new($false, $true), $true); $t = $r.ReadToEnd(); $e = $r.CurrentEncoding; $r.Close(); [IO.File]::WriteAllText($f, $t.Replace('old', 'new'), $e)`. Do not use `Set-Content`, `Out-File` or `>` on a file that is there: they change its line ends or its encoding. There is no `apply_patch` tool. Then read the changed lines and compare them with what was asked: a command without an error may still have changed the wrong thing.",
 };
 const NAME = 'apply_patch';
 

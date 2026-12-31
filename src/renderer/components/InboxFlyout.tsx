@@ -12,7 +12,13 @@ import { personLine, personText } from '../../core/person-text.js';
 import type { AskedRecord } from '../../main/attention-store.js';
 import type { InboxMessage } from '../../main/inbox-store.js';
 import type { InboxSearchResult, InboxSection, InboxThreadView } from '../features.js';
-import { formatSize, type InboxCompose } from './FeatureSurfaces.js';
+import type { AddedLater } from '../adding.js';
+import { CHOSEN_IN_DARK } from './button-tints.js';
+import { formatSize } from './FeatureSurfaces.js';
+import { HostButton, lineLost } from './HostButton.js';
+import { pressOfFeature } from '../../core/feature-press.js';
+import { refusalReason } from '../site-actions.js';
+import type { Theirs } from '../working.js';
 import { readAppSender, type AppSourceKind } from '../../core/app-inbox.js';
 
 /** An app's icon by kind (genie#1345): a site, a background process, a script key. Icons over words. */
@@ -105,6 +111,13 @@ export type QuestionState =
 /** The first question's header, once its record is read. */
 const recordHeader = (state: QuestionState | undefined): string | null => (state?.status === 'ok' ? state.record.questions[0]?.header?.trim() || null : null);
 
+/** The files that go with the message being written, as host paths. */
+export interface InboxCompose {
+    readonly attachments: readonly string[];
+    readonly onPick: (theirs: Theirs) => unknown;
+    readonly onRemove: (path: string) => void;
+}
+
 export interface InboxFlyoutViewProps {
     threads: readonly ThreadSummary[];
     peers: InboxSection['peers'];
@@ -123,7 +136,6 @@ export interface InboxFlyoutViewProps {
     /** The person's unread mail. */
     unread: number;
     error?: string | null | undefined;
-    sending?: boolean | undefined;
     draft: string;
     compose?: InboxCompose | undefined;
     onQuery: (q: string) => void;
@@ -131,9 +143,10 @@ export interface InboxFlyoutViewProps {
     onOpenThread: (key: string | null) => void;
     onLoadOlder: () => void;
     onDraft: (text: string) => void;
-    onSend: () => void;
-    onDownload: (attachmentId: string, name: string) => void;
-    onMarkAllRead: () => void;
+    /** These answer why not, or fail: their buttons say it (HostButton.tsx). */
+    onSend: () => unknown;
+    onDownload: (attachmentId: string, name: string) => unknown;
+    onMarkAllRead: () => unknown;
     onDelete: (key: string) => void;
     onClose: () => void;
     /** Agent id → its workspace's colour (genie#1300), drawn beside its name on a thread. Absent = none. */
@@ -144,14 +157,14 @@ export interface InboxFlyoutViewProps {
     /** A `Load older` is on its way. */
     loadingOlder?: boolean | undefined;
     /** Back to the newest page (the buffer's newest end was trimmed, or the thread was opened at a search hit). */
-    onBackToNewest?: (() => void) | undefined;
+    onBackToNewest?: (() => unknown) | undefined;
     /** The open thread's search as typed; non-empty = the results show instead of the thread. */
     threadQuery?: string | undefined;
     onThreadQuery?: ((query: string) => void) | undefined;
     search?: ThreadSearchState | null | undefined;
     onRetrySearch?: (() => void) | undefined;
     /** A search hit pressed: show it in its thread. */
-    onJump?: ((hit: InboxMessage) => void) | undefined;
+    onJump?: ((hit: InboxMessage) => unknown) | undefined;
     /** Question id → its expand's state. */
     questions?: Readonly<Record<string, QuestionState>> | undefined;
     /** The question ids open. */
@@ -251,6 +264,23 @@ function questionPanel(id: string, state: QuestionState | undefined, onRetry: ((
     );
 }
 
+/** Whose thread it is: the agent of a direct one, both of the others. */
+const namesOf = (t: ThreadSummary): readonly string[] => (t.withHuman ? [t.a === HUMAN ? t.bName : t.aName] : [t.aName, t.bName]);
+/** A thread's name on one line, whole in its tooltip. Of two names each is cut by itself: a short one keeps its width, the long one has the rest, and the arrow is always there. */
+function ThreadName({ names, className }: { names: readonly string[]; className: string }) {
+    const [first, second] = names;
+    if (second === undefined) return <span data-thread-name="" title={first} className={`min-w-0 max-w-full truncate ${className}`}>{first}</span>;
+    return (
+        <span data-thread-name="" title={`${first} ⇄ ${second}`} className={`grid min-w-0 max-w-full grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)] ${className}`}>
+            <span className="truncate">{first}</span><span className="whitespace-pre">{' ⇄ '}</span><span className="truncate">{second}</span>
+        </span>
+    );
+}
+/** What can be pressed in the inbox's own bars looks like it: a bare word or icon does not (Tynn #1646). */
+const EDGE = 'border border-[var(--border-2)]';
+const CHOSEN = `border border-[var(--violet-400)] bg-[var(--violet-500)]/15 dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}`;
+const THREAD_PRESS = pressOfFeature({ kind: 'inbox.thread', limit: THREAD_PAGE });
+
 /** Hook-free: everything on screen comes in as props, so a test can render and press it. */
 export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const agentColors = p.agentColors ?? {};
@@ -260,7 +290,8 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const [a, b] = p.openKey ? (p.openKey.split('|') as [string, string]) : ['', ''];
     const withHuman = p.openKey !== null && (a === HUMAN || b === HUMAN);
     const nameOf = (id: string): string => (id === HUMAN ? 'you' : summary ? (id === summary.a ? summary.aName : summary.bName) : p.peers.find((x) => x.agentId === id)?.name ?? UNNAMED_AGENT);
-    const agentOfThread = p.openKey ? otherOf(a, b) : null;
+    const agentOfThread = p.openKey ? otherOf(a, b) : null, threadNames = withHuman ? [nameOf(agentOfThread!)] : [nameOf(a), nameOf(b)];
+    const sendsTo = p.peers.find((x) => x.agentId === agentOfThread)?.address ?? agentOfThread ?? '';
     const reachable = p.peers.filter((x) => x.reachable && x.agentId);
     const order: ThreadOrder = p.order ?? 'newest';
     const threadQuery = p.threadQuery ?? '';
@@ -269,10 +300,10 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
     const messages = p.thread ? inViewOrder(p.thread.messages, order) : [];
 
     const loadOlder = p.thread?.more ? (
-        <Button type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'chevrons-down' : 'chevrons-up'} data-action="inbox-load-older" loading={p.loadingOlder === true} disabled={p.loadingOlder === true} onClick={p.onLoadOlder} className="self-center">Load older</Button>
+        <Button type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'chevrons-down' : 'chevrons-up'} data-action="inbox-load-older" loading={p.loadingOlder === true} disabled={p.loadingOlder === true} onClick={p.onLoadOlder} className={`${EDGE} self-center`}>Load older</Button>
     ) : null;
     const backToNewest = p.thread?.newer ? (
-        <Button type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'arrow-up-to-line' : 'arrow-down-to-line'} data-action="inbox-back-to-newest" onClick={p.onBackToNewest} className="self-center">Newest</Button>
+        <HostButton {...THREAD_PRESS} during={`newest ${p.thread.key}`} run={() => p.onBackToNewest?.()} type="button" size="xs" variant="ghost" icon={order === 'newest' ? 'arrow-up-to-line' : 'arrow-down-to-line'} data-action="inbox-back-to-newest" className={`${EDGE} self-center`}>Newest</HostButton>
     ) : null;
 
     const card = (m: InboxMessage): ReactNode => {
@@ -288,8 +319,8 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 data-focus={p.thread?.focus === m.id ? 'true' : undefined}
                 className={`flex flex-col gap-1 rounded-lg border px-3 py-2 ${p.thread?.focus === m.id ? 'border-[var(--accent)] bg-[var(--accent)]/5' : 'border-[var(--border-1)]'}`}
             >
-                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
-                    <span className="text-[var(--violet-400)]">{`${nameOf(m.from)} → ${nameOf(m.to)}`}</span>
+                <div className="flex flex-wrap items-center gap-x-2 font-mono text-[11px] text-[var(--fg-3)]">
+                    <span className="min-w-0 break-words text-[var(--violet-400)]">{`${nameOf(m.from)} → ${nameOf(m.to)}`}</span>
                     <span>{ago(Date.parse(m.sentAt), p.now)}</span>
                     {m.to !== HUMAN && m.readAt === null ? <span data-message-waiting="" className="text-[var(--warning)]">not collected yet</span> : null}
                     {m.to !== HUMAN && m.readAt !== null ? <span className="text-[var(--fg-4)]">{`read ${ago(Date.parse(m.readAt), p.now)} ago`}</span> : null}
@@ -318,6 +349,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                 variant="ghost"
                                 icon="message-circle-question"
                                 iconTrailing={open ? 'chevron-up' : 'chevron-down'}
+                                data-action="inbox-question"
                                 data-question-ref={ref.id}
                                 title={`${open ? 'Hide' : 'Show'} the questions asked`}
                                 aria-expanded={open}
@@ -337,9 +369,9 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 {m.attachments.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                         {m.attachments.map((att) => (
-                            <Button key={att.id} type="button" size="xs" variant="ghost" icon="paperclip" iconTrailing="download" data-inbox-attachment={att.id} title={`Download ${att.name}`} onClick={() => p.onDownload(att.id, att.name)}>
+                            <HostButton key={att.id} {...pressOfFeature({ kind: 'inbox.attachment', attachmentId: att.id })} run={() => p.onDownload(att.id, att.name)} type="button" size="xs" variant="ghost" icon="paperclip" iconTrailing="download" data-inbox-attachment={att.id} title={`Download ${att.name}`} className={EDGE}>
                                 {`${att.name} · ${formatSize(att.size)}`}
-                            </Button>
+                            </HostButton>
                         ))}
                     </div>
                 ) : null}
@@ -381,14 +413,17 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                     {s.total > s.hits.length ? `${s.total} · newest ${s.hits.length}` : `${s.total}`}
                 </div>
                 {hits.map((m) => (
-                    <Button
+                    <HostButton
                         key={m.id}
+                        {...THREAD_PRESS}
+                        during={m.id}
+                        run={() => p.onJump?.(m)}
                         type="button"
                         variant="ghost"
                         data-inbox-search-hit={m.id}
                         title="Show it in the thread"
-                        onClick={() => p.onJump?.(m)}
-                        className="w-full flex-col items-stretch justify-start rounded-lg border border-[var(--border-1)] px-3 py-2 text-left hover:bg-[var(--bg-2)]"
+                        // At work it is as high as before: the spinner lies in its corner, and the hits below stay where they are.
+                        className="relative w-full flex-col items-stretch justify-start rounded-lg border border-[var(--border-1)] px-3 py-2 text-left hover:bg-[var(--bg-2)] [&>.animate-spin]:absolute [&>.animate-spin]:right-3 [&>.animate-spin]:top-2"
                         labelClassName="flex w-full flex-col gap-1 whitespace-normal"
                     >
                         <span className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
@@ -396,32 +431,32 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                             <span>{ago(Date.parse(m.sentAt), p.now)}</span>
                         </span>
                         <span className="break-words text-[13px] font-normal text-[var(--fg-2)]">{marked(searchSnippet(personLine(m.text), s.query, 90), s.query)}</span>
-                    </Button>
+                    </HostButton>
                 ))}
             </>
         );
     };
 
     return (
-        <div data-inbox-flyout="" className="flex h-full min-h-0 flex-col">
+        <div data-inbox-flyout="" className="@container flex h-full min-h-0 flex-col">
             <Drawer.Header>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Icon name="mail" size="sm" />
                     <span className="text-[14px] font-semibold">AgentInbox</span>
                     {p.unread > 0 ? <Badge data-inbox-unread={p.unread} color="amber" variant="soft" size="sm">{`${p.unread} unread`}</Badge> : null}
                     {p.uncollected > 0 ? <Badge data-inbox-uncollected={p.uncollected} color="violet" variant="soft" size="sm">{`${p.uncollected} waiting for agents`}</Badge> : null}
                     <span className="ml-auto" />
-                    {p.unread > 0 ? <Button type="button" size="sm" variant="ghost" data-action="inbox-mark-all-read" onClick={p.onMarkAllRead}>Mark all read</Button> : null}
+                    {p.unread > 0 ? <HostButton {...pressOfFeature({ kind: 'inbox.markAllRead' })} run={() => p.onMarkAllRead()} type="button" size="sm" variant="ghost" data-action="inbox-mark-all-read" className={EDGE}>Mark all read</HostButton> : null}
                 </div>
             </Drawer.Header>
             <div className="flex min-h-0 flex-1">
-                {/* THE THREADS: search, filters, newest activity first. */}
-                <div data-inbox-threads="" className="flex w-[340px] min-w-[260px] shrink-0 flex-col border-r border-[var(--border-1)]">
+                {/* THE THREADS: search, filters, newest activity first. A narrow flyout shows them or the open thread, a wide one both (Tynn #1646). */}
+                <div data-inbox-threads="" className={`${p.openKey === null ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col border-[var(--border-1)] @[740px]:flex @[740px]:w-[340px] @[740px]:flex-none @[740px]:border-r`}>
                     <div className="flex flex-col gap-2 border-b border-[var(--border-1)] p-3">
                         <Input data-inbox-search="" value={p.query} placeholder="Search names and messages…" onValueChange={p.onQuery} aria-label="Search the AgentInbox" />
                         <div className="flex flex-wrap gap-1">
                             {THREAD_FILTERS.map((f) => (
-                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)}>
+                                <Button key={f} type="button" size="xs" variant={p.filter === f ? 'default' : 'ghost'} data-inbox-filter={f} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)} className={p.filter === f ? CHOSEN : EDGE}>
                                     {`${FILTER_LABEL[f]} ${counts[f]}`}
                                 </Button>
                             ))}
@@ -456,13 +491,13 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                     <span className="flex items-center gap-2 text-[13px]">
                                         {/* Each agent's workspace colour beside its name (genie#1300): whose thread this is. */}
                                         {(t.withHuman ? [t.a === HUMAN ? t.b : t.a] : [t.a, t.b]).map((id) => (readAppSender(id) ? <AppMark key={id} id={id} /> : <WorkspaceSwatch key={id} color={agentColors[id]} />))}
-                                        <span className={t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}>{t.withHuman ? (t.a === HUMAN ? t.bName : t.aName) : `${t.aName} ⇄ ${t.bName}`}</span>
-                                        {t.withHuman || readAppSender(t.a) || readAppSender(t.b) ? null : <span data-thread-lock="" className="inline-flex"><Icon name="lock" size="xs" className="text-[var(--fg-4)]" /></span>}
+                                        <ThreadName names={namesOf(t)} className={t.unread > 0 ? 'font-semibold text-[var(--fg-1)]' : 'text-[var(--fg-2)]'} />
+                                        {t.withHuman || readAppSender(t.a) || readAppSender(t.b) ? null : <span data-thread-lock="" className="inline-flex shrink-0"><Icon name="lock" size="xs" className="text-[var(--fg-4)]" /></span>}
                                         {t.attachments > 0 ? <Icon name="paperclip" size="xs" className="text-[var(--fg-4)]" /> : null}
-                                        <span className="ml-auto font-mono text-[11px] text-[var(--fg-4)]">{Number.isNaN(t.lastAt) ? '' : ago(t.lastAt, p.now)}</span>
+                                        <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--fg-4)]">{Number.isNaN(t.lastAt) ? '' : ago(t.lastAt, p.now)}</span>
                                     </span>
                                     <span className="truncate text-[12px] text-[var(--fg-3)]">{`${t.lastFrom}: ${personLine(t.lastPreview)}`}</span>
-                                    <span className="flex items-center gap-2 font-mono text-[11px]">
+                                    <span className="flex flex-wrap items-center gap-x-2 font-mono text-[11px]">
                                         {t.unread > 0 ? <span data-thread-unread={t.unread} className="text-[var(--warning)]">{`${t.unread} unread`}</span> : null}
                                         {t.waiting ? <span data-thread-waiting={t.waiting.count} className="text-[var(--violet-400)]">{`waiting on ${t.waiting.agent} · ${ago(t.waiting.since, p.now)}`}</span> : null}
                                     </span>
@@ -473,40 +508,45 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                 </div>
 
                 {/* THE OPEN THREAD. */}
-                <div data-inbox-thread-pane="" className="flex min-w-0 flex-1 flex-col">
+                <div data-inbox-thread-pane="" className={`${p.openKey === null ? 'hidden' : 'flex'} min-w-0 flex-1 flex-col @[740px]:flex`}>
                     {p.openKey === null ? (
                         <div className="m-auto max-w-[360px] text-center text-[13px] text-[var(--fg-3)]">Pick a thread, or start one with New message.</div>
                     ) : (
                         <>
-                            <div className="flex items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
-                                <span className="text-[13px] font-semibold">{withHuman ? nameOf(agentOfThread!) : `${nameOf(a)} ⇄ ${nameOf(b)}`}</span>
-                                <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
-                                {summary?.waiting ? <span className="font-mono text-[11px] text-[var(--violet-400)]">{`${summary.waiting.count} not collected by ${summary.waiting.agent} · ${ago(summary.waiting.since, p.now)}`}</span> : null}
-                                <span className="ml-auto" />
-                                <div className="w-[200px]">
-                                    <Input
-                                        data-inbox-thread-search=""
-                                        type="search"
-                                        size="sm"
-                                        value={threadQuery}
-                                        placeholder="Search…"
-                                        aria-label="Search this thread"
-                                        leading={<Icon name="search" size="xs" />}
-                                        onValueChange={(v: string) => p.onThreadQuery?.(v)}
-                                    />
+                            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
+                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className={`${EDGE} @[740px]:hidden`} />
+                                <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-2">
+                                    <ThreadName names={threadNames} className="text-[13px] font-semibold" />
+                                    <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
+                                    {summary?.waiting ? <span className="font-mono text-[11px] text-[var(--violet-400)]">{`${summary.waiting.count} not collected by ${summary.waiting.agent} · ${ago(summary.waiting.since, p.now)}`}</span> : null}
                                 </div>
-                                <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="ghost"
-                                    icon={ORDER_ICON[order]}
-                                    data-action="inbox-sort"
-                                    data-order={order}
-                                    aria-label={ORDER_LABEL[order]}
-                                    title={`${ORDER_LABEL[order]} · press for ${ORDER_LABEL[order === 'newest' ? 'oldest' : 'newest'].toLowerCase()}`}
-                                    onClick={() => p.onOrder?.(order === 'newest' ? 'oldest' : 'newest')}
-                                />
-                                {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)}>Delete thread</Button> : null}
+                                <div className="flex grow items-center gap-2 @[740px]:grow-0">
+                                    <div className="min-w-0 flex-1 @[740px]:w-[200px] @[740px]:flex-none">
+                                        <Input
+                                            data-inbox-thread-search=""
+                                            type="search"
+                                            size="sm"
+                                            value={threadQuery}
+                                            placeholder="Search…"
+                                            aria-label="Search this thread"
+                                            leading={<Icon name="search" size="xs" />}
+                                            onValueChange={(v: string) => p.onThreadQuery?.(v)}
+                                        />
+                                    </div>
+                                    <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="ghost"
+                                        icon={ORDER_ICON[order]}
+                                        data-action="inbox-sort"
+                                        data-order={order}
+                                        aria-label={ORDER_LABEL[order]}
+                                        title={`${ORDER_LABEL[order]} · press for ${ORDER_LABEL[order === 'newest' ? 'oldest' : 'newest'].toLowerCase()}`}
+                                        onClick={() => p.onOrder?.(order === 'newest' ? 'oldest' : 'newest')}
+                                        className={EDGE}
+                                    />
+                                    {summary ? <Button type="button" size="xs" variant="ghost" icon="trash-2" data-action="inbox-delete-thread" title="Delete thread" onClick={() => p.onDelete(summary.key)} className={EDGE}>Delete thread</Button> : null}
+                                </div>
                             </div>
                             <div ref={p.scrollRef} data-inbox-messages="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 [overflow-anchor:none]">
                                 {searching ? results() : (
@@ -526,7 +566,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                         <div className="flex flex-wrap gap-1">
                                             {p.compose.attachments.map((path) => {
                                                 const base = path.split(/[\\/]/).pop() ?? path;
-                                                return <Button key={path} type="button" size="xs" variant="ghost" iconTrailing="x" data-attached={base} aria-label={`remove ${base}`} onClick={() => p.compose!.onRemove(path)}>{base}</Button>;
+                                                return <Button key={path} type="button" size="xs" variant="ghost" iconTrailing="x" data-action="inbox-remove-file" data-attached={base} aria-label={`remove ${base}`} onClick={() => p.compose!.onRemove(path)} className={EDGE}>{base}</Button>;
                                             })}
                                         </div>
                                     ) : null}
@@ -535,22 +575,21 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                                             // The person's send key, as in every composer (Tynn issue #697); the other key is the textarea's own new line.
                                             if (composerKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, sendKeyNow()) !== 'send') return;
                                             e.preventDefault();
-                                            if (p.sending !== true && p.draft.trim() !== '') p.onSend();
+                                            // The key is a press of Send: one piece of work, however it is asked.
+                                            e.currentTarget.closest('[data-inbox-composer]')?.querySelector<HTMLButtonElement>('[data-action="inbox-send"]')?.click();
                                         }} />
                                     <div className="flex items-center gap-2">
-                                        {p.compose ? <Button type="button" size="sm" variant="ghost" icon="paperclip" data-action="attach-files" onClick={p.compose.onPick}>Attach…</Button> : null}
+                                        {p.compose ? <HostButton action="inbox.attach" of={p.openKey} run={(theirs) => p.compose!.onPick(theirs)} type="button" size="sm" variant="ghost" icon="paperclip" data-action="attach-files" className={EDGE}>Attach…</HostButton> : null}
                                         <span className="ml-auto" />
-                                        <Button type="button" size="sm" data-action="inbox-send" disabled={p.sending === true || p.draft.trim() === ''} onClick={p.onSend}>{p.sending ? 'Sending…' : 'Send'}</Button>
+                                        <HostButton {...pressOfFeature({ kind: 'inbox.send', to: sendsTo, text: '' })} run={() => p.onSend()} busyWords="Sending…" type="button" size="sm" data-action="inbox-send" disabled={p.draft.trim() === ''}>Send</HostButton>
                                     </div>
                                 </div>
                             ) : (
-                                <div data-inbox-readonly="" className="flex items-center gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
-                                    <Icon name="lock" size="xs" />
-                                    <span>Agent-to-agent thread · read-only. You are observing.</span>
-                                    <span className="ml-auto" />
-                                    {[a, b].map((id) => (
-                                        <Button key={id} type="button" size="xs" variant="ghost" data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
-                                    ))}
+                                <div data-inbox-readonly="" className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-1)] px-4 py-2 text-[12px] text-[var(--fg-3)]">
+                                    <span className="flex items-center gap-2"><Icon name="lock" size="xs" /><span>Agent-to-agent thread · read-only. You are observing.</span></span>
+                                    <span className="flex flex-wrap items-center gap-2">{[a, b].map((id) => (
+                                        <Button key={id} type="button" size="xs" variant="ghost" className={EDGE} data-action="inbox-message-agent" data-agent={id} onClick={() => p.onOpenThread(pairKey(HUMAN, id))}>{`Message ${nameOf(id)}`}</Button>
+                                    ))}</span>
                                 </div>
                             )}
                         </>
@@ -565,7 +604,10 @@ export interface InboxFlyoutProps {
     /** The route's `inbox=` value (`''`, a thread key, or a message id); `null` = closed. */
     value: string | null;
     inbox: InboxSection | null;
-    compose?: InboxCompose | undefined;
+    /** The host's file picker (§6.4); absent = no Attach button. */
+    pickFiles?: (() => Promise<string[]>) | undefined;
+    /** Says in the window what came too late to be said at its button. */
+    onLater?: ((said: AddedLater) => void) | undefined;
     /** Ask main for a window of a thread (the `inbox.thread` action's answer). */
     loadThread: (req: { key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number }) => Promise<InboxThreadView | null>;
     /** Search one thread's stored mail host-side (the `inbox.search` action's answer). */
@@ -576,11 +618,21 @@ export interface InboxFlyoutProps {
     send: (to: string, text: string, attachments: readonly string[]) => Promise<void>;
     /** An attachment's bytes (the `inbox.attachment` action's answer). */
     attachment: (attachmentId: string) => Promise<{ name: string; base64: string } | null>;
-    markAllRead: () => void;
-    deleteThread: (key: string) => void;
+    /** These answer why not. */
+    markAllRead: () => unknown;
+    deleteThread: (key: string) => unknown;
     /** Move the flyout: another thread (`key`), back to the list (`''`), or closed (`null`). */
     onNavigate: (value: string | null) => void;
 }
+
+/** The reason of an answer that says no; `null` for any other. */
+const noOf = (answer: unknown): string | null => (answer !== null && typeof answer === 'object' && 'ok' in answer && answer.ok === false ? ('reason' in answer && typeof answer.reason === 'string' ? answer.reason : 'Nothing said why.') : null);
+/** What was typed after a message went: its own words are gone from the box, and the rest stays. Words changed meanwhile stay as they are. */
+export function afterSent(now: string, sent: string): string {
+    const rest = now.slice(sent.length);
+    return now.startsWith(sent) && (rest.trimStart() !== rest || sent.trimEnd() !== sent || rest === '') ? rest.trimStart() : now;
+}
+const NO_FILES: readonly string[] = [];
 
 /** The thread on screen: the buffer (oldest first) and what lies beyond either end of it. */
 interface ThreadWin {
@@ -599,7 +651,7 @@ const SEARCH_REST_MS = 250;
 const LIVE_LIMIT = THREAD_BUFFER * 4;
 
 /** The flyout with its state: search, filter, the open thread (re-read when its summary moves — a push, never a poll). */
-export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, loadQuestion, send, attachment, markAllRead, deleteThread, onNavigate }: InboxFlyoutProps) {
+export function InboxFlyout({ value, inbox, pickFiles, onLater, loadThread, searchThread, loadQuestion, send, attachment, markAllRead, deleteThread, onNavigate }: InboxFlyoutProps) {
     const colors = useContext(WorkspaceColorsContext);
     const [query, setQuery] = useState('');
     const [filter, setFilter] = useState<ThreadFilter>('all');
@@ -607,8 +659,9 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
     const [loading, setLoading] = useState(false);
     const [loadingOlder, setLoadingOlder] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [draft, setDraft] = useState('');
-    const [sending, setSending] = useState(false);
+    // Each thread's own words and files, kept while another one is open: a message that is out is still in its box until it is sent.
+    const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+    const [files, setFiles] = useState<Readonly<Record<string, readonly string[]>>>({});
     const [now, setNow] = useState(() => Date.now());
     const [order, setOrder] = useState<ThreadOrder>('newest');
     const [threadQuery, setThreadQuery] = useState('');
@@ -618,6 +671,7 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
     const [expandedQuestions, setExpandedQuestions] = useState<readonly string[]>([]);
     /** The thread whose Delete is being confirmed (Genie 1 asked first, too). */
     const [confirming, setConfirming] = useState<string | null>(null);
+    const [deleting, setDeleting] = useState<readonly string[]>([]);
     const scroller = useRef<HTMLDivElement | null>(null);
     /** Why the list is about to change and where the scroller was: the scroll rule's input (core/inbox-view.ts). */
     const pendingScroll = useRef<{ cause: 'live' | 'older' | 'reset' | 'jump'; prevTop: number; prevHeight: number } | null>(null);
@@ -627,11 +681,18 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
     const refreshes = useRef({ asked: 0, came: 0 });
     /** The thread summary's stamp at the last load or refresh. */
     const seenStamp = useRef('');
+    /** Another part of the thread is asked for by a button: the last one pressed is the one that shows. */
+    const jumps = useRef(0);
+    const [shown, setShown] = useState(0);
 
     const target = value === null ? null : inboxTarget(value);
     const threads = inbox?.threads ?? [];
     // The open thread's key: the route's, or — opened on a message — the one main answered with.
     const openKey = target?.kind === 'thread' ? target.key : target?.kind === 'message' ? win?.key ?? null : null;
+    /** What is on screen when an answer comes. */
+    const here = useRef({ key: openKey, confirming });
+    here.current = { key: openKey, confirming: value === null ? null : confirming };
+    const draft = openKey ? drafts[openKey] ?? '' : '', attached = openKey ? files[openKey] ?? NO_FILES : NO_FILES;
     const summary = openKey ? threads.find((t) => t.key === openKey) ?? null : null;
     // What makes the open thread worth reading again: new mail in it, or its read state moving (both arrive as a push).
     const stamp = summary ? `${summary.lastSeq}:${summary.unread}:${summary.waiting?.count ?? 0}:${summary.count}` : '';
@@ -656,6 +717,24 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
             })
             .catch((e: unknown) => { if (mine === epoch.current) { setWin(null); setError((e as Error).message); } })
             .finally(() => { if (mine === epoch.current) setLoading(false); });
+    };
+
+    /** The same thread somewhere else: what is on screen stays until that is there. */
+    const show = async (key: string, req: { fromSeq?: number }, focus: string | null, cause: 'reset' | 'jump', then?: () => void): Promise<unknown> => {
+        const at = epoch.current, mine = ++jumps.current;
+        const t = await loadThread({ key, ...req, limit: THREAD_PAGE });
+        if (at !== epoch.current || mine !== jumps.current) return undefined;
+        if (!t) return { ok: false, reason: 'It could not be shown. Try again.' };
+        epoch.current += 1;
+        remember(cause);
+        setNow(Date.now());
+        setWin({ key: t.key, messages: t.messages, more: t.more, newer: t.newer === true, focus: focus ?? t.focus });
+        setError(null);
+        then?.();
+        // What came while it was asked for is read again: its own refresh was about the part that is gone now.
+        seenStamp.current = '';
+        setShown((n) => n + 1);
+        return undefined;
     };
 
     // Opening a thread (or a message in one): a fresh load. And once the mail that could not be opened is.
@@ -692,10 +771,22 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                 });
             })
             .catch((e: unknown) => { if (!late()) setError((e as Error).message); });
-    }, [stamp, win?.key, openKey, loading]);
+    }, [stamp, win?.key, openKey, loading, shown]);
 
-    // A different thread starts with an empty composer and no search.
-    useEffect(() => { setDraft(''); setError(null); setThreadQuery(''); setSearch(null); }, [openKey]);
+    // The keyboard goes on where it was when a narrow flyout changes between the two (Tynn #1646): what had it is not on screen any more.
+    const before = useRef(openKey);
+    useEffect(() => {
+        const left = before.current, at = document.activeElement, flyout = document.querySelector('[data-inbox-flyout]');
+        before.current = openKey;
+        if (left === openKey || (at !== null && at !== document.body && at.getClientRects().length > 0)) return;
+        const to = openKey === null ? [...(flyout?.querySelectorAll('[data-inbox-thread]') ?? [])].find((row) => row.getAttribute('data-inbox-thread') === left) : flyout?.querySelector('[data-inbox-back]');
+        if (to instanceof HTMLElement) to.focus({ preventScroll: true });
+    }, [openKey]);
+
+    // A different thread starts without a search; its words are its own.
+    useEffect(() => { setError(null); setThreadQuery(''); setSearch(null); }, [openKey]);
+
+    useEffect(() => { if (value === null) setConfirming(null); }, [value]);
 
     // THE THREAD SEARCH: asked host-side once typing rests; progress shows at once.
     useEffect(() => {
@@ -771,16 +862,65 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
         const [x, y] = key.split('|');
         return x === HUMAN ? y ?? null : y === HUMAN ? x ?? null : null;
     };
-    const onSend = (): void => {
-        if (!openKey) return;
-        const agentId = agentOf(openKey);
+    /**
+     * Its button says why not while it is on screen; afterwards the window does, until that is closed. A line that was lost is no
+     * answer, never a no.
+     */
+    const asked = async (onScreen: () => boolean, ask: () => unknown, no: string, unanswered: { readonly title: string; readonly body: string }): Promise<unknown> => {
+        let reason: string;
+        try {
+            const answer = await ask(), why = noOf(answer);
+            if (why === null || onScreen()) return answer;
+            reason = why;
+        } catch (failure) {
+            if (onScreen()) throw failure;
+            reason = refusalReason(failure);
+        }
+        onLater?.({ ...(lineLost(new Error(reason)) ? unanswered : { title: no, body: reason }), stays: true });
+        return undefined;
+    };
+    const onSend = (): unknown => {
+        if (!openKey) return undefined;
+        const key = openKey, agentId = agentOf(key), words = draft, sent = attached;
         const peer = inbox?.peers.find((x) => x.agentId === agentId);
-        if (!peer) { setError('That agent is not on this workstation any more; it cannot be written to.'); return; }
-        setSending(true);
-        void send(peer.address, draft.trim(), compose?.attachments ?? [])
-            .then(() => { setDraft(''); setError(null); compose?.onClear?.(); })
-            .catch((e: unknown) => setError((e as Error).message))
-            .finally(() => setSending(false));
+        if (!peer) return { ok: false, reason: 'That agent is not on this workstation any more; it cannot be written to.' };
+        return asked(() => here.current.key === key, async () => {
+            await send(peer.address, words.trim(), sent);
+            setDrafts((all) => ({ ...all, [key]: afterSent(all[key] ?? '', words) }));
+            setFiles((all) => ({ ...all, [key]: (all[key] ?? []).filter((path) => !sent.includes(path)) }));
+        }, `Your message to ${peer.name} was not sent`, { title: `No answer about your message to ${peer.name}`, body: 'It may have been sent. Look in the thread before you send it again.' });
+    };
+    const onDownload = (id: string, name: string): unknown => {
+        // In a narrow window this is one line that is cut at its end: a file's name may be long, so what went wrong comes first.
+        const key = openKey, title = `Not saved: ${name}`;
+        return asked(() => here.current.key === key, async () => {
+            const got = await attachment(id);
+            if (!got) return { ok: false, reason: 'That file is not there any more.' };
+            saveBytes(got.name || name, [bytesOf(got.base64)]);
+            return undefined;
+        }, title, { title, body: 'No answer came. Ask for it again.' });
+    };
+    const pick = pickFiles;
+    const compose: InboxCompose | undefined = pick && openKey ? {
+        attachments: attached,
+        onPick: (theirs) => asked(() => here.current.key === openKey, async () => {
+            const paths = await theirs(pick());
+            setFiles((all) => ({ ...all, [openKey]: [...new Set([...(all[openKey] ?? []), ...paths])] }));
+        }, 'The files were not attached', { title: 'The files were not attached', body: 'No answer came. Pick them again.' }),
+        onRemove: (path) => setFiles((all) => ({ ...all, [openKey]: (all[openKey] ?? []).filter((p) => p !== path) })),
+    } : undefined;
+    const onSure = async (key: string): Promise<unknown> => {
+        const t = threads.find((x) => x.key === key), whose = !t ? 'The thread' : t.withHuman ? `The thread with ${t.a === HUMAN ? t.bName : t.aName}` : `The thread of ${t.aName} and ${t.bName}`;
+        setDeleting((all) => [...all, key]);
+        try {
+            return await asked(() => here.current.confirming === key, async () => {
+                const answer = await deleteThread(key);
+                if (noOf(answer) !== null) return answer;
+                setConfirming((now) => (now === key ? null : now));
+                if (here.current.key === key) onNavigate('');
+                return answer;
+            }, `${whose} was not deleted`, { title: 'No answer about a deleted thread', body: `${whose} may be deleted. Look in the list before you try again.` });
+        } finally { setDeleting((all) => all.filter((k) => k !== key)); }
     };
     const shownWin = openKey && win?.key === openKey ? win : null;
     /*
@@ -806,28 +946,27 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                 uncollected={inbox?.uncollected ?? 0}
                 unread={inbox?.unread.length ?? 0}
                 error={error}
-                sending={sending}
                 draft={draft}
                 compose={compose}
                 onQuery={setQuery}
                 onFilter={setFilter}
                 onOpenThread={(key) => onNavigate(key ?? '')}
                 onLoadOlder={onLoadOlder}
-                onDraft={setDraft}
+                onDraft={(words) => { if (openKey) setDrafts((all) => ({ ...all, [openKey]: words })); }}
                 onSend={onSend}
-                onDownload={(id, name) => { void attachment(id).then((a) => { if (a) saveBytes(a.name || name, [bytesOf(a.base64)]); }).catch((e: unknown) => setError((e as Error).message)); }}
+                onDownload={onDownload}
                 onMarkAllRead={markAllRead}
                 onDelete={setConfirming}
                 onClose={() => onNavigate(null)}
                 order={order}
                 onOrder={setOrder}
                 loadingOlder={loadingOlder}
-                onBackToNewest={() => { if (openKey) fresh({ key: openKey }, null, 'reset'); }}
+                onBackToNewest={() => (openKey ? show(openKey, {}, null, 'reset') : undefined)}
                 threadQuery={threadQuery}
                 onThreadQuery={setThreadQuery}
                 search={search}
                 onRetrySearch={() => setSearchNonce((n) => n + 1)}
-                onJump={(hit) => { if (!openKey) return; setThreadQuery(''); fresh({ key: openKey, fromSeq: hit.seq }, hit.id, 'jump'); }}
+                onJump={(hit) => (openKey ? show(openKey, { fromSeq: hit.seq }, hit.id, 'jump', () => setThreadQuery('')) : undefined)}
                 questions={questions}
                 expandedQuestions={expandedQuestions}
                 onToggleQuestion={onToggleQuestion}
@@ -841,8 +980,8 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                         <div data-inbox-confirm-delete={confirming} className="flex flex-col gap-3 text-sm">
                             <p>Its messages are removed from the AgentInbox — for you and for the agents in it. Mail an agent has not collected yet goes too.</p>
                             <div className="flex justify-end gap-2">
-                                <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
-                                <Button type="button" size="sm" color="red" data-action="inbox-confirm-delete" onClick={() => { deleteThread(confirming); setConfirming(null); onNavigate(''); }}>Delete thread</Button>
+                                <Button type="button" size="sm" variant="ghost" data-action="inbox-cancel-delete" onClick={() => setConfirming(null)}>{deleting.includes(confirming) ? 'Close' : 'Cancel'}</Button>
+                                <HostButton {...pressOfFeature({ kind: 'inbox.deleteThread', key: confirming })} run={() => onSure(confirming)} type="button" size="sm" color="red" data-action="inbox-confirm-delete">Delete thread</HostButton>
                             </div>
                         </div>
                     </Modal.Body>

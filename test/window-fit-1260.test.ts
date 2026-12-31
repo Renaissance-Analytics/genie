@@ -56,6 +56,10 @@ describe('one row too large for a frame', () => {
         expect(size(fitted)).toBeLessThan(FRAME / 4);
         expect(JSON.stringify(fitted)).toContain('too large to show here');
     });
+    it('more of a thought is still that', () => {
+        const event = { kind: 'think', text: big, tokens: null, joins: true };
+        expect(fitRow({ id: 'r1', event }, FRAME).event).toMatchObject({ kind: 'think', joins: true });
+    });
     it('CONTROL: a row that fits is itself', () => {
         const small = { id: 'r1', event: { kind: 'message', text: 'hello' } };
         expect(fitRow(small, FRAME)).toBe(small);

@@ -10,8 +10,9 @@ import type { IwItem } from './issue-watch.js';
  * is LISTED: its Activity row says what it is, which agent has it, and that it is still open. No toast, no count.
  *
  * It ASKS THE PERSON (a toast of Genie's own, counted in Needs you: Tynn #1068) only while {@link securityAskReason} has a
- * reason: it is a leaked secret; an agent says it needs the person; no agent could be handed it; or it is still open a day
- * after it arrived. Several asking at once are ONE notice with a list ({@link securityGroupItem}).
+ * reason: it is a leaked secret; an agent says it needs the person; no agent could be handed it; or it is still open after a
+ * day of its workspace awake, and then the notice says when it arrived (Tynn #1693). Several asking at once are ONE notice with
+ * a list ({@link securityGroupItem}).
  *
  * WHO HAS IT is a fact of IssueWatch's delivery (main/issue-watch-delivery.ts `onHand`), never a guess: an agent told in a
  * turn that ended well has it. An agent in manual mode is told "do not act on it", so it is not one that has it.
@@ -21,6 +22,12 @@ import type { IwItem } from './issue-watch.js';
  * out, no permission) closes nothing. One GitHub had closed and says is open again is a new alert: who had it and what was
  * said of it before are not said of it now.
  *
+ * ONLY FOR A WORKSPACE THAT IS AWAKE HERE (Tynn #1662; the owner, 2026-12-30). Tynn sends every project of the person, also those
+ * whose workspace sleeps here or is not here at all. An alert of such a project alone is kept `away`: not listed, not asking, given
+ * to no agent, and nothing is said of it on GitHub or Tynn. When one of its projects has an awake workspace it is back: the agents
+ * come first, as for a new one ({@link SecurityNoticeBook.here}). ITS DAY IS THE TIME IT WAS HERE (Tynn #1693): a night asleep is not
+ * counted, and waking does not start the day anew, so an alert an agent has and leaves open reaches the person.
+ *
  * Kept by genie-host while it runs (IssueWatch says an alert once, as it arrives). No React, no Electron.
  */
 export const SECURITY_DECK_PREFIX = 'genie:security:';
@@ -29,12 +36,14 @@ export const SECURITY_DISMISS_OPTION = 'dismiss';
 /** The one notice several asking alerts share. Not an alert's id: those are `owner/repo:kind:n`. */
 export const SECURITY_GROUP_DECK_ID = `${SECURITY_DECK_PREFIX}asking`;
 
-/** Still open on GitHub this long after it arrived, whoever has it: the person is asked. */
+/** Still open on GitHub after this long here, whoever has it: the person is asked. */
 export const SECURITY_OVERDUE_MS = 24 * 3_600_000;
 /** An agent it waits for may be mid-turn, paused by a limit or not started yet: this long, then nobody has it. */
 export const SECURITY_HAND_WAIT_MS = 3_600_000;
 /** Another workspace watching the same repo hears it on its own push: this long before "no agent" is said. */
 export const SECURITY_NOBODY_MS = 60_000;
+/** A kept alert that says no project (an earlier Genie wrote it) waits this long for Tynn to say whose it is; then it is shown. */
+export const SECURITY_UNPLACED_MS = 60_000;
 /** A closed alert leaves the list this long after it arrived: its Activity row is gone by then too. */
 const SECURITY_CLOSED_KEEP_MS = 7 * 86_400_000;
 
@@ -74,6 +83,14 @@ export interface SecurityAlert {
     readonly github: GithubAlertState | null;
     /** The agents it was handed to, by the delivery's word. Absent = none. */
     readonly hands?: readonly AlertHand[];
+    /** The Tynn projects it was heard or listed for. Absent = not said: an earlier Genie kept it. */
+    readonly projects?: readonly string[];
+    /** None of its projects has an awake workspace here. */
+    readonly away?: true;
+    /** When it went `away`. Absent on one that is away = it was never here. */
+    readonly awayAt?: number;
+    /** Its day counts from here: when it arrived, later by all the time it was `away`. Absent = never away. */
+    readonly since?: number;
 }
 
 /** What a chip carries of an alert (core/sound-cues.ts `CueAbout`): enough to say it and open it, and its notice's id. */
@@ -92,8 +109,8 @@ export function securityRef(item: Pick<IwItem, 'repo' | 'number'>): string {
 
 const kindOf = (kind: unknown): SecurityKind | null => SECURITY_KINDS.find((k) => k === kind) ?? null;
 
-export function securityAlertOf(item: IwItem, at: number): SecurityAlert {
-    return { key: item.key, kind: kindOf(item.kind) ?? 'code-scanning', number: item.number, ref: securityRef(item), title: item.title, repo: item.repo, severity: item.severity, url: item.url, at, handled: null, github: null };
+export function securityAlertOf(item: IwItem, at: number, projectId?: string): SecurityAlert {
+    return { ...(projectId === undefined ? {} : { projects: [projectId] }), key: item.key, kind: kindOf(item.kind) ?? 'code-scanning', number: item.number, ref: securityRef(item), title: item.title, repo: item.repo, severity: item.severity, url: item.url, at, handled: null, github: null };
 }
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -172,6 +189,10 @@ export function securityStateLine(alert: Pick<SecurityAlert, 'handled' | 'github
     return queued.length > 0 ? `Waiting for ${and(queued)} ${open}` : null;
 }
 
+/** Its day is over. When it arrived is said by the window, from {@link DeckItem.arrivedAt}. */
+const STILL_OPEN = 'Still open on GitHub.';
+const arrival = (alert: SecurityAlert, why: string | null): { readonly arrivedAt?: number } => (why === STILL_OPEN ? { arrivedAt: alert.at } : {});
+
 /**
  * WHY THE PERSON IS ASKED ABOUT IT, in one line; `null` = they are not (Tynn #1195). `offeredAt`: when this genie-host's agents
  * were offered it; `null` = not yet (kept from before a start, and Tynn has not listed it), so nobody can say no agent takes it.
@@ -180,7 +201,7 @@ export function securityAskReason(alert: SecurityAlert, now: number, offeredAt: 
     if (alert.github?.state === 'closed') return null;
     if (alert.kind === 'secret-scanning') return 'A secret was leaked. Revoke it where it was issued.';
     if (alert.handled?.verb === NEEDS_PERSON) return `${alert.handled.by} needs you: ${alert.handled.note.trim()}`;
-    if (now - alert.at >= SECURITY_OVERDUE_MS) return 'Still open on GitHub a day after it arrived.';
+    if (now - Math.max(alert.at, alert.since ?? 0) >= SECURITY_OVERDUE_MS) return STILL_OPEN;
     const hands = alert.hands ?? [];
     if (hands.some((h) => h.stage !== 'queued' || now - h.at < SECURITY_HAND_WAIT_MS)) return null;
     if (hands.length > 0) return `${and(hands.map((h) => h.name))} could not be given it yet.`;
@@ -223,6 +244,7 @@ export function securityDeckItem(alert: SecurityAlert, asks: string | null, grou
         forwardedFrom: null,
         ...(isAlertUrl(alert.url) ? { link: alert.url } : {}),
         why: [asks, place(alert), beside].filter((l) => l !== null).join('\n'),
+        ...arrival(alert, asks),
         ...(handled ? { handled } : {}),
         ...(closed ? { closedOnGitHub: true } : {}),
     };
@@ -253,7 +275,7 @@ export function securityGroupItem(asking: readonly { readonly alert: SecurityAle
         forwardedFrom: null,
         // Dismiss all answers the list the person read: one that joined since is refused (main/deck-answer.ts).
         revision: revisionOf(asking.map((a) => a.alert.key)),
-        lines: asking.map(({ alert, why }) => ({ label: alert.title, text: `${alert.ref} · ${severityWords(alert.severity)} · ${why}`, ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) })),
+        lines: asking.map(({ alert, why }) => ({ label: alert.title, text: `${alert.ref} · ${severityWords(alert.severity)} · ${why}`, ...arrival(alert, why), ...(isAlertUrl(alert.url) ? { link: alert.url } : {}) })),
     };
 }
 
@@ -298,7 +320,9 @@ function readAlert(raw: unknown): SecurityAlert | null {
     const g = r.github as { state?: unknown; reason?: unknown } | null | undefined;
     const github: GithubAlertState | null = g && (g.state === 'open' || g.state === 'closed') ? { state: g.state, reason: str(g.reason, 100) } : null;
     const hands = readHands(r.hands);
-    return { key, kind, number: Number.isInteger(n) && n > 0 ? n : null, ref, title, repo: str(r.repo, 200), severity: str(r.severity, 40), url: r.url, at: r.at, handled: readMark(r.handled), github, ...(hands.length > 0 ? { hands } : {}) };
+    const projects = (Array.isArray(r.projects) ? r.projects : []).slice(0, 50).flatMap((p: unknown) => str(p, 200) ?? []);
+    const where = { ...(projects.length > 0 ? { projects } : {}), ...(r.away === true ? { away: true as const, ...(typeof r.awayAt === 'number' ? { awayAt: r.awayAt } : {}) } : {}), ...(typeof r.since === 'number' ? { since: r.since } : {}) };
+    return { ...where, key, kind, number: Number.isInteger(n) && n > 0 ? n : null, ref, title, repo: str(r.repo, 200), severity: str(r.severity, 40), url: r.url, at: r.at, handled: readMark(r.handled), github, ...(hands.length > 0 ? { hands } : {}) };
 }
 
 /**
@@ -321,10 +345,14 @@ export class SecurityNoticeBook {
     /** When each was last re-read from GitHub, in reads: the next pass begins with the one longest unread. */
     readonly #read = new Map<string, number>();
     #reads = 0;
+    /** The Tynn projects with an awake workspace here; `null` = never said, and every alert is here. */
+    #here: ReadonlySet<string> | null = null;
+    readonly #began: number;
 
     constructor(ports: { load?: () => unknown; save?: (file: SecurityNoticeFile) => void; now?: () => number } = {}) {
         this.#save = ports.save ?? null;
         this.#now = ports.now ?? Date.now;
+        this.#began = this.#now();
         const kept = ports.load?.() as { alerts?: unknown; dismissed?: unknown } | null | undefined;
         for (const a of Array.isArray(kept?.alerts) ? kept.alerts : []) {
             const alert = readAlert(a);
@@ -334,19 +362,81 @@ export class SecurityNoticeBook {
         this.#said = this.#asksNow();
     }
 
-    /** New alerts; `true` when any was new. One already here, or dismissed, is not raised again. */
+    /** New alerts; `true` when any is new here. One already here, or dismissed, is not raised again. */
     add(alerts: readonly SecurityAlert[]): boolean {
-        let added = false;
+        let added = false, changed = false;
         for (const alert of alerts) {
             const id = securityDeckId(alert);
-            if (this.#alerts.has(id) || this.#dismissed.has(id)) continue;
-            this.#alerts.set(id, alert);
-            added = true;
+            if (this.#dismissed.has(id)) continue;
+            if (this.#alerts.has(id)) {
+                const settled = this.#belongs(id, alert.projects ?? []);
+                if (settled !== 'same') changed = true;
+                if (settled === 'back') added = true;
+                continue;
+            }
+            const here = this.#isHere(alert) !== false;
+            this.#alerts.set(id, here ? alert : { ...alert, away: true });
+            changed = true;
+            if (here) added = true;
         }
         // Heard as it arrives, it is offered to the agents at once.
         this.offered(alerts.map((a) => a.key));
-        if (added) this.#changed();
+        if (changed) this.#changed();
         return added;
+    }
+
+    /**
+     * WHICH PROJECTS HAVE AN AWAKE WORKSPACE HERE, now (Tynn #1662): the alerts of the others go away, and those that are back are
+     * answered by key. One nobody has yet said the project of stays as it is.
+     */
+    here(projects: ReadonlySet<string>): readonly string[] {
+        this.#here = projects;
+        const back: string[] = [];
+        let changed = false;
+        for (const [id, alert] of [...this.#alerts]) {
+            const settled = this.#settle(id, alert);
+            if (settled !== 'same') changed = true;
+            if (settled === 'back') back.push(alert.key);
+        }
+        if (changed) this.#changed();
+        return back;
+    }
+
+    /** `null` = its project is not known. */
+    #isHere(alert: SecurityAlert): boolean | null {
+        if (this.#here === null) return true;
+        return (alert.projects ?? []).length === 0 ? null : alert.projects!.some((p) => this.#here!.has(p));
+    }
+
+    /** `counted`: how long it was here before is known. One of an earlier Genie's whose project is told only now is as one never here. */
+    #settle(id: string, alert: SecurityAlert, counted = true): 'same' | 'changed' | 'back' {
+        const here = this.#isHere(alert), { away, awayAt, ...rest } = alert, now = this.#now();
+        if (here === null || here === (away !== true)) return 'same';
+        if (!here) {
+            this.#alerts.set(id, { ...rest, away: true, ...(counted ? { awayAt: now } : {}) });
+            return 'changed';
+        }
+        this.#offered.delete(id);
+        // The time away is taken out of its day, and out of the hour an agent it waits for has.
+        const from = Math.max(rest.at, rest.since ?? 0), slept = Math.max(0, now - Math.max(from, awayAt ?? 0));
+        const hands = rest.hands?.map((h) => (h.stage === 'has' ? h : { ...h, at: h.at + slept }));
+        this.#alerts.set(id, { ...rest, since: from + slept, ...(hands ? { hands } : {}) });
+        return 'back';
+    }
+
+    #belongs(id: string, projects: readonly string[]): 'same' | 'changed' | 'back' {
+        const was = this.#alerts.get(id)!, more = projects.filter((p) => !(was.projects ?? []).includes(p));
+        if (more.length === 0) return 'same';
+        const alert = { ...was, projects: [...(was.projects ?? []), ...more] };
+        this.#alerts.set(id, alert);
+        const settled = this.#settle(id, alert, was.projects !== undefined);
+        // One of an earlier Genie's whose project is told only now is read from GitHub as one that is back.
+        return settled === 'same' ? (was.projects === undefined && this.#isHere(alert) === true ? 'back' : 'changed') : settled;
+    }
+
+    /** Listed, asking and given to agents: here, or not yet said whose it is for longer than a start takes. */
+    #shown(alert: SecurityAlert): boolean {
+        return this.#isHere(alert) ?? this.#now() - this.#began >= SECURITY_UNPLACED_MS;
     }
 
     /**
@@ -384,22 +474,32 @@ export class SecurityNoticeBook {
 
     /** The open alerts no agent has or is waited for, and none has passed to the person: offered again when IssueWatch next lists them. */
     unheld(): ReadonlySet<string> {
-        return new Set([...this.#alerts.values()].filter((a) => a.github?.state !== 'closed' && a.handled?.verb !== NEEDS_PERSON && (a.hands ?? []).length === 0).map((a) => a.key));
+        return new Set([...this.#alerts.values()].filter((a) => this.#shown(a) && a.github?.state !== 'closed' && a.handled?.verb !== NEEDS_PERSON && (a.hands ?? []).length === 0).map((a) => a.key));
     }
 
     /** Tynn's list came and its agents were offered what is on it: only now can it be said that no agent here was asked. */
     offered(keys: readonly string[]): void {
         for (const key of keys) {
             const id = securityDeckId({ key });
-            if (this.#alerts.has(id) && !this.#offered.has(id)) this.#offered.set(id, this.#now());
+            const alert = this.#alerts.get(id);
+            if (alert && !this.#offered.has(id)) this.#offered.set(id, this.#now());
         }
     }
 
-    /** What Tynn lists as open: the alerts among it that are closed here, to be read from GitHub again. */
-    listed(keys: readonly string[]): readonly string[] {
+    /** What Tynn lists as open for a project: the alerts among it that are closed here, or back, to be read from GitHub again. */
+    listed(keys: readonly string[], projectId?: string): readonly string[] {
+        const back: string[] = [];
+        let changed = false;
+        for (const key of projectId === undefined ? [] : keys) {
+            const id = securityDeckId({ key });
+            const settled = this.#alerts.has(id) ? this.#belongs(id, [projectId!]) : 'same';
+            if (settled !== 'same') changed = true;
+            if (settled === 'back') back.push(key);
+        }
+        if (changed) this.#changed();
         const fresh = keys.filter((key) => { const id = securityDeckId({ key }); return this.#alerts.get(id)?.github?.state === 'closed' && !this.#listed.has(id); });
         for (const key of fresh) this.#listed.add(securityDeckId({ key }));
-        return fresh;
+        return [...new Set([...fresh, ...back])];
     }
 
     /** They left Tynn's list. */
@@ -422,7 +522,7 @@ export class SecurityNoticeBook {
             // An agent being given it now is given it as it is now; one that had it before does not have it.
             const giving = (hands ?? []).filter((h) => h.stage !== 'has');
             this.#listed.delete(id);
-            this.#offered.set(id, this.#now());
+            if (was.away !== true) this.#offered.set(id, this.#now());
             this.#alerts.set(id, { ...was, at: this.#now(), handled: null, github: state, ...(giving.length > 0 ? { hands: giving } : {}) });
             this.#changed();
             for (const l of [...this.#reopened]) l(alert.key);
@@ -438,11 +538,11 @@ export class SecurityNoticeBook {
     /**
      * RE-READ FROM GITHUB every alert it has not said is closed, and each closed one Tynn lists again, one at a time: at most
      * 20 a pass, the longest unread first;
-     * or just `keys`. A read that fails — signed out, no permission, GitHub down — changes nothing: the alert stays open.
+     * or just `keys`. Those of sleeping workspaces are not in a pass. A read that fails — signed out, no permission, GitHub down — changes nothing: the alert stays open.
      */
     async recheck(read: (path: string) => Promise<unknown>, keys?: readonly string[]): Promise<void> {
         const open = [...this.#alerts.entries()].filter(([id, a]) => a.github?.state !== 'closed' || this.#listed.has(id));
-        const due = keys ? open.filter(([, a]) => keys.includes(a.key)) : open.sort(([a], [b]) => (this.#read.get(a) ?? 0) - (this.#read.get(b) ?? 0)).slice(0, 20);
+        const due = keys ? open.filter(([, a]) => keys.includes(a.key)) : open.filter(([, a]) => this.#shown(a)).sort(([a], [b]) => (this.#read.get(a) ?? 0) - (this.#read.get(b) ?? 0)).slice(0, 20);
         for (const [id, alert] of due) {
             this.#read.set(id, ++this.#reads);
             const path = githubAlertPath(alert);
@@ -480,7 +580,7 @@ export class SecurityNoticeBook {
 
     #asking(): { alert: SecurityAlert; why: string }[] {
         const now = this.#now();
-        return [...this.#alerts.values()].flatMap((alert) => { const why = securityAskReason(alert, now, this.#offered.get(securityDeckId(alert)) ?? null); return why === null ? [] : [{ alert, why }]; });
+        return [...this.#alerts.values()].filter((a) => this.#shown(a)).flatMap((alert) => { const why = securityAskReason(alert, now, this.#offered.get(securityDeckId(alert)) ?? null); return why === null ? [] : [{ alert, why }]; });
     }
 
     #asksNow(): string {
@@ -497,7 +597,7 @@ export class SecurityNoticeBook {
         const asking = this.#asking();
         const why = new Map(asking.map((a) => [a.alert.key, a.why]));
         const grouped = asking.length > 1;
-        return [...(grouped ? [securityGroupItem(asking)] : []), ...[...this.#alerts.values()].map((a) => securityDeckItem(a, why.get(a.key) ?? null, grouped))];
+        return [...(grouped ? [securityGroupItem(asking)] : []), ...[...this.#alerts.values()].filter((a) => this.#shown(a)).map((a) => securityDeckItem(a, why.get(a.key) ?? null, grouped))];
     }
 
     onChange(listener: () => void): () => void {

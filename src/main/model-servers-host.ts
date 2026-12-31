@@ -55,7 +55,7 @@ export class ModelServersHost {
     /** A new one, or with `id` a change of one. */
     async save(fields: Partial<ServerFields>, id?: string): Promise<ServerSaved> {
         const old = this.o.servers.all.find((s) => s.id === id);
-        const done = id === undefined ? await this.o.servers.add({ ...fields, name: fields.name ?? '', address: fields.address ?? '' }) : await this.o.rooms.change(id, fields);
+        const done = id === undefined ? await this.o.servers.add({ ...fields, name: fields.name ?? '', address: fields.address ?? '' }) : await this.o.rooms.change(id, fields, () => { this.#of(id).check?.off.abort(); });
         if (done.ok && old) {
             const s = this.#of(done.server.id);
             // What was seen is about the address and the key it was seen with, and a check about the room it was made with.
@@ -86,8 +86,7 @@ export class ModelServersHost {
         const seen = this.#of(server.id);
         if (action.kind === 'stop') { seen.check?.off.abort(); return { ok: true }; }
         if (action.kind === 'remove') {
-            seen.check?.off.abort();
-            const done = await this.o.rooms.remove(server.id);
+            const done = await this.o.rooms.remove(server.id, () => { seen.check?.off.abort(); });
             if (done.ok) { this.#seen.delete(server.id); this.#told(); }
             return done;
         }

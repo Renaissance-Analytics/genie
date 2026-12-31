@@ -14,7 +14,7 @@ import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
  * asks for CONSENT before a pull, naming the image, and the pull is a separate, labelled submit.
  */
 
-const base: FeatureData = { ...EMPTY_FEATURES, hosting: { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'this install has no bundled Caddy; https://<name>.gen in external browsers is off, the in-app browser still works' } }, services: { instances: [], adding: null } };
+const base: FeatureData = { ...EMPTY_FEATURES, hosting: { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'A part of Genie is missing on this machine: no site opens in your own browser, and sites made of files or PHP do not start. Sites with a dev server still open in Genie’s browser.' } }, services: { instances: [], adding: null } };
 const pg = (version: string, active: boolean, port: number): ServiceInstance => ({
     id: `svc_${version}`, engine: 'postgres', version, scope: { kind: 'dedicated', workspaceId: 'tynn' }, publishedPort: port, credentials: { user: 'genie', password: 'x', database: 'tynn' }, active,
 });
@@ -45,6 +45,29 @@ describe('the Services tab', () => {
         expect(html).toMatch(/exited/);
     });
 
+    it('a service whose state is being read says so once, quietly, and its button goes on working instead of turning into the other one (Tynn #1629)', () => {
+        const row = (over: object) => render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), ...over } as never], adding: null } });
+        const stop = (html: string) => /<button[^>]*aria-label="Stop"[^>]*>/.exec(html)?.[0] ?? 'no Stop';
+        const stopping = row({ status: 'reading', before: 'running', note: 'Genie is reading this service’s state.' });
+        // One word in a badge as wide as the others: with two in a wider one the row broke into two lines beside the chat.
+        const badge = (html: string, word: string) => new RegExp(`<[^>]*class="([^"]*)"[^>]*>${word}<`).exec(html)?.[1]?.split(' ').filter((c) => c.startsWith('min-w-')) ?? 'no such badge';
+        expect(badge(stopping, 'checking')).toHaveLength(1);
+        for (const status of ['running', 'exited']) expect(badge(row({ status }), status), status).toEqual(badge(stopping, 'checking'));
+        expect(stopping).not.toContain('state unknown');
+        // Its sentence is on the badge, for the pointer and a screen reader: a line of its own made the row taller while it was
+        // read, and the next service's Stop moved away under the pointer.
+        expect(stopping.match(/title="Genie is reading this service’s state\."/g)).toHaveLength(1);
+        expect(stopping).toMatch(/<span class="sr-only">[^<]*Genie is reading this service’s state\.<\/span>/);
+        const lines = (html: string) => (html.match(/<(?:p|div|li|ul|pre)[ >]/g) ?? []).length;
+        expect(lines(stopping)).toBe(lines(row({ status: 'running' })));
+        expect(stop(stopping)).toMatch(/ disabled=""|aria-busy="true"/);
+        expect(stopping).not.toContain('aria-label="Start"');
+        // CONTROL: the same row read as running has a Stop that can be pressed.
+        expect(stop(row({ status: 'running' }))).toContain('aria-label="Stop"');
+        expect(stop(row({ status: 'running' }))).not.toMatch(/ disabled=""|aria-busy="true"/);
+        expect(row({ status: 'unknown', note: 'the spawn host exited' })).toContain('state unknown');
+    });
+
     it('with Docker not running the row SAYS so, with Docker’s reason — never `absent`; a row Docker answered for shows its state (control)', () => {
         const reason = 'Docker is installed but its daemon is not running; start Docker Desktop (or dockerd) and try again';
         const html = render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), status: 'docker-not-running', note: reason }], adding: null } });
@@ -65,6 +88,19 @@ describe('the Services tab', () => {
         expect(html.match(/aria-label="More actions"/g) ?? []).toHaveLength(3);
         expect(html.match(/<li[^>]*data-service="/g) ?? []).toHaveLength(2);
         expect(html).toContain('Switching postgres from 16 to 17: each version keeps its own data volume, so 17 starts EMPTY. Nothing in 16 is deleted; switch back any time.');
+    });
+
+    it('two engines of the SAME version (Tynn #1674): Genie 1’s shared Mailpit beside Genie’s own is no switch, and no row speaks of one', () => {
+        const mail = (id: string, active: boolean): ServiceInstance => ({ id, engine: 'mailpit', version: '1.30', scope: { kind: 'shared' }, publishedPort: 4101, credentials: {}, active, publishedPorts: { ui: 4102 } });
+        const html = render({ ...base, services: { instances: [{ instance: mail('svc_v1', true), status: 'running' }, { instance: mail('svc_own', false), status: 'running' }], adding: null } });
+        expect(html).toContain('data-service="svc_own"');
+        expect(html).not.toMatch(/Switching|starts EMPTY/);
+    });
+
+    it('two of the same version of ONE workspace: the other can still be made active, and its row says that its data is its own', () => {
+        const html = render({ ...base, services: { instances: [{ instance: pg('17', true, 54301), status: 'running' }, { instance: { ...pg('17', false, 54302), id: 'svc_17b', variant: 'pgvector' } as ServiceInstance, status: 'running' }], adding: null } });
+        expect(html).not.toMatch(/Switching|starts EMPTY/);
+        expect(html).toContain('Its data is its own, apart from the active postgres 17. Making it active deletes nothing; switch back any time.');
     });
 
     it('with the engine form open it renders inside the surface and the list stays visible', () => {

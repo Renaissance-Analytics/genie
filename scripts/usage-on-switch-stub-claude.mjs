@@ -15,7 +15,9 @@
  *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); one that asks
  *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
  *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
+ *    One that asks it to "start two helpers and a command" leaves those at work in the background, for as long as it runs (Tynn #1542).
  *    `servers` in its entry: the MCP servers a turn reports, each with one tool when it is connected; `holdMs`: how long that Bash call takes (Tynn #1483).
+ *    `spent: true` in its entry: an agent's turn is refused there, as Claude Code refuses a used-up 5-hour window (Tynn #1643).
  *  - `auth logout`: nobody is signed in to that folder any more; and `noStart` in its entry: an agent does not start there (Tynn #1480).
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
@@ -83,7 +85,7 @@ function limit() {
 }
 
 let turn = 0;
-async function answer(n, long, design) {
+async function answer(n, long, design, helpers) {
     const id = `msg_1084_${n}`, servers = status()[dir ?? '']?.servers ?? [];
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: CLI_VERSION, model: 'claude-opus-5-5', tools: servers.filter((x) => x.status === 'connected').map((x) => `mcp__${x.name}__find`), mcp_servers: servers, cwd: process.cwd() });
     // `delayMs` in status.json, else: the default home's read is slower, so the row can see "Reading usage…" right after
@@ -95,6 +97,13 @@ async function answer(n, long, design) {
         // As Claude Code ends a turn it may not run (Tynn #789): an assistant message carrying the error, then an error result.
         send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: fail, message: { id, model: '<synthetic>', content: [{ type: 'text', text: `API Error: ${fail}` }], usage: { input_tokens: 0, output_tokens: 0 } } });
         send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: `API Error: ${fail}`, usage: { input_tokens: 0, output_tokens: 0 } });
+        return;
+    }
+    if (!probe && status()[dir ?? '']?.spent === true) {
+        const at = Math.floor(Date.now() / 1000) + 3 * 3600, words = "You've hit your session limit";
+        send({ type: 'rate_limit_event', session_id: SESSION, rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: at, isUsingOverage: false, unifiedWindows: { five_hour: { utilization: 1, resetsAt: at } } } });
+        send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: 'rate_limit', message: { id, model: '<synthetic>', content: [{ type: 'text', text: words }], usage: { input_tokens: 0, output_tokens: 0 } } });
+        send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: words, usage: { input_tokens: 0, output_tokens: 0 } });
         return;
     }
     const reported = probe || n === 1 ? limit() : null;
@@ -120,6 +129,17 @@ async function answer(n, long, design) {
     event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: words } });
     event({ type: 'message_stop' });
     send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, message: { id, model: 'claude-opus-5-5', content: [{ type: 'text', text: probe ? 'OK' : `turn ${n} done` }], usage: { input_tokens: 5, output_tokens: words } } });
+    if (!probe && helpers) {
+        const tasks = [];
+        for (const [i, [tool, task_type, description]] of [['Agent', 'local_agent', 'Read the tests'], ['Agent', 'local_agent', 'Read the docs'], ['Bash', 'local_bash', 'Run the tests']].entries()) {
+            const call = `toolu_${n}_${i}`, task_id = `task${n}${i}`, input = tool === 'Agent' ? { description, prompt: `${description}. Say in the end what you did.`, run_in_background: true } : { command: 'npm test', description, run_in_background: true };
+            send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, message: { id: `${id}_${i}`, model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: call, name: tool, input }], usage: { input_tokens: 5, output_tokens: words } } });
+            send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: call, content: 'It works in the background.' }] } });
+            send({ type: 'system', subtype: 'task_started', session_id: SESSION, task_id, tool_use_id: call, task_type, description });
+            tasks.push({ task_id, task_type, description });
+            send({ type: 'system', subtype: 'background_tasks_changed', session_id: SESSION, tasks: [...tasks] });
+        }
+    }
     send({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', session_id: SESSION, num_turns: 1, result: probe ? 'OK' : `turn ${n} done`, usage: { input_tokens: 5, output_tokens: words } });
 }
 
@@ -136,9 +156,9 @@ function handle(frame) {
         const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.type === 'text' ? b.text : '')).join(' ') : '';
         // What is asked now, not what Genie carried above it: a new chat opens with the record, the long piece of work in it (Tynn #1244).
         const asked = said.split('\n---\n').at(-1);
-        const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design');
+        const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design'), helpers = asked.includes('start two helpers and a command');
         if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, session: SESSION, text: said })}\n`);
-        chain = chain.then(() => answer(n, long, design)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
+        chain = chain.then(() => answer(n, long, design, helpers)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }
 }
 let buffer = '';

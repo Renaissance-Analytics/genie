@@ -53,7 +53,7 @@ export interface HostFeatureMachinePorts {
 /** The canonical host dependencies for service/site/process reads and actions. */
 export interface HostFeatureHostingPorts {
     readonly api: Pick<HostingApi, 'sites' | 'envelopeSites' | 'engines' | 'routes' | 'trust' | 'engineStatuses'
-        | 'startEngine' | 'startDocker' | 'dockerView' | 'onDockerChange' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
+        | 'startEngine' | 'startDocker' | 'dockerStartedBy' | 'dockerView' | 'onDockerChange' | 'stopEngine' | 'removeEngine' | 'engineDependents' | 'updateEngine' | 'hostingProblems'
         | 'externalFrontDoor' | 'onFrontDoorChange' | 'syncHosts' | 'retryFrontDoor' | 'trustCertificate'>;
     readonly supervisor: SupervisorApi;
     readonly processes: ProcessBookApi;
@@ -96,6 +96,8 @@ export interface HostFeaturesPorts {
     readonly workspaceSlugs?: () => ReadonlyMap<string, string>;
     readonly slowPart?: FeaturePorts['slowPart'];
     readonly lifecycleLog?: (line: string) => void;
+    /** What is under way is another list now: for what shows it and is no window of this host's features (the Genie browser, Tynn #1285). */
+    readonly atWorkChanged?: (list: readonly AtWork[]) => void;
     readonly resolveAddress: (address: string) => Resolution;
     readonly mailRefusal: (address: string) => string | null;
     readonly workspaceIds: () => readonly string[];
@@ -185,7 +187,7 @@ export class HostFeatures {
     #closed = false;
     readonly #busy = new Map<symbol, string>();
     /** What is under way, for the buttons of every window (Tynn #1285). */
-    readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
+    readonly #atWork = new WorkBook(() => { this.#changed(); this.ports.atWorkChanged?.(this.#atWork.list()); }, (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
     /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
     readonly #lanes = new WorkLanes((says) => { this.#said(says, false); }, (line) => { this.ports.lifecycleLog?.(line); });
     /** The presses under way, by their work. `began`: a part of it was done, so it is taken back no more. */
@@ -243,7 +245,7 @@ export class HostFeatures {
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
         this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed), ports.inbox.onOpen?.(changed) ?? (() => undefined)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
-            h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
+            h.api.engines.onChanging(changed), h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));
     }
 
@@ -425,7 +427,7 @@ export class HostFeatures {
             ...(tc.install ? { install: (tool: string, consent: boolean, _elevate?: unknown, options?: InstallOptions) => (options ? tc.install!(tool, consent, elevate, options) : tc.install!(tool, consent, elevate)) } : {}),
             update: (tool: string, version?: string, progress?: (step: string | null) => void, _elevate?: unknown, options?: { readonly systemUpdate?: boolean }) => (options ? tc.update(tool, version, progress, elevate, options) : tc.update(tool, version, progress, elevate)),
             // Tynn #970: Docker's Start asks THIS connection too.
-            ...(tc.startDocker ? { startDocker: () => tc.startDocker!(elevate) } : {}),
+            ...(tc.startDocker ? { startDocker: () => (this.ports.hosting ? this.ports.hosting.api.dockerStartedBy(() => tc.startDocker!(elevate)) : tc.startDocker!(elevate)) } : {}),
             login: async provider => {
                 const started = await this.ports.signIn?.(provider, context);
                 if (!started) return { ok: false, reason: 'this host cannot start a sign-in' };
@@ -794,7 +796,7 @@ export class HostFeatures {
             }
         };
         const personal = await measured('knowledge/inbox/flows', () => personalFeatureSnapshot(this.#services, state));
-        const hosting = this.#hosting ? await measured('hosting/services', () => hostingFeatureSnapshot(this.#hosting!, state, this.#hostingPorts))
+        const hosting = this.#hosting ? await measured('hosting/services', () => hostingFeatureSnapshot(this.#hosting!, state, this.#hostingPorts, (part, work) => measured(`hosting/services/${part}`, work)))
             : { hosting: null, services: null, browser: { url: null, routes: [], canGoBack: false, canGoForward: false } };
         const machine = this.#machine ? machineFeatureSnapshot(this.#machine, state, this.ports.machine!.effects)
             : { remote: null, integrations: null, plugins: null, issueWatch: null };

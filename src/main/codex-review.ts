@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { encodeLine, JsonRpcPeer, launchProvider, NdjsonFramer } from '@particle-academy/prism-acp';
+import { encodeLine, JsonRpcPeer, launchProvider, NdjsonFramer, RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RpcError } from '@particle-academy/prism-acp';
 import type { AccountRecord } from '../core/accounts.js';
 import { HIDDEN, maskCommand } from '../core/command-mask.js';
 import { CODEX_REVIEW, CodexTooOld } from '../core/compliance/review-rules.js';
@@ -31,7 +31,7 @@ export interface CodexReviewLaunch {
     readonly allowEnv: readonly string[];
 }
 
-/** Files that say whom to trust, never a key. */
+/** Variables that are for the files that say whom to trust. */
 const CERTIFICATES = ['CODEX_CA_CERTIFICATE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
 /**
  * ALL THAT CODEX ITSELF IS GIVEN of Genie's environment. PATH: its npm program starts with `node`. HOME and CODEX_HOME: its sign-in and
@@ -109,6 +109,12 @@ function toolsListed(data: unknown): { readonly on: boolean; readonly missing: r
     const listed = new Map((Array.isArray(data) ? data : []).map((one) => [table(one)['name'], table(one)['enabled']]));
     const names = Object.keys(TOOLS_OFF).filter((name) => name.startsWith('features.')).map((name) => name.slice('features.'.length));
     return { on: names.some((name) => listed.get(name) === true), missing: names.filter((name) => typeof listed.get(name) !== 'boolean') };
+}
+
+/** A version that does not know the question for its list lists nothing; any other failure stays one. */
+function notKnown(error: unknown): null {
+    if (error instanceof RpcError && [RPC_METHOD_NOT_FOUND, RPC_INVALID_REQUEST].includes(error.code)) return null;
+    throw error;
 }
 
 /** Runs Codex so and lets `use` have it; it is ended, with all it started, before this settles. */
@@ -189,7 +195,7 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         // What a company puts over everything holds over the launch too.
         if (toolOn(config)) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
         // Codex's own list has to say the same. A version that has no word for one of them is one Genie does not know yet.
-        const { on, missing } = toolsListed(table(await peer.request('experimentalFeature/list', { limit: 1_000 }))['data']);
+        const { on, missing } = toolsListed(table(await peer.request('experimentalFeature/list', { limit: 1_000 }).catch(notKnown))['data']);
         if (on) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools Codex has on'] };
         if (missing.length > 0) return { why: CODEX_REVIEW.notYet(version), servers, limits: missing.map((name) => `${name} is not in the list of Codex`) };
         const variable = variableMissing(config, launch);

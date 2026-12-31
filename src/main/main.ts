@@ -4,6 +4,7 @@ import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { HOST_ERROR_DECK_PREFIX } from '../core/host-errors.js';
+import { isKeptMail } from '../core/mail-lost.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
@@ -885,6 +886,8 @@ const isRemoteWindow = (sender: Electron.WebContents): boolean => [...remoteWind
 
 /** The Tynn account each relay window was opened under (accountKeyOf). */
 const remoteWindowAccount = new Map<BrowserWindow, string | null>();
+/** The windows that said their connection is over for good, and why (Tynn #1587). */
+const remoteWindowOver = new WeakMap<BrowserWindow, boolean>();
 /** The Tynn account genie-host is signed in to, as its summary says (Tynn #954, 2g-3a); `null` = signed out. */
 const tynnAccountKeyNow = (): string | null => hostSummaryNow.tynnAccountKey;
 /** Another machine's window is there: every window hears it, so the share link dialog that waited for it closes (Tynn #1305). */
@@ -927,7 +930,7 @@ function openRemoteWindow(url: string, name?: string | null): boolean {
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {
     const account = tynnAccountKeyNow();
-    const windows = [...remoteWindows].filter(([, w]) => !w.isDestroyed()).map(([key, w]) => ({ key, relay: relayWorkstationOf(key) !== null, openedBy: remoteWindowAccount.get(w) ?? null }));
+    const windows = [...remoteWindows].filter(([, w]) => !w.isDestroyed()).map(([key, w]) => ({ key, relay: relayWorkstationOf(key) !== null, openedBy: remoteWindowAccount.get(w) ?? null, over: remoteWindowOver.get(w) === true }));
     for (const key of windowsLeftByAccountChange(windows, account)) {
         const win = remoteWindows.get(key);
         remoteWindows.delete(key);
@@ -1205,6 +1208,7 @@ async function boot(): Promise<void> {
      * host split, phase 1 — main/genie-host.ts, the default) or, as the fallback, in this process.
      */
     const engineCallbacks = {
+        // What a session tells of its agent's record is told by an older genie-host only: today's writes it itself (Tynn #1685).
         // Each turn's number is kept on the agent's record as the turn starts, so its next session numbers on at once.
         onTurnNumbered: (agentId: AgentId, n: number) => { void registry?.setLastTurn(agentId, n); },
         // Each plan is kept on the agent's record as it arrives, so its next run (after a relaunch too) shows it at once.
@@ -1613,6 +1617,13 @@ async function boot(): Promise<void> {
         takeOverTickets.delete(event.sender.id);
         return ticket;
     });
+    ipcMain.on('genie:remote-connection-over', (event, over: unknown) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const was = win !== null && remoteWindowOver.get(win) === true;
+        if (win) remoteWindowOver.set(win, over === true);
+        // Connected again, though this Genie was signed out meanwhile: it holds a grant once more, and goes like any other.
+        if (was && over !== true) closeRelayWindowsOfOtherAccounts();
+    });
     ipcMain.handle('genie:remote-open-window', (_event, url: unknown, name: unknown) => { if (typeof url !== 'string') return; openRemoteWindow(url, typeof name === 'string' ? name : null); });
     // THE TYNN NETWORK, AS A MEMBER (Tynn #837; Genie 1's workstation:connectable / workstation:open): the workstations
     // Tynn lists, and a connection to one — the grant and its proof key minted and held HERE, never in the window.
@@ -1968,6 +1979,13 @@ async function boot(): Promise<void> {
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');
                 return shell.openPath(path).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
             },
+            // The damaged mail database genie-host kept (Tynn #1684), in its folder; only a file of that kind, whatever is asked for.
+            showKeptMail: async (name) => {
+                const file = join(runtimeDir(genieRoot()), 'inbox', name);
+                if (!isKeptMail(name) || !existsSync(file)) return 'The old file is not there any more.';
+                shell.showItemInFolder(file);
+                return null;
+            },
             report: async (id) => {
                 if (!mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return 'This error is no longer available.';
                 const query = new URLSearchParams({ title: `[v${app.getVersion()}] Genie recovered from an internal error`, body: 'What were you doing when this happened?\n\nWhat did you expect, and what happened instead?\n\nTechnical details remain in your local Genie log. Review any details you choose to share before submitting this issue.' });
@@ -2116,7 +2134,7 @@ async function boot(): Promise<void> {
     });
     // LIVE SITE PANELS: a <webview> in the MAIN window, whichever window that is now (P1b: it can be closed and built again),
     // in the store of the site's own workspace.
-    livePanels = sitePanels({ window: () => window, genieHome: genieRoot(), frontDoorPort: frontDoorNow.port, caPem: frontDoorNow.caPem, enabledHosts: () => frontDoorNow.routes.map((r) => r.host), workspaceOfHost: (host) => frontDoorNow.sites.find((s) => s.host.toLowerCase() === host.toLowerCase())?.workspaceId ?? '_shared', openInWindow: (url, activation) => { void openLocalBrowser(url, activation); }, browserCall: (method, args) => (agentEngineLink?.live === true ? agentEngineLink.client.browserCall(method, args) : null), restart: panelRestart(confirmTray, restartGenie) });
+    livePanels = sitePanels({ window: () => window, genieHome: genieRoot(), frontDoorPort: frontDoorNow.port, caPem: frontDoorNow.caPem, enabledHosts: () => frontDoorNow.routes.map((r) => r.host), workspaceOfHost: (host) => frontDoorNow.sites.find((s) => s.host.toLowerCase() === host.toLowerCase())?.workspaceId ?? '_shared', openInWindow: (url, activation) => { void openLocalBrowser(url, activation); }, browserCall: (method, args) => (agentEngineLink?.live === true ? agentEngineLink.client.browserCall(method, args) : Promise.reject(new Error('Genie’s host is not connected'))), restart: panelRestart(confirmTray, restartGenie) });
     mainWindowDeps = { frontDoorPort: () => frontDoorNow.port, caPem: () => frontDoorNow.caPem, routes: () => frontDoorNow.routes, settings: settingsNow, pushFeatures: () => { pushFeatures(); } };
     // Start minimized and the login item are read as genie-host says them, not as defaults: its settings first (a host that
     // does not answer is waited for no longer than the deadline, and then the defaults stand).

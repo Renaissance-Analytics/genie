@@ -7,6 +7,7 @@ import {
     relayHostPorts,
     startRelayHost,
     type RelayHostStatus,
+    TynnUnansweredError,
 } from '../src/main/tynn-network.js';
 import { PopKeypair } from '../src/main/relay-member.js';
 import { fakeRelay, settle } from './relay-fake.js';
@@ -101,7 +102,8 @@ describe('mintConnectGrant — a grant for one workstation, bound to this connec
     it('refused: Tynn’s own words; a 404 (signed out, or not shared with you — Tynn no longer says which)', async () => {
         const pop = PopKeypair.generate();
         expect(await mintConnectGrant(async () => json(409, { message: 'This workstation is not active.' }), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'This workstation is not active.' });
-        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true });
+        for (const status of [408, 429, 500, 503]) expect(await mintConnectGrant(async () => json(status, { message: 'Busy.' }), 'ws_x', pop.publicJwk), String(status)).toEqual({ ok: false, reason: 'Busy.', unanswered: true });
+        expect(await mintConnectGrant(async () => json(404, {}), 'ws_x', pop.publicJwk)).toEqual({ ok: false, reason: 'Tynn did not give this machine a way in: sign in to Tynn, and check the workstation is shared with you', refusedByTynn: true, signIn: true });
     });
 });
 
@@ -143,9 +145,13 @@ describe('relayHostPorts — the host’s own calls, with its own proof and no s
         expect(await ports.introspect('jws')).toBe(true);
     });
 
-    it('introspection that cannot be asked is NOT active (fail closed)', async () => {
-        const ports = relayHostPorts({ tynnHost: 'https://tynn.example.com', workstationId: 'ws_me', authHeader: () => 'x', fetch: async () => { throw new Error('offline'); } });
-        expect(await ports.introspect('jws')).toBe(false);
+    it('introspection that has no answer is said as that, never as active (Tynn #1587), and so is a 200 that does not speak of the grant; any other answer without a yes is a no', async () => {
+        const answers = (fetch: () => Promise<Response>) => relayHostPorts({ tynnHost: 'https://tynn.example.com', workstationId: 'ws_me', authHeader: () => 'x', fetch }).introspect('jws');
+        await expect(answers(async () => { throw new Error('offline'); })).rejects.toBeInstanceOf(TynnUnansweredError);
+        for (const status of [408, 429, 500, 502, 503]) await expect(answers(async () => new Response('{"active":true}', { status })), String(status)).rejects.toBeInstanceOf(TynnUnansweredError);
+        for (const body of ['<html>', '{}', '{"active":"true"}', 'null']) await expect(answers(async () => new Response(body)), body).rejects.toBeInstanceOf(TynnUnansweredError);
+        for (const [status, body] of [[401, '{"active":false}'], [404, '{"active":false}'], [404, '<html>'], [426, '{}'], [200, '{"active":false}'], [200, '{"active":false,"device_removed":false}'], [200, '{"active":false,"device_removed":"yes"}']] as const) expect(await answers(async () => new Response(body, { status })), `${status} ${body}`).toBe(false);
+        expect(await answers(async () => new Response('{"active":false,"device_removed":true}'))).toBe('device removed');
     });
 });
 
@@ -171,8 +177,9 @@ describe('grantValidator — Tynn’s signature, then still active', () => {
     });
 
     it('signed, but no longer active at Tynn: refused', async () => {
-        const validate = grantValidator({ workstationId: 'ws_me', keys: async () => [tynnJwk], introspect: async () => false });
-        expect(await validate(grant({}))).toEqual({ ok: false, reason: 'grant is no longer active' });
+        const says = (answer: false | 'device removed') => grantValidator({ workstationId: 'ws_me', keys: async () => [tynnJwk], introspect: async () => answer })(grant({}));
+        expect(await says(false)).toEqual({ ok: false, reason: 'Tynn no longer allows this connection.', refusedByTynn: true });
+        expect(await says('device removed')).toEqual({ ok: false, reason: 'This device was removed in Tynn, so the connection ended. Sign in again to use it.', refusedByTynn: true });
     });
 
     it('a forged grant is refused without asking Tynn whether it is active', async () => {

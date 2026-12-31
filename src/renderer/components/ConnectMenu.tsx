@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Flash } from './Flash.js';
 import { CONNECT_EMPTY_GUIDANCE, type ConnectProgress } from '../../core/connect-machine.js';
 import type { ConnectLinkOutcome } from '../../core/connect-link.js';
-import { dayWords } from '../../core/who-has-access.js';
+import { momentDay } from '../day.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
 
 type OpenWorkstation = (workstation: TynnWorkstationRow) => void | Promise<unknown>;
@@ -82,7 +82,7 @@ function PresenceDot({ online }: { online: boolean | null | undefined }) {
 /** The one thing to press on a row: filled, so it reads as a button at a glance (the owner, 2026-10-27). */
 const OPEN_BUTTON = 'inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium disabled:cursor-default disabled:opacity-60';
 
-const untilWords = (until: string | null): string => { const day = dayWords(until, Date.now()); return day === null ? 'until its owner ends it' : `until ${day}`; };
+const untilWords = (until: string | null): string => { const day = momentDay(until); return day === '' ? 'until its owner ends it' : `until ${day}`; };
 
 /** How often the list is asked for again while it is on screen with a share link's machine on it. */
 export const LINK_RECHECK_MS = 20_000;

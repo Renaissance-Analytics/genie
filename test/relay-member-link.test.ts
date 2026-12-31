@@ -113,6 +113,15 @@ describe('the relay member, in genie-host', () => {
         expect(toWindow).not.toContain('relayEndpoint');
     });
 
+    it('a new connection asks for a grant for a new key: nothing of the one before is used again (Tynn #1587)', async () => {
+        const r = rig();
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        r.t.drop('Tynn no longer allows this connection.');
+        await r.service.call('window-1', 'openRelay', ['ws_alpha']);
+        expect(r.minted).toHaveLength(2);
+        expect(r.minted[1]!.jwk).not.toEqual(r.minted[0]!.jwk);
+    });
+
     it('a renewal mints for the SAME key; the key generated once', async () => {
         let keys = 0;
         const r = rig({ keypair: () => { keys += 1; return PopKeypair.generate(); } });
@@ -124,7 +133,7 @@ describe('the relay member, in genie-host', () => {
     });
 
     it('says where it failed: signed out, Tynn\'s refusal (for the window to word), the relay', async () => {
-        expect(await rig({ signedIn: () => false }).service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation' });
+        expect(await rig({ signedIn: () => false }).service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, reason: 'sign in to Tynn to connect to a Tynn workstation', signIn: true });
         const refused = { ok: false as const, reason: 'not your workstation', refusedByTynn: true as const };
         const noWayIn = rig({ mint: async () => refused });
         expect(await noWayIn.service.call('w', 'openRelay', ['ws_alpha'])).toEqual({ ok: false, stage: 'tynn', refusal: refused });

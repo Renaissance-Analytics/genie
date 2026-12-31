@@ -14,7 +14,8 @@ import { isOsAgent } from './os-agent.js';
  * is not managed and has no settings at all).
  */
 
-export type SettingsSection = 'general' | 'mcp' | 'permissions' | 'issuewatch' | 'persona' | 'skills';
+export const SETTINGS_SECTIONS = ['general', 'mcp', 'permissions', 'issuewatch', 'persona', 'skills'] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type SettingsControl =
     | 'provider' | 'model' | 'mode' | 'app-wake-cap' | 'run' | 'tui' | 'remove'

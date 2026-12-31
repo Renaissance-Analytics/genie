@@ -35,7 +35,7 @@ describe('the person who opened a link', () => {
     it('it stands under Shared with you with its end date, and one click opens it again', async () => {
         const open = vi.fn();
         await draw({ accessUntil: END }, open);
-        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until 31 Dec/);
+        expect(words('[data-tynn-workstations="shared"] [data-tynn-workstation-row="ws_link"]')).toMatch(/Studio desk.*until Dec 31(?!,)/);
         await act(async () => { document.querySelector<HTMLElement>('[data-tynn-workstation-row="ws_link"] [data-action="open-workstation"]')!.click(); });
         expect(open).toHaveBeenCalledOnce();
         await draw({ accessUntil: null });
@@ -53,12 +53,12 @@ describe('the person who opened a link', () => {
     });
     it('another refusal is still what Tynn said, and ends nothing', async () => {
         expect(await grant(410, { error: 'something_else', message: 'Gone for now.' })).toEqual({ ok: false, reason: 'Gone for now.' });
-        expect(await grant(500, { error: 'link_expired', message: 'Not now.' })).toEqual({ ok: false, reason: 'Not now.' });
+        expect(await grant(500, { error: 'link_expired', message: 'Not now.' })).toEqual({ ok: false, reason: 'Not now.', unanswered: true });
     });
     it('the window is told that it is over, and only then', async () => {
         const opened = (refusal: object) => deviceLinkProtocol({ link: { openRelay: async () => ({ ok: false, stage: 'tynn', refusal: { ok: false, reason: 'Said.', ...refusal } }) } } as unknown as Parameters<typeof deviceLinkProtocol>[0]).call('w', 'openRelay', ['ws_1']);
-        expect([await opened({ accessEnded: true }), await opened({}), await opened({ refusedByTynn: true })]).toEqual([
-            { ok: false, reason: 'Said.', stage: 'tynn', over: true }, { ok: false, reason: 'Said.', stage: 'tynn' }, { ok: false, reason: 'Said.', stage: 'tynn' }]);
+        expect([await opened({ accessEnded: true }), await opened({}), await opened({ refusedByTynn: true }), await opened({ unanswered: true })]).toEqual([
+            { ok: false, reason: 'Said.', stage: 'tynn', over: true }, { ok: false, reason: 'Said.', stage: 'tynn' }, { ok: false, reason: 'Said.', stage: 'tynn', refused: true }, { ok: false, reason: 'Said.', stage: 'tynn', unanswered: true }]);
     });
 });
 
@@ -97,7 +97,7 @@ describe('the person who gave it', () => {
         const minted = { ...made!, url: 'https://tynn.example/invites/accept/tok' };
         await act(async () => { root.render(<ShareWorkspaceModal workspaceName="Shop front" links={[]} minted={minted} problem={null} busy={false} onMint={() => {}} onRevoke={async () => ({ ok: true })} onClose={() => {}} />); });
         expect(document.body.textContent).toContain('Your share link');
-        expect(words('[data-share-minted]')).toMatch(/invites\/accept\/tok.*Opens Shop front on this machine, only to look\. It ends on 31 Dec\..*shown this once/);
+        expect(words('[data-share-minted]')).toMatch(/invites\/accept\/tok.*Opens Shop front on this machine, only to look\. It ends on Dec 31\..*shown this once/);
         expect(document.querySelector('[data-action="mint-share-link"]')).toBeNull();
     });
 });

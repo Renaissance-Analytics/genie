@@ -474,6 +474,8 @@ function tynnAnswers(req, res) {
         if (req.method === 'GET' && path === `${base}/issues`) return reply(200, issuesBody(url.searchParams.get('status') ?? 'open'));
         // The triage door (workspace-ux 0.15.0): Propose answers the issue as Tynn now has it, with the Slice it became; from
         // then on the queue has it under Proposed, as Tynn's does.
+        // A Spike is refused here, so what the form sent and what it keeps can both be read.
+        if (req.method === 'POST' && path === `${base}/issues/i1/triage` && body?.action === 'spike') return reply(422, { refused: true, code: 'spike.max_timebox', message: 'The time-box is longer than this project allows.', rule: { scope: 'project', key: 'spike.max_timebox' }, missing: [], fix_by: null });
         if (req.method === 'POST' && path === `${base}/issues/i1/triage`) { tynn.triaged = true; return reply(200, BECAME); }
         if (req.method === 'GET' && path === `${base}/board`) return reply(200, boardBody(url.searchParams.get('repo') === 'all' ? null : null));
         // PM GC-2: the board's writes.
@@ -869,7 +871,9 @@ try {
     await section('releases');
     await waitFor('rel-26 signed', `document.querySelector('[data-release-waiting="rel-26"] [data-release-decision]')?.getAttribute('data-release-decision') === 'signed'`, 30_000);
     const w26After = (await releasesSeen()).waiting?.find((w) => w.id === 'rel-26');
-    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.includes(tynn.rel26SignedAt.slice(0, 10)) && w26After.link === null,
+    // The day it is for the person who reads it, in this window's own zone, not the day in UTC (Tynn #1640).
+    const signedDay = await ev((at) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }), tynn.rel26SignedAt);
+    check(Boolean(w26After) && w26After.decision === 'signed' && w26After.lines === 1 && w26After.signer.includes('Signed by Release Signer') && w26After.signer.endsWith(` · ${signedDay}`) && w26After.link === null,
         'D6-the-release-just-signed-shows-its-signer-and-date-and-no-sign-link', JSON.stringify(w26After ?? null));
     await ev(`document.querySelector('[data-release-waiting="rel-26"]')?.scrollIntoView({ block: 'start' })`); await sleep(300);
     await shot('3c-release-just-signed');
@@ -1097,6 +1101,26 @@ try {
     })())`) ?? '{}');
     check(fit.tab !== null && fit.form !== null && fit.form <= fit.tab + 1 && fit.del !== null && fit.del <= fit.tab + 1 && fit.delWidth > 0, 'A10b-the-open-issue-fits-the-tab-delete-in-sight', JSON.stringify(fit));
     await shot('4-issues');
+    // The day picked for a Spike's time-box is sent as the end of that day where the person is, and stays in the form after a no (Tynn #1640).
+    await ev(`(() => { document.querySelector('[data-issue-action="spike"]')?.click(); return true; })()`);
+    await waitFor('the Spike form', `Boolean(document.querySelector('[aria-label="Time-box ends"]'))`, 15_000);
+    const box = JSON.parse(await ev(`(() => {
+        const at = new Date(); at.setDate(at.getDate() + 4);
+        const day = [at.getFullYear(), String(at.getMonth() + 1).padStart(2, '0'), String(at.getDate()).padStart(2, '0')].join('-');
+        const field = document.querySelector('[aria-label="Time-box ends"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, day);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.scrollIntoView({ block: 'center' });
+        return JSON.stringify({ day, end: new Date(day + 'T23:59').toISOString() });
+    })()`));
+    await sleep(300);
+    await shot('4a-issues-a-spikes-time-box');
+    await ev(`(() => { document.querySelector('[data-issue-confirm-triage="issue.spike"]')?.click(); return true; })()`);
+    const refusedSpike = await waitFor('why the Spike was refused', `(document.querySelector('[data-issue-form="i1"]')?.innerText ?? '').includes('The time-box is longer than this project allows.')`, 15_000);
+    const spikeSent = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage') && e.body?.action === 'spike')?.body;
+    const keptDay = await ev(`document.querySelector('[aria-label="Time-box ends"]')?.value ?? null`);
+    check(Boolean(refusedSpike) && spikeSent?.timebox_ends_at === box.end && keptDay === box.day, 'A10c-a-spikes-time-box-is-the-end-of-the-picked-day', `picked ${box.day}, sent ${JSON.stringify(spikeSent ?? null)}, wanted ${box.end}, kept ${keptDay}`);
+    await ev(`(() => { document.querySelector('[data-issue-cancel-triage]')?.click(); return true; })()`);
     // A triage, end to end: Propose into the Winter release; Tynn answers what the issue became.
     await ev(`(() => { document.querySelector('[data-issue-action="propose"]')?.click(); return true; })()`);
     await waitFor('the Propose form', `Boolean(document.querySelector('[data-issue-triage-form="issue.propose"] select'))`, 15_000);
@@ -1111,7 +1135,7 @@ try {
     await sleep(300);
     await ev(`(() => { const b = document.querySelector('[data-issue-confirm-triage="issue.propose"]'); b?.click(); return Boolean(b) && !b.disabled; })()`);
     const became = await waitFor('"Became" with the Slice link', [(url) => { const f = document.querySelector('[data-issue-form="i1"] [data-issue-links]'); const l = f?.querySelector('[data-issue-link="slice"]'); return Boolean(f && l && (f.innerText ?? '').includes('Became') && l.getAttribute('href') === url); }, BECAME_SLICE.url], 20_000);
-    const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage'));
+    const sentTriage = tynn.log.find((e) => e.method === 'POST' && e.path.endsWith('/issues/i1/triage') && e.body?.action !== 'spike');
     const becameText = await ev(`(document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.innerText ?? '') + ' || ' + (document.querySelector('[data-issue-form="i1"] [data-issue-link="slice"]')?.getAttribute('href') ?? '')`);
     check(Boolean(became) && sentTriage?.body?.action === 'propose' && sentTriage?.body?.release_id === 'rel-24', 'A11-a-triage-shows-what-the-issue-became', `sent ${JSON.stringify(sentTriage?.body ?? null)} (Tynn-Version ${sentTriage?.version ?? 'none'}); shown: ${String(becameText).replace(/\s+/g, ' ').slice(0, 160)}`);
     await ev(`document.querySelector('[data-issue-form="i1"] [data-issue-links]')?.scrollIntoView({ block: 'center' })`);

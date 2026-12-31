@@ -117,7 +117,7 @@ describe('the threads pane', () => {
         const out = html(props());
         expect(out.indexOf(`data-inbox-thread="${agentsKey}"`)).toBeLessThan(out.indexOf(`data-inbox-thread="${humanKey}"`));
         expect(out).toMatch(new RegExp(`data-inbox-thread="${esc(humanKey)}"[\\s\\S]*?atlas[\\s\\S]*?atlas: Shipped — \\*\\*diff attached\\*\\*[\\s\\S]*?data-thread-unread="1"`));
-        expect(out).toMatch(/atlas ⇄ wren[\s\S]*?waiting on wren · 1m/);
+        expect(out).toMatch(/title="atlas ⇄ wren"[\s\S]*?waiting on wren · 1m/);
         expect(out).toContain('data-inbox-unread="1"');
         expect(out).toContain('data-inbox-uncollected="1"');
     });
@@ -163,7 +163,7 @@ describe('the open thread', () => {
         expect(out).not.toContain('data-inbox-readonly');
         const got: string[][] = [];
         const [att] = findAll(InboxFlyoutView(props({ openKey: humanKey, thread: thread(humanKey), onDownload: (id, name) => got.push([id, name]) })), (p) => p['data-inbox-attachment'] !== undefined);
-        (att!.onClick as () => void)();
+        (att!.run as () => void)();
         expect(got).toEqual([['att_1', 'diff.patch']]);
     });
 
@@ -197,7 +197,7 @@ describe('the open thread', () => {
     it('Delete thread and Mark all read reach their actions', () => {
         const did: string[] = [];
         const tree = InboxFlyoutView(props({ openKey: humanKey, thread: thread(humanKey), onDelete: (k) => did.push(`delete ${k}`), onMarkAllRead: () => did.push('read all') }));
-        for (const b of findAll(tree, (p) => p['data-action'] === 'inbox-delete-thread' || p['data-action'] === 'inbox-mark-all-read')) (b.onClick as () => void)();
+        for (const b of findAll(tree, (p) => p['data-action'] === 'inbox-delete-thread' || p['data-action'] === 'inbox-mark-all-read')) ((b.run ?? b.onClick) as () => void)();
         expect(did.sort()).toEqual([`delete ${humanKey}`, 'read all']);
     });
 });
@@ -261,7 +261,7 @@ describe('the open thread’s order', () => {
         const back: number[] = [];
         expect(html(props({ openKey: humanKey, thread: thread(humanKey) }))).not.toContain('data-action="inbox-back-to-newest"');
         const [btn] = findAll(InboxFlyoutView(props({ openKey: humanKey, thread: thread(humanKey, { newer: true }), onBackToNewest: () => back.push(1) })), (p) => p['data-action'] === 'inbox-back-to-newest');
-        (btn!.onClick as () => void)();
+        (btn!.run as () => void)();
         expect(back).toEqual([1]);
     });
 });
@@ -289,7 +289,7 @@ describe('searching the open thread', () => {
         expect([...out.matchAll(/data-inbox-search-hit="([^"]+)"/g)].map((x) => x[1])).toEqual(['msg_2', 'msg_1']);
         const jumped: string[] = [];
         const [first] = findAll(InboxFlyoutView({ ...p, onJump: (h) => jumped.push(h.id) }), (x) => x['data-inbox-search-hit'] !== undefined);
-        (first!.onClick as () => void)();
+        (first!.run as () => void)();
         expect(jumped).toEqual(['msg_2']);
     });
 

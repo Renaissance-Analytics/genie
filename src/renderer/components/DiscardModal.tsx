@@ -21,17 +21,24 @@ export interface DiscardProps {
     readonly onDiscard: () => void;
     readonly onCancel: () => void;
     readonly onSave?: (() => void) | undefined;
+    /** One of them is being saved now, whoever asked: not to be discarded until that is answered. */
     readonly saving?: boolean | undefined;
+    /** Save was pressed here. */
+    readonly saved?: boolean | undefined;
+    /** A save had no answer for too long: it may be on disk, or never get there. */
+    readonly late?: boolean | undefined;
 }
 
-export function DiscardForm({ paths, onDiscard, onCancel, onSave, saving = false }: DiscardProps) {
+export function DiscardForm({ paths, onDiscard, onCancel, onSave, saving = false, saved = false, late = false }: DiscardProps) {
     return (
         <div data-discard-prompt="" className="flex flex-col gap-3 text-sm">
             <p>{onSave ? saveOrDiscardWords(paths) : discardWords(paths)}</p>
+            {saving ? <p data-discard-saving="" role="status" className="text-xs text-[var(--fg-3)]">Saving…</p>
+                : late ? <p data-discard-late="" role="status" className="text-xs text-[var(--fg-3)]">No answer yet. It may still be saved.</p> : null}
             <div className="flex justify-end gap-2">
                 <Button size="sm" variant="ghost" data-action="keep-editing" onClick={onCancel}>Keep editing</Button>
                 <Button size="sm" color="red" data-action="discard" disabled={saving} onClick={onDiscard}>Discard</Button>
-                {onSave ? <Button size="sm" color="blue" data-action="save-unsaved" loading={saving} disabled={saving} onClick={onSave}>{saving ? 'Saving…' : 'Save'}</Button> : null}
+                {onSave ? <Button size="sm" color="blue" data-action="save-unsaved" loading={saving && saved} disabled={saving && saved} onClick={onSave}>Save</Button> : null}
             </div>
         </div>
     );

@@ -176,7 +176,7 @@ describe('it asks the person only for one of four reasons, and says which in one
         clock.now = T0 + SECURITY_OVERDUE_MS;
         book.tick();
         expect(heard).toBe(1);
-        expect(reason(toasts(book)[0])).toBe('Still open on GitHub a day after it arrived.');
+        expect(reason(toasts(book)[0])).toBe('Still open on GitHub.');
         expect(toasts(book)[0]!.why).toContain('atlas has it (still open on GitHub)');
         book.tick();
         expect(heard).toBe(1);
@@ -653,7 +653,7 @@ describe('from GitHub\'s push to the notice, as genie-host joins them', () => {
         r.service.delivery.settled('a1', true);
         expect(itemOf(r.book, 1).handled).toBe('atlas has it (still open on GitHub)');
         expect(toasts(r.book).map((i) => i.id)).toEqual([securityDeckId({ key: key(2) })]);
-        expect(reason(toasts(r.book)[0])).toBe('Still open on GitHub a day after it arrived.');
+        expect(reason(toasts(r.book)[0])).toBe('Still open on GitHub.');
         r.service.stop();
     });
 
@@ -702,7 +702,7 @@ describe('an alert opened again on GitHub is a new one', () => {
         r.clock.now = T0 + 3 * DAY - 1;
         expect(toasts(r.book)).toEqual([]);
         r.clock.now = T0 + 3 * DAY;
-        expect(reason(toasts(r.book)[0])).toBe('Still open on GitHub a day after it arrived.');
+        expect(reason(toasts(r.book)[0])).toBe('Still open on GitHub.');
         r.service.stop();
     });
 

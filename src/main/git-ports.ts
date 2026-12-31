@@ -1,4 +1,5 @@
 import { gitExecFile, type ExecFileOptions, type GitChild } from './git-exec.js';
+import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { redactSecrets } from '../core/github.js';
 import { commitIdentityConfig } from '../core/add-workspace.js';
@@ -29,13 +30,24 @@ export interface GitLimit {
 
 /** The read, or a {@link GitDidNotAnswer} at the limit, and then what it started is ended. */
 export function withinGitLimit<T>(run: (limit: GitLimit) => Promise<T>, tree: ProcessTree = systemProcessTree): Promise<T> {
+    return endable(run, (end) => {
+        const timer = setTimeout(() => { end(new GitDidNotAnswer()); }, GIT_READ_LIMIT.ms);
+        return () => clearTimeout(timer);
+    }, tree, false);
+}
+
+/**
+ * Run git so that it can be ended with all it started. `watch` is given what ends it, and answers what stops the watching.
+ * `gone`: the caller hears of the end only when the processes are gone, for one that then removes what they wrote.
+ */
+function endable<T>(run: (limit: GitLimit) => Promise<T>, watch: (end: (why: Error) => void) => () => void, tree: ProcessTree, gone: boolean): Promise<T> {
     const children: GitChild[] = [];
     /** The children that are a launcher holding a job: ended first, before anything in their job (endGitTrees). */
     const jobs = new Set<GitChild>();
-    let over = false;
+    let over: Error | null = null;
     const limit: GitLimit = {
         git: (args, options, callback) => {
-            if (over) { callback(new GitDidNotAnswer(), '', ''); return null; }
+            if (over) { callback(over, '', ''); return null; }
             // On Windows inside a kill-on-close job (genie-launch.exe, #1639): what git or a hook starts — MSYS background
             // children whose fork parent is gone included — is in the job, and ending the read ends the job.
             const launcher = winLauncherPath();
@@ -49,16 +61,62 @@ export function withinGitLimit<T>(run: (limit: GitLimit) => Promise<T>, tree: Pr
         },
     };
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => {
-            over = true;
-            reject(new GitDidNotAnswer());
-            void endGitTrees(children, tree, process.platform, jobs).catch((error: unknown) => console.error(`[git] what a read started could not be ended: ${error instanceof Error ? error.message : String(error)}`));
-        }, GIT_READ_LIMIT.ms);
+        const unwatch = watch((why) => {
+            if (over) return;
+            over = why;
+            if (!gone) reject(why);
+            void endGitTrees(children, tree, process.platform, jobs)
+                .catch((error: unknown) => console.error(`[git] what a read started could not be ended: ${error instanceof Error ? error.message : String(error)}`))
+                .finally(() => { if (gone) reject(why); });
+        });
         run(limit).then(
-            (value) => { clearTimeout(timer); resolve(value); },
-            (error: unknown) => { clearTimeout(timer); reject(error); },
+            (value) => { unwatch(); if (!over) resolve(value); },
+            (error: unknown) => { unwatch(); if (!over) reject(error); },
         );
     });
+}
+
+/**
+ * HOW LONG A CLONE MAY STAND STILL (Tynn #1569). A clone has no limit of its own: a large repository on a slow line takes hours.
+ * One that has written nothing for `ms` is ended. Looked at every `everyMs`, in the folder it writes to, since git says
+ * nothing of its progress to a program; and long enough for the time in which git only computes.
+ */
+export const GIT_STALL = { ms: 10 * 60_000, everyMs: 30_000 };
+
+export class GitStoodStill extends Error {
+    constructor(ms: number) { super(`nothing arrived for ${ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} s`}, so Genie ended it`); }
+}
+
+/** How much is under these folders: it changes with every file git writes. A file that goes away meanwhile is not counted. */
+async function writtenIn(under: readonly string[]): Promise<string> {
+    let files = 0, bytes = 0, newest = 0;
+    const folders = [...under];
+    for (let at = folders.pop(); at !== undefined; at = folders.pop()) {
+        for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+            const path = join(at, entry.name);
+            if (entry.isDirectory()) { folders.push(path); continue; }
+            const s = await lstat(path).catch(() => null);
+            if (s) { files += 1; bytes += s.size; newest = Math.max(newest, s.mtimeMs); }
+        }
+    }
+    return `${files} ${bytes} ${newest}`;
+}
+
+/** git for as long as something arrives in one of `folders`; ended, with all it started gone, when nothing has for {@link GIT_STALL}. */
+function whileItArrives<T>(folders: readonly string[], run: (limit: GitLimit) => Promise<T>): Promise<T> {
+    return endable(run, (end) => {
+        let had = '', since = Date.now(), over = false;
+        let timer: ReturnType<typeof setTimeout>;
+        const look = async (): Promise<void> => {
+            const has = await writtenIn(folders);
+            if (over) return;
+            if (has !== had) { had = has; since = Date.now(); }
+            else if (Date.now() - since >= GIT_STALL.ms) { end(new GitStoodStill(GIT_STALL.ms)); return; }
+            timer = setTimeout(() => { void look(); }, GIT_STALL.everyMs);
+        };
+        timer = setTimeout(() => { void look(); }, GIT_STALL.everyMs);
+        return () => { over = true; clearTimeout(timer); };
+    }, systemProcessTree, true);
 }
 
 /**
@@ -110,12 +168,15 @@ export async function gitCommit(path: string, message: string): Promise<void> {
 }
 
 /** A git command with per-command config in its environment (see gitClone); rejects with git's words, secrets scrubbed. */
-function gitWithAuth(cwd: string | undefined, args: readonly string[], auth?: GitAuth): Promise<string> {
-    const env: NodeJS.ProcessEnv | undefined = auth && auth.config.length > 0 ? { ...process.env, ...gitConfigEnv(auth.config) } : undefined;
+function gitWithAuth(cwd: string | undefined, args: readonly string[], auth?: GitAuth, more?: Readonly<Record<string, string>>, limit?: GitLimit): Promise<string> {
+    const env: NodeJS.ProcessEnv | undefined = more || (auth && auth.config.length > 0) ? { ...process.env, ...more, ...gitConfigEnv(auth?.config ?? []) } : undefined;
     const scrub = (text: string) => redactSecrets(text, auth?.secrets ?? []);
     return new Promise<string>((resolve, reject) => {
-        gitExecFile(resolveProgram('git'), [...args], { windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) }, (error, stdout, stderr) =>
-            (error ? reject(new Error(scrub(String(stderr ?? error.message).trim() || error.message))) : resolve(String(stdout))));
+        const options: ExecFileOptions = { windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) };
+        const done = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer): void =>
+            (error ? reject(new Error(scrub(String(stderr ?? error.message).trim() || error.message))) : resolve(String(stdout)));
+        if (limit) limit.git(args, options, done);
+        else gitExecFile(resolveProgram('git'), [...args], options, done);
     });
 }
 
@@ -181,6 +242,40 @@ export async function gitPushMain(path: string, auth?: GitAuth): Promise<void> {
  */
 export function gitClone(url: string, into: string, auth?: GitAuth, branch?: string | null): Promise<void> {
     return gitWithAuth(undefined, ['clone', '--recurse-submodules', ...(branch ? ['--branch', branch] : []), '--', auth?.url ?? url, into], auth).then(() => {});
+}
+
+/**
+ * A CLONE WITH NOBODY THERE (Tynn #1569; assigned-workspaces.ts): the repository, and then the ones in it, so that each can
+ * be told apart. git asks no one for a password, and a connection that stops moving ends: over HTTPS in a minute with git's
+ * own words, over any other when nothing has arrived for {@link GIT_STALL}.
+ */
+const UNATTENDED = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+const unattended = (auth: GitAuth): GitAuth => ({ ...auth, config: [...auth.config, ['http.lowSpeedLimit', '1'], ['http.lowSpeedTime', '60']] });
+
+export async function gitCloneAlone(url: string, into: string, auth: GitAuth): Promise<void> {
+    await whileItArrives([into], (limit) => gitWithAuth(undefined, ['clone', '--quiet', '--', url, into], unattended(auth), UNATTENDED, limit));
+}
+
+/** The repositories directly in this one, and not the ones in them (assigned-workspaces.ts goes on level by level). */
+export async function gitCheckoutSubmodules(path: string, auth: GitAuth): Promise<void> {
+    // What arrives goes to where git keeps THIS repository: for one that is in another itself, in the outermost one's `.git`.
+    const kept = await git(path, ['rev-parse', '--absolute-git-dir']).then((dir) => dir.trim());
+    await whileItArrives([path, kept], (limit) => gitWithAuth(path, ['submodule', '--quiet', 'update', '--init'], unattended(auth), UNATTENDED, limit));
+}
+
+/**
+ * The repositories directly in this one that `.gitmodules` gives an address: by the folder the repository itself holds each
+ * at, so a line of that file alone leads nowhere.
+ */
+export async function gitSubmodulesIn(path: string): Promise<Array<{ path: string; url: string }>> {
+    const held = new Set((await git(path, ['ls-files', '--stage', '-z'])).split('\0').filter((line) => line.startsWith('160000 ')).map((line) => line.slice(line.indexOf('\t') + 1)));
+    if (held.size === 0) return [];
+    const named = new Map<string, { path?: string; url?: string }>();
+    for (const entry of (await git(path, ['config', '-z', '-f', '.gitmodules', '--get-regexp', '^submodule[.].*[.](path|url)$']).catch(() => '')).split('\0')) {
+        const at = entry.indexOf('\n'), key = /^submodule[.]([^]*)[.](path|url)$/.exec(entry.slice(0, at));
+        if (at > 0 && key) named.set(key[1]!, { ...named.get(key[1]!), [key[2] as 'path' | 'url']: entry.slice(at + 1) });
+    }
+    return [...named.values()].flatMap((s) => (s.path !== undefined && s.url !== undefined && held.has(s.path) ? [{ path: s.path, url: s.url }] : []));
 }
 
 /** Config entries as git's environment: GIT_CONFIG_COUNT and GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, appended after any already there. */

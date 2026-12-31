@@ -11,6 +11,8 @@ export interface TynnAccountDump {
     readonly savedUserId: string | null;
     /** The proxy Tynn cannot be reached through, while that is so. */
     readonly unreachableThrough: string | null;
+    /** Which sign-in Tynn ended, while nobody signed in again (Tynn #1587). */
+    readonly ended: string | null;
 }
 /** A response, carried: `bodyFailed` is a body that could not be read, which `json()` must still reject on the far side. */
 export interface TynnCarriedResponse {
@@ -44,8 +46,8 @@ export class TynnAccountService {
 
     dump(): TynnAccountDump {
         const account = this.#account;
-        if (!account) return { status: { signedIn: false }, host: this.#host, userId: null, savedUserId: null, unreachableThrough: null };
-        return { status: account.status(), host: account.host(), userId: account.userId(), savedUserId: account.savedUserId(), unreachableThrough: account.unreachableThrough() };
+        if (!account) return { status: { signedIn: false }, host: this.#host, userId: null, savedUserId: null, unreachableThrough: null, ended: null };
+        return { status: account.status(), host: account.host(), userId: account.userId(), savedUserId: account.savedUserId(), unreachableThrough: account.unreachableThrough(), ended: account.ended() };
     }
 
     onEvent(listener: (dump: TynnAccountDump) => void): () => void {
