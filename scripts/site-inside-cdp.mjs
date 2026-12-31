@@ -84,6 +84,45 @@ const look = (p) => p.evaluate(() => {
     return { pages, boxes, apart, wrong };
 });
 const same = (now) => now.apart < 1;
+/**
+ * The tab's layout buttons as they are drawn, in the light and the dark look (Tynn #1706): each has as many cells as its layout, no two have
+ * the same drawing, a cell can be told from its button, and the chosen one from the others. And the head of each panel is one line.
+ */
+const picker = (p) => p.evaluate(async (cells) => {
+    const root = document.documentElement, was = [root.classList.contains('dark'), root.getAttribute('data-theme')], wrong = [], seen = {};
+    const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    /** What is drawn behind and on it: every colour from the outside in, one over the other. */
+    const drawn = (e) => { const all = []; for (let x = e; x; x = x.parentElement) all.unshift(getComputedStyle(x)); ctx.clearRect(0, 0, 1, 1); for (const c of all) { ctx.fillStyle = c.backgroundColor; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const light = (c) => { const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100; };
+    for (const dark of [false, true]) {
+        root.classList.toggle('dark', dark); root.setAttribute('data-theme', dark ? 'dark' : 'light');
+        await new Promise((done) => setTimeout(done, 400));
+        const look = dark ? 'dark' : 'light', drawings = new Set(), chosen = [], others = [];
+        for (const b of document.querySelectorAll('[data-layout-option]')) {
+            const id = b.getAttribute('data-layout-option'), box = b.getBoundingClientRect();
+            const parts = [...b.querySelectorAll('span')].filter((x) => x.childElementCount === 0).map((x) => ({ x, r: x.getBoundingClientRect() })), big = parts.filter(({ r }) => r.width >= 3 && r.height >= 3);
+            drawings.add(big.map(({ r }) => [r.left - box.left, r.top - box.top, r.width, r.height].map(Math.round).join()).join(' '));
+            if (big.length !== cells[id]) wrong.push(`${look} ${id}: ${big.length} of ${cells[id]} cells are drawn: ${parts.map(({ r }) => `${Math.round(r.width)}x${Math.round(r.height)}`).join(' ')} in a ${getComputedStyle(b).display} of ${Math.round(box.width)}x${Math.round(box.height)}`);
+            const cell = parts.length > 0 ? drawn(parts[0].x) : null, own = drawn(b);
+            if (cell && apart(cell, own) < 1.5) wrong.push(`${look} ${id}: its cells are ${apart(cell, own)} from the button`);
+            (b.getAttribute('data-current') === 'true' ? chosen : others).push({ id, cell, own });
+        }
+        if (drawings.size !== Object.keys(cells).length) wrong.push(`${look}: ${drawings.size} drawings for ${Object.keys(cells).length} layouts`);
+        const one = chosen[0], nearest = one?.cell ? Math.min(...others.map((o) => Math.max(apart(one.cell, o.cell ?? one.cell), apart(one.own, o.own)))) : 0;
+        seen[look] = { chosen: chosen.map((c) => c.id), nearest };
+        if (chosen.length !== 1 || nearest < 1.5) wrong.push(`${look}: the chosen one is ${nearest} from the others`);
+    }
+    root.classList.toggle('dark', was[0]); if (was[1] === null) root.removeAttribute('data-theme'); else root.setAttribute('data-theme', was[1]);
+    for (const cell of document.querySelectorAll('[data-cell]')) {
+        const button = cell.querySelector('[data-action="clear-cell"]'), head = button?.parentElement, name = head ? [...head.children].find((x) => x.tagName === 'SPAN' && x.textContent.includes(' · ')) : null;
+        if (!name) continue;
+        const h = head.getBoundingClientRect(), n = name.getBoundingClientRect(), line = parseFloat(getComputedStyle(name).lineHeight) || 16;
+        if (n.height > line * 1.5 || n.top < h.top + 1 || n.bottom > h.bottom - 1) wrong.push(`the head "${name.textContent}" takes ${Math.round(n.height)} px of ${Math.round(h.height)}`);
+        if (name.scrollWidth > name.clientWidth && name.clientWidth > 0 && name.getAttribute('title') !== name.textContent) wrong.push(`the head "${name.textContent}" is cut without its title`);
+    }
+    return { seen, wrong };
+}, { single: 1, 'columns-2': 2, 'columns-3': 3, 'rows-2': 2, 'grid-2x2': 4, 'main-side': 2, 'main-stack': 3 });
 
 try {
     const site = (name, gen, port) => ({ repo: '', runMode: 'host', kind: 'http', enabled: true, name, genName: gen, hostPort: port });
@@ -110,6 +149,8 @@ try {
             await p.size(w, h); await sleep(500);
             const now = await settled(n) ?? await look(p);
             check(now.pages.length === n && same(now) && now.wrong.length === 0 && now.boxes.every((b) => b[2] >= small && b[3] >= 200), `${name}-at-${w}`, words(now));
+            const bar = await picker(p);
+            check(bar.wrong.length === 0, `${name}-each-layout-is-drawn-and-the-heads-are-one-line-at-${w}`, words(bar));
             await p.shot(join(OUT, `${name}-${w}.png`));
         }
         await p.size(...SIZES[0]); await sleep(500);
