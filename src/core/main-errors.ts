@@ -201,7 +201,7 @@ export const HOST_COPY_WORDS = {
     ],
     madeTitle: 'Genie’s copy of its background host is made.',
     madeText: ['The host uses it the next time it starts. Until then, an update still stops running agents, terminals and sites.'],
-    still: 'Genie still could not make the copy. The error is in this item, under Show all.',
+    still: 'Genie still could not make the copy. The error is in this item.',
     gone: 'This item is no longer on the Deck. Nothing was done.',
 } as const;
 

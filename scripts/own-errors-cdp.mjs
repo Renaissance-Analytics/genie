@@ -10,13 +10,15 @@
  *            closed and opened once more: gone, and so is the record
  *   error    an error is thrown in the window's own process: said as information with Open the log, Report and Dismiss, once
  *            however often it comes, with how often
+ *   copy     the copy of the background host cannot be made (a file stands where its folder goes): said with Try again, which tries it
+ *            and says that it still could not. Only an installed Genie makes that copy, so this one runs under a name of its own
  * Only the last step of "Open the log" is held: which file it opens is read, and no editor is started. Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -60,7 +62,7 @@ class Cdp {
     }
 }
 
-let app, page, main, root, hostRecord, failure = null, code = 1, runs = 0;
+let app, page, main, root, installed = null, hostRecord, failure = null, code = 1, runs = 0;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
@@ -74,11 +76,12 @@ try {
     mkdirSync(join(home, 'logs'), { recursive: true });
     // Its own sentence (updater-helper.ts), with a program whose path has a name longer than a line of the notice.
     const LONG = 'averylongfoldername'.repeat(4), WHY = `Genie was still running from its install after 30 s — pid 4242 (/opt/genie/${LONG}/genie). Nothing was replaced; open Genie and install the update again.`;
-    const NEXT = '2.0.0-beta.70', NEXT_LONG = '2026.12.27-901';
+    // The version after the one that runs: of one that is in by now Genie says nothing.
+    const NEXT = running.replace(/\d+$/, (n) => String(Number(n) + 1)), NEXT_LONG = '2026.12.27-901';
     writeFileSync(LOG, `updater: the update was not installed: ${WHY}\n`);
     writeFileSync(RECORD, JSON.stringify({ at: Date.now() - 60_000, reason: WHY, log: LOG, to: NEXT, from: running }));
 
-    const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
+    let electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
@@ -215,6 +218,40 @@ try {
     await shot('error-2-three-times');
     if (again.length > 0) { await pressOn(again[0].id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await sleep(1_000); }
     check('error-dismissed', again.length === 1 && (await drawn()).length === 0, 'Dismiss puts it away', await drawn());
+
+    // ---- The background host's copy (Tynn #693): an installed Genie is one whose program is not named electron.
+    await close();
+    installed = resolve('node_modules/electron/dist', WIN ? 'genie-own-errors.exe' : 'genie-own-errors');
+    rmSync(installed, { force: true }); linkSync(electron, installed); electron = installed;
+    rmSync(join(home, 'host'), { recursive: true, force: true }); writeFileSync(join(home, 'host'), 'in the way');
+    await open(); await go('#genie://settings', 'settings');
+    const copyCard = () => page.evaluate(() => { const el = [...document.querySelectorAll('[data-notice-toast]')].find((e) => e.textContent.includes('could not copy its background host')); return el ? { id: el.getAttribute('data-notice-toast'), kind: el.getAttribute('data-notice-class'), text: el.textContent, buttons: [...el.querySelectorAll('[data-approval-option]')].map((b) => b.textContent.trim()) } : null; });
+    const copy = await until('the copy that was not made', copyCard, 20_000).catch(() => null);
+    check('copy-said', copy !== null && copy.kind === 'action' && copy.text.includes('its next update will stop running agents, terminals and sites') && same(copy.buttons, ['Try again', 'Open the log', 'Dismiss']), 'it says so and what it means, with Try again, Open the log and Dismiss', copy);
+    await shot('copy-1-said');
+    /** Try again, pressed with a real click in the card as it is: whether the card showed that it works, what it says of it then, and which way its details go. */
+    const tryAgain = async () => {
+        await page.evaluate((id) => { const card = document.querySelector(`[data-notice-toast="${id}"]`); window.__changed = 0; new MutationObserver((l) => { window.__changed += l.length; }).observe(card, { subtree: true, childList: true, attributes: true, characterData: true }); return true; }, copy.id);
+        await pressOn(copy.id, 'retry').catch((e) => console.log(`NOTE ${e.message}`));
+        await until('its answer', () => page.evaluate(() => window.__changed > 0 && /Genie still could not make the copy[.]/.test(document.body.textContent)), 20_000).catch(() => null);
+        await sleep(1_000);
+        return page.evaluate((id) => {
+            const card = document.querySelector(`[data-notice-toast="${id}"]`), said = [...(card?.querySelectorAll('*') ?? [])].filter((el) => el.textContent.includes('Genie still could not make the copy')).at(-1), r = said?.getBoundingClientRect(), c = card?.getBoundingClientRect();
+            return { changed: window.__changed > 0, says: said?.textContent.trim() ?? null, inSight: Boolean(r) && r.height > 0 && r.top >= c.top && r.bottom <= c.bottom + 1 && c.bottom <= innerHeight, details: card?.querySelector('[data-action="deck-expand"]')?.textContent.trim() ?? null };
+        }, copy.id);
+    };
+    const STILL = 'Genie still could not make the copy. The error is in this item.';
+    const triedClosed = copy === null ? null : await tryAgain(), afterClosed = await copyCard();
+    check('copy-tried-closed', triedClosed?.changed && triedClosed.says === STILL && triedClosed.inSight && triedClosed.details === 'Show all' && same(afterClosed?.buttons, copy?.buttons), 'Try again in the closed card tries it, says that it still could not, and can be pressed again', { ...triedClosed, card: afterClosed });
+    await shot('copy-2-tried-closed');
+    if (copy !== null) { await showAll(copy.id); await shot('copy-3-why'); }
+    const copyWhy = await copyCard();
+    check('copy-why', /EEXIST|ENOTDIR/.test(copyWhy?.text ?? '') && copyWhy.text.includes('Try again makes the copy now.'), 'Show all says why, and what Try again does', copyWhy);
+    const triedOpen = copy === null ? null : await tryAgain(), afterOpen = await copyCard();
+    check('copy-tried-open', triedOpen?.changed && triedOpen.says === STILL && triedOpen.inSight && triedOpen.details === 'Show less' && /EEXIST|ENOTDIR/.test(afterOpen?.text ?? '') && same(afterOpen?.buttons, copy?.buttons), 'and in the open card: the same words, and the error is in it', { ...triedOpen, card: afterOpen });
+    await shot('copy-4-tried-open');
+    if (copy !== null) { await pressOn(copy.id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await until('it to go', async () => (await copyCard()) === null, 10_000).catch(() => null); }
+    check('copy-dismissed', copy !== null && (await copyCard()) === null, 'Dismiss puts it away', await copyCard());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
@@ -225,6 +262,7 @@ finally {
     try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch {}
     for (const s of sessions) try { s.socket.close(); } catch {}
     await sleep(1000); if (app?.exitCode === null) { try { app.kill('SIGTERM'); } catch {} }
+    if (installed !== null) try { rmSync(installed, { force: true }); } catch { /* it still runs: the machine goes with it */ }
     const record = root ? json(join(root, '.genie', 'runtime', 'host.json')) : null;
     if (hostRecord && record?.pid === hostRecord.pid && record.startedAt === hostRecord.startedAt && Number.isFinite(record.startedAt) && record.startedAt >= started) { try { process.kill(record.pid, 'SIGTERM'); } catch {} }
     const head = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim(); } catch { return null; } })();
