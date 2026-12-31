@@ -22,7 +22,7 @@ export type RelayConnect =
      * `skew` (Tynn #651): the host runs a Genie older than this client needs: its build (`null`: it did not say) and this
      * client's, to update it to. Said in place of the reason, which is the host's protocol words.
      */
-    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; readonly skew?: { readonly host: string | null; readonly client: string | null } }
+    | { readonly kind: 'failed'; readonly step: RelayStep; readonly reason: string; readonly offline?: boolean; /** The way in is gone for good (a share link cancelled or ended): trying again cannot help. */ readonly over?: boolean; /** What is missing is the sign-in of the Genie on THIS computer: set where that is known, never read from `reason` (Tynn #1654). */ readonly signIn?: true; readonly skew?: { readonly host: string | null; readonly client: string | null } }
     /** The host went away after it was up (an upgrade's restart, a quit): the window dials again by itself (Tynn #651). */
     | { readonly kind: 'reconnecting' }
     /** Tynn took the access back, and is asked once for a new one (Tynn #1587). */
@@ -46,7 +46,11 @@ export function notLetIn(reason: string): string | null {
     return /^this workstation accepts only its owner/.test(reason) ? 'This machine lets you in only from your own machines in Tynn, and this is not one of them.' : null;
 }
 
-/** What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587). */
+/**
+ * What the person reads when Tynn ended their connection: the device it was made on was removed there, or any other clear no (Tynn #1587).
+ * The other machine sends DEVICE_REMOVED as it stands here, and `connectEnded` knows it by the whole sentence (Tynn #1654). With other
+ * words, a Genie of before the change still says why at either end, but its page has no Sign in button any more: only Retry.
+ */
 export const DEVICE_REMOVED = 'This device was removed in Tynn, so the connection ended. Sign in again to use it.';
 export const NOT_ALLOWED = 'Tynn no longer allows this connection.';
 
@@ -55,8 +59,11 @@ export const overForGood = (reason: string): boolean => reason === NOT_ALLOWED |
     // The Genie here has to be updated first (main/relay-e2e.ts, main/relay-host.ts).
     || /^The Genie on the machine you are connecting from is too old\b|^this grant is not bound to a key\b/.test(reason);
 
-/** Whether what ended it asks the person to sign in on this computer, so the page offers that (Tynn #1654). */
-export const asksSignIn = (reason: string): boolean => /^This device was removed\b|\bsign in to Tynn\b/i.test(reason);
+/** Whether the page offers the sign-in of the Genie on this computer (Tynn #1654). A reason may ask for one on the other machine. */
+export const asksSignIn = (state: RelayConnect): boolean => state.kind === 'failed' && state.signIn === true && state.skew === undefined && state.offline !== true;
+
+/** A connection the machine or the relay ended for `reason`. The device that was removed is this one: that whole sentence, and no other, is about the sign-in here. */
+export const connectEnded = (reason: string): RelayConnect => ({ kind: 'failed', step: 'host', reason, ...(reason === DEVICE_REMOVED ? { signIn: true as const } : {}) });
 
 /** Why a session ended that Tynn did not confirm in time, as the machine says it (main/relay-host.ts). */
 export const TYNN_SILENT = 'Tynn did not answer for 2 minutes whether this access still holds, so the connection was ended. Connect again once Tynn answers.';
