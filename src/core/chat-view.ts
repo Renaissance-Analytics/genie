@@ -721,7 +721,9 @@ const handedAt = (rows: readonly TimedEvent[], m: ChatMessage): number => rows.f
 function answeredOf(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): string | null {
     const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true), at = m && m.queued !== true ? handedAt(rows, m) : -1;
     if (!m || at < 0) return null;
-    const wrote = rows.findIndex((r, i) => i > at && r.event.kind === 'message' && r.event.speaker === 'agent');
+    // Sent while a turn about something else ended, it starts one of its own: that one answers it.
+    const from = Math.max(at, rows.findLastIndex((r) => r.event.kind === 'turn' && r.event.by === 'you'));
+    const wrote = rows.findIndex((r, i) => i > from && r.event.kind === 'message' && r.event.speaker === 'agent');
     return wrote >= 0 && rows.some((r, i) => i > wrote && (r.event.kind === 'finished' || r.event.kind === 'stopped' || r.event.kind === 'turn')) ? m.id : null;
 }
 
