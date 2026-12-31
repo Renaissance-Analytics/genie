@@ -19,6 +19,7 @@
  *   workstation (Tynn #1111): the title bar's right side at 1280, 1920 and 900, its Activity rows, its sound row, its flow
  *   trigger, and gone a minute after the last message. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
  */
+import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { spawn } from 'node:child_process';
@@ -150,6 +151,13 @@ class Cdp {
     }
     async evaluate(expression) {
         const f = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
+        if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
+        return f.result.result.value;
+    }
+    /** `fn` run in the page with these values: they go in as arguments, never as its text. */
+    async call(fn, ...args) {
+        const f = await callFunction((method, params) => this.send(method, params), fn, args);
         if (f.error) throw new Error(`CDP: ${JSON.stringify(f.error)}`);
         if (f.result.exceptionDetails) throw new Error(`page threw: ${f.result.exceptionDetails.exception?.description ?? '?'}`);
         return f.result.result.value;
@@ -293,13 +301,13 @@ try {
         // ELEVEN EVENTS, NINE KINDS: on agents of all three workspaces, on workspaces with no agent, and on no workspace.
         // Each is a row of genie-host's before the next is raised: the window's calls to it can overtake one another, and a row's
         // place is when it got there (1231-132353-a9181e had the security alert under three that were raised before it).
-        const keptRows = () => cdp.evaluate(`${bridge}.activityLog.list().then((list) => list?.length ?? -1)`);
+        const keptRows = () => cdp.call(async () => (await (window.genieTest ?? window.genie).activityLog.list())?.length ?? -1);
         let kept = await keptRows();
         const raised = async (raise, event) => {
             await raise(cdp, event);
-            const there = await waitFor(cdp, `${bridge}.activityLog.list().then((list) => (list?.length ?? -1) > ${kept})`, 15_000);
-            if (!there) check(false, `genie-host kept the event ${event.kind}`, `${await keptRows()} rows, as before`);
-            kept = await keptRows();
+            const before = kept;
+            for (const until = Date.now() + 15_000; (kept = await keptRows()) <= before && Date.now() < until;) await sleep(50);
+            if (kept <= before) check(false, `genie-host kept the event ${event.kind}`, `${kept} rows, as before`);
         };
         await raised(alert, { kind: 'finished', workspace: 'tynn', agent: WREN.name, agentId: WREN.id, detail: 'wren finished: PR #2210 is up' });
         await raised(action, { agentId: KAI.id, kind: 'edits' });
@@ -309,12 +317,14 @@ try {
         await raised(action, { agentId: null, kind: 'sitedown', workspaceId: 'fancy' });
         await raised(action, { agentId: null, kind: 'limit-alert', sound: 'synth', title: 'Claude: 9% of the 5-hour limit left', body: 'Resets at 16:00' });
         await raised(alert, { kind: 'ghsecurity', workspace: '—', agent: 'Toolchain', detail: 'git 2.45.1 needs a security update' });
-        await raised(alert, { kind: 'broken', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'exited with code 1' });
+        // An agent that is off the board since: "Broken" of one that stands there and is not broken is over, and seen, at genie-host's
+        // next look at it (ActivityRecorder `#mended`). It was mira's, and red whenever the board changed before check 10.
+        await raised(alert, { kind: 'broken', workspace: 'aionima', agent: 'vega', agentId: agentId('e5f6a7b8'), detail: 'exited with code 1' });
         await raised(alert, { kind: 'question', workspace: 'tynn', agent: ATLAS.name, agentId: ATLAS.id, detail: 'Ship beta.67 now?' });
         await raised(alert, { kind: 'mail', workspace: 'aionima', agent: MIRA.name, agentId: MIRA.id, detail: 'mira: the migration plan is ready' });
         // THE BOARD CHANGES MEANWHILE, as it does in any real workspace: genie-host looks at every agent again.
-        const changed = await cdp.evaluate(`${bridge}.agents.setAppWakeCap(${JSON.stringify(KAI.id)}, 7).then((r) => JSON.stringify(r))`);
-        check(JSON.parse(changed).ok === true, '6b. an agent of the board is changed after the events', changed);
+        const changed = await cdp.call((id) => (window.genieTest ?? window.genie).agents.setAppWakeCap(id, 7), KAI.id);
+        check(changed?.ok === true, '6b. an agent of the board is changed after the events', JSON.stringify(changed));
         await sleep(1500);
 
         const rows = JSON.parse(await cdp.evaluate(ROWS));
@@ -440,9 +450,17 @@ try {
         };
         const clearOfButtons = (seen, width) => check(seen.first > 0 && seen.first <= width - buttons, `at ${width} nothing of the first row lies under the window's buttons`, JSON.stringify([seen.first, width - buttons, seen.second]));
         await go(cdp, 'genie://dashboard');
-        // Without a message, in each width where it is measured with one below. How wide the window's own buttons are is not the same in
-        // every run, and with it whether 900 or 1024 is where the bar has one row and hardly room for it (Tynn #1643).
-        const NARROW = [900, 1024], bare = {}, tight = {}, long = {};
+        // THE SMALLEST WIDTH WITH THE BAR ON ONE ROW, where a message has the least room (Tynn #1643). How wide the window's own
+        // buttons are is not the same in every run (15 and 138 px on Linux), and that width goes with them: it is looked for, by halves.
+        const rowsAt = async (width) => { await size(width, 800); return (await title()).second === null ? 1 : 2; };
+        let [low, high] = [860, 1280];
+        const ends = [await rowsAt(low), await rowsAt(high)];
+        while (high - low > 1) { const half = Math.floor((low + high) / 2); if (await rowsAt(half) === 1) high = half; else low = half; }
+        const TIGHT = high;
+        console.log(`  the bar is on one row from ${TIGHT} px on (the window's own buttons take ${buttons} px)`);
+        check(ends[0] === 2 && ends[1] === 1, '25d. there is a smallest width with the bar on one row: two rows at 860, one at 1280', JSON.stringify({ ends, TIGHT, buttons }));
+        // Without a message, in each width where it is measured with one below.
+        const NARROW = [...new Set([900, TIGHT, 1024])].sort((a, b) => a - b), bare = {}, tight = {}, long = {};
         for (const width of NARROW) { await size(width, 800); bare[width] = await title(); }
         await size(1280, 800);
         const none = await title();
@@ -479,14 +497,15 @@ try {
         await shot(cdp, 'outside-1111-activity');
         // THE LONGEST NAMES the core lets through (40 each), in a window narrower than 1280.
         for (const width of [...NARROW].reverse()) { await size(width, 800); tight[width] = await title(); }
+        const first = NARROW[0];
         const LONG = 'x'.repeat(40);
         await action(cdp, { agentId: WREN.id, kind: 'outsidemail', id: 'msg_outside_3', from: `${LONG}@${LONG}@${LONG}`, station: LONG });
         await sleep(1000);
-        long[900] = await title();
-        check(long[900].whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long[900].chip));
+        long[first] = await title();
+        check(long[first].whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long[first].chip));
         // The machine's name ends its row, whichever row that is: with these names it goes to the second one (Tynn #1317).
         for (const width of NARROW) {
-            if (width !== 900) { await size(width, 800); long[width] = await title(); }
+            if (width !== first) { await size(width, 800); long[width] = await title(); }
             const [b, t, l] = [bare[width], tight[width], long[width]];
             check(l.chip !== null && l.off.length === 0 && l.machine.right === l.inner && t.machine.right === t.inner && l.machine.width === t.machine.width, `25. at ${width} with the longest names it truncates; nothing beside it leaves the bar`, JSON.stringify({ tight: t, long: l }));
             // The message gives way, never the workstation's name (Tynn #1643): the sender's is cut, and still there.
@@ -495,7 +514,7 @@ try {
             clearOfButtons(l, width);
             await shot(cdp, `outside-1111-${width}-title`, '[data-title-bar]', 2);
         }
-        check(NARROW.some((width) => long[width].second === null), '25d. one of these widths had the bar on one row, where the room is short', JSON.stringify(NARROW.map((width) => [width, long[width].second, buttons])));
+        check(bare[TIGHT].second === null && tight[TIGHT].second === null && long[TIGHT].second === null, '25e. at the smallest width a message leaves the bar on one row', JSON.stringify([TIGHT, long[TIGHT].second, buttons]));
         await size(1440, 800);
         await shot(cdp, 'outside-1111-1440-title', '[data-title-bar]', 2);
         await size(1280, 800);
