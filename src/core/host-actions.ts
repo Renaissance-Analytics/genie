@@ -103,6 +103,12 @@ export const HOST_ACTIONS = {
     // Its own window, brought up when it is open already.
     'files.bring-back': check,
     'files.window': check,
+    'files.read-git': check,
+    // Put back once, a second one finds nothing to put back, and says so.
+    'files.revert': check,
+    // Written already, the file holds what is asked, and that is as good as saved.
+    'files.save': check,
+    'files.show-diff': check,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
