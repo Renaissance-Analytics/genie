@@ -37,6 +37,12 @@ describe('the list of the walk', () => {
         expect(WIDTHS.map(([width]) => width)).toEqual([480, 760, 1000, 1440]);
         for (const file of ['scripts/ci/linux.sh', 'scripts/ci/windows.ps1']) expect(readFileSync(file, 'utf8')).toContain('node scripts/lived-in-pages-cdp.mjs');
     });
+    it('takes its widths from the window itself, and says which it could not', () => {
+        const walk = readFileSync('scripts/lived-in-pages-cdp.mjs', 'utf8');
+        expect(walk).not.toContain('setDeviceMetricsOverride');
+        expect(walk).toMatch(/sizer[(][^)]*screenFor[(]1920, 1080[)]/);
+        expect(walk).toMatch(/check[(]widths[.]ok, 'real-widths'/);
+    });
 });
 
 describe('the workspace it walks through', () => {
