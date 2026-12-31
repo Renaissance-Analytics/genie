@@ -540,16 +540,19 @@ try {
     await wide(p);
     await pictures(p, '3d-relationship-long-names');
     // AN ANSWER THAT WAS LOST: Tynn may have done it, and that is what is said (Tynn #1555).
-    const here = () => text(p, ONE('full0'));
+    // What Genie answers is said in a box at the control itself, over the page and not inside it.
+    const refusal = (action) => text(p, `[data-action-refused="${action}"]`);
     tynn.mode = 'drop';
     await click(p, '[data-ask-every-time] button');
-    check(await until(async () => /No answer came from Tynn.*It may have been done all the same/.test(await here() ?? ''), 30_000), '5r-a-lost-answer-is-not-called-nothing', await here());
+    check(await until(async () => /No answer came from Tynn.*It may have been done all the same/s.test(await refusal('contacts.setting') ?? ''), 30_000), '5r-a-lost-answer-is-not-called-nothing', await refusal('contacts.setting'));
     await pictures(p, '3e-answer-lost');
+    await click(p, '[data-action-refused="contacts.setting"] [data-action="refusal-dismiss"]');
+    check(await gone(p, '[data-action-refused="contacts.setting"]', 5_000), '5r2-and-it-goes-when-it-is-read');
     // A CUT THAT NEITHER THIS COMPUTER NOR TYNN TOOK: it holds until Genie starts again, and says so where it is seen.
     const cuts = join(g.host.genieHome, 'contacts.json');
     rmSync(cuts, { recursive: true, force: true }); mkdirSync(join(cuts, 'in-the-way'), { recursive: true });
     await click(p, act('cut')); await click(p, act('cut-confirm'));
-    check(await has(p, `${ONE('full0')} [data-contact-unsaved]`, 60_000) && await until(async () => /cut only until Genie is started again/.test(await here() ?? ''), 10_000), '5s-a-cut-that-was-not-saved-says-so', await here());
+    check(await has(p, `${ONE('full0')} [data-contact-unsaved]`, 60_000) && await until(async () => /cut only until Genie is started again/.test(await refusal('contacts.cut') ?? ''), 10_000), '5s-a-cut-that-was-not-saved-says-so', JSON.stringify([await refusal('contacts.cut'), await text(p, `${ONE('full0')} [data-contact-unsaved]`)]));
     await pictures(p, '3f-cut-not-saved');
     await click(p, act('back'));
     check(await has(p, `${PERSON('full0')} [data-contact-unsaved]`, 10_000) && await p.evaluate(() => document.querySelectorAll('[data-contact-unsaved]').length) === 1, '5t-and-in-the-list-on-that-one-alone');
@@ -604,13 +607,14 @@ try {
     const stub = (what, words) => writeFileSync(join(g.host.temp, `genie-stub-codex-${what}`), JSON.stringify({ owner: process.pid, ...words }));
     const session = (id) => p.evaluate((a) => (window.genieTest ?? window.genie).agentDetail(a).then((d) => ({ running: d?.session?.running === true, turn: d?.session?.inTurn === true, asks: Boolean(d?.session?.pendingApproval) })), id);
     const ask = (id, words) => p.evaluate((a, t) => (window.genieTest ?? window.genie).prompt(a, t).then(() => true), id, words);
-    const answered = (id) => until(async () => { const s = await session(id); return s.running && !s.turn && !s.asks; }, 60_000);
+    // By the words of its answer: before its turn has begun an agent does not work either, and would take the question meant for the next.
+    const answered = (id) => until(async () => { const s = await session(id); return s.running && !s.turn && await p.evaluate((a) => (window.genieTest ?? window.genie).agentDetail(a).then((d) => JSON.stringify(d?.rows ?? []).includes('The new prices are in.')), id); }, 60_000);
     stub('reply', { text: 'The new prices are in. Three of them went up: the oak shelf, the reading lamp and the wool blanket.' });
     await ask(DESK, 'Are the new prices in the shop?'); await ask(WRITER, 'Write down which prices changed.');
     check(await answered(DESK) && await answered(WRITER), '9a-CONTROL-two-agents-run', JSON.stringify([await session(DESK), await session(WRITER)]));
     stub('command', { command: 'node scripts/import-supplier-prices.mjs --supplier riverside --write' });
     await ask(BUILDER, 'Bring in the prices of Riverside too.');
-    check(await until(async () => (await session(BUILDER)).asks, 60_000), '9b-CONTROL-and-one-waits-for-a-yes', JSON.stringify(await session(BUILDER)));
+    check(await until(async () => (await session(BUILDER)).asks, 60_000), '9b-CONTROL-and-one-waits-for-a-yes', JSON.stringify({ builder: await session(BUILDER), desk: await session(DESK), writer: await session(WRITER) }));
     await go(p, 'genie://dashboard');
     await pictures(p, '10-agents-running');
     check(await click(p, '[data-dashboard-tab="contacts"]') && await has(p, PERSON('mara'), 30_000), '9c-the-contacts-beside-them');
