@@ -344,10 +344,10 @@ async function voteWeights() {
     const weightOf = async (id) => (await mine()).members.find((m) => m.id === id)?.weight;
     const row = (id) => `[data-council-member="${id}"]`, box = (id) => `${row(id)} input`, save = (id) => `[data-council-weigh="${id}"]`;
     const theme = async (name) => { await ev((to) => { document.documentElement.classList.toggle('dark', to === 'dark'); document.documentElement.setAttribute('data-theme', to); return true; }, name); await sleep(400); };
-    /** Each row: its text, its number, and whether all of it is inside the row and the name is not cut off. */
+    /** Each row: its text, its number, how many lines its name takes, and whether all of it is inside the row and the name is not cut off. */
     const rows = () => ev(() => [...document.querySelectorAll('[data-council-member]')].map((r) => {
-        const b = r.getBoundingClientRect(), name = r.querySelector('.truncate'), input = r.querySelector('input');
-        return { text: r.textContent, number: input ? input.value : (/Vote weight (\d+)/.exec(r.textContent) ?? [])[1], tall: Math.round(b.height), whole: name.scrollWidth <= name.clientWidth, inside: [...r.querySelectorAll('*')].every((e) => { const x = e.getBoundingClientRect(); return x.width === 0 || (x.left >= b.left - 1 && x.right <= b.right + 1); }) };
+        const b = r.getBoundingClientRect(), name = r.querySelector('[data-council-name]'), input = r.querySelector('input');
+        return { text: r.textContent, number: input ? input.value : (/Vote weight (\d+)/.exec(r.textContent) ?? [])[1], tall: Math.round(b.height), lines: Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight)), whole: name.scrollWidth <= name.clientWidth, inside: [...r.querySelectorAll('*')].every((e) => { const x = e.getBoundingClientRect(); return x.width === 0 || (x.left >= b.left - 1 && x.right <= b.right + 1); }) };
     }));
     /** Into its box, as a person types: pressed there, what is in it marked, and the keys. */
     const typeIn = async (id, text) => {
@@ -361,7 +361,7 @@ async function voteWeights() {
     await seen(box(ids[10]));
     const all = await rows();
     check(all.length === 11 && all.every((r) => r.text.includes('Vote weight') && r.number === '1'), 'w1-each-of-the-eleven-says-vote-weight-1', JSON.stringify(all.map((r) => r.number)));
-    check(all.every((r) => r.inside && r.whole && r.tall <= 48) && (await fits()) === 'true', 'w1a-one-line-each-names-whole-nothing-over-the-edge', JSON.stringify(all.map((r) => [r.tall, r.whole, r.inside])));
+    check(all.every((r) => r.inside && r.whole && r.tall <= 48 + (r.lines - 1) * 20) && all.filter((r) => r.lines > 1).length <= 1 && (await fits()) === 'true', 'w1a-one-line-each-but-for-a-longer-name-names-whole-nothing-over-the-edge', JSON.stringify(all.map((r) => [r.tall, r.lines, r.whole, r.inside])));
     check(/as many times as its weight/.test(await textOf('[data-council-weights-help]')) && (await textOf('[data-council-settings]')) === 'Settings', 'w1b-what-it-does-is-said-and-settings-has-its-word', await textOf('[data-council-weights-help]'));
     await top();
     await shot('w1-members-dark');
