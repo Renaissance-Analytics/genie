@@ -1,4 +1,5 @@
 import { readFile, stat, unlink } from 'node:fs/promises';
+import { newAgentStart, type ProviderNow } from '../core/agent-create.js';
 import type { HostApiDeps } from './host-api.js';
 import { nodeIsDirectory } from './missing-workspaces.js';
 import type { RepoOpsPorts } from './repo-ops-host.js';
@@ -14,9 +15,10 @@ type WorkspaceSettings = Pick<SettingsStore, 'snapshotFor' | 'workspaceValues' |
 
 const refusal = (error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) });
 
-export function workspaceSettingsOps(settings: () => WorkspaceSettings): Pick<HostApiDeps['workspaceOps'], 'settings' | 'setSetting' | 'resetSetting'> {
+/** `providerNow`: what a new agent can start on here, said with the settings (Tynn #1635). Absent = not said. */
+export function workspaceSettingsOps(settings: () => WorkspaceSettings, providerNow?: (provider: string) => ProviderNow): Pick<HostApiDeps['workspaceOps'], 'settings' | 'setSetting' | 'resetSetting'> {
     return {
-        settings: (id) => ({ ok: true as const, values: settings().snapshotFor(id), overridden: Object.keys(settings().workspaceValues(id)) }),
+        settings: (id) => ({ ok: true as const, values: settings().snapshotFor(id), overridden: Object.keys(settings().workspaceValues(id)), ...(providerNow ? { newAgent: newAgentStart(settings().snapshotFor(id).default_agent, providerNow) } : {}) }),
         setSetting: async (id, key, value) => { try { await settings().setFor(id, key, value); return { ok: true as const }; } catch (error) { return refusal(error); } },
         resetSetting: async (id, key) => { try { await settings().resetFor(id, key); return { ok: true as const }; } catch (error) { return refusal(error); } },
     };
