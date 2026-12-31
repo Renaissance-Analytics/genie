@@ -1,36 +1,12 @@
 /**
  * TYNN, GITHUB, CONFIG SYNC (§6.9) — the pure half.
  *
- * - Tynn is the OPTIONAL identity layer. Genie is fully usable signed out, and a Tynn-gated row is
- *   ANNOTATED with the reason and the route, never dropped — a row that vanishes on sign-out reads
- *   as a feature that broke.
+ * - Tynn is the OPTIONAL identity layer: Genie works signed out.
  * - GitHub is its own module now (core/github.ts, main/github-account.ts): Genie 1's sign-in and the real status GitHub
  *   reports, not two steps the person ticked (beta.33 item 25).
  * - Config sync writes to FOUR independent targets; each reports its own result, and one failing
  *   never blocks or hides the others.
  */
-
-export interface GatedRow {
-    readonly id: string;
-    readonly label: string;
-    /** Needs a Tynn sign-in. */
-    readonly tynn: boolean;
-}
-
-export interface AnnotatedRow extends GatedRow {
-    readonly enabled: boolean;
-    readonly note: string | null;
-    readonly route: string | null;
-}
-
-export function tynnGate(rows: readonly GatedRow[], state: { signedIn: boolean; tooOld?: boolean }): AnnotatedRow[] {
-    return rows.map((r) =>
-        r.tynn && !state.signedIn
-            // Too old for Tynn (Tynn #1106): signing in would not help; updating Genie does.
-            ? { ...r, enabled: false, note: state.tooOld ? 'Update Genie to use this' : 'Sign in to Tynn to use this', route: 'genie://settings/tynn' }
-            : { ...r, enabled: true, note: null, route: null },
-    );
-}
 
 export interface SyncTarget {
     readonly id: string;
