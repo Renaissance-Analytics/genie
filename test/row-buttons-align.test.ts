@@ -15,6 +15,8 @@ import { describe, expect, it } from 'vitest';
  * `items-center`. A deliberately centred control (an icon tile, a full-width primary button) does not claim to be a row,
  * so it is not touched.
  *
+ * A HostButton is that Button with its work shown (Tynn #1285), so its rows are read too.
+ *
  * Read from the syntax tree, className strings and same-file string constants resolved.
  */
 
@@ -50,7 +52,7 @@ export function misalignedRows(source: string, file: string): RowFinding[] {
     const walk = (n: N) => {
         if (n.type === 'JSXElement') {
             const o = n.openingElement as N;
-            if ((o.name as N).type === 'JSXIdentifier' && (o.name as N).name === 'Button') {
+            if ((o.name as N).type === 'JSXIdentifier' && ['Button', 'HostButton'].includes(String((o.name as N).name))) {
                 const cls = ((o.attributes as N[]) ?? []).find((a) => a.type === 'JSXAttribute' && (a.name as N).name === 'className');
                 const k = new Set((cls ? strings(cls.value, consts) : []).join(' ').split(/\s+/).filter(Boolean));
                 const isRow = k.has('text-left') || k.has('flex-col') || (k.has('flex') && k.has('w-full'));
@@ -82,6 +84,10 @@ describe('the row reader (positive and negative controls)', () => {
             '</>;',
         ].join('\n');
         expect(misalignedRows(src, 'x.tsx').map((f) => f.line)).toEqual([2, 3, 4]);
+    });
+    it('a row that asks the host is a row as well', () => {
+        expect(misalignedRows('const A = () => <HostButton className="flex w-full items-center gap-2">row</HostButton>;', 'x.tsx')).toHaveLength(1);
+        expect(misalignedRows('const A = () => <HostButton className="flex w-full items-center justify-start gap-2">row</HostButton>;', 'x.tsx')).toEqual([]);
     });
     it('accepts a row that states its alignment (also through a constant), and leaves centred controls alone', () => {
         const src = [

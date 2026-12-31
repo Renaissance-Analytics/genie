@@ -256,7 +256,7 @@ describe('what a window sends by itself', () => {
 const LOCAL = [
     'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onFailureShown', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
     'onOpenSiteInYourBrowser', 'onToggleFilesPin', 'onPopOutFiles', 'onBringBackFiles', 'onDismissDockNotice', 'onDismissTakeOver', 'onDismissWorkspaceGone', 'onFilesDirtyChange', 'onOpenPalette', 'onSelectRow', 'onOpenConnectOther',
-    'onReloadGitRepos', 'onCancelTynnPick', 'onCancelAddGit', 'onCancelAdd',
+    'onReloadGitRepos', 'onCancelTynnPick', 'onCancelAddGit', 'onCancelAdd', 'onLater',
 ];
 /** Handlers that change something and stay, because what draws them turns its own control off (only-look-ui-1265.test.tsx). */
 const OFF_IN_PLACE = ['onFeature', 'onSend', 'onAnswerApproval', 'onAnswerDeckItem', 'onPreviewFromGit', 'onConfirmAddGit', 'onGitGithub', 'onPickTynnProject', 'onRetryAdd', 'onConfirmAddTynn', 'onConfirmAdd'];
