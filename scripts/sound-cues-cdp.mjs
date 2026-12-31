@@ -372,7 +372,7 @@ try {
             const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
             if (!chip) return { ...base, chip: null };
             const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
-            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
+            return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), sender: Math.round(chip.querySelector('[data-title-outside-from]')?.getBoundingClientRect().width ?? 0), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
         })())`;
         const title = async () => JSON.parse(await cdp.evaluate(TITLE_OUTSIDE));
         // AT A WIDTH, WITH THE WINDOW'S BUTTONS AT ITS EDGE. The bar keeps clear of the native window buttons by what the REAL
@@ -427,6 +427,8 @@ try {
         };
         const clearOfButtons = (seen, width) => check(seen.first > 0 && seen.first <= width - buttons, `at ${width} nothing of the first row lies under the window's buttons`, JSON.stringify([seen.first, width - buttons, seen.second]));
         await go(cdp, 'genie://dashboard');
+        await size(900, 800);
+        const bare = await title();
         await size(1280, 800);
         const none = await title();
         check(none.chip === null && none.machine !== null, '19. CONTROL: nothing from outside yet, nothing in the title bar; the machine name is there', JSON.stringify(none));
@@ -470,6 +472,8 @@ try {
         check(long.whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long.chip));
         // The machine's name ends its row, whichever row that is: with these names it goes to the second one (Tynn #1317).
         check(long.chip !== null && long.off.length === 0 && long.machine.right === long.inner && tight.machine.right === tight.inner && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
+        // The message gives way, never what stood there before it (Tynn #1643): its sender's name is cut, and still there.
+        check(bare.machine.left === tight.machine.left && bare.machine.width === tight.machine.width && bare.machine.left === long.machine.left && bare.inbox.left === long.inbox.left && long.sender > 0, '25c. at 900 nothing that was there without a message has moved, and its sender is still named', JSON.stringify({ bare: bare.machine, tight: tight.machine, long: long.machine, sender: [tight.sender, long.sender] }));
         clearOfButtons(long, 900);
         await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
         await size(1280, 800);
