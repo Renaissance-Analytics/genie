@@ -48,7 +48,7 @@ describe('the plan hash', () => {
     });
 
     it('changes with a price, and not with the day the same price was read', () => {
-        const priced = (amount: string, asOf: string) => makePlan(input({ steps: [{ kind: 'deploy', resource: { kind: 'app', name: 'shop' }, price: { known: true, monthly: { amount, currency: 'USD' }, once: null, usage: false, how: 'exact', source: 'the provider', asOf } } as PlanStep] })).hash;
+        const priced = (amount: string, asOf: string) => makePlan(input({ steps: [{ kind: 'deploy', resource: { kind: 'app', name: 'shop' }, price: { known: true, monthly: { amount, currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'the provider', asOf } } as PlanStep] })).hash;
         expect(priced('5.00', '2026-12-31')).toBe(priced('5.00', '2026-12-30'));
         expect(priced('6.00', '2026-12-30')).not.toBe(priced('5.00', '2026-12-30'));
     });
