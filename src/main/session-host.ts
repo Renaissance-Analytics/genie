@@ -4065,15 +4065,7 @@ export class SessionHost {
                     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
                 }
             }
-            // A run that ended by itself still has its rows in the chat, so it is said there too, not in the record alone (Tynn #1541).
-            if (session) {
-                session.discardPrompt(id);
-                // Written before the next start reads what it is owed.
-                if (!session.running) await session.settled();
-            } else {
-                await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id, status: 'discarded', [RUN_FIELD]: randomUUID() }]);
-                this.#histories.delete(agentId);
-            }
+            await this.#takenOut(agentId, id, 'discarded');
             this.#emit(agentId);
             return { ok: true };
         };
@@ -4091,6 +4083,18 @@ export class SessionHost {
     }
 
     /**
+     * Said of a message in no queue, whichever button took it out (Tynn #1541). A run that is there, also one that ended by itself, says it
+     * after its own rows, which the chat draws last: in the record alone, the run's own "kept" stood after it. A start reads the record
+     * once such a run has written all it said (`settled`).
+     */
+    async #takenOut(agentId: AgentId, id: string, status: 'discarded' | 'withdrawn'): Promise<void> {
+        const session = this.#running.get(agentId)?.session;
+        if (session) { session.discardPrompt(id, status); return; }
+        await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id, status, [RUN_FIELD]: randomUUID() }]);
+        this.#histories.delete(agentId);
+    }
+
+    /**
      * WITHDRAW / EDIT ONE THAT IS KEPT FOR THE NEXT RUN (Tynn #1535): in no session's queue, between two runs or before the new one was
      * handed it, so it is taken back in the chat itself, in line with the hand-over (`#inOrder`). `null`: it is not such a one.
      */
@@ -4102,8 +4106,7 @@ export class SessionHost {
         const row = heldPrompts(rows).find((p) => p.id === id), status = promptDeliveries(rows).get(id), session = this.#running.get(agentId)?.session;
         if (!row || !(status === 'carried' || (status === 'queued' && session?.running !== true)) || session?.hasQueuedPrompt(id) === true) return null;
         if (row.by !== 'you') return refused.reason === ONLY_YOURS ? refused : { ok: false, reason: ONLY_YOURS };
-        await openAgentThread(this.#store(), agentId).record([{ kind: 'prompt_delivery', id, status: action === 'edit' ? 'discarded' : 'withdrawn', [RUN_FIELD]: randomUUID() }]);
-        if (this.#running.has(agentId)) this.#readHistoryAgain(agentId); else this.#histories.delete(agentId);
+        await this.#takenOut(agentId, id, action === 'edit' ? 'discarded' : 'withdrawn');
         this.#emit(agentId);
         return { ok: true };
     }

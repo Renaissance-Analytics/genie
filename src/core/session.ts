@@ -1737,9 +1737,9 @@ export class AgentSession {
         return ids.length > 0;
     }
 
-    discardPrompt(id: string): void {
+    discardPrompt(id: string, status: 'discarded' | 'withdrawn' = 'discarded'): void {
         this.#afterTurn = this.#afterTurn.filter((p) => p.id !== id);
-        void this.#emitRow({ kind: 'prompt_delivery', id, status: 'discarded' });
+        void this.#emitRow({ kind: 'prompt_delivery', id, status });
         this.#changed();
     }
 
