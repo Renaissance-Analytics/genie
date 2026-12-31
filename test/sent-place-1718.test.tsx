@@ -3,6 +3,7 @@ import { act, forwardRef, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSendOutcome } from '../src/core/chat-send.js';
+import { chatThreadFrom } from '../src/core/chat-view.js';
 
 /**
  * WHERE THE PERSON'S MESSAGE IS, WHEN IT IS NOT IN VIEW (Tynn #1718). A chat at its end follows what arrives, so a minute of mail and of the
@@ -81,6 +82,11 @@ describe('the line that says where it is', () => {
         show([yours(2), ...many(3, 6), agent(9)]);
         expect(line()?.textContent).toContain('my message 2');
     });
+    it('stays gone once it was answered, also while the agent is at work again: mail starts one turn after the other', () => {
+        over = { busy: true, thread: { agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages: [yours(2), ...many(3, 6), agent(9)], loaded: true, answered: 'r2' } };
+        show([]);
+        expect(line()).toBeNull();
+    });
     it('a sliver of the message left at the edge is out of view; two lines of it are in view, and nothing is said beside them', () => {
         show([agent(1), yours(2), ...many(3, 6)]);
         top = 190;
@@ -121,6 +127,31 @@ describe('the line that says where it is', () => {
         show(many(1, 9));
         up();
         expect(box.querySelector('[data-chat-jump]')?.textContent).toBe('Jump to latest');
+    });
+});
+
+describe('whether it was answered: the turn in which the agent wrote after it is over', () => {
+    const at = (n: number, event: Record<string, unknown>) => ({ id: `r${n}`, at: 1_000 * n, event });
+    const said = (n: number, speaker: string, text: string, more: Record<string, unknown> = {}) => at(n, { kind: 'message', speaker, peerName: null, text, ...more });
+    const working = { running: true, turnState: 'working', pendingApproval: null, failure: null, plan: null, startedAt: null };
+    const answered = (rows: unknown[]) => chatThreadFrom({ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: working, rows, turns: 0, cost: null, refusal: null } as never, 'agent_a', [], () => 0).answered;
+    const start = [at(1, { kind: 'turn', n: 1, by: 'you' }), said(2, 'agent', 'a step'), said(3, 'you', 'my message')];
+    it('not while that turn goes on, whatever it writes between its steps', () => {
+        expect(answered(start)).toBeUndefined();
+        expect(answered([...start, said(4, 'agent', 'another step')])).toBeUndefined();
+    });
+    it('yes once it is over, and in every turn after it', () => {
+        const over = [...start, said(4, 'agent', 'the answer'), at(5, { kind: 'finished', n: 1 })];
+        expect(answered(over)).toBe('r3');
+        expect(answered([...over, at(6, { kind: 'turn', n: 2, by: 'you' }), said(7, 'agent', 'about a mail')])).toBe('r3');
+    });
+    it('not by a turn that ended with no word after it', () => {
+        expect(answered([...start, at(4, { kind: 'finished', n: 1 }), at(5, { kind: 'turn', n: 2, by: 'you' })])).toBeUndefined();
+    });
+    it('one that waited for the next turn is not answered by the turn before it', () => {
+        const queued = [...start.slice(0, 2), said(3, 'you', 'my message', { promptId: 'p1' }), at(4, { kind: 'prompt_delivery', id: 'p1', status: 'queued' }), said(5, 'agent', 'a step'), at(6, { kind: 'finished', n: 1 }), at(7, { kind: 'turn', n: 2, by: 'you' }), at(8, { kind: 'prompt_delivery', id: 'p1', status: 'sent' })];
+        expect(answered(queued)).toBeUndefined();
+        expect(answered([...queued, said(9, 'agent', 'the answer'), at(10, { kind: 'finished', n: 2 })])).toBe('r3');
     });
 });
 
