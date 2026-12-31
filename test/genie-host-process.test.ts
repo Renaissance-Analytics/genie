@@ -34,6 +34,7 @@ const TSX = import.meta.resolve('tsx');
  */
 
 const STUB = resolve('scripts/perf-lag/stub-codex-busy.mjs');
+const DAMAGED_DEVICES = '{ "devices": [ { "id": "dev_1", "lab';
 let home: string;
 let workspace: string;
 let hostProcess: ChildProcess;
@@ -118,6 +119,8 @@ beforeAll(async () => {
     // The workspace its agents run in, as the host's registry knows it: the host prepares an agent, and refuses a workspace it has never heard of.
     await mkdir(join(home, 'runtime'), { recursive: true });
     await writeFile(join(home, 'runtime', 'workspaces.json'), JSON.stringify([{ id: 'ws', path: workspace }]));
+    // Its list of paired devices is damaged (Tynn #1733): the host serves all the same, and everything in this file works.
+    await writeFile(join(home, 'runtime', 'remote-devices.json'), DAMAGED_DEVICES);
     // Old local staging a process long gone left behind (pid-started), and a folder that is not staging's (Tynn #955).
     await mkdir(join(home, 'runtime', 'local-staging', OLD_STAGING), { recursive: true });
     await writeFile(join(home, 'runtime', 'local-staging', OLD_STAGING, 'left.txt'), 'left behind\n');
@@ -151,6 +154,22 @@ describe('genie-host as its own process', () => {
     it('writes host.json with its own pid, the protocol and the build it was started as', () => {
         expect(record).toMatchObject({ pid: hostProcess.pid, protocol: ENGINE_PROTOCOL, build: 'test-build' });
     });
+
+    it('A DAMAGED LIST OF PAIRED DEVICES is kept as it was, and the Deck says once that they are paired again (Tynn #1733)', async () => {
+        const w = await window(), link = ownOver(w.client);
+        let deck: readonly { id: string }[] | null = null;
+        const stop = link.own.watchDeck((items) => { deck = items; });
+        const said = (): boolean => deck?.some((item) => item.id === 'paired-devices-lost') === true;
+        try {
+            const kept = (await readdir(join(home, 'runtime'))).filter((name) => name.startsWith('remote-devices.json.corrupt-'));
+            expect(kept).toHaveLength(1);
+            expect(await readText(join(home, 'runtime', kept[0]!))).toBe(DAMAGED_DEVICES);
+            await until('the notice on the Deck', said, 30_000);
+            expect(await ask(link.own, 'features.act', [{ kind: 'deck.answer', item: { id: 'paired-devices-lost' }, optionId: 'dismiss' }])).toMatchObject({ ok: true });
+            await until('the notice to go', () => !said(), 30_000);
+            expect(await readText(join(home, 'runtime', kept[0]!))).toBe(DAMAGED_DEVICES);
+        } finally { stop(); link.dispose(); w.transport.close(); }
+    }, 90_000);
 
     it('OLD LOCAL STAGING IS SWEPT WITH NO WINDOW EVER OPENED: genie-host sweeps it itself after boot (Tynn #955, 2g-4d E)', async () => {
         // Before any window() in this file: the sweep ran only in the window's composition before, so it never ran here.
