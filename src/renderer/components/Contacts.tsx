@@ -155,13 +155,13 @@ function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void 
     const name = nameOf(contact);
     return (
         <li data-contact={contact.id} className={`${RULE} px-5 pt-2.5 pb-1.5`}>
-            {/* All of it opens the contact; the arrow is what the keys and a reader of the screen use. Words that are being marked open nothing. */}
-            <div data-contact-head="" className="-mx-2 flex cursor-pointer items-center gap-2.5 rounded-md px-2 hover:bg-[var(--bg-1)]" onClick={() => { if (!window.getSelection()?.toString()) onOpen(); }}>
+            <Button type="button" variant="ghost" size="xs" labelClassName="contents" data-contact-head="" data-action="contacts-open" title={`The relationship with ${name}`} onClick={onOpen}
+                className="-mx-2 flex h-auto w-[calc(100%+1rem)] items-center justify-start gap-2.5 rounded-md px-2 py-0 text-left font-normal hover:bg-[var(--bg-1)]">
                 <Avatar size="sm" fallback={initials(name)} className="shrink-0" />
                 <Person name={name} email={contact.person ? contact.email : ''} workstation={contact.workstation} />
                 <RoleBadge role={contact.role} />
-                <Button type="button" size="xs" variant="ghost" icon="chevron-right" data-action="contacts-open" aria-label={`The relationship with ${name}`} title={`The relationship with ${name}`} onClick={(e) => { e.stopPropagation(); onOpen(); }} />
-            </div>
+                <span className="flex size-7 shrink-0 items-center justify-center text-[var(--fg-3)]"><Icon name="chevron-right" size="xs" /></span>
+            </Button>
             <ul className="pl-[38px]">
                 {contact.theirs.length === 0 ? <li className={`${TONE} py-2`}>You see none of their agents.</li> : null}
                 {contact.theirs.map((a) => {
