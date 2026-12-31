@@ -115,17 +115,23 @@ try {
             await there(p.ready);
             await still();
             if (p.once) { await p.once(kit); await still(); }
+            // Without what an open chat adds to the address.
+            const stands = () => page(() => window.location.hash.split('?')[0]), here = await stands();
             for (const to of LOOKS) {
                 await look(to);
                 for (const wide of WIDTHS) {
                     await size(wide);
                     await mouse('mouseMoved', { x: 2, y: 2 });
+                    // Escape leaves an agent's page: the next size is of the page again, not of where it led.
+                    if ((await stands()) !== here) { await goTo(p.route); await there(p.ready); await still(); }
                     if (p.open) { await p.open(kit); await sleep(400); }
                     if (p.see) await page((s) => { [...document.querySelectorAll(s)].at(-1)?.scrollIntoView({ block: 'nearest' }); return true; }, p.see);
-                    const state = await page((see) => ({
+                    const state = await page((see, ready) => ({
+                        ready: document.querySelector(ready) !== null,
                         broken: [...document.querySelectorAll('[data-surface-failed]')].map((el) => el.textContent.slice(0, 200)), words: document.body.innerText.trim().length,
                         seen: see === null || [...document.querySelectorAll(see)].some((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.top < innerHeight && b.bottom > 0; }),
-                    }), p.see ?? null);
+                    }), p.see ?? null, p.ready);
+                    if (!state.ready || (await stands()) !== here) wrong.push(`${wide[0]} ${to}: another page is on the screen`);
                     if (state.broken.length > 0) wrong.push(`${wide[0]} ${to}: an error in the page: ${state.broken.join(' | ')}`);
                     if (state.words < 20) wrong.push(`${wide[0]} ${to}: hardly a word on it`);
                     if (!state.seen) wrong.push(`${wide[0]} ${to}: ${p.see} is not in view`);
