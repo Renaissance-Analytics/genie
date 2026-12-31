@@ -94,6 +94,17 @@ try {
     await go('');
     if (!check(await has(p, row(FAR), 60_000) && await p.evaluate(() => document.querySelectorAll('[data-inbox-thread]').length) === NAMES.length + 8, '0-CONTROL-all-threads-are-there')) throw new Error('no threads');
 
+    // The chat's edge to drag reaches into the page: it takes no press of the open inbox, and is there again, on both its sides, once that is closed.
+    const edge = () => p.evaluate(() => { const b = document.querySelector('[data-chat-resize]')?.getBoundingClientRect(); return b ? [b.left + 1, b.right - 1].map((x) => document.elementFromPoint(x, b.top + b.height / 2)?.hasAttribute('data-chat-resize') ?? false) : null; });
+    const inOpen = [], inClosed = [];
+    for (const s of SIZES.slice(2)) { await size(s); inOpen.push(await edge()); }
+    await p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
+    const shut = await gone(p, '[data-inbox-drawer]');
+    for (const s of SIZES.slice(2)) { await size(s); inClosed.push(await edge()); }
+    check(shut && words(inClosed) === words([[true, true], [true, true]]), '0b-CONTROL-the-edge-of-the-chat-can-be-dragged-with-the-inbox-closed', words(inClosed));
+    check(words(inOpen) === words([[false, false], [false, false]]), '0c-the-edge-of-the-chat-takes-no-press-of-the-inbox', words(inOpen));
+    await go(''); await has(p, row(FAR), 60_000);
+
     // THE LIST, at every width.
     for (const s of SIZES) {
         await size(s);
@@ -126,7 +137,9 @@ try {
     for (const s of SIZES) {
         await size(s);
         const now = await look(p);
-        check(now.wrong.length === 0, `4-a-thread-of-two-agents-at-${s[0]}`, words(now));
+        // With room for both beside each other, the two stand on one line.
+        const tops = await p.evaluate(() => [...document.querySelectorAll('[data-action="inbox-message-agent"]')].map((b) => Math.round(b.getBoundingClientRect().top)));
+        check(now.wrong.length === 0 && tops.length === 2 && (now.thread < 540 || tops[0] === tops[1]), `4-a-thread-of-two-agents-at-${s[0]}`, words([now, tops]));
         await p.shot(join(OUT, `3-between-agents-${s[0]}.png`));
     }
     await size(SIZES[0]);

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inboxThreads, pairKey, type ThreadMail } from '../src/core/inbox-threads.js';
+import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 import { InboxFlyout } from '../src/renderer/components/InboxFlyout.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 
@@ -64,5 +65,19 @@ describe('the AgentInbox in a narrow window', () => {
     it('a name that is too long is cut and can still be read whole, in the list and in the thread', async () => {
         await open(ATLAS);
         for (const sel of [`${row(ATLAS)} [data-thread-name]`, `${THREAD} [data-thread-name]`]) expect([find(sel)!.title, find(sel)!.className.split(' ').includes('truncate')]).toEqual(['atlas', true]);
+    });
+    it('lies over the whole chat, whose edge to drag reaches into the page: no strip of it takes a press meant for the inbox', async () => {
+        const layer = (el: Element) => { const z = el.className.split(' ').find((c) => /^z-[0-9]+$/.test(c)); return z === undefined ? null : Number(z.slice(2)); };
+        await open(ATLAS); const inboxLayer = layer(find('[data-react-fancy-drawer-frame]')!);
+        await act(async () => { root.render(<ChatFlyout thread={null} onSend={() => {}} onClose={() => {}} />); });
+        const chat = layer(find('[data-chat="pinned"]')!), edge = layer(find('[data-chat-resize]')!);
+        // Without a layer of the chat's own, its edge is measured against the inbox itself.
+        expect([inboxLayer, edge]).toEqual([20, 30]); expect(chat ?? edge).toBeLessThan(inboxLayer!);
+    });
+    it('keeps the two ways to write to the agents of a thread together, after the words that say it is only read', async () => {
+        await open(pairKey('agent_atlas', 'agent_wren'));
+        const both = [...document.querySelectorAll('[data-action="inbox-message-agent"]')];
+        expect(both.map((b) => b.textContent)).toEqual(['Message atlas', 'Message wren']);
+        expect(both[0]!.parentElement).toBe(both[1]!.parentElement); expect(both[0]!.parentElement!.textContent).toBe('Message atlasMessage wren');
     });
 });
