@@ -479,10 +479,17 @@ try {
     check(began5 && over5 && /Still checking/.test(alone.card ?? ''), '5g-the-check-is-over-and-its-card-goes-on-alone', JSON.stringify({ took: took5, card: alone.card }));
     await part(cdp, '[data-tool-card="codex"]', '20-card-still-checking');
     // Pressed again and again it is asked anew, and the run before is ended: they do not pile up.
+    const pressAgain = async () => await click(cdp, '[data-action="toolchain-check-updates"]') && await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50) && await waitFor(cdp, idle, 60_000);
+    const runsOfIt = () => { const all = readOr(askedPids).split(' ').filter(Boolean).map(Number); return { started: all.length, alive: all.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }).length }; };
     let pressed = 1;
-    while (pressed < 5 && await click(cdp, '[data-action="toolchain-check-updates"]') && await waitFor(cdp, `document.querySelector('[data-action="toolchain-check-stop"]') !== null`, 5_000, 50) && await waitFor(cdp, idle, 60_000)) pressed += 1;
-    const runs5 = readOr(askedPids).split(' ').filter(Boolean).map(Number), alive5 = runs5.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
-    check(pressed === 5 && runs5.length >= 5 && alive5.length <= 1, '5i-five-presses-leave-one-run-of-it', JSON.stringify({ pressed, started: runs5.length, alive: alive5.length }));
+    while (pressed < 5 && await pressAgain()) pressed += 1;
+    const five = runsOfIt();
+    check(pressed === 5 && five.started >= 5 && five.alive <= 1, '5i-five-presses-leave-one-run-of-it', JSON.stringify({ pressed, ...five }));
+    // Left alone, the row's own question ends after 20 s and the longer one of its health begins: a press ends that one too.
+    let later = five;
+    for (const end = Date.now() + 60_000; later.started === five.started && Date.now() < end; later = runsOfIt()) await sleep(500);
+    const again = await pressAgain(), six = runsOfIt();
+    check(later.started > five.started && again && six.started > later.started && six.alive <= 1, '5j-nor-does-the-health-check-of-it-stay', JSON.stringify({ later, six }));
     await cdp.evaluate(() => { window.__stop1769 = 0; new MutationObserver(() => { if (document.querySelector('[data-action="toolchain-check-stop"]')) window.__stop1769 += 1; }).observe(document.body, { subtree: true, childList: true, attributes: true }); return true; });
     const silent = await waitFor(cdp, `document.querySelector('[data-tool-card="codex"]')?.textContent.includes('did not answer in time') === true`, 180_000, 500);
     const quiet = await says('codex');
