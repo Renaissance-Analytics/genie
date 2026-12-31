@@ -4038,7 +4038,7 @@ async function main(): Promise<void> {
         watchWake: wallClockJumps,
         names: (asked) => agentKeys.recovery(asked),
         waiting: () => agentKeys.waiting(),
-        signedIn: () => hostTynn?.status().signedIn === true, recheck: async () => { await hostTynn?.recheck(); },
+        account: () => hostTynn?.userId() ?? null, recheck: async () => { await hostTynn?.recheck(); },
         host: {
             probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
             ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id),

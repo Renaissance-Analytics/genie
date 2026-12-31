@@ -25,8 +25,8 @@ export interface HostTynnRecoveryPorts {
     names(asked: { readonly secretsMoved?: boolean }): Promise<string[]>;
     /** Is an agent running without what Tynn answering would give it? */
     waiting(): boolean;
-    /** Somebody is signed in to Tynn now. Without that a new run gets nothing the old one has not, and would only stop its work. */
-    signedIn(): boolean;
+    /** Who is signed in to Tynn now, or null. With nobody a new run gets nothing the old one has not, and would only stop its work. */
+    account(): string | null;
     /** Ask Tynn who we are, so a Tynn that is back is heard. */
     recheck(): Promise<unknown>;
     readonly host: {
@@ -76,8 +76,8 @@ export function wallClockJumps(onWake: () => void, options: { readonly everyMs?:
 export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     const log = ports.log ?? (() => {});
     const schedule = ports.schedule ?? unrefSchedule;
-    /** Named, and waiting for their turn to end. */
-    const owed = new Set<string>();
+    /** Named, and waiting for their turn to end; and for whose key, since that says nothing of another person's. */
+    const owed = new Map<string, string | null>();
     const restarting = new Set<string>();
     const toldWaiting = new Set<string>();
     /** A helper that shows no step for HOLD_MS hangs: the agent is looked at again then, as nothing else may say so. */
@@ -112,8 +112,10 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
         if (!owed.has(id) || restarting.has(id)) return;
         const live = ports.host.probe(id as AgentId);
         if (!live || live.running === false) { owed.delete(id); return; }
-        // It stays owed: whoever signs in again brings it (`recover`).
-        if (!ports.signedIn()) return;
+        const who = ports.account();
+        // Signed out: it stays owed, for the same person to sign in again.
+        if (who === null) return;
+        if (owed.get(id) !== who) { owed.delete(id); return; }
         // Said once per wait: an agent parked on a question the person has not answered waits as long as that takes.
         if (live.inTurn === true && !toldWaiting.has(id)) { toldWaiting.add(id); log(`tynn recovery: ${id} holds its key and waits for its turn to end before restarting`); }
         if (live.inTurn === true) return;
@@ -133,10 +135,9 @@ export function hostTynnRecovery(ports: HostTynnRecoveryPorts) {
     let work: Promise<void> = Promise.resolve();
     const recover = (asked: { readonly secretsMoved?: boolean } = {}): Promise<void> => {
         const run = async (): Promise<void> => {
-            for (const id of await ports.names(asked)) {
-                if (!restarting.has(id)) owed.add(id);
-            }
-            for (const id of [...owed]) settle(id);
+            const before = ports.account(), names = await ports.names(asked);
+            for (const id of names) if (!restarting.has(id)) owed.set(id, before ?? ports.account());
+            for (const id of [...owed.keys()]) settle(id);
         };
         const next = work.then(run, run).catch((error: unknown) => log(`tynn recovery: ${error instanceof Error ? error.message : String(error)}`));
         work = next;
