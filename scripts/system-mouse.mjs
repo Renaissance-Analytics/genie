@@ -24,18 +24,18 @@ export async function systemMouse(page) {
     const there = () => /ydotool/i.test(spawnSync('hyprctl', ['-i', '0', '-j', 'devices'], { encoding: 'utf8' }).stdout ?? '');
     for (const end = Date.now() + 15_000; !there();) { if (Date.now() > end) throw new Error('the mouse device did not appear'); await new Promise((r) => setTimeout(r, 100)); }
     const button = (code) => { const r = ydotool(['click', code]); if (r.status !== 0) throw new Error(`the mouse button: exit ${r.status} ${r.stderr ?? ''}`); };
-    // The first move after a press is heard where the press was, wherever it goes: so first a little, and then all at once, onto what lies beside.
-    // Many small steps would let an edge follow the pointer without ever leaving it.
+    // The first move after a press is heard where the press was, wherever it goes: so that one is a little one. Every other goes all at once, onto
+    // what lies beside: many small steps would let an edge follow the pointer without ever leaving it.
     const rest = () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120); };
-    let last = null;
+    let last = null, pressed = false;
     const move = (x, y) => {
         const from = last ?? [x, y];
-        for (const part of last === null ? [1] : [0.1, 1]) {
+        for (const part of pressed ? [0.1, 1] : [1]) {
             const at = [from[0] + (x - from[0]) * part, from[1] + (y - from[1]) * part];
             if (!moveCursor(Math.round(w.at[0] + (at[0] * w.size[0]) / iw), Math.round(w.at[1] + (at[1] * w.size[1]) / ih))) throw new Error('the pointer did not move');
             rest();
         }
-        last = [x, y];
+        last = [x, y]; pressed = false;
     };
-    return { move, down: () => button('0x40'), up: () => button('0x80') };
+    return { move, down: () => { button('0x40'); pressed = true; }, up: () => button('0x80') };
 }

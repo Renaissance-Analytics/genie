@@ -173,26 +173,23 @@ try {
     check(await settled(2) !== null, '2a-CONTROL-two-sites-are-shown');
     await each('2-beside', 2, 150);
 
-    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size: first over the chat, so that there is room
-    // to go back; then over the site, let go there, and the mouse moves on without a button.
+    // THE CHAT'S EDGE beside a site (Tynn #1698), with the system's own mouse in the window's real size: in one drag first over the chat, so that
+    // there is room to go back, then over the site; let go there, and the mouse moves on without a button.
     await p.send('Emulation.clearDeviceMetricsOverride'); await sleep(1_500); await settled(2);
     const mouse = await systemMouse(p), Y = 420;
     const edgeAt = () => p.evaluate(() => { const b = document.querySelector('[data-chat-resize]').getBoundingClientRect(); return Math.round(b.left + b.width / 2); });
     /** What lies there: a site, or Genie. */
     const under = (x) => p.evaluate((a) => document.elementFromPoint(a[0], a[1])?.tagName, [x, Y]);
-    const drag = async (by) => {
-        const from = await edgeAt();
-        mouse.move(from, Y); mouse.down(); await sleep(200);
-        mouse.move(from + by, Y); await sleep(500);
-        const went = await edgeAt(); mouse.up(); await sleep(300);
-        return { from, by, went };
-    };
     // The chat has a smallest width, so in a small window the edge goes less far.
-    const room = await drag(120), over = await under(room.went - 50), there = await drag(-50);
-    mouse.move(there.went + 40, Y); await sleep(500);
+    const from = await edgeAt(); mouse.move(from, Y); mouse.down(); await sleep(200);
+    mouse.move(from + 120, Y); await sleep(500);
+    const room = { from, went: await edgeAt() }, to = room.went - 50, over = await under(to);
+    mouse.move(to, Y); await sleep(500);
+    const there = { to, went: await edgeAt() }; mouse.up(); await sleep(300);
+    mouse.move(to + 40, Y); await sleep(500);
     const stays = await edgeAt();
     check(room.went - room.from >= 60 && room.went - room.from <= 128 && over === 'WEBVIEW', '7a-CONTROL-the-mouse-takes-the-edge-and-a-site-is-beside-it', words({ room, over }));
-    check(Math.abs(there.went - there.from + 50) <= 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
+    check(Math.abs(there.went - to) <= 8 && Math.abs(stays - there.went) <= 1, '7-the-chats-edge-follows-the-mouse-over-a-site-and-stays-where-it-is-let-go', words({ there, stays }));
     const pressed = asked.length, link = await p.evaluate(() => { const b = document.querySelector('[data-site-panel-box]').getBoundingClientRect(); return { x: b.left + 60, y: b.top + 85 }; });
     mouse.move(link.x, link.y); mouse.down(); await sleep(80); mouse.up();
     check(await until(() => asked.length > pressed, 10_000, 100), '7b-the-site-has-its-own-mouse-afterwards', words(asked.slice(pressed)));
