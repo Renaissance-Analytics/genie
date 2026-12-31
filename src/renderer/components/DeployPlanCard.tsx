@@ -53,6 +53,13 @@ function Scrolls({ children }: { children: ReactNode }) {
     return <div ref={useCardLeast('[data-deploy-step]')} data-deploy-scrolls="" className="flex flex-col gap-3 overflow-y-auto">{children}</div>;
 }
 
+/** The field of this name, in view with its words, and the cursor in it. */
+function toTheName(from: Element, name: string | undefined): void {
+    const field = [...from.closest('[data-deploy-plan]')?.querySelectorAll<HTMLInputElement>('[data-deploy-type]') ?? []].find((one) => one.dataset['deployType'] === name);
+    field?.focus({ preventScroll: true });
+    field?.closest('label')?.scrollIntoView?.({ block: 'nearest' });
+}
+
 export function DeployPlanCard(props: DeployPlanCardProps) {
     const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
     const [manage, setManage] = useState(true);
@@ -88,7 +95,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, 
             </div>
         </div>
     ) : null;
-    const said = bounded ? [waits ? 'Type what is lost first.' : null, plan.manage && manage ? plan.manage.on : null].filter((one) => one !== null).join(' ') : '';
+    const said = bounded && plan.manage && manage ? plan.manage.on : '';
     const Part = bounded ? Scrolls : Whole;
     return (
         <div data-deploy-plan={item.id} className={`flex flex-col gap-3 ${bounded ? 'min-h-0' : 'mt-1 max-w-3xl'} ${touch ? TOUCH : ''}`}>
@@ -122,6 +129,8 @@ export function DeployPlanCardView({ item, plan, onAnswer, ask, refusal = null, 
                         <Button type="button" size={size} color="blue" data-approval-option={yes} loading={answering === yes} disabled={off || waits || answering !== null} onClick={() => onAnswer({ ...item, typed: plan.type.map((name) => typed[name]!.trim()) }, yes)}>Approve</Button>
                         <Button type="button" size={size} data-approval-option={DEPLOY_REJECT} loading={answering === DEPLOY_REJECT} disabled={off || answering !== null} onClick={() => onAnswer(item, DEPLOY_REJECT)}>Reject</Button>
                         {ask ? <Button type="button" size={size} variant="ghost" icon="message-square" data-action="ask-about-plan" onClick={ask.run}>Ask {ask.name}</Button> : null}
+                        {/* In a notice the fields are at the end of what scrolls. */}
+                        {waits ? <Button type="button" size={size} icon="pencil" data-action="type-first" disabled={answering !== null} onClick={(e) => toTheName(e.currentTarget, plan.type.find((name) => typed[name]?.trim() !== name))}>Type what is lost first</Button> : null}
                         {/* What Approve does besides, where the switch may be scrolled away. */}
                         {said === '' ? null : <span className={`min-w-32 flex-1 ${MUTED}`}>{said}</span>}
                     </div>
