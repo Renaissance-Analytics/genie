@@ -350,7 +350,7 @@ describe('a review, from Run to its report', () => {
     });
 
     it.each([
-        [{ found: 1, asked: 26, waits: true as const }, 'The repo shows the answer to one question. Not saved yet: that waits for a person. Genie asks you the other 26.', 'text-[var(--warning)]'],
+        [{ found: 1, asked: 26, waits: true as const }, 'The repo shows the answer to one question. Not saved yet: that waits for a person. Genie asks you the other 26.', 'text-[var(--warning-text)]'],
         [{ found: 3, asked: 1, not_saved: 'A person chose not to save that.' }, 'The repo showed the answers to 3 questions. A person chose not to save that. Genie asks you the other one.', 'text-[var(--fg-2)]'],
     ] as const)('a review whose answers are not saved never says that the repo answered: %j', async (how, words, colour) => {
         const g = await genie();
