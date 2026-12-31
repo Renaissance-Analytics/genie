@@ -218,7 +218,7 @@ describe('the contact store', () => {
         await b.store.refresh();
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'They are offline. Knock when they are back.' });
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
-        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not be reached. Nothing was changed.' });
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
     });
 
     it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {
@@ -283,8 +283,13 @@ describe('the contact store', () => {
         const b = await book({ file, cut: async () => { throw new Error('offline'); } });
         await b.store.refresh();
         await mkdir(join(file, 'in-the-way'), { recursive: true });
-        await expect(b.store.cut('r1')).rejects.toThrow(/could not be written down.*Tynn could not be reached/);
-        expect(b.store.contacts()).toEqual([]);
+        await expect(b.store.cut('r1')).rejects.toThrow('It is over here as long as Genie runs, but it could not be written down and Tynn did not answer. Cut it again in a while, or it is back when Genie starts again.');
+        // Nobody of it may do anything, and it is still in the list, so that it can be cut again.
+        expect([b.store.contacts(), b.store.mayWrite('r1', DESK, KEEPER)]).toEqual([[], false]);
+        expect(b.store.listed().map((c) => c.id)).toEqual(['r1']);
+        await rm(file, { recursive: true, force: true });
+        expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
+        expect(b.store.listed()).toEqual([]);
     });
 
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {

@@ -118,6 +118,17 @@ describe('the tab', () => {
         expect(words()).not.toContain('Connection ended');
         expect(q('[data-contact]')).toBeNull();
     });
+    it('the whole head of a contact opens it, not only the arrow; its agents do not', async () => {
+        await page(); await open();
+        await act(async () => { q('[data-contact="rel_2"] [title="tobias@example.com"]')!.click(); });
+        expect(q('[data-relationship="rel_2"]')).not.toBeNull();
+        await press('[data-action="contacts-back"]');
+        await act(async () => { q('[data-contact="rel_2"] [data-role]')!.click(); });
+        expect(q('[data-relationship="rel_2"]')).not.toBeNull();
+        await press('[data-action="contacts-back"]');
+        await act(async () => { q('[data-contact="rel_2"] [data-contact-agent]')!.click(); });
+        expect(q('[data-relationship]')).toBeNull();
+    });
     it('what may be cut short in the list says itself whole under the mouse', async () => {
         await page(); await open();
         const cut = [...document.body.querySelectorAll('[data-contact] .truncate')];
@@ -231,6 +242,24 @@ describe('"I have an invitation"', () => {
         expect(api.open).toHaveBeenCalledWith(LINK);
         expect(words(q('[data-invitation-typed]'))).toContain(reason);
         expect(q<HTMLInputElement>('[data-invitation-typed] input')!.value).toBe(LINK);
+    });
+    it('what is accepted or declined is the invitation that was opened, also when the field changed while it was being read', async () => {
+        const other = `https://tynn.example/contacts/invitation#${'c3D4'.repeat(16)}`;
+        for (const [does, press1] of [['accept', '[data-action="contacts-accept"]'], ['decline', '[data-action="contacts-decline"]']] as const) {
+            let answer!: (said: { ok: true; offer: Offer }) => void;
+            const { api } = await page(view(), { open: () => new Promise((r) => { answer = r; }) }, { agentOpen: 'agent_1' });
+            await open();
+            await press('[data-action="contacts-answer"]');
+            await type('[data-invitation-typed] input', LINK);
+            await press('[data-action="contacts-open-invitation"]');
+            await type('[data-invitation-typed] input', other);
+            await act(async () => { answer({ ok: true, offer: comesHere }); });
+            expect(words(q('[data-invitation-offer]'))).toContain('Tobias Renner invites you');
+            await press(press1);
+            expect(api.open.mock.calls).toEqual([[LINK]]);
+            if (does === 'accept') expect(api.accept).toHaveBeenCalledWith(expect.objectContaining({ link: LINK }));
+            else expect(api.decline).toHaveBeenCalledWith(LINK);
+        }
     });
     it('says first who invites and as what, then every right, then what is given, all before Accept', async () => {
         await start();
@@ -422,6 +451,26 @@ describe('one relationship', () => {
         expect(api.cut).toHaveBeenCalledWith('rel_1');
         expect(words()).toContain('The relationship with Mara Lindqvist is over');
         expect(q('[data-relationship]')).toBeNull();
+    });
+    it('a cut that nobody took keeps the page open, with why, and can be done again', async () => {
+        const reason = 'It is over here only until Genie closes.';
+        const { api } = await into('rel_1', { cut: async () => { throw new Error(reason); } });
+        await press('[data-action="contacts-cut"]'); await press('[data-action="contacts-cut-confirm"]');
+        expect(q('[data-relationship="rel_1"]')).not.toBeNull();
+        expect(words()).toContain(reason);
+        await press('[data-action="contacts-cut-confirm"]');
+        expect(api.cut).toHaveBeenCalledTimes(2);
+    });
+    it('many agents of mine stand in a box that scrolls by itself, so Cut is not far below them; nothing empty stands above it', async () => {
+        const ours = Array.from({ length: 26 }, (_, i) => ({ id: `agent_m${i}`, name: `keeper-${i + 1}`, workspace: null }));
+        await into('rel_2', {}, () => view({ contacts: [mara, { ...tobias, ours }] }));
+        const list = q('[data-own-agents]')!, classes = list.className.split(' ');
+        expect(list.querySelectorAll('[data-own-agent]')).toHaveLength(26);
+        expect(classes).toEqual(expect.arrayContaining(['max-h-52', 'overflow-y-auto']));
+        expect(list.tabIndex, 'it scrolls with the keys too').toBe(0);
+        expect(q('[data-place="pause"]')).toBeNull();
+        await into('rel_2');
+        expect(q('[data-own-agents]')!.className).not.toContain('overflow-y-auto');
     });
     it('a cut Tynn has not heard yet holds here, and it says that', async () => {
         await into('rel_1', { cut: async () => ({ ok: true, told: false }) });

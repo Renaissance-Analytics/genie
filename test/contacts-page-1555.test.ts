@@ -23,7 +23,7 @@ type Said = { status: number; body?: unknown } | 'no-answer';
 function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signedIn?: boolean; registered?: boolean; own?: readonly OwnAgent[] | null; known?: boolean } = {}) {
     const asked: Array<[string, unknown]> = [], refreshed = vi.fn(async () => {}), changed = vi.fn();
     const list = parseContacts({ relationships: [relationship()] })!;
-    const book = { known: () => over.known ?? true, contacts: () => (over.known === false ? [] : list), refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
+    const book = { known: () => over.known ?? true, listed: () => (over.known === false ? [] : list), refresh: refreshed, cut: vi.fn(async () => ({ ok: true as const, told: false })) };
     const show = vi.fn(async (): Promise<ContactResult> => ({ ok: true }));
     const api = contactsPage({
         ready: async () => {},
@@ -43,6 +43,37 @@ function page(answers: Record<string, Said | Promise<Said>> = {}, over: { signed
 }
 const INDEX = `GET ${AT}`;
 const list = (...invitations: object[]): Said => ({ status: 200, body: { relationships: [relationship()], invitations } });
+
+describe('an answer that was lost', () => {
+    /** Tynn took the call, and its answer never came. */
+    const lost = (what: string) => page({ [INDEX]: list(), [what]: 'no-answer' });
+    const input = { link: TOKEN, on: 'yours' as const, whole: true, workspaces: [], askEachVisit: false, agents: [] };
+    it.each<[string, string, (api: ReturnType<typeof page>['api']) => Promise<unknown>]>([
+        ['accepting', `POST ${AT}/accept`, (api) => api.accept(input)], ['declining', `POST ${AT}/decline`, (api) => api.decline(TOKEN)],
+        ['taking back', `DELETE ${AT}/rel_9`, (api) => api.withdraw('rel_9')], ['a setting', `PATCH ${AT}/rel_1`, (api) => api.change('rel_1', { askEachVisit: true })],
+    ])('%s: nobody says that nothing was changed; it may have been done, and the list is read again', async (_, what, does) => {
+        const { api, asked, refreshed, changed } = lost(what);
+        await api.read(true);
+        const [before, read] = [asked.filter(([a]) => a === INDEX).length, refreshed.mock.calls.length];
+        const said = await does(api) as { ok: boolean; reason: string };
+        expect(said).toEqual({ ok: false, reason: 'No answer came from Tynn (the network is not there). It may have been done all the same: look at your contacts, they are read again.' });
+        expect([refreshed.mock.calls.length, changed.mock.calls.length > 0]).toEqual([read + 1, true]);
+        await api.read(false);
+        await vi.waitFor(() => expect(asked.filter(([a]) => a === INDEX).length).toBe(before + 1));
+    });
+    it('inviting: an invitation may stand without its link, and is taken back in the list', async () => {
+        const { api, asked, changed } = lost(`POST ${AT}`);
+        await api.read(true);
+        expect(await api.invite({ role: 'team', whole: true, workspaces: [], askEachVisit: false, agents: [] })).toEqual({ ok: false, reason: 'No answer came from Tynn (the network is not there), so there is no link to show. The invitation may stand all the same: if it is in the list, take it back there, then make another.' });
+        expect(changed).toHaveBeenCalled();
+        await api.read(false);
+        await vi.waitFor(() => expect(asked.filter(([a]) => a === INDEX)).toHaveLength(2));
+    });
+    it('CONTROL: looking at an invitation changes nothing, and is not said to', async () => {
+        const said = await lost(`POST ${AT}/open`).api.open(TOKEN);
+        expect(said).toEqual({ ok: false, reason: 'Tynn could not be reached (the network is not there). Nothing was changed.' });
+    });
+});
 
 describe('what is read', () => {
     it('the contacts, the invitations that wait, and the agents here', async () => {
