@@ -53,7 +53,7 @@ $Out = Join-Path $Repo 'ci-out'
 $Setup = Join-Path $Out 'setup'
 
 $Rows = @(
-    'deps', 'electron-binary',
+    'deps', 'electron-binary', 'file-questions',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
     'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'pinned', 'deck-card', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'compliance-page', 'chat-long-lines', 'chat-end', 'chat-activity', 'ftq-survives-restart',
@@ -1011,6 +1011,54 @@ function Stop-GenieLeftovers($procs) {
     Start-Sleep -Seconds 1
 }
 
+# A FILE HANDED TO WINDOWS IS A FAULT OF THE ROW THAT DID IT (Tynn #1730). Asked to start a script by its name, Windows asks "Select an
+# app to open this file", over every window, until somebody answers; a .js it gives to its own script host instead, which waits behind a
+# box of its own. Genie starts programs, never files, and no row does. One such question came over a later row's Save window, and
+# that row was red for it. So after every row it is looked for, a picture is taken (Windows does not say which file it asks about),
+# the row fails, and it is closed.
+function Find-FileQuestions {
+    @(Get-CimInstance Win32_Process -Filter "Name='OpenWith.exe' OR Name='wscript.exe' OR Name='cscript.exe'" -ErrorAction SilentlyContinue)
+}
+function Stop-FileQuestions($asked) {
+    foreach ($p in @($asked)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+}
+function Save-Screen([string]$file) {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+        $bmp.Save($file)
+        $g.Dispose(); $bmp.Dispose()
+    } catch { Write-Output "no picture of the screen: $($_.Exception.Message)" }
+}
+# THE CONTROL: that search finds a question when there is one, of both kinds, and nothing once it is closed. Without this row "no
+# question was left" could mean that nobody can see one.
+function Row-file-questions {
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("genie-file-question-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    try {
+        if (@(Find-FileQuestions).Count -ne 0) { throw 'something was open before the control' }
+        foreach ($kind in 'mjs', 'js') {
+            $file = Join-Path $dir "stand-in.$kind"
+            Set-Content -LiteralPath $file -Value 'process.exit(0);'
+            $cmd = Start-Process cmd.exe -ArgumentList "/d /s /c `"`"$file`" login`"" -PassThru -WindowStyle Hidden
+            $seen = @()
+            for ($i = 0; $i -lt 60 -and $seen.Count -eq 0; $i += 1) { Start-Sleep -Milliseconds 500; $seen = @(Find-FileQuestions) }
+            "a .$kind given to cmd: $($seen.Count) seen ($((@($seen | ForEach-Object { $_.Name })) -join ', '))"
+            Save-Screen (Join-Path $Out "file-questions-$kind.png")
+            Stop-FileQuestions $seen
+            if (-not $cmd.HasExited) { taskkill /PID $cmd.Id /T /F *> $null }
+            $after = @(Find-FileQuestions).Count
+            "after it was closed: $after"
+            if ($seen.Count -eq 0) { throw "a .$kind given to cmd left no question that this script can see" }
+            if ($after -ne 0) { throw "a question about a .$kind stayed open" }
+        }
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 # --- run them ---------------------------------------------------------------------------------------------------------
 
 # THE MACHINE BESIDE EVERY ROW (Tynn #660): scripts/ci/machine-sampler.ps1 writes one MACHINE line every ~2 s for the
@@ -1108,6 +1156,16 @@ function Invoke-Row([string]$name) {
             $ok = $false
         }
     }
+    # Every row, one of the shared app and the unit row too: such a question is nobody's to leave.
+    $asking = ''
+    $asked = @(Find-FileQuestions)
+    if ($asked.Count -gt 0) {
+        $asking = (@($asked | ForEach-Object { "$($_.Name) $($_.ProcessId)" })) -join ', '
+        foreach ($p in $asked) { Add-Content -Path $log -Value "A FILE WAS HANDED TO WINDOWS: $($p.Name) $($p.ProcessId): $($p.CommandLine)" }
+        Save-Screen (Join-Path $Out "$name-file-question.png")
+        Stop-FileQuestions $asked
+        $ok = $false
+    }
     # A ROW THAT ENDS BEFORE ITS CEILING CANNOT READ AS TIMED OUT: the mark must exist as a file, hold this row's token,
     # and the ceiling's time must have passed. A scalar test each, never Test-Path of a list (an array of results reads
     # as true however they came out).
@@ -1137,11 +1195,16 @@ function Invoke-Row([string]$name) {
             Write-Output "--- the end of smoke-out\$($_.Name)"
             Get-Content $_.FullName -Tail 40
         }
-        $script:RowLine = if ($leftover) { "ROW $name FAIL $secs (left Genie running: $leftover)" } else { "ROW $name FAIL $secs" }
+        $script:RowLine = if ($leftover) { "ROW $name FAIL $secs (left Genie running: $leftover)" } elseif ($asking) { "ROW $name FAIL $secs (handed a file to Windows, which asks or runs it: $asking)" } else { "ROW $name FAIL $secs" }
     }
 }
 
 function Invoke-Rows {
+    $stood = @(Find-FileQuestions)
+    if ($stood.Count -gt 0) {
+        Write-Output "--- before any row a file had been handed to Windows: $((@($stood | ForEach-Object { "$($_.Name) $($_.ProcessId)" })) -join ', ')"
+        Stop-FileQuestions $stood
+    }
     foreach ($name in $selected) {
         Write-Output "=== $name"
         $rowFrom = Now-Ms

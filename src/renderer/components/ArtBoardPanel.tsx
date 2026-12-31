@@ -195,9 +195,10 @@ function PostCard({ post: p, focused, busy, onReview, onPin, onDelete, onFull, i
     return (
         <div ref={wrap} className="min-w-0">
             <Card data-artboard-post={p.id} data-ask-verdict={p.askVerdict ? 'true' : 'false'} {...(p.review ? { 'data-verdict': p.review.verdict } : {})} {...(focused ? { 'data-artboard-focus': 'true' } : {})} className={`flex min-w-0 flex-col gap-2 p-3 ${focused ? 'ring-2 ring-[var(--accent)]' : ''}`}>
-                <div className="flex items-center gap-2">
-                    <span className="truncate font-medium">{p.title}</span>
-                    {p.review ? <Badge size="sm" variant="soft" color={p.review.verdict === 'approved' ? 'emerald' : 'red'}>{p.review.verdict}</Badge> : p.askVerdict ? <Badge size="sm" variant="outline">awaiting review</Badge> : null}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {/* Its name first and whole as long as there is room; what is known of it and its buttons go below it before it is cut away (Tynn #1676). */}
+                    <span title={p.title} className="min-w-0 max-w-full truncate font-medium">{p.title}</span>
+                    {p.review ? <Badge size="sm" variant="soft" color={p.review.verdict === 'approved' ? 'emerald' : 'red'} className="shrink-0 whitespace-nowrap">{p.review.verdict}</Badge> : p.askVerdict ? <Badge size="sm" variant="outline" className="shrink-0 whitespace-nowrap">awaiting review</Badge> : null}
                     {versions.length > 1 ? <Badge size="sm" variant="outline">v{latest}</Badge> : null}
                     <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--fg-4)]">{when(p.createdAt)}</span>
                     {onPin ? (
@@ -263,9 +264,9 @@ export function ArtBoardView({ posts, error, onReview, onPin, onClear, onDelete,
     const shown = visiblePosts(posts, filter, focusId);
     const counts: Record<BoardFilter, number> = { waiting: visiblePosts(posts, 'waiting').length, decided: visiblePosts(posts, 'decided').length, all: posts.length };
     return (
-        <section data-artboard="" className="flex h-full min-h-0 flex-1 flex-col overflow-auto p-3 text-[13px] [container-type:size]">
+        <section data-artboard="" className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden p-3 text-[13px] [container-type:size]">
             {/* The header is always there, empty board or not, so a clear that takes the last item does not move the panel (genie#847). */}
-            <div data-artboard-header="" className="mb-3 flex shrink-0 items-center gap-1">
+            <div data-artboard-header="" className="mb-3 flex shrink-0 flex-wrap items-center gap-1">
                 <div data-artboard-filters="" role="group" aria-label="Show" className="flex items-center gap-1">
                     {FILTERS.map((f) => (
                         <Button key={f.id} size="xs" variant={filter === f.id ? 'default' : 'ghost'} data-artboard-filter={f.id} aria-pressed={filter === f.id ? 'true' : 'false'} onClick={() => setFilter(f.id)}>

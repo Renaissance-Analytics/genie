@@ -32,7 +32,7 @@ describe('S3: the persisted home reaches the existing login without opening an a
         expect(host).not.toContain('providerAccountEnv');
         // S6 (Tynn #479): the sign-in runs in the host, per account, from the host book; the window opens no book and runs no status.
         expect(host).toMatch(/accountFor: \(provider, accountId\) => \{[\s\S]{0,200}accounts\.get\(accountId\)/);
-        expect(host).toMatch(/runStatus: \(command, cwd\) => execFileRunner\(/);
+        expect(host).toMatch(/runStatus: \(run, cwd\) => execFileRunner\(run\.file, run\.args, \{ shell: run\.shell,/);
         expect(window).not.toMatch(/new LoginHost/);
         expect(window).not.toMatch(/AccountsHost\.open/);
     });
