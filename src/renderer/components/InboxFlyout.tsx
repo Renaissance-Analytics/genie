@@ -500,7 +500,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                     ) : (
                         <>
                             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-4 py-2">
-                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className="@[740px]:hidden" />
+                                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-inbox-back="" aria-label="Back to the list" title="Back to the list" onClick={() => p.onOpenThread(null)} className="border border-[var(--border-2)] @[740px]:hidden" />
                                 <div className="flex min-w-0 flex-1 basis-60 flex-wrap items-baseline gap-x-2">
                                     <span data-thread-name="" title={threadName} className="max-w-full truncate text-[13px] font-semibold">{threadName}</span>
                                     <span className="text-[12px] text-[var(--fg-3)]">{withHuman ? 'Your direct thread' : readAppSender(a) || readAppSender(b) ? 'An app’s messages · read-only' : 'Agent-to-agent thread · read-only'}</span>
