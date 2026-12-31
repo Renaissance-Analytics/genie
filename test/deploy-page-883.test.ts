@@ -213,9 +213,17 @@ describe('the host', () => {
         const id = (await w.page()).places[0]!.id;
         expect((await w.page()).rulesFound).toBeNull();
         writeFileSync(file, JSON.stringify({ rules: [{ place: { workspaceId: 'ws-1', of: 'workspace' }, own: { deeds: { make: 'alone', back: 'never' } } }, { place: { workspaceId: 'ws-1', of: 'target', targetId: id }, own: { notKnown: 'alone' } }] }));
-        expect(await w.page()).toMatchObject({ rules: null, rulesFound: { workspace: { deeds: { make: 'alone', back: 'never' } }, places: { [id]: { notKnown: 'alone' } } } });
+        expect(await w.page()).toMatchObject({ rules: null, rulesWhy: 'elsewhere', rulesFound: { workspace: { deeds: { make: 'alone', back: 'never' } }, places: { [id]: { notKnown: 'alone' } } } });
         expect(await w.act({ do: 'rules-again' })).toEqual({ ok: true });
         expect(await w.page()).toMatchObject({ rules: { workspace: { deeds: { back: 'never' } }, places: {} }, rulesFound: null });
+    });
+
+    it('two windows set a rule of one place at the same time: the second is told, and nothing of the first is lost; of two places both hold', async () => {
+        const w = pageWorld(), of = { of: 'workspace' } as const, repo = { of: 'repo', repo: SHOP_REPO } as const, owner = { workspaceId: null, readonly: false, origin: 'local-window' } as unknown as CallContext;
+        const [here, remote] = await Promise.all([w.act({ do: 'rules', for: of, was: {}, own: { deeds: { make: 'never' } } }), answerDeploy(w.host, 'deploy.act', ['ws-1', { do: 'rules', for: of, was: {}, own: { deeds: { make: 'alone' } } }], owner)]);
+        expect([here, remote]).toMatchObject([{ ok: true }, { ok: false, reason: expect.stringContaining('changed somewhere else') as string }]);
+        const both = await Promise.all([w.act({ do: 'rules', for: of, was: { deeds: { make: 'never' } }, own: { notKnown: 'never' } }), w.act({ do: 'rules', for: repo, was: {}, own: { deeds: { first: 'never' } } })]);
+        expect([both, (await w.page()).rules]).toMatchObject([[{ ok: true }, { ok: true }], { workspace: { notKnown: 'never' }, repos: { [SHOP_REPO]: { deeds: { first: 'never' } } } }]);
     });
 
     it('a sign-in in the browser needs the person at this computer', async () => {
@@ -238,7 +246,7 @@ describe('over the protocol', () => {
         w.deployment.accounts.markSignInAgain(accountId, w.deployment.accounts.list()[0]!.signIn, 'Another team');
         expect((await w.page()).accounts).toMatchObject([{ other: 'Another team', warnings: [{ kind: 'another-account' }] }]);
         const answer = await answerDeploy(w.host, 'deploy.page', ['ws-1'], guest) as { guest: boolean; page: unknown };
-        expect(answer).toMatchObject({ ok: true, guest: true, page: { places: [{ name: 'pricing' }], plans: [], rules: null, rulesFound: null, workspaces: [], accounts: [{ label: '', may: [], workspaces: [] }] } });
+        expect(answer).toMatchObject({ ok: true, guest: true, page: { places: [{ name: 'pricing' }], plans: [], rules: null, rulesWhy: null, rulesFound: null, workspaces: [], accounts: [{ label: '', may: [], workspaces: [] }] } });
         expect(JSON.stringify(answer)).not.toMatch(/Main team|Another team/);
         expect(await answerDeploy(w.host, 'deploy.page', ['ws-2'], guest)).toMatchObject({ ok: false });
         for (const method of DEPLOY_METHODS.filter((m) => m !== 'deploy.page' && m !== 'deploy.place')) expect(await answerDeploy(w.host, method, ['ws-1', accountId, null, null], guest), method).toMatchObject({ ok: false });

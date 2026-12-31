@@ -15,14 +15,14 @@ const WS = { workspaceId: 'ws-1', of: 'workspace' } as const, OTHER = { workspac
 const at = (workspaceId = 'ws-1') => ({ workspaceId, id: 't-1', repo: null });
 
 function world() {
-    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-mark-')), file = join(dir, 'rules.json'), said: AuditRecord[] = [], held = new Map<string, string>(), chain = { answers: true, keeps: true };
+    const dir = mkdtempSync(join(tmpdir(), 'deploy-rules-mark-')), file = join(dir, 'rules.json'), said: AuditRecord[] = [], held = new Map<string, string>(), chain = { answers: true, keeps: true, hangs: false, writes: 0, stopsAt: 0 };
     dirs.push(dir);
     const keychain = {
-        get: async (name: string): Promise<KeychainRead> => (!chain.answers ? { kind: 'unavailable', reason: 'it is locked' } : held.has(name) ? { kind: 'value', value: held.get(name)! } : { kind: 'missing' }),
-        set: async (name: string, value: string) => { if (!chain.answers || !chain.keeps) return { ok: false as const, reason: 'it is locked' }; held.set(name, value); return { ok: true as const }; },
+        get: async (name: string): Promise<KeychainRead> => (chain.hangs ? new Promise<never>(() => undefined) : !chain.answers ? { kind: 'unavailable', reason: 'it is locked' } : held.has(name) ? { kind: 'value', value: held.get(name)! } : { kind: 'missing' }),
+        set: async (name: string, value: string) => { if (!chain.answers || !chain.keeps) return { ok: false as const, reason: 'it is locked' }; chain.writes += 1; held.set(name, value); if (chain.writes === chain.stopsAt) return new Promise<never>(() => undefined); return { ok: true as const }; },
     };
     /** As at a start of Genie: nothing in memory. */
-    const start = async (...workspaces: readonly string[]) => { const book = deployRuleBook(file, { append: async (r) => { said.push(r); } }, keychain); for (const id of workspaces.length === 0 ? ['ws-1', 'ws-2'] : workspaces) await book.ready(id); return book; };
+    const start = async (...workspaces: readonly string[]) => { chain.stopsAt = 0; const book = deployRuleBook(file, { append: async (r) => { said.push(r); } }, keychain, 20); for (const id of workspaces.length === 0 ? ['ws-1', 'ws-2'] : workspaces) await book.ready(id); return book; };
     const forge = (...rules: readonly { place: RulePlace; own: OwnRules }[]) => writeFileSync(file, JSON.stringify({ rules }));
     return { dir, file, said, held, chain, start, forge };
 }
@@ -91,6 +91,76 @@ describe('which rules hold', () => {
         w.chain.keeps = false;
         expect(await book.set(WS, ALONE, person)).toMatchObject({ ok: false, reason: expect.stringContaining('it is as it was') });
         expect([existsSync(w.file), book.own(WS), w.said.map((r) => r.action), w.said.at(-1)!.result]).toEqual([false, {}, ['rules', 'rules'], expect.stringContaining('not kept')]);
+    });
+});
+
+describe('Genie or the computer stops while a rule is saved', () => {
+    /** Until this write of the keychain is done, and no further. */
+    const until = async (own: OwnRules, write: number) => {
+        const w = world(), book = await w.start();
+        await book.set(WS, ALONE, person);
+        w.chain.stopsAt = w.chain.writes + write; void book.set(WS, own, person);
+        await new Promise((r) => setTimeout(r, 5));
+        return { ...w, next: await w.start() };
+    };
+    it('between the mark and the file: agents ask for everything, and it says that Genie ended, not that somebody changed them', async () => {
+        const { next } = await until({ deeds: { destroy: 'never' } }, 1);
+        expect([next.rulesFor(at()).deeds.destroy, next.own(WS), next.doubt('ws-1'), next.found(WS)]).toEqual(['ask', null, 'stopped', ALONE]);
+        expect([await next.startAgain('ws-1', person), next.own(WS), next.doubt('ws-1')]).toEqual([{ ok: true }, {}, null]);
+    });
+    it('after the file: what the person pressed counts, and from the next start on nothing is left of the stop', async () => {
+        const { next, held, file, start } = await until({ deeds: { destroy: 'never' } }, 2);
+        expect([next.own(WS), next.doubt('ws-1'), [...held.values()][0]!.length]).toEqual([{ deeds: { destroy: 'never' } }, null, 64]);
+        writeFileSync(file, JSON.stringify({ rules: [{ place: WS, own: ALONE }] }));
+        expect([(await start()).doubt('ws-1'), (await start()).rulesFor(at()).deeds.destroy]).toEqual(['elsewhere', 'ask']);
+    });
+});
+
+describe('the keychain', () => {
+    it('that is locked while Genie runs: from the next look on agents ask for everything, and nothing is set', async () => {
+        const w = world(), book = await w.start();
+        await book.set(WS, ALONE, person);
+        w.chain.answers = false; await book.ready('ws-1');
+        expect([book.rulesFor(at()), book.own(WS), book.found(WS), book.doubt('ws-1'), await book.set(WS, {}, person)]).toEqual([ASK_ALWAYS, null, null, 'keychain', { ok: false, reason: expect.stringContaining('keychain') }]);
+    });
+    it('that never answers holds nothing up, and counts as locked', async () => {
+        const w = world();
+        await (await w.start()).set(WS, ALONE, person);
+        w.chain.hangs = true;
+        const book = await w.start();
+        expect([book.rulesFor(at()), book.doubt('ws-1')]).toEqual([ASK_ALWAYS, 'keychain']);
+        w.chain.hangs = false; await book.ready('ws-1');
+        expect([book.own(WS), book.doubt('ws-1')]).toEqual([ALONE, null]);
+    });
+});
+
+describe('another computer, another Genie', () => {
+    it('Genie\'s folder on another computer: agents ask for everything once, and after going through them no more', async () => {
+        const here = world(), there = world();
+        await (await here.start()).set(WS, { deeds: { destroy: 'never' }, notKnown: 'alone' }, person);
+        copyFileSync(here.file, there.file);
+        const book = await there.start();
+        expect([book.rulesFor(at()), book.doubt('ws-1')]).toEqual([ASK_ALWAYS, 'elsewhere']);
+        await book.startAgain('ws-1', person);
+        const next = await there.start();
+        expect([next.own(WS), next.doubt('ws-1')]).toEqual([{ deeds: { destroy: 'never' } }, null]);
+    });
+    it('an older Genie that changed nothing, and this one again: the rules count; one it changed is gone through', async () => {
+        const w = world();
+        await (await w.start()).set(WS, ALONE, person);
+        expect((await w.start()).own(WS)).toEqual(ALONE);
+        w.forge({ place: WS, own: { deeds: { destroy: 'alone', make: 'ask' } } });
+        expect((await w.start()).doubt('ws-1')).toBe('elsewhere');
+    });
+    it('a rule of a newer Genie is not lost by an older one: agents ask, nothing is written over it, and the newer one reads it again', async () => {
+        const w = world();
+        await (await w.start()).set(WS, ALONE, person);
+        const mine = readFileSync(w.file, 'utf8'), newer = mine.replace('"destroy"', '"teleport"');
+        writeFileSync(w.file, newer);
+        const book = await w.start();
+        expect([book.rulesFor(at()), book.doubt('ws-1'), (await book.set(WS, {}, person)).ok, (await book.startAgain('ws-1', person)).ok, readFileSync(w.file, 'utf8')]).toEqual([ASK_ALWAYS, 'file', false, false, newer]);
+        writeFileSync(w.file, mine);
+        expect(book.own(WS)).toEqual(ALONE);
     });
 });
 

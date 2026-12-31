@@ -16,7 +16,7 @@ const now = (over: Partial<PlaceNow> = {}): PlaceNow => ({ health: { state: 'gre
 const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
     places: [place()], accounts: [account()], repos: [{ name: 'shop', url: SHOP, branch: 'main' }, { name: 'engines', url: ENGINES, branch: 'trunk' }], plans: [], ended: [],
     providers: [{ provider: 'render', variables: 'It does not hide variables.', ways: [{ how: 'key', allows: 'What you tick.', pageUrl: 'https://render.example/keys', scopes: ['Deploy'] }] }, { provider: 'digitalocean', variables: null, ways: [{ how: 'browser', allows: 'What it needs.' }] }],
-    workspaces: [{ id: 'ws-1', name: 'import' }, { id: 'ws-2', name: 'handbook' }], connecting: null, rules: { workspace: {}, repos: {}, places: {} }, rulesFound: null, problem: null, ...over,
+    workspaces: [{ id: 'ws-1', name: 'import' }, { id: 'ws-2', name: 'handbook' }], connecting: null, rules: { workspace: {}, repos: {}, places: {} }, rulesWhy: null, rulesFound: null, problem: null, ...over,
 });
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };

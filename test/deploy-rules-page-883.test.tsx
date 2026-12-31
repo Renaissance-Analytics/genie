@@ -18,7 +18,7 @@ const placeOf = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', acco
 const rulesOf = (over: Partial<PageRules> = {}): PageRules => ({ workspace: {}, repos: {}, places: {}, ...over });
 const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
     places: [placeOf(), placeOf({ id: 'p-2', name: 'mail', repo: null })], accounts: [], plans: [], ended: [], providers: [], workspaces: [], connecting: null, problem: null,
-    repos: [{ name: 'engines', url: ENGINES, branch: 'main' }, { name: 'shop', url: SHOP, branch: 'main' }, { name: 'notes', url: null, branch: null }], rules: rulesOf(), rulesFound: null, ...over,
+    repos: [{ name: 'engines', url: ENGINES, branch: 'main' }, { name: 'shop', url: SHOP, branch: 'main' }, { name: 'notes', url: null, branch: null }], rules: rulesOf(), rulesWhy: null, rulesFound: null, ...over,
 });
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -44,7 +44,7 @@ function world(first: DeployPage, start: RulesOf, { slow = false, looking = fals
     const draw = () => root.render(<OnlyLookProvider reason={looking ? 'This window only looks.' : null}><DeployRules page={page} start={start} act={onAct} /></OnlyLookProvider>);
     const keep = (what: DeployAct): Acted => {
         if (no !== null) return { ok: false, reason: no };
-        if (what.do === 'rules-again') page = { ...page, rules: kept, rulesFound: null };
+        if (what.do === 'rules-again') page = { ...page, rules: kept, rulesWhy: null, rulesFound: null };
         if (what.do === 'rules' && page.rules) {
             expect(readOwnRules(what.own)).not.toBeNull();
             const { for: of, was, own } = what, { rules } = page;
@@ -243,7 +243,7 @@ describe('the page', () => {
     });
 
     it('rules that cannot be read: it says so, and offers no change', () => {
-        world(pageOf({ rules: null }), WORKSPACE);
+        world(pageOf({ rules: null, rulesWhy: 'file' }), WORKSPACE);
         expect([host.querySelector('[data-rules-unread]')!.textContent, host.querySelectorAll('[role="radio"], select, input').length]).toEqual([expect.stringContaining('agents ask you for everything'), 0]);
     });
 
@@ -255,7 +255,7 @@ describe('the page', () => {
 
 describe('rules that Genie cannot tell the person set', () => {
     const FOUND = rulesOf({ workspace: { deeds: { destroy: 'alone', back: 'never' } }, places: { 'p-1': { over: { amount: { amount: '500', currency: 'USD' }, then: 'ask' } } } }), KEPT = rulesOf({ workspace: { deeds: { back: 'never' } } });
-    const doubted = pageOf({ rules: null, rulesFound: FOUND });
+    const doubted = pageOf({ rules: null, rulesWhy: 'elsewhere', rulesFound: FOUND });
     const again = () => [...host.querySelectorAll('[data-rule-again]')];
 
     it('says that none of them counts, with one button, and offers no change', () => {
@@ -267,11 +267,19 @@ describe('rules that Genie cannot tell the person set', () => {
         await click(button('rules-again'));
         expect(w.sent()).toEqual([{ do: 'rules-again' }]);
         expect(again().map((one) => one.textContent)).toEqual([expect.stringContaining(LOOSER_WORDS.destroy), expect.stringContaining('$500.00')]);
-        expect([again()[0]!.textContent!.includes('The whole workspace'), again()[1]!.textContent!.includes('pricing, Production'), shown('destroy'), shown('back')]).toEqual([true, true, 'Ask me', 'Never']);
+        expect([again()[0]!.textContent!.includes('The whole workspace'), again()[1]!.textContent!.includes('engines: pricing, Production'), shown('destroy'), shown('back')]).toEqual([true, true, 'Ask me', 'Never']);
         await click(button('again-allow', again()[0]));
         expect([w.sent().at(-1), shown('destroy'), again().length]).toEqual([{ do: 'rules', for: WORKSPACE, own: { deeds: { back: 'never', destroy: 'alone' } } }, 'Alone', 1]);
         await click(button('again-leave', again()[0]));
         expect([w.sent().length, again().length, host.querySelector('[data-rules-again]')]).toEqual([2, 0, null]);
+    });
+    it('Genie ended while it saved one: it says that, and not that somebody else set them', () => {
+        world(pageOf({ rules: null, rulesWhy: 'stopped', rulesFound: FOUND }), WORKSPACE);
+        expect(host.querySelector('[data-rules-doubted]')!.textContent).toMatch(/^Genie ended while it was saving.*agents ask you for everything/);
+    });
+    it('the keychain does not answer: it says so, and offers nothing', () => {
+        world(pageOf({ rules: null, rulesWhy: 'keychain' }), WORKSPACE);
+        expect([host.querySelector('[data-rules-unread]')!.textContent, host.querySelectorAll('button, [role="radio"], select, input').length]).toEqual([expect.stringMatching(/keychain does not answer.*agents ask you for everything/), 0]);
     });
     it('one that was refused stays, and says why', async () => {
         const w = world(doubted, WORKSPACE, { kept: KEPT });
