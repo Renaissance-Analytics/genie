@@ -234,7 +234,7 @@ import { callLauncher, launcherReachable, launcherWire } from './launcher-contro
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
-import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
+import { HeldWakes, MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
 import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
 import { cannotRunWords, providerName } from '../core/provider-health.js';
@@ -1442,6 +1442,9 @@ async function main(): Promise<void> {
     const runningVersion = build.split('+')[0] ?? build;
     /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
     const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    /** Nor does mail start a stopped agent. */
+    const heldWakes = new HeldWakes();
+    updateHold.joinWakes(heldWakes);
     /** What waits for its turn in a lane does not begin while Genie stops; the next host names it (Tynn #1535, #1369). */
     const notStarted = new NotStarted(join(runtime, 'not-started.json'));
     const holdWaiting = (): void => { toolLanes.hold(true); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
@@ -3064,6 +3067,7 @@ async function main(): Promise<void> {
     const comesBack = new ComesBack({
         host, lists: registryStore, drain: () => agentShutdown, find: (id) => hostRegistry.find(id), goOn: RESUME_AFTER_CALLED_OFF, say, log: lifecycleLog,
         start: (record) => startAgent(record, phoneCwd(record), { why: 'called-off' }), changed: () => { phoneRegistryNow?.touch(); },
+        stopped: (id) => { updateHold.stopped(id); },
     });
     const trustRestart = trustRestartOf({
         host, find: (id) => hostRegistry.find(id),
@@ -4383,7 +4387,7 @@ async function main(): Promise<void> {
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
-    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow, held: heldWakes });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
     void complianceAsking.resume();

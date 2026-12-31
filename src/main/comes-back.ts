@@ -21,6 +21,8 @@ export interface ComesBackPorts {
     readonly say: (line: string) => void;
     readonly log: (line: string) => void;
     readonly changed: () => void;
+    /** Told of each Stop of the person's. */
+    readonly stopped?: (id: AgentId) => void;
 }
 
 const wordsOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -50,6 +52,7 @@ export class ComesBack {
     /** The person's own Stop, whatever the agent does now: no restart brings it back. */
     stopForPerson(id: AgentId): boolean {
         const stopped = this.#ports.host.stop(id);
+        this.#ports.stopped?.(id);
         this.#write(() => this.#ports.lists.dropFromAtQuit(id));
         return stopped;
     }
