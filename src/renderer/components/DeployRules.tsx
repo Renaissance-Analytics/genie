@@ -24,7 +24,7 @@ const KINDS: readonly (readonly [Exclude<RuleName, 'over' | 'notKnown' | 'tidy'>
 /** What was pressed: another value for a rule here, or (`null`) the wider place's again. */
 interface Asked { readonly at: RulesOf; readonly rule: RuleName; readonly to: RuleValue | null }
 
-export function DeployRules({ page, start, act, onClose, touch = false }: { page: DeployPage; start: RulesOf; act: (act: DeployAct) => Promise<Acted>; onClose: () => void; touch?: boolean }) {
+export function DeployRules({ page, start, act, touch = false }: { page: DeployPage; start: RulesOf; act: (act: DeployAct) => Promise<Acted>; touch?: boolean }) {
     const [picked, setPicked] = useState<RulesOf>(start), [asked, setAsked] = useState<Asked | null>(null);
     const [saving, setSaving] = useState<{ readonly at: RulesOf; readonly rule: RuleName | 'managing' } | null>(null), under = useRef(false);
     const [refused, setRefused] = useState<{ readonly at: RulesOf; readonly rule: RuleName | 'managing'; readonly reason: string } | null>(null);
@@ -51,7 +51,7 @@ export function DeployRules({ page, start, act, onClose, touch = false }: { page
         setAsked(null); void send(rule, { do: 'rules', for: of, was: all.at(-1)!.own, own: after(all.at(-1)!.own, press) });
     };
 
-    const header = <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 text-[15px] font-medium">What may be done without you</h2><Button type="button" size={size} variant="ghost" icon="x" data-action="rules-close" aria-label="Close" title="Close" className={thumb} onClick={onClose} /></div>;
+    const header = <h2 className="text-[15px] font-medium">What may be done without you</h2>;
     if (layers === null) return (
         <Frame>{header}<Callout color="amber" icon={<Icon name="triangle-alert" size="sm" />} data-rules-unread=""><p className="text-[13px]">Genie cannot read your rules just now, so they cannot be changed. Until it can, agents ask you for everything.</p></Callout></Frame>
     );

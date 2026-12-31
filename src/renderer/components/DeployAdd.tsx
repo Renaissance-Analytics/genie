@@ -19,7 +19,7 @@ import { DeployVariables, type Setting } from './DeployVariables.js';
  */
 const MUTED = 'text-xs text-[var(--fg-3)]', NEW = 'new', OTHER = 'other', NOTHING: Readonly<Record<string, string>> = {}, NOTHING_PICKED: Picked = {};
 const KINDS: readonly { readonly kind: ServiceKind; readonly icon: string; readonly says: string }[] = [{ kind: 'web', icon: 'globe', says: 'Site or API' }, { kind: 'worker', icon: 'cog', says: 'Background worker' }, { kind: 'static', icon: 'file-text', says: 'Files only' }];
-const Part = ({ title, children }: { title: string; children: ReactNode }) => <section className="flex flex-col gap-2"><h3 className="text-sm font-medium">{title}</h3>{children}</section>;
+const Part = ({ title, wide = false, children }: { title: string; /** Its parts are questions of their own. */ wide?: boolean; children: ReactNode }) => <section className={`flex flex-col ${wide ? 'gap-4' : 'gap-2'}`}><h3 className="text-sm font-medium">{title}</h3>{children}</section>;
 export interface DeployAddProps { /** The workspace's agent, for what only an agent can prepare. */ ask?: { readonly name: string; run(text: string, label: string): void } | undefined; /** One that is there, to change what it is set to. Absent: a repository is deployed. */ change?: PagePlace | undefined; page: DeployPage; bridge: DeployBridge; workspaceId: string; act: Deployment['act']; touch: boolean; onConnect: () => void; onClose: () => void }
 export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, onConnect, onClose }: DeployAddProps) {
     const form = useKeptForm(formKey(workspaceId, change ? 'deploy-change' : 'deploy-add', change?.id ?? '')), press = usePressing(act), size = touch ? 'md' : 'sm';
@@ -80,7 +80,7 @@ export function DeployAdd({ ask, change, page, bridge, workspaceId, act, touch, 
                 <Button type="button" size="sm" variant="ghost" icon="plus" className={touch ? 'min-h-12' : 'min-h-10'} data-action="connect" onClick={onConnect}>{accounts.length === 0 ? 'Connect an account' : 'Connect another'}</Button>
             </div></Part></>}
             {change && !account ? <p role="alert" className="text-[13px]">Sign in to its account again first.</p> : null}
-            {account ? <Part title={change ? `At ${at}` : `Service at ${at}`}>
+            {account ? <Part wide title={change ? `At ${at}` : `Service at ${at}`}>
                 {change ? null : <div className="flex flex-col gap-1.5">
                     {here.map((s) => <Pick key={s.id} wide on={as === s.id} touch={touch} data-service={s.id} onPick={() => setAs(s.id)}><span className="flex min-w-0 flex-col gap-1"><span className="font-medium [overflow-wrap:anywhere]">{s.name}</span><span className="flex flex-wrap items-center gap-2">{s.environment === null ? null : <Env of={s.environment} />}<span className={MUTED}>Runs this folder now</span></span></span></Pick>)}
                     <Pick wide on={isNew} touch={touch} data-service={NEW} onPick={() => setAs(NEW)}><Icon name="plus" size="sm" /><span className="font-medium">A new one</span></Pick>

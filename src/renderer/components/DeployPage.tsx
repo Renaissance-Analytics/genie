@@ -2,7 +2,7 @@ import { Button, Callout, Card, Chart, Dropdown, Icon } from '@particle-academy/
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DeckItem } from '../../core/deck.js';
 import { CAPABILITY_WORDS, endedWords, type ConnectHow } from '../../core/deploy-account.js';
-import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
+import { aboutWords, agoWords, allCostsWords, askForVersion, backTo, COSTS_OLD_MS, inOrder, lastDeploy, liveDeploy, moneyList, placeState, type AccountCosts, type DeployBridge, type DeployPage, type Light, type LogLines, type PageAccount, type PagePlace, type PagePlan, type PlaceNow, type PlaceState, type RulesOf, type SeenDeploy } from '../../core/deploy-page.js';
 import { CLOUD_NAMES, DEPLOY_APPROVE_MANAGE, DEPLOY_DECK_PREFIX, DEPLOY_REJECT, type CloudName } from '../../core/deploy-view.js';
 import { useOnlyLook } from '../only-look.js';
 import { useOnPage } from '../on-page.js';
@@ -39,17 +39,17 @@ type View = { readonly at: 'list' } | { readonly at: 'connect'; readonly provide
 
 const LINE = 'border-[var(--border-1)]', MUTED = 'text-xs text-[var(--fg-3)]';
 const DOT: Readonly<Record<Light, string>> = { green: 'bg-[var(--success)]', red: 'bg-[var(--danger)]', amber: 'bg-[var(--warning)]', grey: 'bg-[var(--fg-3)]' };
-const COLS = 'grid grid-cols-[minmax(0,1fr)_120px_104px_96px_36px] items-center gap-3 px-3 @max-[680px]:grid-cols-[minmax(0,1fr)_auto_36px]';
+const COLS = 'grid grid-cols-[minmax(0,1fr)_112px_88px_96px_36px] items-center gap-3 px-3 @max-[680px]:grid-cols-[minmax(0,1fr)_auto_36px]';
 const NARROW_OFF = '@max-[680px]:hidden', NARROW_ON = 'hidden @max-[680px]:inline';
 
 const Commit = ({ of }: { of: string }) => <span className="font-mono text-[12px]" title={of}>{of.slice(0, 7)}</span>;
 
 /** `bare`: the screen around it says already what it is (the phone's). */
-function DeployPageFrame({ title, bare, right, children }: { title?: string; bare: boolean; right?: ReactNode; children: ReactNode }) {
+function DeployPageFrame({ bare, right, children }: { bare: boolean; right?: ReactNode; children: ReactNode }) {
     return (
         <div data-deploy-tab="" className="@container">
             <div className="flex flex-col gap-4 px-7 py-5 @max-[680px]:px-4">
-                <div className={`flex-wrap items-center gap-x-4 gap-y-2 ${bare && title === undefined && !right ? 'hidden' : 'flex min-h-8'}`}>{bare && title === undefined ? null : <h1 className="text-lg font-semibold tracking-tight">{title ?? 'Deployment'}</h1>}<span className="ml-auto flex flex-wrap items-center gap-2">{right}</span></div>
+                <div className={`flex-wrap items-center gap-x-4 gap-y-2 ${bare && !right ? 'hidden' : 'flex min-h-8'}`}>{bare ? null : <h1 className="text-lg font-semibold tracking-tight">Deployment</h1>}<span className="ml-auto flex flex-wrap items-center gap-2">{right}</span></div>
                 {children}
             </div>
         </div>
@@ -63,7 +63,7 @@ export function DeployTab({ bridge, workspaceId, touch = false, open, ask, onSav
     if (reading.state === 'reading') return <DeployPageFrame bare={touch}><Reading /></DeployPageFrame>;
     if (reading.state === 'failed') return <DeployPageFrame bare={touch}><Failed data-deploy-failed="" reason={reading.reason} onAgain={host.again} touch={touch} /></DeployPageFrame>;
     const { page, here, guest } = reading.is, may = looking === null && !guest;
-    if (may && view.at === 'rules') return <DeployPageFrame bare={touch} title="Rules" right={<Button type="button" size={touch ? 'md' : 'sm'} variant="ghost" icon="x" aria-label="Close" data-action="close" onClick={() => go({ at: 'list' })} />}><DeployRules page={page} start={view.of} act={host.act} onClose={() => go({ at: 'list' })} touch={touch} /></DeployPageFrame>;
+    if (may && view.at === 'rules') return <DeployPageFrame bare={touch} right={<Button type="button" size={touch ? 'md' : 'sm'} variant="ghost" icon="x" aria-label="Close" data-action="close" onClick={() => go({ at: 'list' })} />}><DeployRules page={page} start={view.of} act={host.act} touch={touch} /></DeployPageFrame>;
     if (may && view.at === 'connect') return <DeployPageFrame bare={touch}><DeployConnect page={page} here={here} workspaceId={workspaceId} act={host.act} start={view.provider} how={view.how} touch={touch} onClose={() => go({ at: view.back })} /></DeployPageFrame>;
     const changed = view.at === 'add' && view.change !== undefined ? page.places.find((p) => p.id === view.change) ?? null : undefined;
     if (may && view.at === 'add' && changed !== null) return <DeployPageFrame bare={touch}><DeployAdd ask={ask} change={changed} page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
@@ -168,7 +168,7 @@ function Waiting({ plan, workspaceId, press, touch }: { plan: PagePlan; workspac
 
 interface RowProps { place: PagePlace; account: string | null; state: PlaceState; now: PlaceNow | string | undefined; costs: Cost | null; clock: number; may: boolean; guest: boolean; touch: boolean; press: Pressing; open: boolean; onOpen: () => void; onRules: () => void; onChange: () => void; bridge: DeployBridge; workspaceId: string; ask: DeployTabProps['ask']; ended: string | null }
 function Row({ place, account, state, now, costs, clock, may, guest, touch, press, open, onOpen, onRules, onChange, bridge, workspaceId, ask, ended }: RowProps) {
-    const seen = typeof now === 'object' ? now : null, live = liveDeploy(seen), last = live ?? seen?.deploys?.[0] ?? null, asked = now !== undefined || !place.made, bad = state.light === 'red';
+    const seen = typeof now === 'object' ? now : null, last = lastDeploy(seen), asked = now !== undefined || !place.made, bad = state.light === 'red';
     const refused = press.refused?.key.endsWith(`:${place.id}`) ? press.refused.reason : null;
     return (
         <li data-deploy-place={place.id} data-light={asked ? state.light : 'asking'}>
@@ -186,7 +186,7 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
                     <span className={`${NARROW_OFF} ${bad ? 'text-[var(--danger)]' : ''}`}>{asked ? state.says : ''}</span>
                     <span className={`${NARROW_ON} tabular-nums ${bad ? 'text-[var(--danger)]' : costs?.known ? '' : 'text-[var(--fg-3)]'}`}>{!asked ? '' : state.light !== 'green' || costs === null ? state.says : costs.says}</span>
                 </span>
-                <span className={`flex flex-col whitespace-nowrap text-[13px] ${NARROW_OFF}`}>{last?.commit ? <Commit of={last.commit} /> : null}<span className={MUTED}>{agoWords(last?.at ?? null, clock)}</span></span>
+                <span data-deploy-last="" className={`flex flex-col whitespace-nowrap text-[13px] ${NARROW_OFF}`}>{last?.commit ? <Commit of={last.commit} /> : null}<span className={MUTED}>{agoWords(last?.at ?? null, clock)}</span></span>
                 <span className={`flex flex-col items-end gap-1 ${NARROW_OFF}`}>{costs === null ? null : <><span className={`text-[13px] tabular-nums ${costs.known ? '' : 'text-[var(--fg-3)]'}`}>{costs.says}</span>{costs.days.length > 1 ? <Chart.Sparkline data={[...costs.days]} width={80} height={14} color="var(--fg-3)" /> : null}</>}</span>
                 {guest ? <span /> : <Menu place={place} now={seen} may={may} touch={touch} press={press} onOpen={onOpen} onRules={onRules} onChange={onChange} onVersion={ask && place.made && place.repo !== null ? { name: ask.name, run: () => ask.run(askForVersion({ name: place.name, environment: place.environment, at: CLOUD_NAMES[place.provider], accountId: place.accountId, account: account ?? '', placeId: place.id, repo: place.repo }), 'Another version') } : null} />}
             </div>

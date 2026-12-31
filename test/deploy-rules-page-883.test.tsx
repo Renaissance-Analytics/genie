@@ -41,7 +41,7 @@ const CHANGED = 'These rules were changed somewhere else just now.';
 /** A host that keeps what it is told, as the real one does: only when `was` is what it has, and the page comes back before the answer. `answer`: only when the test says so. */
 function world(first: DeployPage, start: RulesOf, { slow = false, looking = false, no = null as string | null } = {}) {
     let page = first, answer: () => void = () => undefined;
-    const draw = () => root.render(<OnlyLookProvider reason={looking ? 'This window only looks.' : null}><DeployRules page={page} start={start} act={onAct} onClose={onClose} /></OnlyLookProvider>);
+    const draw = () => root.render(<OnlyLookProvider reason={looking ? 'This window only looks.' : null}><DeployRules page={page} start={start} act={onAct} /></OnlyLookProvider>);
     const keep = (what: DeployAct): Acted => {
         if (no !== null) return { ok: false, reason: no };
         if (what.do === 'rules' && page.rules) {
@@ -53,9 +53,9 @@ function world(first: DeployPage, start: RulesOf, { slow = false, looking = fals
         draw();
         return { ok: true };
     };
-    const onAct = vi.fn((what: DeployAct): Promise<Acted> => (slow ? new Promise((ok) => { answer = () => ok(keep(what)); }) : Promise.resolve(keep(what)))), onClose = vi.fn();
+    const onAct = vi.fn((what: DeployAct): Promise<Acted> => (slow ? new Promise((ok) => { answer = () => ok(keep(what)); }) : Promise.resolve(keep(what))));
     act(draw);
-    return { onAct, onClose, /** `was` is the host's to judge, above. */
+    return { onAct, /** `was` is the host's to judge, above. */
         sent: () => onAct.mock.calls.map(([what]) => { if (what.do !== 'rules') return what; const { was: _was, ...rest } = what; return rest; }), elsewhere: (rules: PageRules) => { page = { ...page, rules }; }, answer: () => act(async () => { answer(); await flush(); }), show: (next: DeployPage) => act(() => { page = next; draw(); }) };
 }
 const row = (rule: string) => host.querySelector(`[data-rule="${rule}"]`)!;
@@ -234,10 +234,8 @@ describe('the page', () => {
     });
 
     it('rules that cannot be read: it says so, and offers no change', () => {
-        const w = world(pageOf({ rules: null }), WORKSPACE);
+        world(pageOf({ rules: null }), WORKSPACE);
         expect([host.querySelector('[data-rules-unread]')!.textContent, host.querySelectorAll('[role="radio"], select, input').length]).toEqual([expect.stringContaining('agents ask you for everything'), 0]);
-        (button('rules-close') as HTMLElement).click();
-        expect(w.onClose).toHaveBeenCalledOnce();
     });
 
     it('a window that only looks reads them, and has nothing to press', () => {

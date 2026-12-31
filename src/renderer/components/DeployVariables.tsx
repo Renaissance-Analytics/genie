@@ -17,6 +17,7 @@ export function DeployVariables({ settings, onSettings, note, touch }: { setting
     };
     return (
         <div data-deploy-settings="" className="flex flex-col gap-2">
+            {settings.length === 0 ? null : <h4 className="text-[13px] font-medium">Settings and passwords</h4>}
             {settings.length === 0 || note === null ? null : <p className="flex items-start gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="info" size="xs" className="mt-0.5 shrink-0" />{note}</p>}
             {settings.map(([name, value], i) => (
                 <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">

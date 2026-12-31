@@ -216,6 +216,11 @@ export function placeState(place: Pick<PagePlace, 'made' | 'working'>, now: Plac
 
 /** The one that is live, newest first. */
 export const liveDeploy = (now: PlaceNow | null): SeenDeploy | null => now?.deploys?.find((d) => d.state === 'live') ?? null;
+/** The one a person means by "the last deploy": the newest, when it failed or is on its way; else what is live now, also after going back. */
+export function lastDeploy(now: PlaceNow | null): SeenDeploy | null {
+    const newest = now?.deploys?.[0];
+    return newest?.state === 'failed' || isGoing(newest) ? newest! : liveDeploy(now) ?? newest ?? null;
+}
 /** What can be put live again: the newest older one that the provider can go back to. */
 export function backTo(now: PlaceNow | null): SeenDeploy | null {
     const all = now?.deploys ?? [], at = all.findIndex((d) => d.state === 'live');
