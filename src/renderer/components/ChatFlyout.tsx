@@ -715,7 +715,7 @@ function ChatFlyoutBody({
         keepPlace(el);
     }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     /** Their message, when what came after it has pushed it out of view, or it is below what is read (Tynn #1718). */
-    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown);
+    const { place: sentPlace, look: lookForSent, show: showSent } = useSentPlace(scrollRef, shown, busy || Boolean(approval));
     /**
      * An OBSERVED agent gets a different SHAPE of chat, not a disabled one.
      *

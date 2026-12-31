@@ -14,25 +14,32 @@ export interface SentPlace {
 type Looked = Pick<ChatThreadMessage, 'id' | 'from' | 'who' | 'text' | 'send' | 'withdrawn'>;
 const whose = (m: Looked): string => m.who ?? (m.from === 'you' ? 'you' : 'agent');
 
-/** The message a person looks for: one that was not sent, whatever came after it; else their newest, until the agent has written after it. */
-export function lookedFor(messages: readonly Looked[]): Omit<SentPlace, 'where'> | null {
-    const refused = messages.findLast((m) => m.send?.stage === 'refused');
-    if (refused) return { id: refused.id, text: refused.text, says: refused.send?.unknown ? 'May not have arrived' : 'Not sent', refused: true };
-    const last = messages.findLast((m) => whose(m) === 'agent' || (whose(m) === 'you' && m.withdrawn !== true));
-    return last && whose(last) === 'you' ? { id: last.id, text: last.text, says: 'Your message', refused: false } : null;
+/**
+ * The message a person looks for: their newest, and that one only. Until it is answered: the agent wrote after it and is at rest (what it
+ * writes at work may be about what came before). One that was not sent, until something is done about it.
+ */
+export function lookedFor(messages: readonly Looked[], atWork: boolean): Omit<SentPlace, 'where'> | null {
+    const at = messages.findLastIndex((m) => whose(m) === 'you' && m.withdrawn !== true), it = messages[at];
+    if (!it) return null;
+    if (it.send?.stage === 'refused') return { id: it.id, text: it.text, says: it.send.unknown ? 'May not have arrived' : 'Not sent', refused: true };
+    return !atWork && messages.slice(at + 1).some((m) => whose(m) === 'agent') ? null : { id: it.id, text: it.text, says: 'Your message', refused: false };
 }
+
+/** Less of it than this at an edge, a line of its text, is out of view. */
+const SLIVER = 24;
 
 /**
  * WHERE THE PERSON'S MESSAGE IS WHEN IT IS NOT IN VIEW (Tynn #1718). A chat at its end follows what arrives, so a minute of mail pushes
  * what was just sent out of the top; read further up, it is below. `look` is called when the scroller moved; each draw looks by itself,
  * after the chat has put its end or the reader's place in view.
  */
-export function useSentPlace(scroller: RefObject<HTMLElement | null>, messages: readonly Looked[]): { readonly place: SentPlace | null; readonly look: () => void; readonly show: () => void } {
-    const [place, setPlace] = useState<SentPlace | null>(null), sought = lookedFor(messages);
+export function useSentPlace(scroller: RefObject<HTMLElement | null>, messages: readonly Looked[], atWork: boolean): { readonly place: SentPlace | null; readonly look: () => void; readonly show: () => void } {
+    const [place, setPlace] = useState<SentPlace | null>(null), sought = lookedFor(messages, atWork);
     const find = (id: string): HTMLElement | undefined => [...(scroller.current?.querySelectorAll<HTMLElement>('[data-chat-message][data-who="you"]') ?? [])].findLast((m) => m.dataset['chatMessage'] === id);
     const look = (): void => {
         const row = sought ? find(sought.id)?.getBoundingClientRect() : undefined, view = scroller.current?.getBoundingClientRect();
-        const where = !row || !view || view.height === 0 ? null : row.bottom <= view.top + 8 ? 'above' as const : row.top >= view.bottom - 8 ? 'below' as const : null;
+        const least = Math.min(SLIVER, (row?.height ?? 0) / 2);
+        const where = !row || !view || view.height === 0 ? null : row.bottom < view.top + least ? 'above' as const : row.top > view.bottom - least ? 'below' as const : null;
         const next = sought && where ? { ...sought, where } : null;
         setPlace((was) => (was?.id === next?.id && was?.where === next?.where && was?.says === next?.says && was?.text === next?.text ? was : next));
     };
