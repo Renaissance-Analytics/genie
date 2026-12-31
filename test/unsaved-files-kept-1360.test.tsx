@@ -213,6 +213,23 @@ describe('the file on disk is not what it was typed over', () => {
         expect((drawn.panels.at(-1) as FilesPanelProps).edit!.conflict).toBeNull();
     });
 
+    it('it is saved before the disk was looked at: the text of that save is the person’s own, and nothing is asked', async () => {
+        rig.shelf.leave({ machine: '', workspaceId: WS }, 'before', [{ path: 'a.txt', text: 'mine', read: { text: 'one', sha: 's1' } }]);
+        let looked = (): void => {}, written = (): void => {};
+        write.mockImplementationOnce(() => new Promise((done) => { written = () => done({ ok: true, sha: 's9' }); }));
+        const slow = { ...files(), open: () => new Promise((done) => { looked = () => done({ ok: true, path: 'a.txt', text: 'mine', sha: 's9' }); }) } as unknown as GenieBridge['files'];
+        const box = document.createElement('div'); document.body.append(box); const root = createRoot(box); mounted.push(root);
+        await act(async () => root.render(<FilesPanelContainer workspace={{ id: WS, path: '/w/harbour' }} files={slow} pinned={false} onClose={() => {}} />));
+        const now = () => drawn.panels.at(-1) as FilesPanelProps, asks = () => now().edit!.conflict;
+        const first = now().edit!; await act(async () => { void first.onSave(); });
+        const then = now().edit!; await act(async () => { then.onChange('mine and more'); });
+        await act(async () => { looked(); });
+        expect(asks()).toBeNull();
+        await act(async () => { written(); });
+        const at = now().open;
+        expect([asks(), at?.ok && at.text, now().unsaved]).toEqual([null, 'mine and more', ['a.txt']]);
+    });
+
     it('it has that very text by now: there is nothing unsaved', async () => {
         await typedThenKilled(); disk['a.txt'] = { text: 'mine', sha: 's2' };
         const p = await panel();

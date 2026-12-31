@@ -101,6 +101,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- STATE that is this root's alone: logins, secrets in files, pointers to the keychain, trust ---------------------
     state(DATA_ROOT_FILE, false, 'this manifest', { atStart: true }),
+    state('assigned-workspaces.json', false, 'the workspaces Tynn assigned to this cloud workstation, and where each is (Tynn #1569)'),
     state('workstation.json', false, 'which workstation this is to Tynn; its key is in the keychain'),
     state('contacts.json', false, 'the relationships that were cut here and that Tynn has not heard yet: ids only (Tynn #1555)'),
     state('credentials/', false, 'who is signed in to Tynn; the credential is in the keychain', { names: ['tynn.json'], transient: [TEMPS] }),
@@ -123,6 +124,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
+    state('runtime/local-copies.json', false, 'the names Genie added to the model servers on this machine: only these are ever taken away again'),
+    state('runtime/local-copies-lmstudio.json', false, 'the copies of models Genie loaded in LM Studio on this machine: only these are ever unloaded again'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/plugin-guard.json', false, 'the accounts whose Claude Code follows an administrator’s settings on this machine'),

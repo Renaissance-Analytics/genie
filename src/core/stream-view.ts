@@ -5,6 +5,7 @@ import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
 import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
 import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
+import { joinThoughts } from './whole-replies.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
 import type { OpenCallState } from './call-state.js';
@@ -187,10 +188,11 @@ export function comingBack(session: Pick<Partial<LiveSession>, 'account' | 'star
     return switchTo === null && !starts ? undefined : { switchTo, starts };
 }
 
-/** What the message of this row waits for now; `undefined` = it does not wait, or nothing is known of it. `deliveries`: how each message stands. */
-export function waitsFor(row: TimedEvent, deliveries: ReadonlyMap<string, PromptDelivery>, coming: ComingBack | undefined): string | null | undefined {
+/** What the message of this row waits for now; `undefined` = it does not wait, or nothing is known of it. `deliveries`: the row that says how each message
+ * stands now; one kept, sent and kept again has older rows, and what it waited for then is not known any more. */
+export function waitsFor(row: TimedEvent, deliveries: ReadonlyMap<string, string>, coming: ComingBack | undefined): string | null | undefined {
     const e = row.event;
-    if (coming === undefined || e.kind !== 'prompt_delivery' || deliveries.get(e.id) !== e.status) return undefined;
+    if (coming === undefined || e.kind !== 'prompt_delivery' || deliveries.get(e.id) !== row.id) return undefined;
     return e.status === 'carried' || (e.status === 'undelivered' && coming.starts) ? coming.switchTo : undefined;
 }
 
@@ -668,7 +670,7 @@ export function findRows(rows: readonly TimedEvent[], query: string): readonly T
 export function activityRows(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
     const deliveries = new Map<string, { status: PromptDelivery; at: number }>();
-    for (const r of joinCompactions(rows)) {
+    for (const r of joinThoughts(joinCompactions(rows))) {
         if (repeatsCompaction(out[out.length - 1]?.event, r.event)) continue;
         const e = r.event;
         if (e.kind === 'message') continue;

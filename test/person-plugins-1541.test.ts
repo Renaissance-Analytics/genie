@@ -547,13 +547,34 @@ describe('an agent on such an account', () => {
         it('the person presses Restart before its old process is gone: it is started once, and gets its message once', async () => {
             const u = await stillEnding();
             // What Restart does (agent-ops-host.ts `restartAgent`).
-            host.stop(record.id); const gone = host.ended(record.id);
+            host.stop(record.id, { again: true }); const over = host.againTry(record.id), gone = host.ended(record.id);
             u.letItEnd(); await gone;
             expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
-            await host.deliverOwed(record.id);
+            await host.deliverOwed(record.id); over();
             await vi.waitFor(() => { expect(after('first')).toBe(1); }, slow);
             await replied(1); await tick(300);
             expect([runs.length, after('first')]).toEqual([2, 1]);
+        }, 60_000);
+
+        it.each([['goes on', false], ['is called off', true]] as const)('the same in the middle of its work, and an update begins that %s: it comes back after it, once, and is told once that its turn was cut', async (_how, off) => {
+            const u = await stillEnding(false);
+            host.stop(record.id, { again: true }); const over = host.againTry(record.id), gone = host.ended(record.id);
+            u.begins(); u.letItEnd(); await gone;
+            expect(host.start(record, ws, { why: 'restart' })).toEqual({ ok: true });
+            await host.deliverOwed(record.id); over();
+            await tick(200); await u.back.written();
+            expect([runs.length, await u.store.readRunningAtQuit(), await u.store.readInterruptedAtQuit()]).toEqual([1, [record.id], []]);
+            if (off) u.calledOff();
+            else {
+                host.stopAll(); await host.settled();
+                host = makeHost();
+                expect(host.start(record, ws, { why: 'boot-restore' })).toEqual({ ok: true });
+                await vi.waitFor(() => { expect(runs).toHaveLength(2); }, slow);
+                await host.deliverKept(record.id);
+            }
+            await vi.waitFor(() => { expect(after(SYNCED_CUT)).toBe(1); }, slow);
+            await replied(1); await tick(300);
+            expect([runs.length, after(SYNCED_CUT), after('GO ON'), after('first')]).toEqual([2, 1, 0, 0]);
         }, 60_000);
 
         it('Genie ends before its old process is gone: nothing is started behind it', async () => {

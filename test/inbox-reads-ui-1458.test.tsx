@@ -124,17 +124,29 @@ describe('the open thread, when two answers about it come the other way round', 
         await answer(0, thread(upTo(2)));
         // A found message is opened: the thread is loaded anew, from that message on.
         const field = document.querySelector<HTMLInputElement>('input[data-inbox-thread-search], [data-inbox-thread-search] input')!;
-        await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'words'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+        const look = (words: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words); field.dispatchEvent(new Event('input', { bubbles: true })); });
+        await look('words');
         await act(async () => { await new Promise((r) => { setTimeout(r, 400); }); });
         await act(async () => { document.querySelector<HTMLElement>('[data-inbox-search-hit]')!.click(); });
         expect(asks.at(-1)!.req.fromSeq).toBe(2);
         const jump = asks.length - 1;
         await draw(3);
-        // Nothing is asked of a thread that is being replaced; it is asked when the new one is there.
-        expect(asks).toHaveLength(jump + 1);
-        await answer(jump, thread([mail(2)]));
+        // What was found stays on screen until the found part is there (Tynn #1285), and the thread behind it is kept: what is new in it is read meanwhile.
         expect(asks).toHaveLength(jump + 2);
-        await answer(jump + 1, thread([mail(2), mail(3)]));
-        expect(shown()).toEqual([2, 3]);
+        await answer(jump + 1, thread(upTo(3)));
+        expect([shown(), document.querySelectorAll('[data-inbox-search-hit]').length]).toEqual([[], 1]);
+        // Seen when the search is left before the answer.
+        await look('');
+        expect(shown()).toEqual([1, 2, 3]);
+        await draw(4);
+        expect(asks).toHaveLength(jump + 3);
+        // The found part is from before the last two: it is read once more after it.
+        await answer(jump, thread([mail(2)]));
+        expect([shown(), asks.length, asks.at(-1)!.req.fromSeq]).toEqual([[2], jump + 4, 2]);
+        // The answer about the part that is gone says nothing any more.
+        await answer(jump + 2, thread(upTo(4)));
+        expect(shown()).toEqual([2]);
+        await answer(jump + 3, thread([mail(2), mail(3), mail(4)]));
+        expect(shown()).toEqual([2, 3, 4]);
     });
 });

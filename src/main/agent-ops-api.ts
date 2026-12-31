@@ -93,7 +93,7 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         realPath: async (path) => { try { return await realpath(path); } catch { return null; } },
         // Ask for a handoff before an unmount/delete: Genie asks, the agent's imDone lands in attention; 45 s, as Genie 1.
         handoff: {
-            ask: (id, text) => wiring.engine()?.prompt(id, text, 'genie') ?? false,
+            ask: (id, text) => wiring.engine()?.prompt(id, text, 'genie', { aside: true }) ?? false,
             landedSince: (id, since) => wiring.finished().some((f) => f.agentId === id && f.handoff !== null && Date.parse(f.at) >= since),
             now: Date.now,
             sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

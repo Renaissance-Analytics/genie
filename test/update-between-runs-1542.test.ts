@@ -1,0 +1,348 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AccountRecord } from '../src/core/accounts.js';
+import { AgentShutdownDrain } from '../src/core/agent-shutdown-drain.js';
+import { chatMessages } from '../src/core/chat-view.js';
+import { drainedCliUpdate } from '../src/core/cli-update-drain.js';
+import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
+import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import { CANCEL_STATE_UNCERTAIN, type DriverEvents, type SessionDriver } from '../src/core/session.js';
+import type { StartRefused } from '../src/core/start-refused.js';
+import { restartAgent, type AgentRestartPorts } from '../src/main/agent-ops-host.js';
+import { sessionHostPort } from '../src/main/agent-ops-host-port.js';
+import { ComesBack } from '../src/main/comes-back.js';
+import { hostTynnRecovery } from '../src/main/host-tynn-recovery.js';
+import { SessionHost } from '../src/main/session-host.js';
+import { Store } from '../src/main/store.js';
+import { stopToStartAgain, trustRestart } from '../src/main/trust-restart.js';
+
+/**
+ * AN UPDATE THAT COMES WHILE AN AGENT IS BETWEEN TWO RUNS (Tynn #1542 with #1535): ended in order to be started again, whatever did it.
+ * Nothing starts in the update; after it, or once it is called off, the agent runs again and gets what was sent. The host, the wait, the
+ * lists, the chats and the ways that end an agent are the real ones; only the provider's process is made up.
+ */
+const END = { stopReason: 'end_turn' as const, isError: false, raw: null };
+const BUSY = { stopReason: null, isError: true, raw: 'error', failure: { reason: 'server_error', kind: 'overloaded', retryable: true, resumable: true } };
+const acct = (n: string): AccountRecord => ({
+    id: `account_${n.repeat(32)}`, provider: 'claude', label: `Account ${n}`, labelEdited: true, home: '/home/.claude', legacy: false,
+    identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: `/genie/accounts/claude/${n}`, method: 'subscription',
+});
+const A = acct('1'), B = acct('2');
+const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+const times = (text: string, all: string) => all.split(text).length - 1;
+
+let dir: string, hosts: SessionHost[], drains: AgentShutdownDrain[], ends: (() => void)[], atlas: AgentRecord, busy: AgentRecord;
+beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'genie-1542-between-')); hosts = []; drains = []; ends = [];
+    atlas = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' });
+    atlas = { ...atlas, permissions: 'all' };
+    busy = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'busy', provider: 'claude' });
+});
+afterEach(async () => {
+    for (const end of ends) end();
+    for (const d of drains) d.force();
+    for (const h of hosts) { await h.stopAll(); await h.drained(1_000); }
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+});
+
+/** One Genie. `slow`: a stopped process takes until `letItEnd`. `refuse`: what stands in the way of a start. */
+function genie(options: { slow?: boolean } = {}) {
+    const runs: { id: AgentId; prompts: string[]; events: DriverEvents; exit: () => void }[] = [], timers: (() => void)[] = [], said: string[] = [];
+    const accounts = { active: A }, state: { refuse: StartRefused | null } = { refuse: null };
+    let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
+    let endNow: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => { endNow = resolve; });
+    ends.push(() => { endNow(); });
+    const killed = (targets: readonly ProcessInfo[]) => { const ids = new Set(targets.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: targets.length, refused: false }; };
+    const tree: ProcessTree = {
+        snapshot: () => [...processes], killTree: killed,
+        ...(options.slow ? { read: async () => { await ended; return [...processes]; }, reap: async (targets: readonly ProcessInfo[]) => killed(targets) } : {}),
+    };
+    const records = () => [atlas, busy], find = (id: string) => records().find((r) => r.id === id) ?? null;
+    const host = new SessionHost({
+        userData: dir, processTree: tree, stopGraceMs: 0, currentRecord: (id: AgentId) => find(id), activeAccount: () => accounts.active, threadInAccount: () => 'present' as const,
+        retryLater: (_ms: number, fire: () => void) => { timers.push(fire); return () => { const at = timers.indexOf(fire); if (at >= 0) timers.splice(at, 1); }; },
+        driverFor: (record) => ({ events, shellLines }) => {
+            const pid = process.pid + 7_000_000 + runs.length + 1;
+            // As the real one does: Genie knows how this run was launched, and so what a new setting changes.
+            shellLines?.launch();
+            let running = false;
+            const run = { id: record.id, prompts: [] as string[], events, exit: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
+            runs.push(run);
+            const driver: SessionDriver = {
+                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' }); },
+                prompt: (content) => { run.prompts.push(typeof content === 'string' ? content : JSON.stringify(content)); }, cancel: () => Promise.resolve(),
+                kill: () => { if (!running) return; running = false; setImmediate(() => { events.onExit?.(0, null); }); }, get running() { return running; }, get cliSessionId() { return null; },
+                // It cannot take a new tool setting, and ends over it.
+                setShellLines: () => { run.exit(); return Promise.reject(Object.assign(new Error('refused'), { code: 'shell_lines_refused' })); },
+            } as SessionDriver;
+            return driver;
+        },
+    } as ConstructorParameters<typeof SessionHost>[0]);
+    hosts.push(host);
+    const store = new Store(dir);
+    const drain: AgentShutdownDrain = new AgentShutdownDrain({
+        agents: () => records().map(({ id, name }) => { const s = host.probe(id); return { id, name, running: s?.running === true, inTurn: s?.inTurn === true, ...host.drainFacts(id) }; }),
+        notify: () => undefined, hold: () => host.holdForShutdown(), release: () => host.releaseAfterShutdown(),
+        end: (id, interrupted) => back.end(id, interrupted), restart: (list) => back.restart(list),
+    });
+    drains.push(drain);
+    const back = new ComesBack({
+        host, lists: store, drain: () => drain, find, goOn: 'GO ON', say: (line) => { said.push(line); }, log: () => undefined, changed: () => undefined,
+        start: async (record) => state.refuse ?? host.start(record, dir, { why: 'called-off' }),
+    });
+    const of = (id: AgentId) => runs.filter((r) => r.id === id);
+    return {
+        host, store, drain, accounts, state, said, timers, find, of, letItEnd: () => { endNow(); }, first: () => of(atlas.id)[0]!, last: () => of(atlas.id).at(-1)!,
+        all: () => of(atlas.id).slice(1).flatMap((r) => r.prompts).join('\n'),
+        /** The other agent is in a turn, so the update waits for it all along. */
+        begins() { for (const r of records()) { host.start(r, dir); host.prompt(r.id, 'the work'); } },
+        async ends() { await back.written(); drain.force(); await host.stopAll(); await host.drained(5_000); },
+    };
+}
+type Genie = ReturnType<typeof genie>;
+const started = (g: Genie) => ({ start: async (r: AgentRecord, how: Parameters<SessionHost['start']>[2]) => g.host.start(r, dir, how) });
+
+/** What ends an agent to start it again. `cut`: in the middle of its turn. */
+const WAYS: Record<string, { readonly cut: boolean; readonly go: (g: Genie) => unknown }> = {
+    'a move to another account': { cut: true, go: (g) => { g.accounts.active = B; g.host.accountChanged('claude'); g.host.accountSwitched('claude', { account: B, headroom: null }); g.host.moveNow('claude', atlas.id); } },
+    'the person’s Restart': { cut: true, go: (g) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: sessionHostPort(() => g.host as never), startRefusal: () => null, cwdFor: () => dir } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart') },
+    'a restart for its workspace’s trust': { cut: true, go: (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust') },
+    'a new tool setting that ended its session': { cut: true, go: (g) => { atlas = { ...atlas, permissions: 'ask' }; g.host.toolSettingChanged(atlas.id); } },
+    'its Tynn connection, repaired': {
+        cut: false,
+        go: (g) => {
+            g.first().events.onTurnEnd?.(END);
+            return hostTynnRecovery({
+                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: (id, text) => g.host.notice(id, text), stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: (r, cwd, how) => g.host.start(r, cwd, how), deliverOwed: (id) => g.host.deliverOwed(id), againTry: (id) => g.host.againTry(id) },
+            }).recover();
+        },
+    },
+    'a new version of its CLI': {
+        cut: true,
+        go: (g) => drainedCliUpdate('claude', 'Claude Code', {
+            agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host),
+            start: async (id) => { const r = g.host.start(g.find(id)!, dir, { why: 'cli-update' }); if (r.ok) await g.host.deliverOwed(id as AgentId); return r; }, progress: () => undefined, log: () => undefined,
+        }, async () => 'done', () => null),
+    },
+    'an interrupt that was not confirmed': { cut: false, go: (g) => { g.host.cancel(atlas.id, 'you', 'interrupt'); g.first().events.onProtocolError?.(CANCEL_STATE_UNCERTAIN, { recoverable: false }); g.first().events.onTurnEnd?.({ stopReason: null, isError: true, raw: 'error' }); g.first().exit(); } },
+};
+
+describe.each(Object.entries(WAYS))('an update between its two runs: %s', { timeout: 60_000 }, (_name, way) => {
+    /** Its old run is ended and its new one not started, and then the update begins. */
+    const between = async (): Promise<Genie> => {
+        const g = genie({ slow: true });
+        g.begins();
+        // One it has not read yet, from before.
+        g.host.prompt(atlas.id, 'the older one', 'you');
+        void Promise.resolve(way.go(g)).catch((error: unknown) => { g.said.push(String(error)); });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        void g.drain.begin('upgrade', () => undefined);
+        // It is written down behind what the old run had not read, which is looked at once that run has ended.
+        const sent = g.host.promptWith(atlas.id, 'rename the folder', []);
+        g.letItEnd();
+        expect(await sent).toEqual({ ok: true });
+        await g.host.ended(atlas.id);
+        await wait(700);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.refusals.get(atlas.id)).toBeUndefined();
+        return g;
+    };
+
+    /** What its old run had not read goes to the next one by itself, as what was sent after it does; unless that run did get it. */
+    const older = (g: Genie) => (g.first().prompts.join('\n').includes('the older one') ? 0 : 1);
+
+    it('goes on: it is on the list, and the next Genie starts it and gives it what was sent, once', async () => {
+        const g = await between();
+        await g.ends();
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(await g.store.readRunningAtQuit()).toContain(atlas.id);
+        expect((await g.store.readInterruptedAtQuit()).includes(atlas.id)).toBe(way.cut);
+        const n = genie();
+        n.host.start(atlas, dir, { why: 'boot-restore' });
+        await n.host.deliverKept(atlas.id);
+        const got = () => n.of(atlas.id).flatMap((r) => r.prompts).join('\n');
+        await expect.poll(() => { for (const r of n.of(atlas.id)) r.events.onTurnEnd?.(END); return times('rename the folder', got()); }, { timeout: 10_000 }).toBe(1);
+        if (older(g) === 1) await expect.poll(() => { for (const r of n.of(atlas.id)) r.events.onTurnEnd?.(END); return times('the older one', got()); }, { timeout: 5_000 }).toBe(1);
+    });
+
+    it('called off: it is really started again, once, and gets what was sent, once', async () => {
+        const g = await between();
+        g.drain.release();
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('rename the folder', g.all()); }, { timeout: 10_000 }).toBe(1);
+        if (older(g) === 1) await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('the older one', g.all()); }, { timeout: 5_000 }).toBe(1);
+        await wait(1_000);
+        expect(g.of(atlas.id)).toHaveLength(2);
+        expect(times('rename the folder', g.all())).toBe(1);
+        expect(g.host.probe(atlas.id)?.running).toBe(true);
+        expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+        // From here on it is told directly.
+        expect(await g.host.promptWith(atlas.id, 'one more', [])).toEqual({ ok: true });
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('one more', g.all()); }, { timeout: 5_000 }).toBe(1);
+    });
+
+    it('called off, and it cannot start: the agent and its chat say why, and what was sent says that it was not', async () => {
+        const g = await between();
+        g.state.refuse = { ok: false, reason: 'Its folder is gone.' };
+        g.drain.release();
+        await expect.poll(() => g.host.refusals.get(atlas.id), { timeout: 5_000 }).toBe('Its folder is gone.');
+        const rows = () => g.host.ledgerFor(atlas.id);
+        await expect.poll(() => rows().filter(({ event: e }) => e.kind === 'notice' && e.chat === true && e.message.includes('Its folder is gone.')).length, { timeout: 5_000 }).toBe(1);
+        const messages = () => chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: rows() } as never);
+        await expect.poll(() => messages().find((m) => m.text === 'rename the folder'), { timeout: 5_000 }).toMatchObject({ delivered: false, queued: false });
+        // The person's own Start has it again.
+        g.state.refuse = null;
+        g.host.start(atlas, dir);
+        await g.host.deliverOwed(atlas.id);
+        await expect.poll(() => { g.last().events.onTurnEnd?.(END); return times('rename the folder', g.all()); }, { timeout: 10_000 }).toBe(1);
+    });
+});
+
+describe('an update between its two runs, the rest', { timeout: 60_000 }, () => {
+    it.each(['goes on', 'is called off'] as const)('the provider was busy and the agent gone: its message is sent again after an update that %s, once', async (how) => {
+        const g = genie({ slow: true });
+        g.begins();
+        const others = new Set(g.timers);
+        g.first().events.onTurnEnd?.(BUSY as never);
+        g.first().exit();
+        const again = g.timers.filter((fire) => !others.has(fire));
+        expect(again).toHaveLength(1);
+        again[0]!();
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(700);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        let n = g;
+        if (how === 'is called off') g.drain.release();
+        else {
+            await g.ends();
+            expect(await g.store.readRunningAtQuit()).toContain(atlas.id);
+            n = genie(); n.host.start(atlas, dir, { why: 'boot-restore' }); await n.host.deliverKept(atlas.id);
+        }
+        const got = () => (n === g ? g.all() : n.of(atlas.id).flatMap((r) => r.prompts).join('\n'));
+        await expect.poll(() => times('the work', got()), { timeout: 10_000 }).toBe(1);
+        await wait(700);
+        expect(times('the work', got())).toBe(1);
+    });
+
+    it('a stop of the person’s between the two runs: it does not come back', async () => {
+        const g = genie({ slow: true });
+        g.begins();
+        void trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust');
+        g.host.stop(atlas.id);
+        void g.drain.begin('upgrade', () => undefined);
+        g.letItEnd();
+        await wait(100);
+        await g.ends();
+        expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+    });
+
+    it.each(['goes on', 'is called off'] as const)('ended for a new tool setting, and the person stops it while an update waits that %s: it does not come back', async (how) => {
+        const g = genie({ slow: true });
+        g.begins();
+        WAYS['a new tool setting that ended its session']!.go(g);
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(true);
+        expect(g.host.stop(atlas.id)).toBe(true);
+        g.letItEnd();
+        await g.host.ended(atlas.id);
+        await wait(300);
+        if (how === 'goes on') await g.ends(); else { g.drain.release(); await wait(500); }
+        expect([g.of(atlas.id).length, await g.store.readRunningAtQuit()]).toEqual([1, how === 'goes on' ? [busy.id] : []]);
+    });
+
+    it('one that was started again before the update, or stopped for good, is not taken for one between two runs', async () => {
+        const g = genie();
+        g.begins();
+        await trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: started(g).start })(atlas.id, 'trust');
+        expect(g.of(atlas.id)).toHaveLength(2);
+        g.host.stop(atlas.id);
+        await g.host.ended(atlas.id);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(false);
+        g.drain.release();
+        await wait(300);
+        expect(g.of(atlas.id)).toHaveLength(2);
+    });
+
+    const NO = { ok: false as const, reason: 'Its workspace is asleep.' }, gone = (): never => { throw new Error('its folder is gone'); };
+    const restart = (g: Genie, start: () => unknown, cwdFor: () => string = () => dir) => restartAgent({ registry: { find: g.find, clearThread: async () => atlas }, host: { ...sessionHostPort(() => g.host as never), start }, startRefusal: () => null, cwdFor } as unknown as AgentRestartPorts, atlas.id, 'graceful', 'restart');
+    const cli = (g: Genie, start: () => Promise<typeof NO>, update: () => Promise<string>) => drainedCliUpdate('claude', 'Claude Code', {
+        agents: () => [{ id: atlas.id, name: 'atlas', provider: 'claude', running: true, inTurn: true }], waitForSafe: async (ids) => ({ interrupted: ids }), ...stopToStartAgain(g.host), start, progress: () => undefined, log: () => undefined,
+    }, update, () => null);
+    /** Each try that ends without a start: refused before the host is asked, or broken off on the way. */
+    const ENDS: Record<string, (g: Genie) => Promise<unknown>> = {
+        'a changed trust, refused': (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: async () => NO })(atlas.id, 'trust'),
+        'a changed trust, broken off': (g) => trustRestart({ host: g.host, find: g.find, folderGone: () => null, start: gone })(atlas.id, 'trust'),
+        'the person’s Restart, refused': (g) => restart(g, async () => NO),
+        'the person’s Restart, broken off': (g) => restart(g, async () => NO, gone),
+        'a new version of its CLI, and no start': (g) => cli(g, async () => NO, async () => 'done'),
+        'a new version of its CLI that failed, and no start': (g) => cli(g, async () => NO, gone),
+        'its Tynn connection, refused': async (g) => {
+            g.first().events.onTurnEnd?.(END);
+            let done: () => void = () => undefined;
+            const refused = new Promise<void>((resolve) => { done = resolve; });
+            void hostTynnRecovery({
+                names: async () => [atlas.id], waiting: () => false, account: () => 'user-7', recheck: async () => undefined, record: g.find, threadOf: () => null, cwdFor: () => dir,
+                host: { probe: (id) => g.host.probe(id), subscribe: (l) => g.host.subscribe(l), notice: () => true, stop: (id, how) => g.host.stop(id, how), ended: (id) => g.host.ended(id), start: async () => { setImmediate(done); return NO; }, deliverOwed: async () => 0, againTry: (id) => g.host.againTry(id) },
+            }).recover();
+            await refused;
+        },
+    };
+    it.each(Object.entries(ENDS))('%s: that try is over, and no later update brings the agent back', async (_name, tried) => {
+        const g = genie();
+        g.begins();
+        await tried(g).catch(() => undefined);
+        await wait(50);
+        expect(g.of(atlas.id)).toHaveLength(1);
+        expect(g.host.startedIds()).not.toContain(atlas.id);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(false);
+        await g.ends();
+        expect(await g.store.readRunningAtQuit()).not.toContain(atlas.id);
+    });
+
+    it('a try that ends late, its agent long up again, takes nothing from the next one: the update finds that', async () => {
+        const g = genie();
+        g.begins();
+        let handed: () => void = () => undefined;
+        const slow = new Promise<number>((resolve) => { handed = () => { resolve(0); }; });
+        const { host } = g;
+        const first = trustRestart({
+            host: { stop: (id, how) => host.stop(id, how), ended: (id) => host.ended(id), cutsTurn: (id) => host.cutsTurn(id), againTry: (id) => host.againTry(id), deliverOwed: () => slow },
+            find: g.find, folderGone: () => null, start: started(g).start,
+        })(atlas.id, 'trust');
+        await expect.poll(() => g.of(atlas.id).length, { timeout: 5_000 }).toBe(2);
+        let go: () => void = () => undefined;
+        const free = new Promise<void>((resolve) => { go = resolve; });
+        const next = cli(g, async () => NO, async () => { await free; return 'done'; });
+        await expect.poll(() => host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        handed();
+        expect(await first).toEqual({ ok: true });
+        void g.drain.begin('upgrade', () => undefined);
+        expect(host.endedForShutdown(atlas.id)).toBe(true);
+        go();
+        await next;
+    });
+
+    it('two tries at once, and the first is refused: the update still finds the one that goes on', async () => {
+        const g = genie();
+        g.begins();
+        let go: () => void = () => undefined;
+        const free = new Promise<void>((resolve) => { go = resolve; });
+        const long = cli(g, async () => NO, async () => { await free; return 'done'; });
+        await expect.poll(() => g.host.startedIds().includes(atlas.id), { timeout: 5_000 }).toBe(false);
+        await restart(g, async () => NO);
+        void g.drain.begin('upgrade', () => undefined);
+        expect(g.host.endedForShutdown(atlas.id)).toBe(true);
+        go();
+        await long;
+    });
+});

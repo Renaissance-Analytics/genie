@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentRecord } from '../src/core/identity.js';
 import type { ModelChoices } from '../src/core/provider-models.js';
 import type { LiveSession } from '../src/core/roster.js';
+import { agentOpsPorts } from '../src/main/agent-ops-api.js';
 import { deleteAgent, diagnose, previewDelete, restartAgent, setBudget, switchDriver, type AgentOpsPorts } from '../src/main/agent-ops-host.js';
 
 /**
@@ -319,4 +320,11 @@ describe('budget and diagnose', () => {
         expect(await diagnose(fakes({ probe: { running: true, turnState: 'working', startedAt: 1, pendingApproval: null, failure: null } as unknown as LiveSession }).ports, 'agent_a')).toMatchObject({ ok: true, diagnosis: { state: 'healthy', fault: false } });
         expect(await diagnose(fakes().ports, 'agent_zz')).toEqual({ ok: false, reason: 'unknown agent' });
     });
+});
+
+it('the ask for a handoff is a word beside the agent’s work: it gives it none to go on with (Tynn #1537)', async () => {
+    const given: unknown[][] = [];
+    const ports = agentOpsPorts({ registry: () => null, finished: () => [], engine: () => ({ prompt: (...a: unknown[]) => { given.push(a); return true; } }) } as never);
+    expect(await ports.handoff!.ask('agent_a' as never, 'call imDone now')).toBe(true);
+    expect(given).toEqual([['agent_a', 'call imDone now', 'genie', { aside: true }]]);
 });
