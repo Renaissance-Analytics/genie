@@ -695,7 +695,7 @@ probe "an-answer-ends-the-count" src/main/windows-helper.ts \
 
 # What may reach a shell line
 probe "a-hostile-path-is-refused" src/main/login-host.ts \
-    "        if (binary !== null && !quotable(binary)) return" "        if (false) return" \
+    "    if (binary !== null && !quotable(binary, ports.platform)) return" "    if (false) return" \
     test/shell-line-callers.test.ts "a quote that closes them"
 
 probe "a-hostile-provider-is-refused" src/main/login-host.ts \
