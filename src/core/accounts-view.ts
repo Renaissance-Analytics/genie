@@ -2,6 +2,7 @@ import type { AccountKeyState } from './account-key.js';
 import { accountPayment } from './account-payment.js';
 import type { AccountMethod } from './accounts.js';
 import type { MoveAfter } from './account-move.js';
+import type { MoveHold } from './move-hold.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
 import { planName } from './plan-name.js';
@@ -64,6 +65,10 @@ export interface StillOnAccount {
     readonly whenQuiet?: true;
     /** They do nothing now and move with their next work (Tynn #1480). */
     readonly withWork?: true;
+    /** What of it holds the move (Tynn #1542); then it is one agent, and this is it. */
+    readonly holds?: MoveHold;
+    readonly agentId?: string;
+    readonly name?: string;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }
