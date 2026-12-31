@@ -40,7 +40,7 @@ describe('the notices', () => {
 
     it('not readable: it says why, that nothing is lost, and offers Try again', () => {
         expect(labels(unread)).toEqual(['Try again']);
-        for (const words of [WHY, 'No paired device can connect', 'nothing in it is changed']) expect(toast(unread)).toContain(words);
+        for (const words of [WHY, 'Until that is put right, no paired device can connect.', 'nothing in it is changed']) expect(toast(unread)).toContain(words);
         expect(toast(unread)).not.toContain('Pair your phones again');
     });
 

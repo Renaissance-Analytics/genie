@@ -637,7 +637,7 @@ export class RemoteHost {
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number; replaces?: string | undefined } {
         if (this.#machineLock) throw new Error(noPairingWords(this.#hostName, this.#machineLock.tynn));
         const unread = this.#devices.unread();
-        if (unread) throw new Error(`${devicesUnreadWords(this.#hostName, unread.why)} No device can be paired until then.`);
+        if (unread) throw new Error(`${devicesUnreadWords(this.#hostName, unread.why)} Until that is put right, no device can be paired.`);
         // Said with the PIN, so a window never shows it beside another device (Tynn #1547).
         const pin = { ...this.#pins.issue(), ...(options.replaces !== undefined ? { replaces: options.replaces } : {}) };
         this.#pin = pin;

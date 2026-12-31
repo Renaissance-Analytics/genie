@@ -47,4 +47,4 @@ export const devicesLostDeckItem = (lost: DevicesLost, host: string): DeckItem =
     `The list of phones and other devices paired with ${host} was damaged. Each one can connect again once you pair it, in Settings > Remote access.\nThe old list is kept.`);
 
 export const devicesUnreadDeckItem = (unread: DevicesUnread, host: string): DeckItem => notice(DEVICES_UNREAD_DECK_ID, 'Your phones cannot connect', unread.since, { id: 'again', label: 'Try again', tone: 'ok' },
-    `${devicesUnreadWords(host, unread.why)}\nNo paired device can connect until then. The list is still there, and nothing in it is changed.`);
+    `${devicesUnreadWords(host, unread.why)}\nUntil that is put right, no paired device can connect. The list is still there, and nothing in it is changed.`);

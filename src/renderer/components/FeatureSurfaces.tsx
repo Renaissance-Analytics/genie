@@ -3685,7 +3685,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
                         {remote.devicesUnread ? (
                             <div data-devices-unread="" className="flex flex-wrap items-center gap-3 text-sm">
-                                <p className="min-w-0 flex-1">{devicesUnreadWords(remote.host, remote.devicesUnread)} No paired device can connect until then, and none can be paired. Nothing in the list is changed.</p>
+                                <p className="min-w-56 flex-1 text-[var(--fg-2)] [overflow-wrap:anywhere]">{devicesUnreadWords(remote.host, remote.devicesUnread)} Until that is put right, no paired device can connect and none can be paired. Nothing in the list is changed.</p>
                                 <ActButton size="xs" type="button" data-action="read-devices" className={button} ask={{ kind: 'remote.readDevices' }} onAction={onAction}>Try again</ActButton>
                             </div>
                         ) : remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (
