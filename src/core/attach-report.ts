@@ -93,6 +93,8 @@ const rebuilt = (kind: AttachKind): boolean => kind === 'machine-files-gone' || 
 
 export const ATTACH_WORDS = {
     signInFirst: 'Sign in to Tynn first: Settings → Integrations.',
+    /** What the press does beside the keys (host-tynn-recovery.ts): said before it. */
+    restarts: 'An agent that is running then restarts as soon as it is idle, which ends what it still runs in the background.',
     /** Only the button that says so revokes a key, and that is the one on the agent's page (Tynn #1289). */
     unusedKey: 'Tynn has an unused key for this agent. Whether to revoke it is asked on the agent’s own page.',
     /** The same record, re-keyed (Tynn found this machine by its machine id). */
@@ -122,14 +124,15 @@ function agentKeysItem(facts: AttachFacts): AttachItem | null {
         return refused.length === 0 ? null : { id, title: `${plural(refused.length, 'agent', 'agents')} got no new Tynn key`, detail: 'Without one an agent has no Tynn tools.', action: null, standing: true, open: true, ...said };
     }
     const lost = needs.filter((n) => n.why === null), dead = needs.filter((n) => n.why !== null);
+    // Signed out, or with only those left that their own page asks about, this button could do nothing.
+    const can = making !== undefined || (facts.tynn.signedIn && needs.some((n) => n.why === null || !revokesUnused(n.why)));
     const why = [
         ...(dead.length > 0 ? [`${dead.length === 1 ? 'Its key on this computer no longer works' : 'Their keys on this computer no longer work'}: ${named(dead.map((n) => n.name))}.`] : []),
         ...(lost.length > 0 ? [`${lost.length === 1 ? 'Its key is' : 'Their keys are'} not in this computer’s keychain: ${named(lost.map((n) => n.name))}. ${lost.length === 1 ? 'The lost key stays' : 'The lost keys stay'} listed in Tynn until you revoke ${lost.length === 1 ? 'it' : 'them'} there.`] : []),
         `${needs.length === 1 ? 'This agent has' : 'These agents have'} no Tynn tools until a new key is made.`,
+        ...(can ? [ATTACH_WORDS.restarts] : []),
         ...(facts.tynn.signedIn ? [] : [ATTACH_WORDS.signInFirst]),
     ].join(' ');
-    // Signed out, or with only those left that their own page asks about, this button could do nothing.
-    const can = making !== undefined || (facts.tynn.signedIn && needs.some((n) => n.why === null || !revokesUnused(n.why)));
     return {
         id, title: needs.length === 0 ? 'Making new Tynn keys' : `${plural(needs.length, 'agent needs', 'agents need')} a new Tynn key`, detail: needs.length === 0 ? 'Each agent has its Tynn tools again from its next session.' : why,
         action: can ? { id: 'agent-keys', label: 'Make new keys' } : null, standing: true, stays: true, open: true, ...said,

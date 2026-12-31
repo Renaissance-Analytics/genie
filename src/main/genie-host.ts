@@ -3576,7 +3576,7 @@ async function main(): Promise<void> {
         kept,
         tynnAccount: {
             status: () => featureTynn.dump().status, host: () => featureTynn.dump().host,
-            unreachableThrough: () => featureTynn.dump().unreachableThrough, onChange: listener => featureTynn.onEvent(listener),
+            unreachableThrough: () => featureTynn.dump().unreachableThrough, ended: () => featureTynn.dump().ended, onChange: listener => featureTynn.onEvent(listener),
             startSignIn: async () => (await tynnOpening).startSignIn(),
             signIn: async code => (await tynnOpening).signIn(code), signOut: async () => (await tynnOpening).signOut(),
         },

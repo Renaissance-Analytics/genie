@@ -138,7 +138,7 @@ describe('genie-host’s side: the caller’s connection owns what it opens', ()
         const t = protocol();
         expect(await t.p.call('conn_7', 'open', ['wss://other.example/genie'])).toEqual({ ok: true, channel: 'device_1' });
         expect(await t.p.call('conn_7', 'openRelay', ['ws_alpha'])).toEqual({ ok: true, channel: 'relay_1' });
-        expect(await t.p.call('conn_7', 'openRelay', ['ws_refused'])).toEqual({ ok: false, stage: 'tynn', reason: 'not found' });
+        expect(await t.p.call('conn_7', 'openRelay', ['ws_refused'])).toEqual({ ok: false, stage: 'tynn', reason: 'not found', refused: true });
         expect(t.calls.slice(0, 2)).toEqual([['open', 'conn_7', 'wss://other.example/genie'], ['openRelay', 'conn_7', 'ws_alpha']]);
     });
 
