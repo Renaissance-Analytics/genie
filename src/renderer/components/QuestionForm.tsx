@@ -2,7 +2,7 @@ import { Button, ContentRenderer } from '@particle-academy/react-fancy';
 import { OptionVisual, QuestionGallery } from './QuestionVisuals.js';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Question } from '../../core/attention.js';
 import type { DeckItem } from '../../core/deck.js';
 import { toggleChoice, unansweredCount } from '../../core/deck-resolve.js';
@@ -12,6 +12,7 @@ import type { CopyState } from './ChatProse.js';
 import { copyText, copyWords } from './CopyText.js';
 import { pressOfFeature } from '../../core/feature-press.js';
 import { HostButton } from './HostButton.js';
+import { RestsContext } from '../approval-hold.js';
 import { imageTypeOf } from '../../core/prompt-content.js';
 import { QUESTION_IMAGE_COUNT_REFUSAL, QUESTION_IMAGE_LIMITS, questionImageRefusal, type QuestionImageDraft } from '../../core/question-images.js';
 
@@ -213,6 +214,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
 
     const remaining = unansweredCount(count, selections, notes);
     const sending = answering === item.id;
+    const rests = useContext(RestsContext);
     const who = item.agentName ?? 'The agent';
     // No longer asked, and not because this very form is sending its answer now.
     const leftOver = item.stale === 'no-longer-asked' && (!sending || telling);
@@ -237,7 +239,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
     };
     const submit = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        if (remaining > 0 || sending || off || leftOver) return;
+        if (remaining > 0 || sending || off || rests || leftOver) return;
         const sent = images.map(({ question, name, bytes }) => ({ question, name, bytes }));
         // AN ANSWER TO AN OLDER VERSION IS SENT AS THAT (Tynn #1250), so its agent knows which wording was answered.
         if (changed) onSubmit(selections.map((s) => [...s]), [...notes], sent.length > 0 ? sent : undefined, read);
@@ -360,10 +362,10 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     {onLetGo ? <Button size="xs" type="button" icon="x" data-action="question-let-go" disabled={sending} onClick={onLetGo} title="Close this question and what you wrote in it" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">Close</Button> : null}
                 </div>
             ) : <div className="flex flex-wrap items-center gap-2">
-                <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || remaining > 0} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
+                <Button size="xs" color="blue" type="submit" data-action="deck-submit" loading={sending} disabled={sending || off || rests || remaining > 0} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-60">{submitLabel}</Button>
                 {onCancel ? <Button size="xs" type="button" data-action="question-cancel" onClick={onCancel} {...(cancelKey ? { title: `${cancelLabel} (${cancelKey})`, 'aria-keyshortcuts': cancelKey === 'Esc' ? 'Escape' : cancelKey } : {})} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px]">{cancelLabel}</Button> : null}
                 {onDismiss ? (
-                    <HostButton {...pressOfFeature({ kind: 'deck.dismiss', item })} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending} run={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</HostButton>
+                    <HostButton {...pressOfFeature({ kind: 'deck.dismiss', item })} size="xs" type="button" data-action="question-dismiss" data-deck-dismiss={item.id} disabled={sending || rests} run={() => (changed ? onDismiss([...notes], read) : onDismiss([...notes]))} title="Put this question aside without an answer; the agent is told, with any note you wrote" className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] disabled:opacity-60">Dismiss</HostButton>
                 ) : null}
                 {late && !sending ? <span data-question-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
                 {remaining > 0 ? (

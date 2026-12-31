@@ -36,7 +36,7 @@ export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast
     if (toasts.length === 0) return null;
     const { shown, more, expanded: open } = limitStack([...toasts].reverse(), expanded);
     return (
-        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1">
+        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-open]]:-order-1">
             {shown.map((t) => (
                 <ToastFold key={t.id} id={t.id} needs={false} title={personLine(t.title)}>
                 <div data-alert-toast={t.id} className="flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">

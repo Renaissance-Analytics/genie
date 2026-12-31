@@ -34,6 +34,8 @@ const approval = (n: number, over: Partial<DeckItem> = {}): DeckItem => ({
     answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null, ...over,
 });
 const THREE = [notice(1), notice(2), notice(3)];
+/** One that waits and two that only tell: of those that wait one is open in a wide page too (Tynn #1744). */
+const TELLS = [notice(1), notice(2, { notice: 'info' }), notice(3, { notice: 'info' })];
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement, root: Root;
@@ -112,9 +114,9 @@ describe('in a narrow page', () => {
         expect(document.activeElement!.closest('[data-toast-fold]')!.getAttribute('data-toast-id')).toBe('genie:ask:3');
     });
 
-    it('CONTROL: in a wide page all three are cards, and there is no line', () => {
+    it('CONTROL: in a wide page what only tells is a card beside the one that waits, and there is no line', () => {
         Object.assign(page, { width: 712, height: 864 });
-        show(THREE);
+        show(TELLS);
         expect(open()).toEqual(['genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
         expect(lines()).toEqual([]);
         expect(q('[data-toast-column]')!.className).not.toContain('max-h-[50%]');
@@ -122,7 +124,7 @@ describe('in a narrow page', () => {
 
     it('it follows the window: made smaller, one card; made larger, all of them again', () => {
         Object.assign(page, { width: 712, height: 864 });
-        show(THREE);
+        show(TELLS);
         resize(512, 864);
         expect(open()).toEqual(['genie:ask:1']);
         resize(712, 864);
@@ -216,6 +218,7 @@ describe('the card a person is in', () => {
         Object.assign(page, { width: 900, height: 900 });
         show([notice(1), approval(1), approval(2)]);
         act(() => { q('[data-toast-more]')!.click(); });
+        openLine('appr_2');
         const second = q('[data-approval-toast="appr_2"]')!;
         act(() => { second.querySelector<HTMLElement>('[data-approval-note-open]')!.click(); });
         act(() => { second.querySelector<HTMLInputElement>('input')!.focus(); });

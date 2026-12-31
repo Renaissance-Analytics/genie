@@ -119,7 +119,7 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
             aria-label={`Approvals waiting: ${view.total}`}
             // The first toast is the one most worth answering: it sits in the corner, the rest stack above it, "+N more" on top.
             // In the toast column (ToastColumn): the column is placed, this stack only stacks.
-            className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1"
+            className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-open]]:-order-1"
         >
             {view.shown.map((item) => (
                 // A council's request says something else after a vote weight was changed on it, and is still the same notice (Tynn #1288).
@@ -145,13 +145,13 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
  * (not by the stack), because the agent's page and its chat need to know which approvals a toast carries — they show a
  * marker for those and no second set of buttons (agent-view.ts `approvalPlacement`).
  */
-export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean): { view: ToastStackView; expand: (on: boolean) => void } {
+export function useApprovalToasts(items: readonly DeckItem[], dnd: boolean, keep?: (item: DeckItem) => boolean): { view: ToastStackView; expand: (on: boolean) => void } {
     // The first render already knows what arrived under DND, so nothing flashes on boot.
     const [state, dispatch] = useReducer(toastReducer, null, () => toastReducer(EMPTY_TOASTS, { kind: 'items', items, dnd }));
     useEffect(() => { dispatch({ kind: 'items', items, dnd }); }, [items, dnd]);
     return {
         // Of these items already: what came under Do Not Disturb is no notice for the one draw before the effect says so (Tynn #1332).
-        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items),
+        view: toastView(toastReducer(state, { kind: 'items', items, dnd }), items, keep),
         expand: (on) => dispatch({ kind: 'expand', on }),
     };
 }
