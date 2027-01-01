@@ -8,7 +8,8 @@
  * atlas has fifty mails of 3 KB and a long chat, and wren sends it another one every second and a half for as long as this runs, through the AgentInbox as an agent does. Each page looks at
  * every frame it draws, from before the press on: is the message there, once, and can it be seen, or does a line say where it is? Sent to atlas at work, to bolt at rest,
  * for more than a minute of one turn, with the chat beside an agent, over the page in a narrow window and beside the Dashboard; with the reader further up; with an agent that asks,
- * where the line that says where the message is may cover nothing, at 1440 and at 480; with every window off the screen; from another computer, with the link lost before the answer and with no link at all; from a phone.
+ * where the line that says where the message is may cover nothing, at 1440 and at 480; with every window off the screen; with the page loaded again
+ * in the middle, in the seconds it can be taken back, after a refusal, before the answer from another computer and on a phone; from another computer, with the link lost before the answer and with no link at all; from a phone.
  *
  * One picture of each state, light and dark. `### message-stays <check>=PASS|FAIL`, then `### message-stays=`.
  */
@@ -119,8 +120,22 @@ async function send(page, mark, at) {
     await sleep(200);
     if (!(await until(() => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, at.send), 10_000))) throw new Error(`not sent: ${mark}`);
 }
+/** What the chat and its box have of these words now, once the page is there. */
+const standing = (page, mark, at) => page.evaluate((words, where) => {
+    const box = document.querySelector(where.field), its = [...document.querySelectorAll(`${where.chat} [data-chat-message][data-who="you"]`)].filter((m) => m.querySelector('[data-chat-user-text]')?.textContent.includes(words));
+    return box === null ? null : { rows: its.length, state: its[0]?.querySelector('[data-chat-send-state]')?.dataset.chatSendState ?? (its[0]?.hasAttribute('data-chat-held') ? 'copy' : its.length > 0 ? 'row' : 'none'), says: its[0]?.querySelector('[data-chat-send-error]')?.textContent ?? null, box: (box.value ?? box.textContent ?? '').includes(words) };
+}, mark, at).catch(() => null);
+/** The page is loaded again, with nothing said to it first, and its chat is there. */
+async function reload(page, at, meanwhile = () => {}) {
+    await page.evaluate(() => { window.__before = true; setTimeout(() => window.location.reload(), 0); return true; });
+    await sleep(500);
+    meanwhile();
+    return Boolean(await until(() => page.evaluate((a) => window.__before !== true && document.querySelector(a.field) !== null && document.querySelectorAll(`${a.chat} [data-chat-message]`).length > 2, at).catch(() => false), 120_000, 500));
+}
+const press = (page, at, action) => page.evaluate((s) => { const b = document.querySelector(s); if (!b || b.disabled) return false; b.click(); return true; }, `${at.chat} [data-action="${action}"]`);
+const reached = (mark) => received().filter((r) => r.text.includes(mark)).length;
 /** From the press on: there in every frame, once, and at the end the host's own row. */
-async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false, reached = true } = {}) {
+async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false, reached: arrives = true } = {}) {
     const row = Boolean(await until(async () => / row$/.test(await last(page)), ms, 100));
     await sleep(watch);
     const log = await logOf(page), there = log.slice(Math.max(0, log.findIndex(([, s]) => /\d (seen|off|named)/.test(s)))), states = there.map(([, s]) => s);
@@ -134,7 +149,7 @@ async function judge(page, name, mark, { watch = 8_000, ms = 60_000, off = false
     check(lost.length === 0, `${name}-in-view-or-said-where-it-is`, lost);
     const beside = there.filter(([at, s], i) => s.includes('said again') && (there[i + 1]?.[0] ?? at + 1_000) - at > 250);
     check(beside.length === 0, `${name}-no-line-beside-the-message-itself`, beside);
-    if (reached) check(received().filter((r) => r.text.includes(mark)).length === 1, `${name}-CONTROL-it-reached-the-agent-once`);
+    if (arrives) check(reached(mark) === 1, `${name}-CONTROL-it-reached-the-agent-once`);
     return log;
 }
 
@@ -322,6 +337,33 @@ try {
     await judge(p, '4-after-the-window-was-away', away);
     await picture('4-after-the-window-was-away');
 
+    // THE PAGE LOADED AGAIN IN THE MIDDLE: what was typed stands in its chat with what is known of it, never back in the box, never sent twice.
+    const long = 'Please start a long turn once more.', early = 'Pressed, and the page went at once.', no = '/nosuch please, and the page went';
+    await go(p, `#genie://agent/${ATLAS}?tab=stream`); await sleep(800);
+    await send(p, long, atlas);
+    check(Boolean(await until(() => p.evaluate((s) => document.querySelector(s)?.dataset.chatBusy === 'true', atlas.chat), 60_000, 200)), '4-CONTROL-the-agent-is-at-work-again');
+    await send(p, early, atlas);
+    check((await last(p)).includes('held'), '4-CONTROL-it-could-still-be-taken-back', await last(p));
+    check(await reload(p, atlas), '4-CONTROL-the-page-is-there-again');
+    await sleep(7_000);
+    const stood = await standing(p, early, atlas);
+    check(stood?.rows === 1 && stood.state === 'refused' && (stood.says ?? '').startsWith('Not sent') && !stood.box, '4-loaded-again-before-it-went-it-stands-there-and-says-so', stood);
+    check(reached(early) === 0, '4-and-was-not-sent-by-itself');
+    await picture('4-loaded-again-before-it-went');
+    await p.evaluate(look, early, atlas);
+    check(await press(p, atlas, 'send-again'), '4-CONTROL-send-again-is-pressed');
+    check(Boolean(await until(async () => / row$/.test(await last(p)) && reached(early) === 1, 30_000, 200)), '4-sent-again-it-arrives-once', { log: await logOf(p), times: reached(early) });
+    await go(p, `#genie://agent/${BOLT}?tab=stream`); await sleep(800);
+    await send(p, no, bolt);
+    check(Boolean(await until(async () => (await last(p)).includes('refused'), 20_000, 200)), '4-CONTROL-refused', await logOf(p));
+    check(await reload(p, bolt), '4-CONTROL-the-page-is-there-once-more');
+    const kept = await until(async () => { const now = await standing(p, no, bolt); return now?.rows === 1 ? now : null; }, 20_000, 200);
+    check(kept?.state === 'refused' && (kept.says ?? '').includes('was not sent') && !kept.box, '4-loaded-again-a-refused-one-stands-there-with-its-reason', kept);
+    await picture('4-loaded-again-after-a-refusal');
+    await press(p, bolt, 'remove-send');
+    check(await reload(p, bolt) && (await sleep(2_000), (await standing(p, no, bolt))?.rows === 0), '4-removed-it-does-not-come-back', await standing(p, no, bolt));
+    await inFront(g.host.port, p, say);
+
     // 5. FROM ANOTHER COMPUTER: as it is; the link lost before the answer; and no link at all.
     const theirs = await inFront(g.viewer.port, remote, say);
     check(theirs >= 10, '5-CONTROL-the-window-of-the-other-computer-draws', { frames: theirs });
@@ -359,6 +401,20 @@ try {
         await picture('5-the-chat-is-back', remote);
     });
 
+    // AND LOADED AGAIN THERE, gone and not answered: the host's row is the one, and the agent has it once.
+    const mid = 'The page goes before the answer.';
+    await inFront(g.viewer.port, remote, say);
+    g.relay.hold('answers');
+    await send(remote, mid, bolt);
+    check(Boolean(await until(() => reached(mid) === 1, 20_000, 200)), '5-CONTROL-the-host-had-it-and-its-answer-did-not-come', await last(remote));
+    const again5 = await reload(remote, bolt, () => { g.relay.drop(); void g.allow().catch(() => false); });
+    check(again5, '5-CONTROL-the-page-is-there-again');
+    const settled = await until(async () => { const now = await standing(remote, mid, bolt); return now?.rows === 1 && now.state === 'row' ? now : null; }, 60_000, 200);
+    check(Boolean(settled) && !settled.box, '5-loaded-again-before-the-answer-the-hosts-row-is-the-one', settled ?? await standing(remote, mid, bolt));
+    await sleep(3_000);
+    check(reached(mid) === 1, '5-and-the-agent-has-it-once', reached(mid));
+    await picture('5-loaded-again-before-the-answer', remote);
+
     // 6. A PHONE.
     if (phone) {
         // One computer drives at a time: the other one's window goes, and the phone comes in anew.
@@ -373,6 +429,13 @@ try {
         await picture('6-phone', phone);
         const again = await phone.evaluate((s) => document.querySelector(s)?.value ?? null, ON_PHONE.field);
         check(again === '', '6-the-phones-box-is-empty', again);
+        const refusedThere = '/nosuch from the phone';
+        await send(phone, refusedThere, ON_PHONE);
+        check(Boolean(await until(async () => (await last(phone)).includes('refused'), 20_000, 200)), '6-CONTROL-refused', await logOf(phone));
+        check(await reload(phone, ON_PHONE), '6-CONTROL-the-page-is-there-again');
+        const there = await until(async () => { const now = await standing(phone, refusedThere, ON_PHONE); return now?.rows === 1 ? now : null; }, 20_000, 200);
+        check(there?.state === 'refused' && !there.box, '6-loaded-again-a-refused-one-stands-there', there);
+        await picture('6-loaded-again', phone);
     }
 
     clearInterval(mail);
