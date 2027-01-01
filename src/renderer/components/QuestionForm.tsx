@@ -357,8 +357,8 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     </div>
                 </fieldset>
             ))}
-            {/* Out to the edges of the box it is in (DeckRow: px-4, pr-10), so nothing shows beside it. */}
-            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-4 -mr-10 flex flex-col gap-2 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 in-data-[foot-flows]:relative' : 'contents'}>
+            {/* Out to the edges of the box it is in (DeckRow, `stacked`: px-3, pr-10), so nothing shows beside or under it. */}
+            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-3 -mr-10 flex flex-col gap-2 rounded-b-lg border-t border-[var(--border-1)] bg-[var(--bg-1)] px-3 pb-3 pt-2 in-data-[foot-flows]:relative' : 'contents'}>
             {pinned ? <ReadOn /> : null}
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">

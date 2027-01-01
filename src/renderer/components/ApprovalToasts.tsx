@@ -11,6 +11,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import { KeptWordsContext, type KeptWords } from '../kept-words.js';
 import { ToastFold } from '../toast-fold.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
+import { CARD_EDGE } from './CardFoot.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { DeployPlanCard } from './DeployPlanCard.js';
 
@@ -78,7 +79,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
-        <div data-approval-toast={item.id} className="flex flex-col rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg">
+        <div data-approval-toast={item.id} className={`flex flex-col ${CARD_EDGE} bg-[var(--bg-1)] p-3 text-[13px] shadow-lg after:border-[var(--warning)]/40`}>
             <div className="mb-2 flex shrink-0 items-center gap-2 text-[11px] text-[var(--fg-3)]">
                 <span data-approval-toast-agent="" className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'An agent'}</span>
                 <span aria-hidden="true">·</span>

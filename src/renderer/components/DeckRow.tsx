@@ -253,7 +253,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {showForm && questions ? (
                 // The same element maximized or not — only its class changes — so the form in it keeps what is typed.
                 <div data-deck-question-max={item.id} data-maximized={max.full ? 'on' : 'off'}
-                    className={max.full ? `${previewFullClass('main')} overflow-y-auto px-8 py-5` : 'relative mt-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 pr-10'}>
+                    className={max.full ? `${previewFullClass('main')} overflow-y-auto px-8 py-5` : stacked ? 'relative -mx-3 -mb-3 mt-2 border-t border-[var(--border-1)] px-3 pr-10 pt-3' : 'relative mt-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3 pr-10'}>
                     <div className={max.full ? 'sticky top-0 z-10 -mx-8 -mt-5 mb-3 flex items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-8 py-2' : 'absolute right-2 top-2'}>
                         {max.full ? <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{item.agentName ? `${item.agentName}: ` : ''}{title}</span> : null}
                         <MaximizeButton maximized={max.full} onToggle={max.toggle} action="deck-question-maximize" className="shrink-0" />

@@ -5,6 +5,12 @@ import { CardReadContext } from '../card-read.js';
 /** What stays at the lower edge while the rest of the card scrolls under it. In a very low window it stands after the rest. */
 export const FOOT_STAYS = 'sticky bottom-0 z-[5] border-t border-transparent bg-[var(--bg-1)] in-data-[more-below]:border-[var(--border-1)] in-data-[foot-flows]:relative';
 
+/**
+ * The edge of a card with answers that stay. It is drawn over the card and takes no room: a border would be under the answers once the card stands
+ * at its end, and lift them by its width. Each card gives its colour (`after:border-...`).
+ */
+export const CARD_EDGE = 'relative rounded-lg after:pointer-events-none after:absolute after:inset-0 after:z-[6] after:rounded-lg after:border';
+
 /** Over the answers while they are held, and the first thing the keyboard comes to before them. It takes no room, so nothing moves when it goes. */
 export function ReadOn() {
     const { unread, onward } = useContext(CardReadContext), [focused, setFocused] = useState(false);
