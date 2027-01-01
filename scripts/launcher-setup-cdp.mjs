@@ -4,11 +4,11 @@
  * only. The window is WebView2 (native/launcher/src/ui.rs); the row starts it with
  * WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>, and this connects to that page:
  *
- *   1. choose: the page as it opens -> <out>/launcher-setup-choose.png; then <profile> is chosen and Install pressed
+ *   1. choose: the page as it opens -> <out>/launcher-setup-choose.png; it offers no kind of install (Tynn #1801); then Install is pressed
  *   2. installing: the page while the ring and the bar move -> launcher-setup-installing.png
  *   3. ready -> launcher-setup-ready.png; then Open Genie pressed
  *
- *   node scripts/launcher-setup-cdp.mjs <port> <out dir> [both|client] [fail]
+ *   node scripts/launcher-setup-cdp.mjs <port> <out dir> [fail]
  *     fail: the packages are tampered (scripts/ci/tamper-package.mjs): Install is pressed, the failure screen is
  *     photographed (launcher-setup-failed.png) and checked (the failed step, plain words, Try again and Close), then Close
  * Prints `### setup-cdp=PASS|FAIL <why>`; exits 1 on a failure, with the page's own error words when it shows one.
@@ -16,8 +16,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [port, out, profile = 'both', mode = 'ok'] = process.argv.slice(2);
-if (!port || !out) { console.error('usage: launcher-setup-cdp.mjs <port> <out dir> [both|client]'); process.exit(2); }
+const [port, out, mode = 'ok'] = process.argv.slice(2);
+if (!port || !out) { console.error('usage: launcher-setup-cdp.mjs <port> <out dir> [fail]'); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = (why) => { console.log(`### setup-cdp=FAIL ${why}`); process.exit(1); };
@@ -54,9 +54,10 @@ const s0 = await state();
 if (!s0 || s0.screen !== 's-choose') fail(`the window did not open on the choice (it shows ${JSON.stringify(s0)})`);
 await sleep(1500);
 await shot('launcher-setup-choose.png');
-if (profile === 'client') await js(`document.querySelector('[data-profile="client"]').click()`);
-const chosen = await state();
-if (chosen.profile !== profile) fail(`the choice is ${chosen.profile}, not ${profile}`);
+const first = await js(`({ text: document.getElementById('s-choose').innerText, press: [...document.querySelectorAll('#s-choose button, #s-choose label, #s-choose a, #s-choose input')].map((b) => b.innerText.trim()) })`);
+console.log(`the first screen: ${JSON.stringify(first)}`);
+if (JSON.stringify(first.press) !== JSON.stringify(['Install'])) fail(`the first screen offers more than Install: ${JSON.stringify(first.press)}`);
+if (/Genie only|choose|change it later/i.test(first.text)) fail(`the first screen speaks of a choice: ${first.text}`);
 await js(`document.getElementById('install').click()`);
 
 if (mode === 'fail') {
@@ -95,6 +96,6 @@ if (!shotInstalling) fail('the installing screen never showed with progress on i
 await sleep(1800);
 await shot('launcher-setup-ready.png');
 await js(`document.getElementById('open').click()`);
-console.log(`### setup-cdp=PASS choose, installing and ready shown and photographed; ${profile} installed; Open Genie pressed`);
+console.log(`### setup-cdp=PASS choose, installing and ready shown and photographed; Open Genie pressed`);
 ws.close();
 process.exit(0);
