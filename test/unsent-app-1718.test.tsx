@@ -6,6 +6,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import { formatRoute, parseRoute } from '../src/core/route.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge } from '../src/renderer/bridge.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
+import { SendGrace } from '../src/core/send-grace.js';
 import { useUnsent, type MachineSends } from '../src/renderer/use-unsent.js';
 
 /**
@@ -21,6 +22,12 @@ vi.mock('@particle-academy/react-fancy', async (original) => ({
         return null;
     }),
 }));
+/** The window has gone to another machine between the press and the moment it goes. */
+const other = vi.hoisted(() => ({ sends: null as unknown }));
+vi.mock('../src/renderer/use-unsent.js', async (real) => {
+    const own = await real<typeof import('../src/renderer/use-unsent.js')>();
+    return { useUnsent: ((machine, onKept) => { const here = own.useUnsent(machine, onKept); return other.sends ? { ...here, sends: other.sends as typeof here.sends } : here; }) as typeof own.useUnsent };
+});
 const { App } = await import('../src/renderer/App.js');
 registerAppIcons();
 
@@ -114,6 +121,16 @@ describe('its agent does not run', () => {
         expect(mine(), 'not gone in between').toHaveLength(1);
         expect(mine()[0]!.textContent).toContain('Sent');
     });
+});
+
+it('the window shows another machine by the time it goes: it is not given to the agent of the same name there', async () => {
+    other.sends = new SendGrace(() => {}, { machine: 'relay:elsewhere' });
+    try {
+        await load();
+        await press();
+        expect(prompts).toEqual([]);
+        expect(mine()[0]!.textContent).toContain('went to another computer before it was sent');
+    } finally { other.sends = null; }
 });
 
 it('another machine’s agent of the same name: its messages are apart, and one held there does not go here', async () => {

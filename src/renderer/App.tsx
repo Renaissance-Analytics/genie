@@ -2561,6 +2561,8 @@ function DesktopApp({ bridge }: AppProps) {
         const problem = draftProblems[m.id];
         return problem ? { ...m, draftProblem: problem.text, draftHeld: problem.held } : m;
     }) }), [chatDrafts, draftProblems]);
+    // One whose answer was lost, and whose row is there after all (Tynn #1718).
+    useEffect(() => { for (const d of drafts) if (chatBase?.messages.some((m) => m.sendId === d.id)) draftGone(d.id); });
     const typing = useTypingMirror(resolvedBridge, chatThread?.agentId ?? null);
     /** Why not is said under the message. */
     const discardDraft = (draftId: string): Promise<void> | undefined => {
