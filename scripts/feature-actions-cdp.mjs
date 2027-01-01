@@ -96,7 +96,10 @@ try {
     program(bin, 'codex', `const { existsSync } = require('node:fs'); const at = ${words(held)}; (function wait() { if (existsSync(at)) setTimeout(wait, 100); else console.log('codex-cli 0.180.0'); })();`);
     await uncover(g.host);
     check(await click(there, CARD), '1a-check-now-pressed-there');
-    const first = await waitSeen(there, both, 6_000), second = await waitSeen(here, both, 8_000);
+    const first = await waitSeen(there, both, 6_000);
+    // Read while it looks: a tool that does not answer is not waited for longer than a few seconds, and Stop goes with the look (Tynn #1769).
+    const stop = (await waitSeen(there, (s) => s.stop !== null && !s.stop.off && !s.stop.busy, 3_000))?.stop ?? null;
+    const second = await waitSeen(here, both, 8_000);
     check(first !== null, '1-both-places-work-where-it-was-pressed', words(first ?? await seen(there)));
     await inView(there, '[data-tool-card="codex"]');
     await there.shot(join(OUT, '1-check-now-on-that-machine.png'));
@@ -104,7 +107,6 @@ try {
     await uncover(g.viewer, here);
     await inView(here, '[data-tool-card="codex"]');
     await here.shot(join(OUT, '2-the-same-check-seen-from-here.png'));
-    const stop = (await seen(there)).stop;
     check(stop !== null && !stop.off && !stop.busy, '2b-stop-can-be-pressed-meanwhile', words(stop));
     release();
     const done = (s) => /0\.180\.0/.test(s.says ?? '') && !s.card?.busy && !s.list?.busy;

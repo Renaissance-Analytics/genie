@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { doorOf, mayWrite, missedKnocks, parseContacts, type Contact } from '../src/core/contacts.js';
+import { doorOf, mayWrite, missedKnocks, overWith, parseContacts, type Contact } from '../src/core/contacts.js';
 import { ContactBook, type ContactBookPorts, type TynnAnswer } from '../src/main/contact-book.js';
+import { ProxyRouteError } from '../src/main/host-https-fetch.js';
 import { CHANNEL_RETRY_MS, WorkstationChannel, type WorkstationChannelPorts } from '../src/main/workstation-channel.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
 import { rmHome } from './helpers/mail.js';
@@ -22,6 +23,8 @@ const row = (over: Record<string, unknown> = {}, contact: Record<string, unknown
     asked_each_visit: false, stands: true, paused: null, knocks: [], accepted_at: '2026-12-29T09:00:00+00:00', ...over,
 });
 const one = (over: Record<string, unknown> = {}, contact: Record<string, unknown> = {}): Contact => parseContacts({ relationships: [row(over, contact)] })![0]!;
+/** On Windows a write that is refused is tried again for some 2.5 s before it has failed (store.ts), and these tests have up to three. */
+const REFUSED = 30_000;
 const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
 describe('what Tynn says about contacts', () => {
@@ -87,6 +90,23 @@ describe('what may be done between two agents', () => {
         expect(missedKnocks([contact]).map((m) => [m.contact.id, m.knock.id, m.knock.note])).toEqual([['r1', 'k0', 'Prices.']]);
     });
 
+    it('says of one of their agents what is over with it, whichever of ours it was with, and nothing while something is going on', () => {
+        const over = (...knocks: Array<Record<string, unknown>>) => { const k = overWith(one({ knocks }), KEEPER); return k && [k.id, k.state]; };
+        const other = { id: 'agent_2', name: 'docs-writer', workspace: null };
+        expect(over()).toBeNull();
+        expect(over(knock({ state: 'unreachable' }))).toEqual(['k1', 'unreachable']);
+        expect(over(knock({ state: 'missed' }))).toEqual(['k1', 'missed']);
+        // Tynn lists the oldest first: the newest is said.
+        expect(over(knock({ id: 'k0', state: 'missed' }), knock({ id: 'k1', state: 'unreachable', agent: other }))).toEqual(['k1', 'unreachable']);
+        for (const state of ['connected', 'waiting']) for (const now of [knock({ id: 'k2', state }), knock({ id: 'k2', state, agent: other })]) {
+            expect(over(knock({ state: 'unreachable' }), now)).toBeNull();
+            expect(over(now, knock({ state: 'unreachable' }))).toBeNull();
+        }
+        // A refusal after it is the last word, and not one of these two.
+        expect(over(knock({ state: 'missed' }), knock({ id: 'k2', state: 'refused' }))).toBeNull();
+        expect(overWith(one({ knocks: [knock({ state: 'unreachable' })] }), { id: 'agent_other' })).toBeNull();
+    });
+
     it('follows a pause of the whole relationship: nothing can be knocked, and only who paused resumes it', () => {
         expect(door({ paused: 'you' })).toEqual({ says: 'paused-by-you', offers: 'resume-all' });
         expect(door({ paused: 'them' })).toEqual({ says: 'paused-by-them', offers: null });
@@ -119,7 +139,7 @@ describe('the contact store', () => {
         if (file === undefined) { const home = await mkdtemp(join(tmpdir(), 'contacts-')); homes.push(home); file = join(home, 'contacts.json'); }
         const asked: string[] = [];
         const answers = opts.answers ?? {};
-        const cuts: string[] = [];
+        const cuts: string[] = [], logged: string[] = [];
         let changed = 0;
         const ports: ContactBookPorts = {
             file,
@@ -130,10 +150,11 @@ describe('the contact store', () => {
                 return typeof a === 'function' ? a() : a;
             },
             onChange: () => { changed += 1; },
+            log: (line) => logged.push(line),
         };
         const store = new ContactBook(ports);
         await store.load();
-        return { store, asked, cuts, file, answers, changed: () => changed };
+        return { store, logged, asked, cuts, file, answers, changed: () => changed };
     }
 
     it('knows nobody before Tynn has answered, and says that it does not know', async () => {
@@ -201,7 +222,15 @@ describe('the contact store', () => {
         await b.store.refresh();
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'They are offline. Knock when they are back.' });
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
-        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not be reached. Nothing was changed.' });
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again.' });
+        expect(b.logged.join()).toContain('no route');
+        b.answers['POST /r1/knocks'] = () => { throw new ProxyRouteError('tynn.example could not be reached through the proxy old.example:3128 (ECONNREFUSED).', 'old.example:3128', true); };
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'No answer came from Tynn. It may have been done all the same: look at your contacts, they are read again. This computer’s settings name the proxy old.example:3128, and Genie cannot get through it. Check the proxy settings.' });
+        b.answers['POST /r1/knocks'] = { status: 502, body: null };
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not answer this just now. Look at your contacts, then try again in a moment.' });
+        expect(b.logged.join()).toContain('502');
+        // Whatever became of it, the list shown is asked for anew.
+        expect(b.asked.filter((a) => a.startsWith('GET'))).toHaveLength(5);
     });
 
     it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {
@@ -257,19 +286,125 @@ describe('the contact store', () => {
         await rm(file, { recursive: true, force: true });
         await b.store.refresh();
         expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ cut: ['r1'] });
-    });
+    }, REFUSED);
 
     it('a cut neither written down nor told is over here now, and says that it may not last', async () => {
         const home = await mkdtemp(join(tmpdir(), 'contacts-'));
         homes.push(home);
         const file = join(home, 'contacts.json');
-        const b = await book({ file, cut: async () => { throw new Error('offline'); } });
+        const b = await book({ file, cut: async () => { throw new Error('offline'); }, answers: { 'GET ': { status: 200, body: { relationships: [row({ knocks: [knock({ state: 'connected' })] })] } } } });
+        await b.store.refresh();
+        expect(b.store.mayWrite('r1', DESK, KEEPER), 'CONTROL').toBe(true);
+        await mkdir(join(file, 'in-the-way'), { recursive: true });
+        const cutting = b.store.cut('r1');
+        const before = b.changed();
+        expect(b.store.unsaved(), 'while it is tried, nobody says that it failed').toEqual([]);
+        expect(b.store.listed().map((c) => c.id), 'and it is in the list as long').toEqual(['r1']);
+        await expect(cutting).rejects.toThrow('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn did not answer. Cut it again in a while.');
+        // Nobody of it may do anything, and it is still in the list, so that it can be cut again.
+        expect([b.store.contacts(), b.store.mayWrite('r1', DESK, KEEPER)]).toEqual([[], false]);
+        expect([b.store.listed().map((c) => c.id), b.store.unsaved()]).toEqual([['r1'], ['r1']]);
+        expect(b.changed(), 'whoever shows the list is told that it failed').toBeGreaterThan(before);
+        await rm(file, { recursive: true, force: true });
+        expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
+        expect([b.store.listed(), b.store.unsaved()]).toEqual([[], []]);
+        // Tynn alone is enough too.
+        const other = join(home, 'other.json'), heard = await book({ file: other, cut: async () => ({ status: 200, body: { cut: true } }) });
+        await heard.store.refresh();
+        await mkdir(join(other, 'in-the-way'), { recursive: true });
+        expect(await heard.store.cut('r1')).toEqual({ ok: true, told: true });
+        expect(heard.store.listed()).toEqual([]);
+    }, REFUSED);
+
+    describe('a cut Tynn answers with "not there"', () => {
+        /** As tynn.ai words every 404, whatever it is about. */
+        const gone = async (): Promise<TynnAnswer> => ({ status: 404, body: { message: 'Not Found' } });
+        const lists = (...rows: unknown[]): TynnAnswer => ({ status: 200, body: { relationships: rows } });
+        const CUT_ONLY_HERE = 'This is cut only until Genie is started again: it could not be saved on this computer, and Tynn could not take it just now. Cut it again in a while.';
+        /** The contact is listed; from the cut on, the list is answered with `then`. `saved`: whether the cut can be written down. */
+        async function cutting(then: TynnAnswer | (() => TynnAnswer | Promise<TynnAnswer>), saved: boolean) {
+            const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+            homes.push(home);
+            const b = await book({ file: join(home, 'contacts.json'), cut: gone });
+            await b.store.refresh();
+            expect(b.store.contacts().map((c) => c.id), 'CONTROL').toEqual(['r1']);
+            if (!saved) await mkdir(join(b.file, 'in-the-way'), { recursive: true });
+            b.answers['GET '] = then;
+            return b;
+        }
+        const silent = () => { throw new Error('offline'); };
+
+        it('is told once the list no longer names it: there is nothing left for it to end', async () => {
+            const b = await cutting(lists(row({ id: 'r2' })), true);
+            expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+            expect(b.store.contacts().map((c) => c.id)).toEqual(['r2']);
+            expect(JSON.parse(await readFile(b.file, 'utf8'))).toEqual({ cut: [] });
+        });
+        it('is told then also where it could not be written down', async () => {
+            const b = await cutting(lists(), false);
+            expect(await b.store.cut('r1')).toEqual({ ok: true, told: true });
+            expect([b.store.listed(), b.store.unsaved()]).toEqual([[], []]);
+        }, REFUSED);
+        for (const [why, then] of [
+            ['the list is "not there" either', gone], ['the list still names it', lists(row())], ['no list comes', silent],
+            ['the list cannot be given', { status: 503, body: null }], ['a row of the list has no id', lists({ contact: {} })],
+        ] as const) {
+            it(`is not told where ${why}: it stays over here, and Tynn is told again`, async () => {
+                const b = await cutting(then, true);
+                expect(await b.store.cut('r1')).toEqual({ ok: true, told: false });
+                expect([b.store.contacts(), b.store.mayWrite('r1', DESK, KEEPER)]).toEqual([[], false]);
+                expect(JSON.parse(await readFile(b.file, 'utf8'))).toEqual({ cut: ['r1'] });
+                const before = b.cuts.length;
+                b.answers['GET '] = lists(row());
+                await b.store.refresh();
+                expect(b.cuts.length, 'told again at the next read, once, and not without end').toBe(before + 1);
+                expect(b.store.contacts()).toEqual([]);
+            });
+            it(`nor where it could not be written down, and ${why}: that is said, and the contact can be cut again`, async () => {
+                const b = await cutting(then, false);
+                await expect(b.store.cut('r1')).rejects.toThrow(CUT_ONLY_HERE);
+                b.answers['GET '] = lists(row());
+                await b.store.refresh();
+                expect([b.store.contacts(), b.store.listed().map((c) => c.id), b.store.unsaved()]).toEqual([[], ['r1'], ['r1']]);
+            }, REFUSED);
+        }
+        it('asked while another read is out: the list that counts was asked for after Tynn answered the cut', async () => {
+            let land = (_: TynnAnswer) => {};
+            const b = await cutting(() => new Promise<TynnAnswer>((r) => { land = r; }), true);
+            const old = b.store.refresh();
+            const cut = b.store.cut('r1');
+            await new Promise((r) => setTimeout(r, 50));
+            b.answers['GET '] = lists();
+            land(lists(row()));
+            await old;
+            expect(await cut).toEqual({ ok: true, told: true });
+        });
+    });
+    it('a cut that was not written down, and that Tynn answered but did not take, does not say that Tynn did not answer', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'contacts-'));
+        homes.push(home);
+        const file = join(home, 'contacts.json'), b = await book({ file, cut: async () => ({ status: 503, body: null }) });
         await b.store.refresh();
         await mkdir(join(file, 'in-the-way'), { recursive: true });
-        await expect(b.store.cut('r1')).rejects.toThrow(/could not be written down.*Tynn could not be reached/);
+        await expect(b.store.cut('r1')).rejects.toThrow('This is cut only until Genie is started again: it could not be saved on this computer, and Tynn could not take it just now. Cut it again in a while.');
+    }, REFUSED);
+    it('keeps a cut while Tynn lists it in a row this Genie cannot read', async () => {
+        const b = await book({ cut: async () => { throw new Error('offline'); } });
+        await b.store.refresh();
+        await b.store.cut('r1');
+        for (const unread of [row({}, { role: 'a role of later' }), { id: 'r1' }, { contact: {} }, 'a row']) {
+            b.answers['GET '] = { status: 200, body: { relationships: [unread] } };
+            await b.store.refresh();
+            expect(JSON.parse(await readFile(b.file, 'utf8')), JSON.stringify(unread)).toEqual({ cut: ['r1'] });
+        }
+        // And it is over still when that row can be read again.
+        b.answers['GET '] = { status: 200, body: { relationships: [row()] } };
+        await b.store.refresh();
         expect(b.store.contacts()).toEqual([]);
+        b.answers['GET '] = { status: 200, body: { relationships: [row({ id: 'r7' }, { role: 'a role of later' })] } };
+        await b.store.refresh();
+        expect(JSON.parse(await readFile(b.file, 'utf8')), 'CONTROL: another row that cannot be read keeps none').toEqual({ cut: [] });
     });
-
     it('forgets a cut once Tynn no longer lists it, and not before', async () => {
         const b = await book();
         await b.store.refresh();

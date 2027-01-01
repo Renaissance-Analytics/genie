@@ -57,6 +57,7 @@ import { approvalPlacement, approvalPolicySentence, budgetFor, parkedDivider, pl
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { comingStatus, type Fidelity } from '../../core/dashboard-view.js';
+import { stopAndSee } from '../stop-agent.js';
 import type { ComingAgent } from '../../core/restore-states.js';
 import { inspectorFor } from '../../core/inspector.js';
 import type { LiveSession } from '../../core/roster.js';
@@ -559,7 +560,7 @@ function AgentViewBody({
     }, [files, workspace, agent.name]);
     // The row can lag the session: an agent that runs is not about to start.
     const coming = session?.running === true ? null : comingSaid;
-    const heldWords = startHeld && startRefusal ? startRefusal : coming?.phase === 'starting' && !startRefusal ? coming.words : null;
+    const heldWords = startHeld && startRefusal ? startRefusal : coming && coming.phase !== 'not-started' && !startRefusal ? coming.words : null;
     const pill = statePill(session, now ?? (() => Date.now()), { turns, coming, takeOver: agent.fidelity === 'observed' ? takeOver : null });
     const actions = headerActions(session, agent.fidelity, providerSignedOut === true);
     // A CALL THAT HAS GONE SILENT (Tynn #950): in the stream, at the call's own entry — never in the bar, which carries the
@@ -573,7 +574,7 @@ function AgentViewBody({
     /** Its answer goes back to what was pressed, which shows it. */
     const act = (id: string): unknown => {
         if (!ops) return undefined;
-        if (id === 'stop-agent') return onStop?.(agent.id);
+        if (id === 'stop-agent') return onStop ? stopAndSee(() => onStop(agent.id)) : undefined;
         if (id === 'restart-fresh') return ops.onRestart('fresh');
         if (id.startsWith('switch:')) return ops.onSwitchDriver(id.slice('switch:'.length));
         if (id === 'diagnose') return ops.onDiagnose();
@@ -834,7 +835,7 @@ function AgentViewBody({
                 const barEnd = (
                     <>
                         <span data-bar-status="" className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
-                    <FidelityDot fidelity={agent.fidelity} state={coming ? comingStatus(coming).state : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
+                    <FidelityDot fidelity={agent.fidelity} state={coming ? (coming.phase === 'stopped-by-you' || coming.phase === 'ending' ? 'sleeping' : comingStatus(coming).state) : pill.tone === 'ok' ? 'working' : pill.tone === 'cool' ? 'cooling' : pill.tone === 'warn' ? 'waiting' : pill.tone === 'bad' ? 'broken' : 'idle'} />
                     <span data-provider-chip={agent.provider} title={`${providerName(agent.provider)} · ${agent.fidelity === 'observed' ? 'pty' : 'ACP'}`} className="flex shrink-0 items-center text-[var(--fg-3)]"><ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-2)]" /></span>
                     <span data-pill={pill.word} title={pill.title ?? pill.word} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs ${PILL_TONE[pill.tone]}`}>
                         <span className="size-1.5 rounded-full bg-current" />
@@ -1071,7 +1072,7 @@ function AgentViewBody({
                 plan, one had 66 px at a 1280 px window with the chat open: a letter to a line. A tall one scrolls here. */}
             {active === 'stream' ? (
                 <div data-view-notices="" className="max-h-[60%] shrink-0 overflow-y-auto border-b border-[var(--border-1)] empty:hidden">
-                    {heldWords ? <StartHeld words={heldWords} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
+                    {heldWords ? <StartHeld words={heldWords} spin={startHeld || coming?.phase === 'starting' || coming?.phase === 'ending'} retry={heldRetry} className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2" />
                         : <ProviderStartRefusal reason={startRefusal} {...(ops?.onChooseProviderProgram && !looking ? { onChoose: (provider: string) => ops.onChooseProviderProgram!(provider).then((r) => { if (r.ok) onStart?.(agent.id); return r; }) } : {})} />}
                     {/* THE ERROR CARD (the board): the turn did not finish, and nothing after the break was received. */}
                     {session?.failure?.start ? (
@@ -1259,8 +1260,10 @@ function AgentViewBody({
                         const touch = (c: SettingsControl) => setTouched({ control: c, before: ops?.lastOutcome ?? null });
                         const rowClass = 'flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-1)] py-2 last:border-b-0';
                         const labelClass = 'w-44 shrink-0 text-[var(--fg-2)]';
-                        // ONE short line of help; the whole of it on hover when the row is too narrow to show it.
-                        const help = (text: string) => <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--fg-4)]" title={text}>{text}</span>;
+                        // Help is there whole (Tynn #1676): what a setting lets an agent do is read before it is pressed, never cut to a few letters.
+                        // With little room it takes a line of its own. `room` is the longest it can become, kept free: no row under it moves.
+                        const help = (text: string, room?: string) => <span data-explains="" {...(room ? { 'data-room': room } : {})} className={`min-w-[min(15rem,100%)] flex-1 text-[11px] leading-snug text-[var(--fg-4)] [overflow-wrap:anywhere] ${room ? 'grid after:invisible after:[grid-area:1/1] after:content-[attr(data-room)]' : ''}`}>{room ? <span className="[grid-area:1/1]">{text}</span> : text}</span>;
+                        const stricter = `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.`, waiting = 'A shell command already waiting on you is answered by the new setting.';
                         const selectClass = 'rounded-md border border-[var(--border-1)] bg-transparent px-1 py-0.5';
                         const showStrip = budget || budgetLimit !== null || headroom || policy || session?.mcpServers || note;
                         return (
@@ -1358,7 +1361,7 @@ function AgentViewBody({
                                                         // knows only the provider's default, which is not a reading of this agent.
                                                         const inUseId = listed?.inUse ?? (listed?.source === 'session' ? listed.current : null);
                                                         const inUse = inUseId === null ? null : listed?.models.find((m) => m.modelId === inUseId) ?? null;
-                                                        const reading = inUse ? modelLabel(inUse) : inUseId ?? session?.model ?? null;
+                                                        const reading = inUse ? inUse.resolvedModel ?? inUse.name : inUseId ?? session?.model ?? null;
                                                         const defaultEntry = listed?.models.find((m) => m.isDefault === true) ?? null;
                                                         const selected = ops.model ?? defaultEntry?.modelId ?? '';
                                                         const selectedEntry = listed?.models.find((m) => m.modelId === selected) ?? null;
@@ -1375,8 +1378,8 @@ function AgentViewBody({
                                                             : `A change applies at once — ${agent.name}’s running session switches models on the same conversation.`;
                                                         return (
                                                             <section data-rail-model={session?.model ?? ''} className="text-[11px] text-[var(--fg-3)]">
-                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. */}
-                                                                <p data-model-reported={reading ? 'yes' : 'no'} className="mb-1 truncate text-[11px]">
+                                                                {/* The reading: what the provider says it runs — in the heading's place, so the select sits level with the provider's. What it resolved to alone: the select says its name too (Tynn #1676). */}
+                                                                <p data-model-reported={reading ? 'yes' : 'no'} title={inUse ? modelLabel(inUse) : reading ?? undefined} className="mb-1 truncate text-[11px]">
                                                                     Model{' '}
                                                                     {reading ? (
                                                                         <span className="font-mono text-[var(--fg-2)]">{reading}</span>
@@ -1510,7 +1513,7 @@ function AgentViewBody({
                                                         <option value="ask">ask me before shell commands</option>
                                                         <option value="edits">edits only — shell refused</option>
                                                     </select>}</HostChoice>
-                                                    {help(`${session?.running === true && session.asksNothing === true ? `A stricter setting stops what ${agent.name} is doing and starts it again, on the same conversation.` : 'A change applies at once.'} A shell command already waiting on you is answered by the new setting.`)}
+                                                    {help(`${session?.running === true && session.asksNothing === true ? stricter : 'A change applies at once.'} ${waiting}`, `${stricter} ${waiting}`)}
                                                     {outcomeFor('tools')}
                                                 </label>
                                             ) : null}

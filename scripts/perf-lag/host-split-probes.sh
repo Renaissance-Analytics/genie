@@ -421,7 +421,7 @@ probe "never-through-a-running-turn" src/main/host-tynn-recovery.ts \
     test/host-tynn-recovery.test.ts "mid-turn it waits"
 
 probe "a-stopped-agent-stays-stopped" src/main/host-tynn-recovery.ts \
-    "        if (!live || live.running === false) { owed.delete(id); return; }" "" \
+    "        if (!live || live.running === false) { owed.delete(id); since.delete(id); return; }" "" \
     test/host-tynn-recovery.test.ts "A STOPPED AGENT IS NOT STARTED"
 
 probe "the-conversation-on-the-record-is-resumed" src/main/host-tynn-recovery.ts \
@@ -695,7 +695,7 @@ probe "an-answer-ends-the-count" src/main/windows-helper.ts \
 
 # What may reach a shell line
 probe "a-hostile-path-is-refused" src/main/login-host.ts \
-    "        if (binary !== null && !quotable(binary)) return" "        if (false) return" \
+    "    if (binary !== null && !quotable(binary, ports.platform)) return" "    if (false) return" \
     test/shell-line-callers.test.ts "a quote that closes them"
 
 probe "a-hostile-provider-is-refused" src/main/login-host.ts \

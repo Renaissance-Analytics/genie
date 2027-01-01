@@ -295,7 +295,7 @@ describe('one door', () => {
         expect(host).toMatch(/host\.setWaitingStarts\(sessionStarts\);/);
         expect(host).toMatch(/opening: \(record\) => \{ waitingStarts\?\.stop\(record\.id, takenOverFirst\); \}/);
         // The one way who runs is asked when Genie stops or updates: an agent about to start counts (Tynn #1602).
-        expect(host).toContain('const probeAtStop = orAboutToStart((id) => host.probe(id), aboutToStart);');
+        expect(host).toContain('const probeAtStop = orAboutToStart((id) => host.probeAtStop(id), aboutToStart);');
         expect(host.match(/probe: probeAtStop,/g)).toHaveLength(2);
         expect(host.split('running: placesTakenFor(r)').length - 1).toBe(2);
     });

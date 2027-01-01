@@ -30,7 +30,10 @@ export function chatWindowStart(messages: readonly { readonly text: string; read
     let seen = 0;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
         seen += messages[i]!.who === 'mail' ? 1 : messageLines(messages[i]!);
-        if (seen >= lines) return i;
+        if (seen < lines) continue;
+        // Mail is one line of its stretch (core/mail-line.ts): the whole of it, or its count would be wrong.
+        while (messages[i]!.who === 'mail' && i > 0 && messages[i - 1]!.who === 'mail') i -= 1;
+        return i;
     }
     return 0;
 }

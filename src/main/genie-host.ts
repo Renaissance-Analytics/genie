@@ -138,7 +138,7 @@ import type { RemoteHost } from './remote-host.js';
 import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
-import { comeBackAfterSuddenEnd } from './sudden-end.js';
+import { comeBackAfterSuddenEnd, lifeOf } from './sudden-end.js';
 import { SafeMode } from './safe-mode-host.js';
 import { SessionRecord } from './session-record.js';
 import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
@@ -222,6 +222,7 @@ import { GAppPreviews } from './gapp-previews.js';
 import { runV1FlowImport } from './v1-flows.js';
 import { moveScheduledTasksOutOfFlows } from './scheduled-tasks-move.js';
 import { startForWork } from './start-on-demand.js';
+import { StoppedByPerson } from './stopped-by-person.js';
 import { missingFolderRefusal, startRefusal } from './workspace-ops-host.js';
 import { agentCapFrom, HUMAN, inboxAgentPaused } from '../core/inbox.js';
 import { limitOf } from '../core/shell-limits.js';
@@ -239,7 +240,7 @@ import { callLauncher, launcherReachable, launcherWire } from './launcher-contro
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
-import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
+import { HeldWakes, MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
 import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART, RESUME_AFTER_SUDDEN_END } from '../core/upgrade-drain.js';
 import { cannotRunWords, providerName } from '../core/provider-health.js';
@@ -415,6 +416,7 @@ import { ModelServersHost, modelServersOwnAnswers } from './model-servers-host.j
 import { ModelServers } from './model-servers.js';
 import { ServerRooms } from './server-rooms.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
+import { contactsOwnAnswers, contactsPage } from './contacts-page.js';
 import { makeCouncil } from './council-maker.js';
 import { askedTogether, CouncilChanges } from './council-changes.js';
 import { CouncilRequests, type CouncilRequestPorts } from './council-requests.js';
@@ -665,6 +667,11 @@ async function main(): Promise<void> {
      */
     // AgentInbox's automatic reply to a paused recipient (genie#1515) reads this host's live sessions: bound once they exist.
     let sessionsForInbox: SessionHost | null = null;
+    // WHO THE PERSON STOPPED (Tynn #1771): nothing but the person starts it, and whoever writes to it is told.
+    const stoppedByPerson = StoppedByPerson.open(home, say);
+    /** The person writes to it themselves: that starts one they stopped, and nothing sent leaves it as it was. */
+    const personWrites = (agentId: string): (() => void) => { if (!stoppedByPerson.has(agentId)) return () => undefined; stoppedByPerson.clear(agentId); return () => { stoppedByPerson.mark(agentId); }; };
+    const cannotReceive = (agentId: string): string | null => (stoppedByPerson.has(agentId) ? 'the person stopped it' : inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null);
     // THE SETTINGS AND THE CHAT DRAFTS (P3.2): one file each, one writer — this host. Every window a replica; hot-swap kept.
     // Opened before the stores: attention keeps as much finished history as they say (Tynn #549).
     // WHAT A START SPENDS ITS TIME ON (Tynn #700): each step up to serving, in the lifecycle log, with when it ended.
@@ -716,7 +723,7 @@ async function main(): Promise<void> {
         log: (line) => { say(line); },
     });
     settingsFollow.prepareAll();
-    const own = await openAgentStores(home, () => new Date().toISOString(), (id) => sessionsForInbox?.probe(id) ?? null, () => attentionLimitsFrom(settings.snapshot()));
+    const own = await openAgentStores(home, () => new Date().toISOString(), (id) => (stoppedByPerson.has(id) ? { stoppedByPerson: true } : sessionsForInbox?.probe(id) ?? null), () => attentionLimitsFrom(settings.snapshot()));
     const drafts = await ChatDraftStore.open(home);
     bootStep('agent stores', stepAt);
     // THE REGISTRY'S FILES (P3.2): this host writes them (windows through it) and reads them for its own tools and approvals.
@@ -777,7 +784,7 @@ async function main(): Promise<void> {
     const folderFree = async (account: Pick<AccountRecord, 'provider' | 'configDir'>): Promise<void> => { const dir = readingFolder(account); if (dir !== undefined) await cliReadings.clear('claude', dir); };
     // One installed since this host began is found, and started, on the PATH Windows has saved.
     const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
-    const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
+    const measureProvider = (provider: AcpProvider, signal?: AbortSignal) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(signal === undefined ? execFileRunner : (binary, args, options) => execFileRunner(binary, args, { ...options, signal })), accounts.activeFor(provider)), (health) => health.fault === 'missing');
     // WHAT MAY NOT RUN BESIDE WHAT ON THIS MACHINE'S TOOLS (Tynn #1369): one for the whole host. Whoever waits is told for what.
     const toolLanes = new WorkLanes((says) => { hostFeatures?.laneSays(says); }, (line) => { lifecycleLog(line); });
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
@@ -1454,7 +1461,10 @@ async function main(): Promise<void> {
      */
     const runningVersion = build.split('+')[0] ?? build;
     /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
-    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json'), log: (line) => { say(line); lifecycleLog(line); } });
+    /** Nor does mail start a stopped agent. */
+    const heldWakes = new HeldWakes();
+    updateHold.joinWakes(heldWakes);
     /** What waits for its turn in a lane does not begin while Genie stops; the next host names it (Tynn #1535, #1369). */
     const notStarted = new NotStarted(join(runtime, 'not-started.json'));
     const holdWaiting = (): void => { toolLanes.hold(true); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
@@ -1475,7 +1485,7 @@ async function main(): Promise<void> {
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
     const updatesFromLauncher = launcherLink(process.env) !== null;
     const launcherForUpdates = launcherWire(runtime, 'host', build);
-    const probeAtStop = orAboutToStart((id) => host.probe(id), aboutToStart);
+    const probeAtStop = orAboutToStart((id) => host.probeAtStop(id), aboutToStart);
     /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
     const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
     const updatesService = new UpdatesService({
@@ -1732,7 +1742,10 @@ async function main(): Promise<void> {
     let hostContactsNow: HostContacts | null = null;
     /** Mail with their agents (Tynn #1556), told of each change of the contacts; set below. */
     let contactMailNow: ContactMail | null = null;
+    /** Said once remote access, this machine's lock and its shared sites stand, below: Tynn may answer before that (Tynn #1732). */
+    let letsPeopleIn!: () => void;
     const relayHostService: RelayHostService = new RelayHostService({
+        ready: new Promise<void>((resolve) => { letsPeopleIn = resolve; }),
         managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1813,6 +1826,20 @@ async function main(): Promise<void> {
         void relayHostService.register();
     }, () => {});
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
+    /** Who hears that something on the contacts page changed. */
+    const contactChanges = new Set<() => void>();
+    // The contacts page (Tynn #1555): this machine's own, as Tynn has them.
+    const contactsPort = contactsPage({
+        ready: () => tynnOpening,
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => { const now = a.status(); return now.signedIn ? null : now.tooOld?.reason ?? null; }, request: (path, init) => a.request(path, init) } : null; },
+        workstation: () => relayHostService.status().workstation,
+        machine: () => hostname(),
+        contacts: () => hostContactsNow,
+        agents: () => hostRegistry.ownAgents(),
+        onChange: () => { for (const listener of contactChanges) listener(); },
+        log: say,
+    });
+    void tynnOpening.then((account) => { account.onChange(() => contactsPort.accountChanged()); }, () => {});
     // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
     let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
     const contactsOpening = HostContacts.open({
@@ -1828,7 +1855,8 @@ async function main(): Promise<void> {
         tooOld: HOST_TYNN_TOO_OLD,
         socket: (url) => dialTynnSocket(url, TYNN_HOST),
         schedule: tynnTimer,
-        onChange: () => { featureChanged(); contactMailNow?.changed(); },
+        onChange: () => { featureChanged(); contactMailNow?.changed(); contactsPort.changed(); },
+        onLost: () => { relayHostService.judge(); },
         agents: () => hostRegistry.ownAgents(),
         log: say,
     }).then(async (contacts) => { hostContactsNow = contacts; stores.onEvent((event) => { if (event.store !== 'registry') return; contacts.agentsChanged(); contactMailNow?.agentsChanged(); }); await contacts.look(); return contacts; }).catch((error: unknown) => { say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`); return null; });
@@ -1859,7 +1887,7 @@ async function main(): Promise<void> {
         // listAgents leaves out a hibernated workspace's agents already.
         asleep: () => new Set(),
         // Received only when the agent can take it (the owner's rule on #2180): paused by its provider, it waits.
-        cannotReceive: (agentId) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
+        cannotReceive,
         recipientRefusal: (address) => hostRegistry.mailRefusal(address),
         self: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
         stations: async () => {
@@ -1888,7 +1916,7 @@ async function main(): Promise<void> {
         roster: () => hostRegistry.listAgents(),
         slugs: () => hostRegistry.workspaceSlugs(),
         asleep: () => new Set<string>(),
-        cannotReceive: (agentId: string) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
+        cannotReceive,
         log: (line: string) => { say(line); lifecycleLog(line); },
     };
     const guestMail = new GuestMailHost({ ...guestMailPorts, hostName: hostname() });
@@ -1991,11 +2019,13 @@ async function main(): Promise<void> {
                 ...modelServersOwnAnswers(() => modelServers),
                 // Who has access to this machine (Tynn #1292), for its own window alone.
                 ...accessOwnAnswers(() => accessPort),
+                ...contactsOwnAnswers(() => contactsPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
+            contacts: { onChange: (listener) => { contactChanges.add(listener); return () => { contactChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             pins: { onChange: (listener) => pins.onChange(listener) },
             modelServers,
@@ -2040,6 +2070,7 @@ async function main(): Promise<void> {
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
+    letsPeopleIn();
     /*
      * WHO IS AT THIS MACHINE, AS MAIN'S OWN CLIENT WATCHES IT (Tynn #997, 2g-4a): who is connected and who asks to, for its
      * desktop notifications, said on remote.watch when it changes (its pin and devices are not in it). hostRemoteApi's
@@ -2499,10 +2530,12 @@ async function main(): Promise<void> {
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
-    const providerHealth = new ProviderHealthBook(async (provider, own) => {
+    const providerHealth = new ProviderHealthBook(async (provider, own, signal) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-        const measure = () => measureProvider(provider);
+        const measure = () => measureProvider(provider, signal);
         const health = own ? await measure() : await cliReadings.run(provider, measure, readingFolder(accounts.activeFor(provider)));
+        // Ended because it is asked anew: that says nothing of the CLI.
+        signal?.throwIfAborted();
         hostForNotes?.cliMeasured(provider);
         hostForNotes?.cliRuns(provider, cannotRunWords(health));
         void readIdentity(provider);
@@ -3011,9 +3044,9 @@ async function main(): Promise<void> {
         rateLimit: {
             accountOf: async (provider) => {
                 if (!isAcpProvider(provider)) return null;
-                const command = statusCommandFor(provider, providerBinary(provider as AgentRecord['provider']) ?? null);
-                if (command === null) return null;
-                const r = await execFileRunner(command, [], { shell: true, cwd: home, timeoutMs: 30_000 });
+                const run = statusCommandFor(provider, providerBinary(provider as AgentRecord['provider']) ?? null);
+                if (run === null) return null;
+                const r = await execFileRunner(run.file, run.args, { shell: run.shell, cwd: home, timeoutMs: 30_000 });
                 return r.exitCode === 0 ? accountIdentityFrom(r.streams.stdout) : null;
             },
         },
@@ -3101,6 +3134,7 @@ async function main(): Promise<void> {
     const comesBack = new ComesBack({
         host, lists: registryStore, drain: () => agentShutdown, find: (id) => hostRegistry.find(id), goOn: RESUME_AFTER_CALLED_OFF, say, log: lifecycleLog,
         start: (record) => startAgent(record, phoneCwd(record), { why: 'called-off' }), changed: () => { phoneRegistryNow?.touch(); },
+        stopped: (id) => { updateHold.stopped(id); phoneRegistryNow?.touch(); }, marks: stoppedByPerson,
     });
     const trustRestart = trustRestartOf({
         host, find: (id) => hostRegistry.find(id),
@@ -3147,7 +3181,7 @@ async function main(): Promise<void> {
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.
         openWindow: () => {},
         binaryFor: (provider) => providerBinary(provider as AgentRecord['provider']) ?? null,
-        runStatus: (command, cwd) => execFileRunner(command, [], { shell: true, cwd, timeoutMs: 30_000 }).then((r) => r.exitCode, () => 1),
+        runStatus: (run, cwd) => execFileRunner(run.file, run.args, { shell: run.shell, cwd, timeoutMs: 30_000 }).then((r) => r.exitCode, () => 1),
         onSignedIn: (provider) => {
             // ONE HOME PER PROVIDER (Tynn #753): who is signed in is READ (S4) and recorded first: the book's active account is the
             // one now signed in, usage counts against it, and a hold lifts if that account has headroom. No agent is stopped or
@@ -3243,6 +3277,8 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
+    phoneRegistry.setStoppedByPerson((id) => stoppedByPerson.has(id));
+    phoneRegistry.setEnding((id) => host.endingOf(id));
     phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? (host.endedForShutdown(id) ? { phase: 'starting' as const, words: 'Stopped for Genie’s restart; it starts again by itself. What you write now is sent then.', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
@@ -3365,6 +3401,7 @@ async function main(): Promise<void> {
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
+        stoppedByPerson: (id) => stoppedByPerson.has(id),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
     hostErrors.onChange(() => phoneRegistry.touch());
@@ -3514,15 +3551,14 @@ async function main(): Promise<void> {
                 cliDrains.delete(scoped);
             }
         },
-        ...stopToStartAgain(host),
-        start: async (id, resume) => {
+        ...stopToStartAgain(host, async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
             const started = await startAgent(record, phoneCwd(record), { why: 'cli-update' });
             if (!started.ok) return started;
             await host.deliverOwed(record.id, resume ? { text: resumeAfterCliUpdate(label), by: 'genie' } : undefined);
             return { ok: true };
-        },
+        }),
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
@@ -3676,7 +3712,7 @@ async function main(): Promise<void> {
     };
     hostFeatures = new HostFeatures({ lifecycleLog, atWorkChanged: (list) => { browserService.opening(openedYours(hostingStack?.sites.list() ?? [], list)); }, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
         roster: () => hostRegistry.listAgents(), workspaceSlugs: () => hostRegistry.workspaceSlugs(), resolveAddress: address => resolveOnRoster(address, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()),
-        mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
+        mailRefusal: address => hostRegistry.mailRefusal(address), personWrites, workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
         ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup,
@@ -3819,8 +3855,7 @@ async function main(): Promise<void> {
                     cliDrains.delete(scoped);
                 }
             },
-            ...stopToStartAgain(host),
-            start: async (id, resume) => {
+            ...stopToStartAgain(host, async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
                 const started = await startAgent(record, phoneCwd(record), { why: 'workspace-move' });
@@ -3831,7 +3866,7 @@ async function main(): Promise<void> {
                         : resumeAfterMoveRolledBack(phoneCwd(record));
                 await host.deliverOwed(record.id, text ? { text, by: 'genie' } : undefined);
                 return { ok: true };
-            },
+            }),
         },
         runtime: {
             stop: async (workspaceId) => {
@@ -4017,7 +4052,7 @@ async function main(): Promise<void> {
         terminals: terminalHost,
         // Opening a terminal, adding an agent and sending one a file are genie-host's too (Tynn #898 step 2d-2).
         serviceEnvFor: (workspaceId) => engine.serviceEnvFor(workspaceId),
-        uploads: uploadSender({ resolve: (to) => resolveOnRoster(to, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()), send: (input) => own.inbox.send(input) }),
+        uploads: uploadSender({ resolve: (to) => resolveOnRoster(to, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()), send: async (input) => { const undo = personWrites(input.to); try { return await own.inbox.send(input); } catch (error) { undo(); throw error; } } }),
         agentCreate: { sacredName: async (workspaceId) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null || !tynnAccountNow ? null : sacredNameOf(await tynnAccountNow.projects(), projectId); } },
         takeOver: (id) => takeOverHost.probe(id),
         headroom: headroomFeed,
@@ -4109,7 +4144,7 @@ async function main(): Promise<void> {
         account: () => hostTynn?.userId() ?? null, recheck: async () => { await hostTynn?.recheck(); },
         host: {
             probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id, how) => host.stop(id, how),
-            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id), onlyTry: (id) => host.onlyTry(id),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id), againTry: (id) => host.againTry(id),
         },
         record: (id) => phoneRegistry.find(id as AgentId) ?? hostRegistry.find(id),
         cwdFor: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome,
@@ -4239,7 +4274,7 @@ async function main(): Promise<void> {
                             running: placesTakenFor(r),
                             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
                         });
-                        return (await startForWork({ probe: (x) => host.probe(x), start: (r, cwd) => startAgent(r, cwd), cwdFor: cwdOf, startRefusal: refusal }, record)).ok;
+                        return (await startForWork({ probe: (x) => host.probe(x), start: (r, cwd) => startAgent(r, cwd), cwdFor: cwdOf, stoppedByPerson: (x) => stoppedByPerson.has(x), startRefusal: refusal }, record)).ok;
                     },
                     prompt: (id, text, by) => host.prompt(id as AgentId, text, by),
                     // Tynn #826: handed over now (mid-turn where the provider reads it), kept for the next run when nothing can take it.
@@ -4327,7 +4362,7 @@ async function main(): Promise<void> {
             clocks.push({ stop: () => { void keptLogs.flush(); } });
             // A nudge wakes its agent through the host's one wake, as mail does (the owner's decision, Tynn #860).
             const sessions = { probe: (id: AgentId) => host.probe(id), start: startAgent };
-            const nudgeWake = hostAgentWake({ host: sessions, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow });
+            const nudgeWake = hostAgentWake({ host: sessions, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow, stoppedByPerson: (id) => stoppedByPerson.has(id) });
             const scheduler = new ProcessScheduler({
                 ...deps,
                 book: processBook,
@@ -4337,7 +4372,7 @@ async function main(): Promise<void> {
                     // An agent whose workspace is hibernated is not on the roster: said as mail says it.
                     unreachable: (a) => hostRegistry.mailRefusal(a),
                     deliver: (id, t, by) => host.deliver(id as AgentId, t, by),
-                    wake: nudgeWake,
+                    wake: nudgeWake, keep: (id, t, by) => host.keepFlowPrompt(id as AgentId, t, by),
                 }, address, text, from),
                 now: Date.now,
                 schedule: (fn, ms) => { const t = setTimeout(fn, Math.min(ms, 2 ** 31 - 1)); return () => clearTimeout(t); },
@@ -4436,11 +4471,11 @@ async function main(): Promise<void> {
     cloneWatchTimer.unref();
     // THE MAIL WAKE (P3.2): mail reaches its agent with no window — told, or started for it under the person's refusals.
     // ISSUEWATCH's queue is the wake's second source (P5c): `push` starts a stopped agent through this same wake, `next-turn` waits.
-    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, inbox: own.inbox, waitingChanged: (id) => phoneRegistry.touchAgent(id), asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
+    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, inbox: own.inbox, waitingChanged: (id) => phoneRegistry.touchAgent(id), stoppedByPerson: (id) => stoppedByPerson.has(id), asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
     phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
-    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow, stoppedByPerson: (id) => stoppedByPerson.has(id), held: heldWakes });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
     void complianceAsking.resume();
@@ -4596,7 +4631,7 @@ async function main(): Promise<void> {
     host.subscribe(() => { lastBusy = Date.now(); });
     // THE HOST'S SIGN OF LIFE (safe mode): when, and which agents have a session — what the next start reads if this run
     // dies. Small and atomic; unref'd, so it never holds a host that is otherwise done.
-    startBeat({ started: () => host.startedIds(), ...(managed ? { midTurn: () => host.startedIds().filter((id) => host.inTurn(id)) } : {}), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } });
+    startBeat({ ...lifeOf(host, managed !== null), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } });
     /*
      * EVERY PROCESS THE WINDOW STARTS, STARTED HERE (the host split, P2.1; plan §11a): #1405's spawn host as THIS
      * process's children — `processes` (exec, streams, supervised ptys) and `terminals` (interactive shells) — so a site,

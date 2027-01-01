@@ -434,15 +434,44 @@ try {
     // EMPTIED TO WRITE IT ANEW, it is still the person's to close.
     const REGION_NOTE = `${REGION_ROW} [data-question-note="0"]`;
     const noteTop = () => main.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top), REGION_NOTE);
-    const topWritten = await noteTop();
+    const noteWhere = () => main.evaluate((sel) => { const at = document.querySelector(sel), scrolls = []; for (let e = at.parentElement; e; e = e.parentElement) if (e.scrollTop !== 0) scrolls.push(e.scrollTop); return { top: at.getBoundingClientRect().top, form: at.closest('form').getBoundingClientRect().top, scrolls, zoom: devicePixelRatio }; }, REGION_NOTE);
+    const noteFirst = await noteWhere();
+    // At every width it can have, not only this window's: where a sentence breaks is another place in another font (gate 1231-151042).
+    const leftHeights = (zoom = 1) => main.evaluate((sel, large) => {
+        const said = document.querySelector(sel + ' [data-question-left]'), form = said.closest('form'), was = form.style.width, all = {};
+        said.style.zoom = String(large);
+        for (let w = 240; w <= 760; w += 4) { form.style.width = w + 'px'; all[w] = Math.round(said.getBoundingClientRect().height); }
+        form.style.width = was; said.style.zoom = '';
+        return all;
+    }, REGION_ROW, zoom);
+    const heightsWritten = await leftHeights(), largeWritten = await leftHeights(2);
+    // Measured after the widths were tried: trying them moves the page under the note by itself. Between this and the next look only the note is emptied.
+    await sleep(500);
+    const topWritten = await noteTop(), noteBefore = await noteWhere();
     await main.evaluate((sel) => { document.querySelector(sel).select(); return true; }, REGION_NOTE);
     await press(main, { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
     await sleep(500);
     const emptied = proof.seen.emptied = await seen(main, REGION_ROW);
     check('22b. the note emptied: the question is still there, saying so, with the cursor in it', emptied.shown && emptied.text === '' && emptied.left !== null && await main.evaluate((sel) => document.activeElement === document.querySelector(sel), REGION_NOTE), emptied);
     // IT SAYS WHAT IS TRUE (Tynn #1266): nothing is written now, so nothing that was is "still here"; and the note stays where it is.
-    const topEmptied = await noteTop();
-    check('22b2. emptied, it no longer says that what was written is still here, and the note did not move', /no longer asked/.test(emptied.left ?? '') && !/What you wrote/.test(emptied.left ?? '') && /It stays until you close it\.$/.test(emptied.left ?? '') && topEmptied === topWritten, { says: emptied.left, topWritten, topEmptied });
+    const topEmptied = await noteTop(), noteAfter = await noteWhere();
+    check('22b2. emptied, it no longer says that what was written is still here, and the note did not move', /no longer asked/.test(emptied.left ?? '') && !/What you wrote/.test(emptied.left ?? '') && /It stays until you close it\.$/.test(emptied.left ?? '') && topEmptied === topWritten, { says: emptied.left, topWritten, topEmptied, noteFirst, noteBefore, noteAfter });
+    const heightsEmptied = await leftHeights(), other = Object.keys(heightsWritten).filter((w) => heightsWritten[w] !== heightsEmptied[w]);
+    check('22b3. and at no width between 240 and 760 px would it move', other.length === 0 && new Set(Object.values(heightsWritten)).size > 1, { heights: [...new Set(Object.values(heightsWritten))], movesAt: other.map((w) => w + ': ' + heightsWritten[w] + ' to ' + heightsEmptied[w]) });
+    const largeEmptied = await leftHeights(2);
+    check('22b4. nor with letters twice as large', JSON.stringify(largeWritten) === JSON.stringify(largeEmptied) && Object.keys(largeWritten).every((w) => largeWritten[w] > heightsWritten[w]), { heights: [...new Set(Object.values(largeWritten))] });
+    // The sentence whose room is kept is nobody's to read: not by a search in the page, a copy, the Tab key or a screen reader. CONTROL: the one that is said is there for each.
+    const spoken = JSON.stringify((await main.send('Accessibility.getFullAXTree')).result?.nodes ?? []);
+    const unseen = await main.evaluate((sel, note) => {
+        const said = document.querySelector(sel + ' [data-question-left]'), range = document.createRange(), s = getSelection();
+        range.selectNode(said); s.removeAllRanges(); s.addRange(range);
+        const copied = s.toString();
+        s.removeAllRanges(); const finds = (t) => { s.removeAllRanges(); return window.find(t, true, false, true); };
+        const found = { said: finds('It stays until you close it'), under: finds('What you wrote is still here') };
+        s.removeAllRanges(); document.querySelector(note).focus();
+        return { copied, found, tab: said.querySelectorAll('*').length === [...said.querySelectorAll('*')].filter((e) => e.tabIndex < 0).length, room: getComputedStyle(said, '::before').visibility };
+    }, REGION_ROW, REGION_NOTE);
+    check('22b5. what keeps the room is not found, copied, reached with Tab or read out', /It stays until/.test(unseen.copied) && !/What you wrote/.test(unseen.copied) && unseen.found.said && !unseen.found.under && unseen.tab && unseen.room === 'hidden' && /It stays until you close it/.test(spoken) && !/What you wrote is still here/.test(spoken), { ...unseen, spoken: { said: /It stays until you close it/.test(spoken), under: /What you wrote is still here/.test(spoken) } });
     await shot(main, '05b-deck-withdrawn-emptied');
     await type(main, 'the east one');
     const anew = proof.seen.anew = await seen(main, REGION_ROW);

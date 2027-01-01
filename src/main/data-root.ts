@@ -93,6 +93,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // What the person stopped stays stopped: a rebuilt machine must not start it (ruled 2026-11-23).
     state('runtime/engine-run-state.json', true, 'the service engines the person stopped'),
     state('runtime/site-run-state.json', true, 'the sites the person stopped'),
+    state('stopped-by-person.json', true, 'the agents the person stopped: only the person starts them again'),
     state('plugins/', true, 'the installed plugins and whether each is on', { names: ['plugins-state.json', 'plugins-network.json'] }),
     state('gapps/', true, 'the installed GApps, what each was granted and what each stored', { names: ['book.json', 'previews.json'] }),
     state('marketplace-grants.json', true, 'what the person granted to plugins'),

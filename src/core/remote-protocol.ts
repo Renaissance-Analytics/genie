@@ -84,6 +84,13 @@ export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink'
     'access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
 export type AccessMethod = (typeof ACCESS_METHODS)[number];
 
+/**
+ * THE CONTACTS PAGE (Tynn #1555): the other people this machine is in contact with, inviting and accepting. `local`, as `access.*`
+ * is: this machine's own window, no other machine's, no phone, no guest and no agent tool (main/contacts-page.ts).
+ */
+export const CONTACTS_METHODS = ['contacts.read', 'contacts.invite', 'contacts.withdraw', 'contacts.open', 'contacts.accept', 'contacts.decline', 'contacts.change', 'contacts.show', 'contacts.cut'] as const;
+export type ContactsMethod = (typeof CONTACTS_METHODS)[number];
+
 export const REMOTE_METHODS = [
     'snapshot',
     'agentDetail',
@@ -304,6 +311,7 @@ export const REMOTE_METHODS = [
     ...MODEL_SERVERS_METHODS,
     ...COMPLIANCE_METHODS,
     ...ACCESS_METHODS,
+    ...CONTACTS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -370,7 +378,9 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // That a model server changed, or what is seen of it (Tynn #1610): every window reads them again.
     modelServers: 'local-model-servers',
     // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
-    compliance: 'local-compliance' } as const;
+    compliance: 'local-compliance',
+    // That the contacts of this machine changed (Tynn #1555): its own window reads them again.
+    contacts: 'local-contacts' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
@@ -635,6 +645,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.guides': 'read',
     'compliance.run': 'write',
     'compliance.stop': 'write',
+    ...Object.fromEntries(CONTACTS_METHODS.map(method => [method, 'local'])) as Record<ContactsMethod, 'local'>,
     'access.read': 'local',
     'access.newLink': 'local',
     'access.endLink': 'local',

@@ -1,7 +1,8 @@
 import { updateAction } from '../../core/host-actions.js';
 import { editFrom } from '../../core/files-panel.js';
 import { pressOfFeature, workspacePress } from '../../core/feature-press.js';
-import { HostButton } from './HostButton.js';
+import { HostButton, useAtWork, useWhyNot } from './HostButton.js';
+import { stopAndSee } from '../stop-agent.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
@@ -10,7 +11,7 @@ import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/f
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
 import { PlanHover } from './PlanHover.js';
-import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { PageRefusal, PageRefusals } from './PageRefusal.js';
 import { useNow } from '../use-now.js';
 import { allRefreshed, limitLevel, limitRows, readLimitWindow, resetsIn, tightestWindow, usedPct, usedSaid, usedWords, windowWords, type Headroom, type LimitLevel } from '../../core/headroom.js';
@@ -19,6 +20,7 @@ import type { MailSignal } from '../../core/mail-signals.js';
 import { MailSignalLayer } from './MailSignalLayer.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { ActivityTab } from './ActivityTab.js';
+import { ContactsControls, ContactsOver, ContactsTab, RelationshipPage, useContacts, type ContactsProps } from './Contacts.js';
 import { PinnedTab } from './PinnedTab.js';
 import { pinsFresh, pinsShown } from '../../core/pins.js';
 import { usePinned } from '../use-pins.js';
@@ -52,7 +54,9 @@ import {
     fitBoard,
     type DashboardColumn,
     fixRoute,
+    onlyItsTurn,
     dashboardRows,
+    colourState,
     shownState,
     statusOf,
     windowEntriesFor,
@@ -63,6 +67,7 @@ import {
     targetOf,
     type AgentRow,
     type AgentState,
+    type StatusCell,
     type Delivery,
     type Fidelity,
     type WorkspaceFault,
@@ -292,10 +297,51 @@ function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; roo
     );
 }
 
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
+/** How long after Start appears a click there still belongs to the Stop that was in its place. */
+const NEW_START_MS = 500;
+/** A small button of the board: its square is filled, so it is no checkbox, and red only under the pointer or the keyboard. */
+const STOP_LOOK = 'size-6 shrink-0 p-0 [&_svg]:size-2.5 [&_svg]:fill-current [&_svg]:text-[var(--fg-1)]! hover:[&_svg]:text-[var(--danger)]! focus-visible:[&_svg]:text-[var(--danger)]!';
+
+/**
+ * STOP, AND START IN ITS PLACE (Tynn #1771). One element on every row, with a button or room for it, so nothing moves when one comes or
+ * goes. A second click meant for Stop does not start the agent again: Start takes none until the pointer has left, or for half a second.
+ * The keyboard's press counts at once, but not a key still held down; and where the keyboard was on Stop, it is on Start.
+ */
+function StopCell({ row, running, onStop, onStart }: { row: AgentRow; running: boolean; onStop?: ((id: string) => unknown) | undefined; onStart?: ((id: string) => unknown) | undefined }) {
+    const cell = useRef<HTMLDivElement>(null), here = useRef(false), since = useRef<number | null>(null);
+    const stops = onStop !== undefined && (running || (row.state === 'stopped' && !row.coming && row.ending?.left !== undefined));
+    // Whoever or whatever ended it. One that starts this moment needs none.
+    const starts = !running && !stops && onStart !== undefined && row.state === 'stopped' && row.coming?.now !== true && !row.ending;
+    useLayoutEffect(() => {
+        since.current = starts ? performance.now() : null;
+        if (starts && here.current && (document.activeElement === document.body || document.activeElement === null)) cell.current?.querySelector('button')?.focus({ preventScroll: true });
+    }, [starts]);
+    return (
+        <div ref={cell} data-column="stop" className="-ml-2 flex items-center justify-end" onFocus={() => { here.current = true; }} onBlur={(e) => { if (e.relatedTarget !== null) here.current = false; }}
+            // A press here never opens the agent's page, in the moment between the two buttons either: the row looks at where it was.
+            onPointerLeave={() => { since.current = null; }} onKeyDownCapture={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}
+            onClickCapture={(e) => { if (starts && e.detail > 0 && since.current !== null && performance.now() - since.current < NEW_START_MS) { e.preventDefault(); e.stopPropagation(); } }}>
+            {stops ? (
+                <HostButton action="agent.stop" of={row.id} during={row.runSince} refusedAtFoot={row.name} type="button" size="xs" icon="square" data-stop-agent={row.id}
+                    aria-label={`Stop ${row.name}`} title={`Stop ${row.name}. It stays stopped until you start it or write to it.`} className={STOP_LOOK} run={() => (running ? stopAndSee(() => onStop(row.id)) : onStop(row.id))} />
+            ) : starts ? (
+                <HostButton action="agent.start" of={row.id} refusedAtFoot={row.name} type="button" size="xs" icon="play" data-start-agent={row.id}
+                    aria-label={`Start ${row.name}`} title={`Start ${row.name}. It gets what waited for it.`} className="size-6 shrink-0 p-0 [&_svg]:text-[var(--success)]!" run={() => onStart(row.id)} />
+            ) : <span data-stop-slot="" aria-hidden="true" className="size-6 shrink-0" />}
+        </div>
+    );
+}
+
+const NONE_STAY: ReadonlySet<string> = new Set();
+const STOPPING: StatusCell = { word: 'Stopping', detail: null, tone: 'muted' };
+
+function AgentRowView({ row, columns, onStop, onStart, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onOpenPage, onFix, takingOver = false, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
+    /** Ends it (Tynn #1771); starts one that does not run. Absent = this window may not. */
+    onStop?: ((id: string) => unknown) | undefined;
+    onStart?: ((id: string) => unknown) | undefined;
     workspaceName: string;
     workspaceColor?: string | undefined;
     workspaceFault?: WorkspaceFault | null | undefined;
@@ -325,7 +371,13 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
-    const status = statusOf(row);
+    // The run it has now, if any: what Stop ends (Tynn #1771). An older Genie does not say when it began.
+    const run = row.fidelity === 'declared' && (row.state === 'stopped' ? onlyItsTurn(row) : row.runSince !== undefined || row.state !== 'broken');
+    const atWork = useAtWork(), whyNot = useWhyNot(), ending = { action: 'agent.stop', of: row.id, during: row.runSince } as const;
+    const notStopped = run ? whyNot(ending) : null;
+    const status = run && atWork(ending) ? STOPPING : notStopped !== null ? { word: 'Did not stop', detail: notStopped, tone: 'bad' as const } : statusOf(row);
+    // Said when it is pointed at (Tynn #1771): the row is short, and Start stands at its end.
+    const quiet = row.state === 'stopped' && !row.coming && (row.stoppedByYou === true || row.ending !== undefined) && row.ending?.left === undefined;
     const target = targetOf(row);
     const comms = commsOf(row);
     const context = contextOf(row);
@@ -344,13 +396,13 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             {...(role ? { 'data-reveal': role } : {})}
             // The windows column's button and its menu (portalled, still React children of this row) open windows, not the agent.
             // Nor does what is said at a button of the row, which stands outside it.
-            onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"]')) return; onOpen(row.id); }}
+            onClick={(event) => { if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-column="windows"], [data-column="stop"]')) return; onOpen(row.id); }}
             className={`${SUBGRID} ${ROW_EDGE} relative h-8 cursor-pointer items-center border-b border-[var(--border-1)] text-[13px] transition-opacity border-l-[var(--agent-status)] bg-[color-mix(in_srgb,var(--agent-status)_9%,transparent)] hover:bg-[color-mix(in_srgb,var(--agent-status)_15%,transparent)] ${focused ? 'bg-[var(--bg-2)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
             // The reveal: the rest dims to .32; the row and its peers carry a 2px violet left border (the board).
-            style={{ ...stateStyle(shownState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
+            style={{ ...stateStyle(colourState(row)), ...(shownState(row) === 'sleeping' ? { opacity: 0.5 } : {}), ...(role === 'dim' ? { opacity: 0.32 } : role ? { boxShadow: 'inset 2px 0 0 var(--violet-400)' } : {}) }}
         >
             <div data-column="agent" className="flex min-w-0 items-center gap-2">
-                <FidelityDot fidelity={row.fidelity} state={shownState(row)} />
+                <FidelityDot fidelity={row.fidelity} state={colourState(row)} />
                 {/* The whole name (Tynn #769): its track is as wide as the longest name; only a pathological one is capped, and says itself on hover. */}
                 <span data-agent-name="" title={row.name} className="max-w-[28ch] truncate font-medium">{row.name}</span>
                 {emoji ? <span data-row-emoji={emoji} className="shrink-0 animate-pulse" aria-label="what it just did">{emoji}</span> : null}
@@ -379,10 +431,10 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                     : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
-                <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
+                <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`} {...(quiet && status.detail ? { title: status.detail } : {})}>{status.word}</span>
                 {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} short={waiting.short} onToggle={waiting.onToggle} /> : null}
                 {/* It takes what is left and asks for none: the column is as wide as the word and the badges (Tynn #1337). */}
-                {status.detail ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
+                {status.detail && !quiet ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
             {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
@@ -498,6 +550,9 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                     )}</HostMenu>
                 ) : null}
             </div> : null}
+
+            {/* Stop (Tynn #1771): it ends the agent. One the person stopped has its Start here. The place is there on every row, so nothing moves. */}
+            {has('stop') ? <StopCell row={row} running={run} onStop={onStop} onStart={onStart} /> : null}
         </div>
     );
 }
@@ -531,6 +586,10 @@ export interface DashboardProps {
     onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     /** A broken row's fix button that Genie does itself (`core/dashboard-view.ts` `fixRoute`): Restart, or the agent's terminal. */
     onFix?: ((route: FixRoute) => unknown) | undefined;
+    /** Ends an agent, whatever it does (Tynn #1771). Absent = this window may not, and no row has a place for it. */
+    onStopAgent?: ((agentId: string) => unknown) | undefined;
+    /** Starts one that does not run, at the same place. */
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** Any other fix is on the agent's page. Absent = its chat. */
     onOpenAgentPage?: ((agentId: string) => void) | undefined;
     /** The agents whose terminal is being opened. */
@@ -577,13 +636,17 @@ export interface DashboardProps {
     boardWidth?: number | undefined;
     /** The tab it opens on (Tynn #1134): Agents unless said. */
     initialTab?: DashboardTab | undefined;
+    /** This workstation's contacts (Tynn #1555); absent in a window that only looks, has one workspace, or shows another machine. */
+    contacts?: ContactsProps | undefined;
+    /** The first steps, in the Agents tab's place while there is no workspace; only with `contacts`, whose tab is then there already. */
+    firstRun?: ReactNode;
     /** The clock the Activity tab reads its ages and days against; now by default (tests pass a fixed one). */
     activityNow?: number | undefined;
     /** The Activity tab's filter it opens with: All, every workspace, unless said. */
     activityFilter?: Partial<ActivityFilter> | undefined;
 }
 
-export type DashboardTab = 'agents' | 'activity' | 'pinned';
+export type DashboardTab = 'agents' | 'activity' | 'pinned' | 'contacts';
 
 export interface DashboardWaiting {
     /** The Deck's items. */
@@ -747,7 +810,44 @@ const upTo99 = (count: number): string => (count > 99 ? '99+' : String(count));
 /** Something in it the person has not seen. */
 const PILL_FRESH = `${TAB_PILL} bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]`;
 
-export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
+/** The chosen tab wholly in its bar, where the tabs are wider than it is. Only the bar scrolls, never the page. */
+function showChosenTab(bar: Element): void {
+    const chosen = bar.querySelector('[data-dashboard-tab][data-selected="true"]')?.getBoundingClientRect(), box = bar.getBoundingClientRect();
+    if (!chosen) return;
+    if (chosen.left < box.left) bar.scrollLeft -= box.left - chosen.left;
+    else if (chosen.right > box.right) bar.scrollLeft += chosen.right - box.right;
+}
+/**
+ * THE CHOSEN TAB IS ALWAYS WHOLE IN VIEW (Tynn #1555): when another is chosen, when the bar or a count in it changes, and after
+ * the person scrolled the bar by hand and then went on elsewhere - a press on Dashboard or on a notice, a jump, back from another window.
+ */
+function useChosenTabInView(top: HTMLElement | null, tab: DashboardTab): void {
+    useEffect(() => {
+        const bar = top?.querySelector('[data-dashboard-tabs]'), list = bar?.firstElementChild;
+        if (!list || !bar) return;
+        const show = () => showChosenTab(bar);
+        const elsewhere = (e: Event) => { if (!(e.target instanceof Node && bar.contains(e.target))) show(); };
+        show();
+        const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(show);
+        sized?.observe(bar); sized?.observe(list);
+        document.addEventListener('pointerdown', elsewhere, true);
+        document.addEventListener('focusin', elsewhere);
+        window.addEventListener('focus', show); window.addEventListener('hashchange', show);
+        return () => {
+            sized?.disconnect();
+            document.removeEventListener('pointerdown', elsewhere, true);
+            document.removeEventListener('focusin', elsewhere);
+            window.removeEventListener('focus', show); window.removeEventListener('hashchange', show);
+        };
+    }, [top, tab]);
+}
+
+/** A tab's name takes the room it takes when it is the chosen one, in heavier letters: choosing a tab moves none of the others. */
+function TabName({ children }: { children: string }) {
+    return <span data-tab-name={children} className="inline-grid after:invisible after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-tab-name)]">{children}</span>;
+}
+
+export function Dashboard({ rows: reportedRows, genie = null, onStopAgent, onStartAgent, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onOpenAgentPage, takingOver, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter, contacts, firstRun }: DashboardProps) {
     const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
@@ -764,11 +864,20 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const { pins: allPins, problem: pinsProblem } = usePinned();
     const pins = allPins === null ? null : pinsShown(allPins, hibernatedIds);
     const [pickedTab, setTab] = useState<DashboardTab>(initialTab);
-    const tab = pickedTab === 'pinned' && pins === null ? 'agents' : pickedTab;
+    // Without contacts of its own a window has no such tab, whatever was open before.
+    const tab: DashboardTab = (pickedTab === 'pinned' && pins === null) || (pickedTab === 'contacts' && !contacts) ? 'agents' : pickedTab;
+    const people = useContacts(contacts, tab === 'contacts', { mark: [...(knownWorkspaces ?? []), ...reportedRows].map((x) => x.id).join(' '), addWorkspace: onAddWorkspace });
+    const starting = knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces;
     const { cues } = useSoundCues();
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
+    const [tabsRow, setTabsRow] = useState<HTMLDivElement | null>(null);
+    useChosenTabInView(tabsRow, tab);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
-    const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
+    // STOPPED HERE (Tynn #1771): such a row stays where it was, Start in Stop's place, until the person leaves the board or presses "Stopped". Gone
+    // at once, it took its Start along, and the next agent's Stop came under the pointer.
+    const [stay, setStay] = useState<ReadonlySet<string>>(NONE_STAY);
+    const stopHere = onStopAgent && ((id: string): unknown => { setStay((was) => new Set(was).add(id)); return onStopAgent(id); });
+    const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, { ...filter, stay });
     // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
     // must act on is never behind a filter (Tynn #1490); with an agent on the board, that row says it.
     const lines = (workspaces ?? []).map((workspace) => ({ workspace, empty: !rows.some((row) => row.workspaceId === workspace.id), missing: faults?.[workspace.id]?.kind === 'folder' }))
@@ -855,7 +964,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
     const badgesOf = (row: AgentRow) => waitingBadges(groups.byAgent.get(row.id) ?? []);
-    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
+    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows), stop: onStopAgent !== undefined }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
 
     if (workspaces === null) {
         return (
@@ -882,7 +991,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
      * So: no table at all, because column headers over a void read as a list that failed to
      * load. One sentence that is true, and the single action that leads anywhere.
      */
-    if (knownWorkspaces?.length === 0 && !hasHibernatedWorkspaces) {
+    if (starting && !(contacts && firstRun)) {
         return (
             <div data-dashboard="first-run" data-surface="dashboard" className="flex h-full flex-col items-center justify-center gap-4 px-8 text-center">
                 <h1 className="text-lg font-semibold tracking-tight">Nothing is being worked on yet</h1>
@@ -909,8 +1018,11 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
         );
     }
 
+    const named = workspaces.map((w) => ({ id: w.id, name: w.name ?? w.id }));
+    if (people?.contact) return <><RelationshipPage key={people.contact.id} state={people} contact={people.contact} workspaces={named} /><ContactsOver state={people} workspaces={named} /></>;
+
     return (
-        <div ref={arcs.surface} data-surface="dashboard" className={`relative flex min-h-0 flex-col ${tab === 'pinned' ? 'h-full' : ''}`}>
+        <div ref={arcs.surface} data-surface="dashboard" className={`relative flex min-h-0 flex-col ${tab === 'pinned' || (tab === 'contacts' && people) ? 'h-full' : ''}`}>
             <div data-view-header="" className="@container shrink-0 border-b border-[var(--border-1)] px-5 py-2">
             <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[2.5rem_1.75rem] items-center gap-x-3 @min-[880px]:flex @min-[880px]:h-10">
                 <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
@@ -925,7 +1037,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </div>
                 <div data-dashboard-controls="" className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 whitespace-nowrap @min-[460px]:gap-3">
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
-                {tab === 'agents' ? <>
+                {tab === 'agents' && !starting ? <>
                 {/* They come and go at the free end of the line, so no filter moves: at its left with one line, else at its right. */}
                 {!looking && ((waiting?.onDismissStale && staleItems.length > 0) || (waiting?.onDismissOlder && olderItems.length > 0)) ? <span className="order-last ml-auto flex shrink-0 items-center gap-1 @min-[460px]:gap-1.5 @min-[880px]:order-none @min-[880px]:ml-0">
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
@@ -949,7 +1061,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 ) : null}
                 {(['sleeping', 'stopped'] as const).map((kind) => {
                     const active = kind === 'sleeping' ? showSleeping : showStopped;
-                    return <Button key={kind} type="button" size="xs" data-dashboard-filter={kind} data-chip={active && all.some((row) => shownState(row) === kind) ? kind : undefined} style={stateStyle(kind)} className={active ? 'ring-1 ring-[var(--agent-status)]' : ''} aria-pressed={active} onClick={() => toggle(kind)}>
+                    return <Button key={kind} type="button" size="xs" data-dashboard-filter={kind} data-chip={active && all.some((row) => shownState(row) === kind) ? kind : undefined} style={stateStyle(kind)} className={active ? 'ring-1 ring-[var(--agent-status)]' : ''} aria-pressed={active} onClick={() => { if (kind === 'stopped') setStay(NONE_STAY); toggle(kind); }}>
                         {kind === 'sleeping' ? 'Sleeping' : 'Stopped'} {all.filter((row) => shownState(row) === kind).length}
                     </Button>;
                 })}
@@ -957,6 +1069,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     {['J', 'K', '↵'].map((key) => <kbd key={key} className="rounded border border-[var(--border-1)] px-1 font-mono">{key}</kbd>)}
                 </span>
                 </> : null}
+                {tab === 'contacts' && people ? <ContactsControls state={people} /> : null}
                 </div>
                 {/* The account pills are in Genie's title bar, on every view (Tynn #949), not here. */}
                 <Button type="button" size="xs" icon="message-square" data-action="chat-genie" className="col-start-2 row-start-1 shrink-0" onClick={() => onChat?.()} title="Chat with genie">Chat <span className="ml-1.5 font-mono text-[11px] text-[var(--fg-4)]">⌘J</span></Button>
@@ -972,14 +1085,16 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              * themselves: every row went 43 px down and up again, under a press on its way. This row is always there and has one
              * height, so nothing that comes or goes in it moves a row.
              */}
-            <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end gap-3 border-b border-[var(--border-1)] px-5">
-            <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' ? next : 'agents')}>
-                <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
+            <div ref={setTabsRow} data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
+            {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
+            <div data-dashboard-tabs="" className="-mb-px -mr-3 min-w-0 @lg:mr-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]!">
+            <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
+                <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<TabPlace total><span data-agents-count={all.length} title={`${all.length} agent${all.length === 1 ? '' : 's'}`} className={PILL_QUIET}>{upTo99(all.length)}</span></TabPlace>
+                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><TabPlace total><span data-agents-count={all.length} title={`${all.length} agent${all.length === 1 ? '' : 's'}`} className={PILL_QUIET}>{upTo99(all.length)}</span></TabPlace>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
-                        <Icon name="activity" size="sm" className="hidden @lg:inline-flex" />Activity
+                        <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" /><TabName>Activity</TabName>
                         <TabPlace two>
                         {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={PILL_QUIET}>{upTo99(tabCounts.fresh)}<span className="sr-only"> new</span></span> : null}
                         {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} inline-flex items-center gap-0.5 bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}><Icon name="hand" size="xs" className="size-2.5 shrink-0" />{upTo99(tabCounts.needs)}<span className="sr-only"> need you</span></span> : null}
@@ -987,16 +1102,20 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     </Tabs.Tab>
                     {pins !== null ? (
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
-                            <Icon name="pin" size="sm" className="hidden @lg:inline-flex" />Pinned
+                            <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" /><TabName>Pinned</TabName>
                             <TabPlace>{pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
                                 : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} title={`${pins.length} pinned`} className={pinsFresh(pins) ? PILL_FRESH : PILL_QUIET}>{upTo99(pins.length)}</span> : null}</TabPlace>
                         </Tabs.Tab>
                     ) : null}
+                    {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
+                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName><TabPlace total>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} title={`${people.view.contacts.length} contact${people.view.contacts.length === 1 ? '' : 's'}`} className={PILL_QUIET}>{upTo99(people.view.contacts.length)}</span> : null}</TabPlace>
+                    </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>
+            </div>
             {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
             {tab === 'agents' && strip.length > 0 ? (
-                <div data-signal-strip="" className="ml-auto flex min-w-0 items-center gap-2 self-center overflow-x-auto p-0.5 [scrollbar-width:none]">
+                <div data-signal-strip="" className="ml-auto flex min-w-12 shrink-[99] items-center gap-2 self-center overflow-x-auto p-0.5 pl-3 [scrollbar-width:none]!">
                     {strip.map((signal) => signal.action ? (
                         <HostButton action={updateAction(signal.action)} size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} run={() => waiting?.onSignalAction?.(signal.action!)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
                             <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
@@ -1011,7 +1130,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </div>
             ) : null}
             </div>
-            {tab === 'pinned' ? <PinnedTab hibernated={hibernatedIds} /> : tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
+            {tab === 'contacts' && people ? <><ContactsTab state={people} /><ContactsOver state={people} workspaces={named} /></> : tab === 'pinned' ? <PinnedTab hibernated={hibernatedIds} /> : tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : starting ? firstRun : <>
             {/*
              * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
              * agent, or to an agent with no row here, is a toast in the bottom-left column on every page (core/genie-notices.ts) -
@@ -1019,14 +1138,16 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              */}
             <div ref={setTableEl} data-dashboard-table="" className="grid gap-x-4" style={{ gridTemplateColumns: dashboardGridTemplate(columns) }}>
             <div data-dashboard-columns="" className={`${SUBGRID} ${ROW_EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
-                {columns.map((column) => column === 'windows'
+                {columns.map((column) => column === 'stop'
+                    ? <div key={column} data-column-header="stop" className="relative -ml-2"><span className="sr-only">{COLUMN_LABEL.stop}</span></div>
+                    : column === 'windows'
                     // Icon only (Tynn #706): the tooltip says what the column is.
                     ? <div key={column} data-column-header="windows" title={COLUMN_LABEL.windows} aria-label={COLUMN_LABEL.windows} className="flex items-center justify-end"><Icon name="app-window" size="xs" /></div>
                     : <span key={column} data-column-header={column} className="truncate">{COLUMN_LABEL[column]}</span>)}
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    <AgentRowView columns={columns} onStop={stopHere} onStart={onStartAgent} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onOpenPage={onOpenAgentPage} onFix={onFix} takingOver={takingOver?.has(row.id)} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
                     {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
