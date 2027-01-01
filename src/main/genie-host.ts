@@ -300,7 +300,7 @@ import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
 import { readOwnWorkstation } from './own-workstation-reader.js';
 import { heldCount } from './held-count.js';
-import { dialFrontDoor, hostSitesDoor } from './relay-site.js';
+import { dialFrontDoor, type HostSites } from './relay-site.js';
 import { withDirectSites } from './direct-sites.js';
 import type { HostApi } from './remote-host.js';
 import { hostAloneApi } from './host-alone-api.js';
@@ -1698,10 +1698,12 @@ async function main(): Promise<void> {
     });
     // This host's sites, for the browser of a machine connected here: the same answer to a connection the Tynn relay admitted
     // (Tynn #1261) and to one made by address and PIN (direct-sites.ts, Tynn #1078).
-    const hostSites = hostingStack ? hostSitesDoor({
+    const hostSites: HostSites | null = hostingStack ? {
         dial: (name) => dialFrontDoor(hostingStack.frontDoorPort, name),
         ca: () => hostingStack.browserTrust().caPem,
-    }) : null;
+        refusal: (connection, name) => remoteAccessHost.remote.siteRefusal(connection, name),
+        onAccess: (listener) => remoteAccessHost.remote.onSiteAccess(listener),
+    } : null;
     const remoteHub = transportHub(hostSites ? withDirectSites(remoteListen.transport, hostSites) : remoteListen.transport);
     remoteHub.add(protocolTunnels);
     // THIS MACHINE'S KEY IS HERE (P3.4), and the relay that signs with it (Tynn #410).
@@ -2072,7 +2074,6 @@ async function main(): Promise<void> {
     }, () => {});
     // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
     if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
-    hostSites?.open(remoteAccessHost.remote);
     letsPeopleIn();
     /*
      * WHO IS AT THIS MACHINE, AS MAIN'S OWN CLIENT WATCHES IT (Tynn #997, 2g-4a): who is connected and who asks to, for its

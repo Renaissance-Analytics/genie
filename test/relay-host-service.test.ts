@@ -120,10 +120,67 @@ describe('the relay host, in genie-host, with no window', () => {
         expect(off.calls).toEqual([]);
     });
 
+    const workstationWith = (identity: RelayHostServicePorts['workstation']['identity']): Partial<RelayHostServicePorts> => ({ workstation: { identity, ensure: async () => ({ ok: true, workstationId: 'ws_me' }) as never, legacyDone: async () => null } });
+
+    it.each([['cannot be read', async () => { throw new Error('the keychain is locked'); }, / \(the keychain is locked\)/], ['is not there', async () => null, /^[^(]*$/]] as const)('this machine’s key %s: said so, not "off", and tried again by itself, later each time, until it is', async (_what, fails, why) => {
+        const waits: number[] = [], due: Array<() => void> = [];
+        let works = false;
+        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : fails())), schedule: (ms, fn) => { waits.push(ms); due.push(fn); return () => {}; } });
+        await r.service.register();
+        expect(r.calls).toEqual([]);
+        const said = r.service.status().relay;
+        expect(said).toMatchObject({ state: 'unavailable', reason: expect.stringMatching(/^Genie could not read this machine’s key/) });
+        expect((said as { reason: string }).reason).toMatch(why);
+        await r.service.apply();
+        expect(waits, 'asked again meanwhile: one try waits').toHaveLength(1);
+        due.shift()!();
+        await vi.waitFor(() => expect(waits).toHaveLength(2));
+        expect(waits[1]!).toBeGreaterThan(waits[0]!);
+        works = true;
+        due.shift()!();
+        await vi.waitFor(() => expect(r.calls).toEqual(['start ws_me']));
+        expect(waits).toHaveLength(2);
+    });
+
+    it('remote access is switched off while the next try waits: it starts nothing', async () => {
+        const due: Array<() => void> = [];
+        let works = false;
+        const r = rig({ ...workstationWith(async () => (works ? { workstationId: 'ws_me', fingerprint: 'fp' } : null)), schedule: (_ms, fn) => { due.push(fn); return () => {}; } });
+        await r.service.register();
+        expect(due).toHaveLength(1);
+        r.s.enabled = false;
+        await r.service.apply();
+        works = true;
+        due.shift()!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect([r.calls, r.service.status().relay, due.length]).toEqual([[], { state: 'off' }, 0]);
+    });
+
+    it('off and on again while this machine’s key is still being read: one link, the newest', async () => {
+        const reads: Array<(value: { workstationId: string; fingerprint: string }) => void> = [];
+        const r = rig(workstationWith(() => new Promise((resolve) => { reads.push(resolve); })));
+        const first = r.service.register();
+        await vi.waitFor(() => expect(reads).toHaveLength(1));
+        expect(r.service.status().relay, 'on its way, and not "off"').toEqual({ state: 'connecting' });
+        r.s.enabled = false;
+        await r.service.apply();
+        r.s.enabled = true;
+        const second = r.service.apply();
+        await vi.waitFor(() => expect(reads).toHaveLength(2));
+        reads[1]!({ workstationId: 'ws_me', fingerprint: 'new' });
+        reads[0]!({ workstationId: 'ws_me', fingerprint: 'old' });
+        await Promise.all([first, second]);
+        expect(r.starts.map((s) => s.fingerprint)).toEqual(['new']);
+        r.s.enabled = false;
+        await r.service.apply();
+        expect(r.calls).toEqual(['start ws_me', 'stop']);
+    });
+
     it('genie-host says that it can only after its remote access, its lock and its shared sites stand', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
         const at = (text: string) => { const i = host.indexOf(text); expect(i, text).toBeGreaterThan(0); return i; };
         const stands = at('letsPeopleIn();');
+        expect(host, 'and the link waits for it').toMatch(/new RelayHostService\(\{\s*ready: new Promise<void>\(\(resolve\) => \{ letsPeopleIn = resolve; \}\),/);
         for (const before of ['const remoteAccessHost = await RemoteAccessHost.open(', 'remoteAccessHost.remote.setLockAsk(', 'remoteAccessHost.remote.setMachineLock(', 'remoteAccessHost.remote.setSharedSites(']) expect(at(before), before).toBeLessThan(stands);
     });
 
