@@ -44,7 +44,7 @@ export type Participant = AgentId | typeof HUMAN | `app:${string}` | `peer:${str
 export const HUMAN = 'human' as const;
 
 /** Read-only availability, late-bound so a provider pause or recovery applies to the next message. */
-export type InboxSessionProbe = (agentId: AgentId) => Pick<LiveSession, 'limit' | 'accountPaused'> | null;
+export type InboxSessionProbe = (agentId: AgentId) => (Pick<LiveSession, 'limit' | 'accountPaused'> & { /** The person stopped it (Tynn #1771). */ readonly stoppedByPerson?: true }) | null;
 
 /** A reported provider pause, never inferred from being idle, busy, stopped or signed out. */
 export function inboxAgentPaused(session: ReturnType<InboxSessionProbe>): boolean {
@@ -54,6 +54,10 @@ export function inboxAgentPaused(session: ReturnType<InboxSessionProbe>): boolea
 
 /** Only public availability is reported; provider and account diagnostics stay out of the reply. */
 export function pausedAgentReply(session: ReturnType<InboxSessionProbe>): string | null {
+    if (session?.stoppedByPerson === true) {
+        return 'Automatic reply from Genie: the person stopped this agent, so it cannot respond now. '
+            + 'Your message is kept, and it gets it when the person starts it again. Do not wait for it. If you are blocked, ask your user for guidance.';
+    }
     if (!inboxAgentPaused(session)) return null;
     return 'Automatic reply from Genie: this agent is paused and cannot respond right now. '
         + 'Your message has been saved for them. If you are blocked, ask your user for guidance.';

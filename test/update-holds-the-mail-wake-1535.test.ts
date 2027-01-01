@@ -185,6 +185,6 @@ describe('mail for a stopped agent while an update waits', () => {
 
     it('genie-host holds it, and tells it of the person’s Stop', () => {
         const source = readFileSync('src/main/genie-host.ts', 'utf8');
-        for (const line of ['updateHold.joinWakes(heldWakes)', 'held: heldWakes', 'stopped: (id) => { updateHold.stopped(id); }']) expect(source).toContain(line);
+        for (const line of ['updateHold.joinWakes(heldWakes)', 'held: heldWakes', 'stopped: (id) => { updateHold.stopped(id);']) expect(source).toContain(line);
     });
 });

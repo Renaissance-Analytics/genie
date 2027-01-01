@@ -74,7 +74,7 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ?
 const ROLES: readonly string[] = ['owner', 'team', 'service', 'client'];
 const STATES: readonly string[] = ['waiting', 'refused', 'connected', 'missed', 'unreachable'];
 
-function agentOf(v: unknown): ContactAgent | null {
+export function agentOf(v: unknown): ContactAgent | null {
     const a = raw(v);
     const id = text(a?.['id']);
     const name = text(a?.['name']);
@@ -127,6 +127,12 @@ export function parseContacts(body: unknown): Contact[] | null {
     return Array.isArray(list) ? some(list, contactOf) : null;
 }
 
+/** The relationships Tynn lists, also those this Genie cannot read; `null` where one has no id to go by, so that none can be said to be gone. */
+export function listedIds(body: unknown): ReadonlySet<string> | null {
+    const list = raw(body)?.['relationships'], ids = Array.isArray(list) ? list.map((r) => text(raw(r)?.['id'])) : [null];
+    return ids.every((id) => id !== null) ? new Set(ids) : null;
+}
+
 /** An agent of this workstation: `ids` name its workspace, here and in Tynn; `workspace` is null while what that is called cannot be read. */
 export interface OwnAgent extends ContactAgent { readonly ids: readonly string[] }
 
@@ -140,7 +146,7 @@ export const SHOWN_MAX = 100;
  * were given, and one that was moved elsewhere for as long as it is knocked on or connected. Where this person visits them:
  * those the person picked. A workspace is named only to who was given it. The connection of an agent that leaves this list ends.
  */
-export function shownAgents(contact: Contact, own: readonly OwnAgent[]): ContactAgent[] {
+export function shownAgents(contact: Pick<Contact, 'rights' | 'ours' | 'knocks'>, own: readonly OwnAgent[]): ContactAgent[] {
     const { on, whole, workspaces } = contact.rights;
     const was = (o: OwnAgent): ContactAgent | undefined => contact.ours.find((a) => sameAgent(a, o));
     const given = (o: OwnAgent): boolean => on === 'yours' && (whole || workspaces.some((w) => o.ids.includes(w.id)));
@@ -161,6 +167,14 @@ function between(contact: Contact, ours: AgentRef, theirs: AgentRef): ContactKno
     const all = contact.knocks.filter((k) => sameAgent(k.ours, ours) && sameAgent(k.theirs, theirs));
     // What is going on now comes before what is over; of those that are over, the newest (Tynn lists them oldest first).
     return all.find((k) => k.state === 'connected') ?? all.find((k) => k.state === 'waiting') ?? all.at(-1) ?? null;
+}
+
+/** What is over with one of their agents, whichever of ours it was with: it ended, or was not answered. Null while anything is going on, and where the last word was another. */
+export function overWith(contact: Contact, theirs: AgentRef): ContactKnock | null {
+    const all = contact.knocks.filter((k) => sameAgent(k.theirs, theirs));
+    const last = all.at(-1);
+    if (last === undefined || all.some((k) => k.state === 'connected' || k.state === 'waiting')) return null;
+    return last.state === 'unreachable' || last.state === 'missed' ? last : null;
 }
 
 /** The Knocks nobody here answered in time. Each stays until the person closes it. */

@@ -238,6 +238,8 @@ export interface RelayHostHandle {
     stop(): void;
     /** Re-check every live session's grant with Tynn now, rather than at the next timer (a link was just revoked): one Tynn does not confirm ends. */
     revalidate(): Promise<void>;
+    /** End now the sessions this machine by itself no longer lets in, asking nobody. */
+    judge(): void;
 }
 
 /**
@@ -281,6 +283,13 @@ export function startRelayHost(input: {
     // unreachable when the link started must not leave it off until someone toggles remote access. Said in the log.
     const retry = input.ticketRetry ?? { minMs: 5_000, maxMs: 5 * 60_000 };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const later = async (attempt: number, reason: string, what: string): Promise<void> => {
+        const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
+        set({ state: 'unavailable', reason });
+        input.log?.(`unavailable: ${reason} (${what} in ${Math.round(wait / 1000)} s)`);
+        await new Promise<void>((resolve) => { retryTimer = setTimeout(resolve, wait); });
+        retryTimer = null;
+    };
     const firstTicket = (attempt: number): Promise<{ ticket: string; relayEndpoint: string } | null> => input.ports.ticket().catch(async (error: unknown) => {
         if (stopped) return null;
         const reason = error instanceof Error ? error.message : String(error);
@@ -288,15 +297,11 @@ export function startRelayHost(input: {
         if (isTynnTooOld(error)) { set({ state: 'unavailable', reason }); input.log?.(`unavailable: ${reason} (not asking Tynn again until Genie is updated)`); return null; }
         // Taken off Tynn (Tynn #1293): asking again cannot help until somebody adds it again.
         if (error instanceof WorkstationRemovedError) { set({ state: 'unavailable', reason }); input.log?.('unavailable: this machine was removed from Tynn'); input.onRemoved?.(); return null; }
-        const wait = Math.min(retry.maxMs, retry.minMs * 2 ** attempt);
-        set({ state: 'unavailable', reason });
-        input.log?.(`unavailable: ${reason} (asking Tynn again in ${Math.round(wait / 1000)} s)`);
-        await new Promise<void>((resolve) => { retryTimer = setTimeout(resolve, wait); });
-        retryTimer = null;
+        await later(attempt, reason, 'asking Tynn again');
         return stopped ? null : firstTicket(attempt + 1);
     });
 
-    void (async () => {
+    const begin = async (): Promise<void> => {
         const first = await firstTicket(0);
         if (stopped || first === null) return;
         let pending: { ticket: string } | null = first;
@@ -345,11 +350,22 @@ export function startRelayHost(input: {
         });
         detach = input.attach?.(link) ?? null;
         link.connect();
+    };
+    const drop = (): void => { link?.close(); detach?.(); link = detach = null; };
+    // A link that could not be started dials nothing, and stood as connecting for good (Tynn #1732): said, and started again.
+    void (async () => {
+        for (let attempt = 0; !stopped; attempt += 1) {
+            try { await begin(); return; } catch (error) {
+                drop();
+                if (!stopped) await later(attempt, error instanceof Error ? error.message : String(error), 'starting the link again');
+            }
+        }
     })();
 
     return {
         status: () => status,
         revalidate: async () => { await link?.revalidate(); },
+        judge: () => { link?.judge(); },
         stop() {
             stopped = true;
             if (retryTimer) clearTimeout(retryTimer);

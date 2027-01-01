@@ -218,7 +218,7 @@ pub fn pad(f: &Facts) -> Value {
             ("Everything is running.", json!({"title": "This computer’s host", "pill": "Running", "ok": true, "detail": detail, "button": {"id": "stopHost", "label": "Stop"}}))
         }
         HostView::Stopped => ("Your host is stopped.", json!({"title": "This computer’s host", "pill": "Stopped", "ok": false, "detail": "Your agents wait until it starts", "button": {"id": "startHost", "label": "Start"}})),
-        HostView::NotHere => ("Genie is ready.", json!({"title": "No host on this computer", "pill": null, "ok": false, "detail": "Genie opens on the hosts you pair with", "button": null})),
+        HostView::NotHere => ("Genie is ready.", json!({"title": "No host on this computer", "pill": null, "ok": false, "detail": "No agents run here", "button": null})),
     };
     let label = match v.updates {
         0 => "Updates",

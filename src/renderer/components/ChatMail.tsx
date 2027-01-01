@@ -1,0 +1,95 @@
+import { Button, Icon } from '@particle-academy/react-fancy';
+import { useState } from 'react';
+import { mailSubject } from '../../core/chat-view.js';
+import { mailLineWords, mailWords, ownWords, type MailRow } from '../../core/mail-line.js';
+import { personLine, personText } from '../../core/person-text.js';
+import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
+import { PinMessage } from './PinMessage.js';
+
+const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+type OpenMail = ((messageId: string) => void) | undefined;
+/** Whether it arrived, in the words of the line that counts them. */
+const receiptOf = (m: MailRow) => {
+    const refused = !m.delivered && m.reason !== undefined && m.reason !== '';
+    return <span data-mail-receipt={m.delivered ? 'delivered' : refused ? 'refused' : 'waiting'} className={`shrink-0 ${refused ? 'text-[var(--warning)]' : 'text-[var(--fg-4)]'}`}>{m.delivered ? 'Delivered' : refused ? 'Not delivered' : 'Waiting'}</span>;
+};
+const refusalOf = (m: MailRow) => (!m.delivered && m.reason ? <p data-mail-refusal={m.mailId ?? m.id} className="m-0 text-[12px] text-[var(--warning)] [overflow-wrap:anywhere]">{personLine(m.reason)}</p> : null);
+
+/**
+ * WHAT CAME BETWEEN TWO MESSAGES, AS ONE THIN LINE (Tynn #1772; the owner's chat was a wall of mail cards). How many and from when to when;
+ * one alone says what it is. A press opens the list, and each entry its message in the AgentInbox. It keeps its height whatever comes.
+ */
+export function ChatMailLine({ id, mails, agentId, onOpenMail, onHold = (draw) => { draw(); }, touch = false }: { id: string; mails: readonly MailRow[]; agentId?: string | undefined; onOpenMail?: OpenMail; onHold?: ((draw: () => void) => void) | undefined; touch?: boolean | undefined }) {
+    const [open, setOpen] = useState(false);
+    const { words, when, lost } = mailLineWords(mails, mailSubject, clock);
+    return (
+        <div data-chat-message={id} data-who="mail" data-mail-line={mails.length} className="flex min-w-0 flex-col">
+            <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-action="mail-line" aria-expanded={open} title={open ? 'Close the list' : 'Show these messages'} onClick={() => onHold(() => setOpen(!open))}
+                className={`group flex w-full min-w-0 items-center justify-start gap-1.5 whitespace-nowrap p-0 text-left font-mono text-[11px] font-normal text-[var(--fg-3)] hover:bg-transparent hover:text-[var(--fg-2)] ${touch ? 'min-h-11' : 'h-5'}`}>
+                <Icon name={open ? 'chevron-down' : 'chevron-right'} size="xs" className="shrink-0" />
+                <Icon name="mail" size="xs" className="shrink-0" />
+                <span data-mail-words="" className="flex min-w-0">{/* Where room is short, one mail's words give way, and beside a count the time does. */}
+                    <span {...(mails.length > 1 ? { 'data-mail-count': '' } : {})} className={`group-hover:underline ${mails.length > 1 ? 'shrink-0' : 'min-w-0 truncate'}`}>{words}</span>{when !== '' ? <span className={mails.length > 1 ? 'min-w-0 truncate' : 'shrink-0'}>, {when}</span> : null}</span>
+                {lost !== null ? <span data-mail-lost="" className="shrink-0 text-[var(--warning)]">{lost}</span> : null}
+            </Button>
+            {open ? (
+                <ul data-mail-list="" className="m-0 mt-1 flex max-h-64 list-none flex-col gap-0.5 overflow-y-auto border-l-2 border-[var(--border-1)] p-0 pl-2.5">
+                    {mails.map((m) => <MailEntry key={m.id} m={m} agentId={agentId} onOpenMail={onOpenMail} touch={touch} />)}
+                </ul>
+            ) : null}
+        </div>
+    );
+}
+
+function MailEntry({ m, agentId, onOpenMail, touch }: { m: MailRow; agentId?: string | undefined; onOpenMail?: OpenMail; touch: boolean }) {
+    const mailId = m.mailId ?? m.id;
+    const says = (
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-[var(--violet-400)]">{m.from}</span>
+            <span data-mail-preview={m.id} className="block min-w-0 truncate text-[12px] text-[var(--fg-2)]">{mailWords(m, mailSubject)}</span>
+        </span>
+    );
+    return (
+        <li data-mail-entry={mailId} {...(m.delivered ? { title: 'Delivered' } : {})} className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
+                {onOpenMail ? (
+                    <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} title={`${m.delivered ? 'Delivered. ' : ''}Open this message in the AgentInbox`} onClick={() => onOpenMail(mailId)}
+                        className={`flex min-w-0 flex-1 items-center justify-start gap-1.5 whitespace-nowrap rounded p-0 text-left font-normal hover:bg-[var(--bg-2)] ${touch ? 'min-h-11' : 'h-6'}`}>{says}</Button>
+                ) : <div className="flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap">{says}</div>}
+                {m.delivered ? null : receiptOf(m)}
+                {m.at !== null && m.at !== undefined ? <span data-chat-time={m.at} className="shrink-0 text-[var(--fg-4)]">{clock(m.at)}</span> : null}
+                {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
+            </div>
+            {refusalOf(m)}
+        </li>
+    );
+}
+
+/**
+ * MAIL WITH THE PERSON, in full view: what they wrote is on their side and in their words (an answer to a question is what they chose and
+ * noted); what a Take Over agent wrote to them is on its side. The head opens it in the AgentInbox; with nowhere to open it, it is words.
+ */
+export function ChatMailRow({ m, agentId, onOpenMail }: { m: MailRow; agentId?: string | undefined; onOpenMail?: OpenMail }) {
+    const own = m.person === 'wrote', mailId = m.mailId ?? m.id;
+    const head = (
+        <span className="flex min-w-0 items-center gap-1.5">
+            <Icon name="mail" size="xs" />
+            <span className="min-w-0 truncate">{own ? 'you' : m.from}</span>
+            <span className="shrink-0 text-[var(--fg-4)]">· AgentInbox{m.at !== null && m.at !== undefined ? <> · <span data-chat-time={m.at}>{clock(m.at)}</span></> : null}</span>
+        </span>
+    );
+    return (
+        <div data-chat-message={m.id} data-who="mail" className={own ? PERSON_MESSAGE : 'flex min-w-0 max-w-[94%] flex-col gap-1'}>
+            <div className="flex min-w-0 max-w-full items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
+                {onOpenMail ? (
+                    <Button variant="ghost" size="xs" type="button" labelClassName="contents" data-open-mail={mailId} title="Open this message in the AgentInbox" onClick={() => onOpenMail(mailId)}
+                        className="flex min-w-0 items-center gap-1.5 whitespace-nowrap p-0 font-mono text-[11px] font-normal text-[var(--violet-400)] hover:bg-transparent hover:underline">{head}</Button>
+                ) : <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[var(--violet-400)]">{head}</div>}
+                {receiptOf(m)}
+                {agentId !== undefined ? <PinMessage id={m.id} agentId={agentId} who="mail" at={m.at} text={m.text} from={m.from} /> : null}
+            </div>
+            <div data-mail-preview={m.id} className={`${PERSON_TEXT} line-clamp-[8] rounded-[10px] border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-2 text-[13px] leading-normal text-[var(--fg-1)]`}>{personText(own ? ownWords(m.text) : m.text)}</div>
+            {refusalOf(m)}
+        </div>
+    );
+}

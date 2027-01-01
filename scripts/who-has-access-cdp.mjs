@@ -173,7 +173,8 @@ try {
     check(all.length === 6 && /Mara Lindqvist mara@example\.com, since .* Whole machine Full control Take away/.test(all.join('\n')) && /Tobias Renner .* Shop front Full control Take away/.test(all.join('\n')) && /Ines Okafor .* Shop front Only looks Take away/.test(all.join('\n'))
         && /sana@example\.com invited by email, since .* Whole machine Only looks Take away/.test(all.join('\n')) && /Not opened yet ends .* Booking desk Only looks End link/.test(all.join('\n')) && all.some((r) => r.startsWith(inUse) && /Shop front Full control End link$/.test(r)), '3a-everybody-is-on-it', all.join(' | '));
     check(/To Studio PC, the machine this Genie runs on/.test(await text(mine, PAGE) ?? '') && /Your other machines are managed on tynn\.ai/.test(await text(mine, '[data-access-others]') ?? ''), '3b-it-is-this-machine-and-says-where-the-others-are');
-    check(tynn.asked.every((a) => a === `GET ${OWN}` || a.includes(OLDER)) && tynn.asked.includes(`GET ${OWN}`), '3c-no-machine-is-named-to-tynn', tynn.asked.join(', '));
+    // The Dashboard's Contacts (Tynn #1555) ask about this machine as well, and name none either.
+    check(tynn.asked.every((a) => a === `GET ${OWN}` || a === `GET ${OWN}/relationships` || a.includes(OLDER)) && tynn.asked.includes(`GET ${OWN}`), '3c-no-machine-is-named-to-tynn', tynn.asked.join(', '));
     check(await mine.evaluate(() => [...document.querySelectorAll('h1, h2, h3')].filter((h) => h.textContent === 'Who has access').length) === 1, '3d-its-name-stands-there-once');
     await shot(mine, '02-who-has-access');
     const theme = (to) => mine.evaluate((v) => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true, String), to);

@@ -92,7 +92,7 @@ describe('a sign of life cut mid-write never reads as "nothing was running"', ()
 describe('wired', () => {
     it('genie-host beats its sessions through startBeat: every change, and the 15 s timer', () => {
         const host = readFileSync('src/main/genie-host.ts', 'utf8');
-        expect(host).toMatch(/startBeat\(\{ started: \(\) => host\.startedIds\(\), \.\.\.\(managed \? \{ midTurn: [^\n]* \} : \{\}\), onChange: \(l\) => host\.subscribe\(\(\) => l\(\)\), beat: \(ids, midTurn\) => \{ safeMode\.beat\(ids, midTurn\); \} \}\)/);
+        expect(host).toContain('startBeat({ ...lifeOf(host, managed !== null), onChange: (l) => host.subscribe(() => l()), beat: (ids, midTurn) => { safeMode.beat(ids, midTurn); } })');
         expect(host).not.toMatch(/setInterval\(\(\) => \{ safeMode\.beat\(/);
     });
     it('the window beats nothing of its own: the host does (Tynn #415)', () => {
