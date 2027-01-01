@@ -454,6 +454,25 @@ describe('a card that is higher than its room', () => {
         show([approval(1)]); show([approval(1), approval(2), approval(5, { priority: 'urgent' })]); more();
         expect([q('[data-toast-line="appr_2"]')!.className.includes('scroll-mt-9'), q('[data-urgent]')!.className.includes('scroll-mt-9')]).toEqual([true, false]);
     });
+    it('one that fits is opened while the column stands scrolled: it is brought in view whole, its answers too', () => {
+        const brought: (Element | null)[] = [];
+        HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { brought.push(this); };
+        try {
+            show([approval(1), approval(2), approval(3)]); later(); more();
+            Object.assign(room, { high: 327, card: 238 });
+            scrollTo(-160); openLine('appr_2');
+            expect([top(), brought.length, brought[0] === card()]).toEqual([249, 1, true]);
+            // CONTROL: in view whole already, it is not moved.
+            brought.length = 0; scrollTo(0); openLine('appr_3');
+            expect([top(), brought]).toEqual([89, []]);
+        } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView; }
+    });
+    it('a refused action of a notice is said with its buttons, over them, where it stays in view and moves none', () => {
+        show([notice(1)], { formRefused: 'Genie still could not make the copy.' });
+        const said = q('[data-deck-refusal="genie:ask:1"]')!, answers = q('[data-toast-corner] [data-approval-option]')!;
+        expect([said.textContent, said.closest('[data-card-foot]') !== null, all('[data-deck-refusal]').length]).toEqual(['Genie still could not make the copy.', true, 1]);
+        expect(said.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
     it('"Show all" in one that fitted shows it from its top', () => {
         room.card = 300;
         show([approval(1)]); later();
