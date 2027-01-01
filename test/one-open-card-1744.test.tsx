@@ -607,6 +607,13 @@ describe('a card that is higher than its room', () => {
         // The keyboard brings nothing under it.
         expect(column().style.scrollPaddingTop).toBe('98px');
     });
+    it('nothing that lies under what stays at the top edge shows at its round corners', () => {
+        Object.assign(room, { page: 900, line: 28, alert: 90, high: 584 });
+        show([approval(1), approval(5, { priority: 'urgent' }), approval(6, { priority: 'urgent' })], { alerts: [told('t1'), told('t2')] });
+        const stays = [...host.querySelectorAll<HTMLElement>('[data-urgent]')].map((e) => e.closest<HTMLElement>('[data-toast-fold]')!);
+        // As the page under them, in the corners alone: the box behind is as large as what is drawn in it.
+        expect([q('[data-toast-holds]')!, ...stays].map((e) => /(^| )([[][[]data-alert-held[]]_&[]]:)?bg-[[]var[(]--bg-0[)][]]( |$)/.test(e.className))).toEqual([true, true, false]);
+    });
     it('what lies under that alert was not in view', () => {
         Object.assign(room, { page: 900, alert: 90, high: 487, card: 1000 });
         show([approval(1)], { alerts: [told('t1')] }); later();
