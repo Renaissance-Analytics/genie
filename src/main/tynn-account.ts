@@ -229,7 +229,6 @@ export class TynnAccount implements TynnAccountPort {
     #authWork: Promise<unknown> = Promise.resolve();
     #diskWork: Promise<unknown> = Promise.resolve();
     readonly #listeners = new Set<() => void>();
-    readonly #signedIn = new Set<() => void>();
     #retry: { step: number; cancel: () => void } | null = null;
     /** Path -> when a 404 there was last followed by a /me that confirmed this credential (ME_RECHECK_PER_PATH_MS). */
     readonly #confirmedAfter404 = new Map<string, number>();
@@ -373,8 +372,6 @@ export class TynnAccount implements TynnAccountPort {
         const held = this.#credential;
         return held?.host === this.host() ? held.userId : this.#savedUser;
     }
-    /** Each time a person's sign-in has come back and was accepted. */
-    onSignedIn(listener: () => void): () => void { this.#signedIn.add(listener); return () => { this.#signedIn.delete(listener); }; }
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     #set(me: Me | null, host = this.host(), ended = this.#ended): void {
         const now = (): string => JSON.stringify([this.status(), this.#ended]);
@@ -554,7 +551,6 @@ export class TynnAccount implements TynnAccountPort {
             await this.#persist(issued);
             this.#credential = issued; this.#savedUser = issued.userId; this.#settled(); this.#set(me, host, null); accepted = true;
             await this.#checkMeta();
-            for (const l of this.#signedIn) l();
             return { ok: true, user: me!.user };
         } catch (error) { return { ok: false, reason: whyNot(error) }; }
         finally {

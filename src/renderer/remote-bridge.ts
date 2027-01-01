@@ -670,6 +670,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             lock: () => answer('access.lockMachine'),
             remove: () => answer('access.remove'),
             addAgain: () => answer('access.addAgain'),
+            openSignIn: () => answer('access.addAgain', 'open'),
             cancelAddAgain: () => answer('access.cancelAddAgain'),
         }, contacts: {
             read: (fresh) => read('contacts.read', fresh),

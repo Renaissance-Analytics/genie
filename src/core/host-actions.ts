@@ -68,6 +68,7 @@ export const HOST_ACTIONS = {
     'access.remove': check,
     // It may open the sign-in in the browser, and goes on until that is done (Tynn #1790).
     'access.add-again': opening,
+    'access.open-sign-in': check,
     'access.cancel-add-again': check,
     // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused by Tynn, and it is there all the same.
     'contacts.read': check,

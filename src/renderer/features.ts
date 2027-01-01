@@ -263,7 +263,7 @@ export type TynnRelayState =
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; /** People on its list who are not let in yet (Tynn #1117); absent = nobody, or not read yet. */ readonly notLetIn?: number | undefined }
     /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
-    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Being added again, or that failed (Tynn #1790). */ readonly adding?: 'browser' | 'now' | 'failed' | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined };
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; /** Being added again, or that failed (Tynn #1790). */ readonly adding?: 'browser' | 'now' | 'failed' | undefined; /** The sign-in for it was not taken. */ readonly addingSaid?: string | undefined; /** Tynn was not reached; `proxy` where the computer's own proxy setting is why. */ readonly unreached?: { readonly proxy: string | null } | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

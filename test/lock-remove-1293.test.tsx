@@ -35,7 +35,7 @@ function host(answers: Record<string, Said | Said[]>, over: { removed?: boolean 
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (off ? { registered: false, removed: true, reason: 'removed' } : { registered: true, workstationId: 'ws_own' }),
-        endSessions: async () => { order.push('sessions'); }, notLetIn: () => {}, locked: async (id) => { order.push(`locked ${id}`); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; }, cancelAddAgain: () => {}, addingAgain: () => ({}),
+        endSessions: async () => { order.push('sessions'); }, notLetIn: () => {}, locked: async (id) => { order.push(`locked ${id}`); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; }, openSignIn: async () => ({ ok: true }), cancelAddAgain: () => {}, addingAgain: () => ({}),
     });
     return { api, asked, bodies, order, lines };
 }
@@ -131,7 +131,7 @@ describe('the page', () => {
     /** Opened anew each time, as it is when a person comes back to it. */
     async function page(reads: AccessReading | (() => Promise<AccessReading>), over: Partial<WhoHasAccessApi> = {}, pairedDevices?: () => void) {
         const yes = () => vi.fn(async (): Promise<AccessAnswer> => ({ ok: true }));
-        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), remove: yes(), addAgain: yes(), cancelAddAgain: yes(), ...over } as never;
+        const api: { [K in keyof WhoHasAccessApi]: Mock<WhoHasAccessApi[K]> } = { read: vi.fn(typeof reads === 'function' ? reads : async () => reads), newLink: vi.fn(), endLink: yes(), takeAway: yes(), lock: yes(), remove: yes(), addAgain: yes(), openSignIn: yes(), cancelAddAgain: yes(), ...over } as never;
         await act(async () => { root.render(<WhoHasAccess key={opened += 1} api={api} signedInAs="me@example.com" onSignIn={() => {}} pairedDevices={pairedDevices} workspaces={[{ id: 'desk', name: 'Booking desk' }]} />); });
         return api;
     }

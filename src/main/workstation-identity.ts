@@ -310,7 +310,7 @@ const refusal = async (what: string, res: { status: number; json(): Promise<unkn
 };
 
 /** Said wherever this machine is off Tynn; the page that adds it again is named. */
-export const REMOVED_FROM_TYNN = 'This computer was removed from Tynn. You can add it again in Settings, under Who has access';
+export const REMOVED_FROM_TYNN = 'This computer was removed from Tynn. It can be added again on the computer itself: Settings, Who has access';
 const REMOVED = { ok: false, removed: true, reason: REMOVED_FROM_TYNN } as const;
 
 /**

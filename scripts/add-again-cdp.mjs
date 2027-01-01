@@ -4,15 +4,16 @@
  * Real Genies over the relay, on a TEST MACHINE only.
  *   node scripts/add-again-cdp.mjs <out>
  * The sign-in from before the removal adds nothing back: the press opens the sign-in and waits for it, it can be cancelled, a code
- * that is not taken leaves it waiting, and the sign-in that comes back adds the computer with no other press. Then the same with the
- * computer signed out. And the plain case: Tynn takes the press as it is.
- * Every press is a real mouse press. WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; the names are made up.
+ * that is not taken is said and leaves it waiting, and the sign-in that comes back adds the computer with no other press: once by the
+ * code, once by the browser's own way back (genie://, as a second launch brings it). Then the same with the computer signed out. And the plain case: Tynn takes the press as it is.
+ * Every press is a real mouse press. WHO ANSWERS: the stand-in Tynn of two-genies-relay.mjs; a stand-in browser that only notes what it was asked to open; the names are made up.
  * `### add-again <check>=PASS|FAIL`, then `### add-again=`.
  */
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { Cdp } from './crash-cdp-lib.mjs';
 import { seedLivedIn } from './lived-in/world.mjs';
 import { HOST_WORKSTATION, twoGenies, until } from './two-genies-relay.mjs';
 
@@ -46,7 +47,7 @@ const answers = (method, path, _body, side) => {
 
 /** Taken off Tynn now: only a sign-in from after this moment adds it back. */
 const remove = (state) => { state.removed = true; state.removedAt = Date.now(); };
-const PAGE = '[data-who-has-access]', ADD = '[data-action="access-add-again"]', CANCEL = '[data-action="access-cancel-add-again"]', WAITING = '[data-access-adding="browser"]';
+const PAGE = '[data-who-has-access]', ADD = '[data-action="access-add-again"]', CANCEL = '[data-action="access-cancel-add-again"]', WAITING = '[data-access-adding="browser"]', SAID = '[data-access-sign-in-said]', AGAIN = '[data-action="access-open-sign-in"]';
 const go = async (p, route) => { await p.evaluate((r) => { window.location.hash = r; return true; }, route); await sleep(400); };
 const act = (p, action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => true, String), action);
 const theme = async (p, to) => { await act(p, { kind: 'settings.set', key: 'theme', value: to }); await until(() => p.evaluate((dark) => document.documentElement.classList.contains('dark') === dark, to === 'dark'), 10_000); };
@@ -78,7 +79,7 @@ async function paste(p, code) {
 
 try {
     const env = {};
-    const g = live = await twoGenies({ out: OUT, say, tynn: answers, host: { env, seed: (d) => seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }) } });
+    const g = live = await twoGenies({ out: OUT, say, tynn: answers, host: { inspect: true, env, seed: (d) => seedLivedIn({ root: dirname(d.home), home: d.home, genie: d.genieHome, env }) } });
     g.state.local = true;
     await g.host.start();
     const mine = g.host.page;
@@ -86,6 +87,13 @@ try {
     await act(mine, { kind: 'settings.set', key: 'do_not_disturb', value: true });
     await uncover(g.host);
     check(await until(() => g.relay.hosts.has(HOST_WORKSTATION), 90_000) && await open(mine, 'read'), '0-CONTROL-this-computer-is-on-tynn');
+
+    // The browser of this computer: it notes what it was asked to open, and what comes back from it is a second launch of Genie.
+    const main = await Cdp.connect((await until(async () => (await (await fetch(`http://127.0.0.1:${g.host.port + 200}/json/list`)).json())[0], 30_000)).webSocketDebuggerUrl, 'the main inspector');
+    const electron = "process.getBuiltinModule('node:module').createRequire(process.execPath)('electron')";
+    await main.evaluate(`(() => { const { shell } = ${electron}; globalThis.__went = []; shell.openExternal = async (url) => { globalThis.__went.push(url); }; return true; })()`);
+    const went = async () => (await main.evaluate('globalThis.__went')).filter((url) => url.includes('/genie/callback')).length;
+    const back = (code) => main.evaluate(`(() => { const { app } = ${electron}; app.emit('second-instance', {}, ['genie', '--', 'genie://oauth/callback?token=${code}'], '.', undefined); return true; })()`);
 
     // ── REMOVED ON TYNN ── and the sign-in from before it adds nothing back.
     remove(g.state);
@@ -99,11 +107,15 @@ try {
     check(await has(mine, WAITING, 20_000) && await has(mine, `${ADD}[aria-busy="true"]`, 5_000) && /Waiting for your sign-in/.test(await text(mine, ADD) ?? ''), '2-the-button-waits-for-the-sign-in', await text(mine, '[data-access-adding]'));
     check(JSON.stringify(await box(mine, ADD)) === JSON.stringify(stood), '2b-and-stands-where-it-stood', `${stood} -> ${await box(mine, ADD)}`);
     check((g.state.registered ?? 0) === before && g.state.refusedOld >= 1, '2c-CONTROL-tynn-refused-the-sign-in-from-before', `${g.state.refusedOld} refused`);
+    check(await until(async () => (await went()) === 1, 10_000), '2d-a-browser-was-asked-to-open-once', `${await went()}`);
+    check(!(await has(mine, SAID, 300)), '2e-and-nothing-is-said-to-have-failed');
     await uncover(g.host);
     await pictures(mine, '02-waits');
 
     // ── CANCELLED ──
     await click(mine, CANCEL);
+    const focused = () => mine.evaluate(() => document.activeElement?.getAttribute('data-action') ?? document.activeElement?.tagName ?? null);
+    check(await until(async () => (await focused()) === 'access-add-again', 5_000), '3d-the-focus-is-on-the-button-it-began-at', await focused());
     check(await has(mine, '[data-access-adding=""]', 10_000) && await has(mine, `${ADD}:not([aria-busy="true"])`, 5_000) && !(await has(mine, CANCEL, 300)), '3-cancelled-it-is-as-it-was');
     check(await act(mine, { kind: 'integrations.tynnCode', code: g.host.signInCode() }) === true, '3b-CONTROL-a-sign-in-comes-after-it');
     await sleep(5_000);
@@ -115,13 +127,33 @@ try {
     await has(mine, WAITING, 20_000);
     await paste(mine, 'a'.repeat(64));
     await sleep(3_000);
-    check(await has(mine, WAITING, 1_000) && /did not accept that code/.test(await text(mine, '[data-access-by-hand]') ?? ''), '4-a-code-that-is-not-taken-says-so-and-it-goes-on-waiting', await text(mine, '[data-access-by-hand]'));
-    await shot(mine, '03-a-code-that-was-not-taken');
+    check(await has(mine, WAITING, 1_000) && /did not accept that code/.test(await text(mine, SAID) ?? ''), '4-a-code-that-is-not-taken-says-so-and-it-goes-on-waiting', await text(mine, SAID));
+    await pictures(mine, '03-a-code-that-was-not-taken');
+    // Cancelled and pressed again: what went wrong before is not said of this one.
+    await click(mine, CANCEL);
+    await has(mine, `${ADD}:not([aria-busy="true"])`, 10_000);
+    await click(mine, ADD);
+    check(await has(mine, WAITING, 20_000) && (await sleep(1_500), !(await has(mine, SAID, 300))), '4e-a-new-press-begins-without-the-last-ones-error', await text(mine, '[data-access-adding]'));
     await paste(mine, g.host.signInCode());
     check(await has(mine, '[data-who-has-access="read"]', 45_000), '4b-the-sign-in-adds-it-with-no-other-press', await text(mine, PAGE));
-    check(/This computer is on Tynn again/.test(await text(mine, 'body') ?? ''), '4c-and-it-is-said');
+    check(/This computer is on Tynn again, as [^ ]+@[^ ]+/.test(await text(mine, 'body') ?? ''), '4c-and-it-is-said-with-the-account', (/This computer is on Tynn again.{0,60}/.exec(await text(mine, 'body') ?? '') ?? [''])[0]);
     check(g.state.registered === before + 1 && await until(() => g.relay.hosts.has(HOST_WORKSTATION), 60_000), '4d-once-and-it-can-be-reached-again', `${g.state.registered - before} registered`);
     await shot(mine, '04-added-again');
+
+    // ── THE BROWSER'S OWN WAY BACK ── first with a code that is too old, then opened again.
+    remove(g.state);
+    await open(mine, 'removed');
+    const opened = await went(), had = g.state.registered;
+    await click(mine, ADD);
+    await has(mine, WAITING, 20_000);
+    await back('b'.repeat(64));
+    check(await has(mine, SAID, 15_000) && /did not accept that code/.test(await text(mine, SAID) ?? '') && await has(mine, WAITING, 300), '7-what-the-browser-brought-was-not-taken-and-the-window-that-waits-says-so', await text(mine, '[data-access-adding]'));
+    await shot(mine, '05-the-browser-came-back-too-late');
+    await click(mine, AGAIN);
+    check(await until(async () => (await went()) === opened + 2, 10_000) && await until(async () => !(await has(mine, SAID, 200)), 10_000), '7b-opened-again-and-the-error-is-gone', `${await went() - opened} opened`);
+    await back(g.host.signInCode());
+    check(await has(mine, '[data-who-has-access="read"]', 45_000) && g.state.registered === had + 1, '7c-the-browsers-sign-in-adds-it-with-no-other-press', await text(mine, PAGE));
+    check(/adding this computer again: waits for the sign-in/.test(g.host.log()) && /adding this computer again: added, with the sign-in that came back/.test(g.host.log()) && !/[ab]{64}/.test(g.host.log()), '7d-the-log-has-it-and-no-code');
 
     // ── REMOVED, AND SIGNED OUT AS WELL ──
     remove(g.state);

@@ -1,4 +1,4 @@
-import { linkOf, linksOf, machineAccessOf, tynnUrlOf, type AccessAnswer, type AccessReading, type AddAgainStep, type NewLinkInput, type WhoHasAccessApi } from '../core/who-has-access.js';
+import { linkOf, linksOf, machineAccessOf, tynnUrlOf, type AccessAnswer, type AccessReading, type AddingAgain, type NewLinkInput, type WhoHasAccessApi } from '../core/who-has-access.js';
 import { ACCESS_METHODS, type AccessMethod, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
 import { isTynnTooOld, tynnTooOld } from '../core/tynn-too-old.js';
 import { saysRemoved } from './tynn-network.js';
@@ -32,9 +32,10 @@ export interface WhoHasAccessPorts {
     /** Tynn said that this machine, by this id, is removed: kept, and its link to Tynn ends. */
     readonly removed: (workstationId: string) => Promise<void>;
     readonly addAgain: (context?: CallContext) => Promise<AccessAnswer>;
+    readonly openSignIn: (context?: CallContext) => Promise<AccessAnswer>;
     readonly cancelAddAgain: () => void;
     /** What adding it again is at (add-again.ts). */
-    readonly addingAgain: () => { readonly adding?: AddAgainStep; readonly why?: string };
+    readonly addingAgain: () => AddingAgain;
     /** Tynn has just locked this machine (Tynn #1351): the devices paired with it are cut off too. */
     readonly locked: (workstationId: string) => Promise<void>;
     /** Tynn's list was read: how many on it are not let in yet (Tynn #1117). */
@@ -57,7 +58,7 @@ const NOT_KNOWN = 'Genie could not find out from Tynn whether this machine runs 
 export const NOT_SHOWN = 'Tynn does not show this machine to this Genie, so no link was made.';
 
 /** As genie-host has it: adding again knows whose window asked, for the browser it opens. */
-export interface HostAccessApi extends WhoHasAccessApi { addAgain(context?: CallContext): Promise<AccessAnswer> }
+export interface HostAccessApi extends WhoHasAccessApi { addAgain(context?: CallContext): Promise<AccessAnswer>; openSignIn(context?: CallContext): Promise<AccessAnswer> }
 
 export function whoHasAccess(ports: WhoHasAccessPorts): HostAccessApi {
     const machineId = (): string | null => { const w = ports.workstation(); return w?.registered === true ? w.workstationId : null; };
@@ -165,6 +166,7 @@ export function whoHasAccess(ports: WhoHasAccessPorts): HostAccessApi {
             return { ok: true };
         },
         addAgain: (context) => ports.addAgain(context),
+        openSignIn: (context) => ports.openSignIn(context),
         cancelAddAgain: async () => { ports.cancelAddAgain(); return { ok: true }; },
     };
 }
@@ -200,7 +202,7 @@ export function accessOwnAnswers(port: () => HostAccessApi | null): Partial<Reco
         }),
         'access.lockMachine': here((api) => api.lock()),
         'access.remove': here((api) => api.remove()),
-        'access.addAgain': here((api, _arg, context) => api.addAgain(context)),
+        'access.addAgain': here((api, arg, context) => (arg === 'open' ? api.openSignIn(context) : api.addAgain(context))),
         'access.cancelAddAgain': here((api) => api.cancelAddAgain()),
     };
 }

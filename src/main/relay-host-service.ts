@@ -91,7 +91,7 @@ export class RelayHostService {
         const w = this.#workstation, held = this.#notLetIn;
         // What adding it again is at: the page that shows it reads again when this changes (Tynn #1790).
         const again = w?.registered === false && w.removed === true ? this.#ports.addingAgain?.() : undefined;
-        if (w?.registered === false && again && (again.adding || again.why !== undefined)) return { ...w, adding: again.adding?.step ?? 'failed' };
+        if (w?.registered === false && again && (again.adding || again.why !== undefined)) return { ...w, adding: again.adding?.step ?? 'failed', ...(again.said !== undefined ? { addingSaid: again.said } : {}) };
         return w?.registered && held !== null && held.count > 0 && held.workstationId === w.workstationId ? { ...w, notLetIn: held.count } : w;
     }
 
@@ -133,7 +133,7 @@ export class RelayHostService {
         if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
             const gone = now.tooOld === undefined && (await this.#ports.workstation.isRemoved?.(host).catch(() => false)) === true;
-            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', ...(gone ? { removed: true as const } : {}) };
+            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? (gone ? REMOVED_FROM_TYNN : 'sign in to Tynn to register this machine'), ...(gone ? { removed: true as const } : {}) };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;

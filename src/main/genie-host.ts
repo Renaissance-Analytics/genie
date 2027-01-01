@@ -1981,19 +1981,17 @@ async function main(): Promise<void> {
     const addAgain: AddAgain = new AddAgain({
         // Added again it is another machine to Tynn: whether that one is locked is asked at once.
         add: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
-        startSignIn: async (context) => {
-            const account = await tynnOpening, ui = context ? featureCallers.presentation(context) : null;
+        link: async () => {
+            const account = await tynnOpening;
             if (featureKeyring.dump().view) throw new Error('No keyring is answering, so a sign-in could not be kept. Set one up in Settings, under Integrations.');
-            const started = await account.startSignIn();
-            // No browser here: its link is on the page, for another device.
-            await ui?.openExternal?.(started.url).catch(() => {});
-            return started;
+            return account.startSignIn();
         },
+        open: async (url, context) => { await (context ? featureCallers.presentation(context) : null)?.openExternal?.(url); },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         changed: () => relayHostService.addingChanged(),
+        log: (line) => say(`[tynn] adding this computer again: ${line}`),
     });
     addAgainNow = addAgain;
-    void tynnOpening.then((account) => { account.onSignedIn(() => { void addAgain.signedIn(); }); }, () => {});
     // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
     const accessPort = whoHasAccess({
         ready: () => tynnOpening,
@@ -2003,6 +2001,7 @@ async function main(): Promise<void> {
         endSessions: async () => { await relayHostService.call('revalidate', []); },
         removed: (id) => relayHostService.removed(id),
         addAgain: (context) => addAgain.press(context),
+        openSignIn: (context) => addAgain.openAgain(context),
         cancelAddAgain: () => addAgain.cancel(),
         addingAgain: () => addAgain.view(),
         locked: (id) => machineLock.lockedHere(id),
@@ -3776,7 +3775,8 @@ async function main(): Promise<void> {
                 syncAgentDocs: featureFiles.syncAgentDocs, syncConfig: featureConfig,
             }, effects: featureEffects, onChange: machineEvents,
             effectsFor: context => { const ui = featureCallers.presentation(context); return { ...featureEffects,
-                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; } },
+                tynnAccount: { ...featureEffects.tynnAccount!, startSignIn: async () => { const answer = await (await tynnOpening).startSignIn(); if (ui?.openExternal) await ui.openExternal(answer.url); return answer; },
+                    signIn: async code => { const answer = await (await tynnOpening).signIn(code); void addAgain.signedIn(answer, context); return answer; } },
                 githubAccount: { ...featureEffects.githubAccount!, startSignIn: async () => (await githubOpening).startSignIn(ui?.openExternal ?? null) },
                 tailscale: { ...featureEffects.tailscale!, up: async () => { const answer = await featureEffects.tailscale!.up(); if (answer.authUrl) { if (!ui?.openExternal) throw new Error('Tailscale needs a sign-in; open Genie on this machine and Connect there'); await ui.openExternal(answer.authUrl); } return answer; } },
             }; },
