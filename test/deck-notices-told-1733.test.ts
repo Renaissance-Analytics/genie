@@ -108,7 +108,7 @@ describe('an owner says that one is gone, and by then it is', () => {
             const item = { id: 'i-1', at, by: { kind: 'agent', name: 'atlas', workspace: 'w' }, workspaceId: 'w', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here ask', trial: false, first: [], state: 'waiting', said: null, steps: [{ state: 'not-started', reason: null, made: null, stays: [] }], cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null };
             mkdirSync(join(home, 'deploy'), { recursive: true });
             writeFileSync(join(home, 'deploy', 'plans.json'), JSON.stringify({ version: 1, items: [item] }));
-            const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
+            const host = deployHost({ home, adapters: [], fetch: async () => { throw new Error('nothing is asked here'); }, agentId: () => null, tell: async () => undefined, log: () => undefined, repos: async () => ({ ok: true, repos: [] }), keychain: { get: async () => ({ kind: 'missing' }), set: async () => ({ ok: true }), delete: async () => ({ ok: true }) } });
             return { items: () => host.deck.items(), onChange: (l) => host.onChange(l), go: (id) => host.deck.answer(id, DEPLOY_REJECT, []) };
         },
         'a damaged list of paired devices, dismissed': async () => {

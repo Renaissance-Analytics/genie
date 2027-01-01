@@ -37,7 +37,7 @@ function world(setup: Setup = {}) {
     if (setup.dir === undefined) dirs.push(dir);
     const clock = { now: NOW };
     /** What is there, and what was sent. `answer`: the status of a change, by its path. */
-    const cloud = { live: { commit: 'c-1' } as Record<string, string>, /** The variables it has: a state holds their marks. */ vars: {} as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out')[], begun: false, down: false, signedOut: false };
+    const cloud = { live: { commit: 'c-1' } as Record<string, string>, /** The variables it has: a state holds their marks. */ vars: {} as Record<string, string>, who: 'team-1', sent: [] as string[], bodies: [] as string[], answer: (_path: string): number => 200, first: [] as { what: string; pageUrl: string }[], trial: null as string | null, follow: [] as ('working' | 'done' | 'failed' | 'signed out' | `failed: ${string}`)[], /** Which kinds of step go on at the provider after the answer. */ begins: ['deploy'] as ProviderStep['kind'][], begun: false, down: false, signedOut: false };
     const held = setup.held ?? new Map<string, string>(), lock = { closed: false, full: false };
     const keychain = {
         get: async (n: SecretName): Promise<KeychainRead> => (lock.closed ? { kind: 'unavailable', reason: 'It is locked.' } : held.has(n) ? { kind: 'value', value: held.get(n)! } : { kind: 'missing' }),
@@ -74,7 +74,7 @@ function world(setup: Setup = {}) {
             const a = await s.http({ method: 'POST', url: `https://api.cloud.example/${one.kind}/${one.resource.name}`, body: value });
             if (a.status === 401) return { ok: false, why: 'sign-in-again', reason: 'The key was refused.', made: 'nothing' };
             if (a.status !== 200) return { ok: false, why: 'refused', reason: (JSON.parse(a.text) as { said: string }).said, made: 'nothing' };
-            return { ok: true, state: cloud.begun && one.kind === 'deploy' ? 'begun' : 'done', made: one.kind === 'create' ? { id: `new-${one.resource.name}`, kind: one.resource.kind, name: one.resource.name } : null, requestId: 'req-1', ...(one.kind === 'destroy' ? { stays: ['Its backups'] } : {}) };
+            return { ok: true, state: cloud.begun && cloud.begins.includes(one.kind) ? 'begun' : 'done', made: one.kind === 'create' ? { id: `new-${one.resource.name}`, kind: one.resource.kind, name: one.resource.name } : null, requestId: 'req-1', ...(one.kind === 'destroy' ? { stays: ['Its backups'] } : {}) };
         },
         follow: async () => { const state = cloud.follow.shift() ?? 'done'; if (state === 'signed out') return { ok: false, why: 'sign-in-again', reason: 'The key was refused.' }; return { ok: true, followed: state.startsWith('failed') ? { state: 'failed', reason: state.slice('failed: '.length) || 'The build stopped.' } : { state } }; },
     } as Partial<ProviderAdapter> as ProviderAdapter;
@@ -930,9 +930,9 @@ describe('after an end that nobody knows (Tynn #875)', () => {
         expect(w.cloud.sent).toEqual(['/deploy/shop', '/deploy/shop']);
     });
     /** Begun and lost from sight; then somebody asks for the next one, and the provider says how the lost one ended. */
-    const seenLater = async (setup: Setup, want: Want, ended: string, type: readonly string[] = []) => {
+    const seenLater = async (setup: Setup, want: Want, ended: 'done' | `failed: ${string}`, type: readonly string[] = []) => {
         const w = world(setup), { runner, id } = await waiting(w, want);
-        Object.assign(w.cloud, { begun: true, follow: Array.from({ length: 2000 }, () => 'working') });
+        Object.assign(w.cloud, { begun: true, begins: ['deploy', 'create', 'destroy'], follow: Array.from({ length: 2000 }, () => 'working') });
         expect(runner.approve(id, person, type).ok).toBe(true); await runner.quiet('tgt-1');
         expect(runner.items().find((i) => i.id === id)!.state).toBe('unknown');
         w.cloud.follow = [ended];
