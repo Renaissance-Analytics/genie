@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { processEnded } from '../src/core/agent-view.js';
 import { mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -14,6 +14,8 @@ import { openAgentThread, openDurableStore } from '../src/core/thread-store.js';
  * small helper it starts programs with, which at that moment ends by itself. Whichever came first was told as the end of Claude
  * Code: once "exit code 127", once "ended by SIGTERM", for the same fault.
  */
+// The first to open a thread store waits for all that it loads: 5 s on a machine that has just started. Nothing here is about time.
+vi.setConfig({ testTimeout: 30_000 });
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const noTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
