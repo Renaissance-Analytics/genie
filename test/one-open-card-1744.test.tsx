@@ -95,6 +95,17 @@ describe('one waiting card is open in a large page', () => {
         expect(q('[data-toast-line="genie:ask:2"]')!.textContent).toContain('Genie asks number 2');
     });
 
+    it('a line says first whose it is, and not twice; both are whole on hover', () => {
+        show([approval(1), approval(2, { title: 'node scripts/import.mjs', agentName: 'release-and-migrations' }), approval(3), { ...notice(1), agentName: 'wren', title: 'Label' } as DeckItem, notice(2)]);
+        more();
+        const line = (id: string) => q(`[data-toast-line="${id}"]`)!, whose = (id: string) => line(id).querySelector('[data-toast-line-who]')?.textContent ?? null;
+        expect([line('appr_2').textContent, line('appr_2').title, whose('appr_2')]).toEqual(['release-and-migrations: node scripts/import.mjs', 'release-and-migrations: node scripts/import.mjs', 'release-and-migrations']);
+        expect([line('genie:ask:1').title, whose('genie:ask:1')]).toEqual(['wren: Label', 'wren']);
+        // It begins with the name already; and nobody but Genie asks.
+        expect([line('appr_3').textContent, line('appr_3').title, whose('appr_3')]).toEqual(['kai wants to add service 3', 'kai wants to add service 3', null]);
+        expect([line('genie:ask:2').textContent, whose('genie:ask:2')]).toEqual(['Genie asks number 2', null]);
+    });
+
     it('behind "+N more" as well, and "Show fewer" leaves the open one where it is', () => {
         show([approval(1), approval(2), approval(3)]);
         more();

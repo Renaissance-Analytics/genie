@@ -57,10 +57,10 @@ describe('what looks like a key (Tynn #876)', () => {
         return deck(steps, { plan: makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] }, keys }) }).item();
     };
     it('stands beside the buttons with file, line and kind; also for a window that draws no card', () => {
-        const item = withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), html = renderToStaticMarkup(view(item)), line = 'config/live.yml, line 3: looks like a DigitalOcean token';
+        const item = withKeys({ looked: true, found: [{ file: 'config/live.yml', line: 3, what: 'a DigitalOcean token', mark: 'the-mark', own: false }] }), html = renderToStaticMarkup(view(item)), lines = ['1 place looks like a DigitalOcean token:', 'config/live.yml, line 3'];
         expect(html).toContain('data-deploy-keys="found"');
-        expect(markupText(html)).toContain(line);
-        expect(item.lines?.map((l) => l.text)).toContain(line);
+        for (const line of lines) expect(markupText(html)).toContain(line);
+        expect(item.lines?.map((l) => l.text)).toEqual(expect.arrayContaining(lines));
         expect(JSON.stringify(item)).not.toContain('the-mark');
     });
     it('that Genie could not look is said, and is no key', () => {
@@ -74,13 +74,24 @@ describe('what looks like a key (Tynn #876)', () => {
     });
     it('all of many are on the card, and no part of it scrolls by itself: what is around it does (Tynn #1744)', () => {
         const found = Array.from({ length: 40 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found })));
-        expect(markupText(html)).toContain('40 places look like a key');
-        expect(markupText(html)).toContain('src/f39.ts, line 40: looks like an AWS key');
+        expect(markupText(html)).toContain('40 places look like an AWS key:');
+        expect(markupText(html)).toContain('src/f39.ts, line 40');
+        // All are of one kind: it is said once.
+        expect(markupText(html).match(/an AWS key/g)).toHaveLength(1);
         expect(html).not.toMatch(/overflow-(y-)?(auto|scroll)/);
+    });
+    it('each place stands in a line of its own; only how many there are is red, and the kind is quieter than the place (Tynn #1744)', () => {
+        const at = (file: string, what: string) => ({ file, line: 2, what, mark: file, own: false }), item = withKeys({ looked: true, found: [at('a.yml', 'an AWS key'), at('b.yml', 'a Stripe key')] }), html = renderToStaticMarkup(view(item));
+        const list = html.slice(html.indexOf('data-deploy-key-list'), html.indexOf('Approve only if')), said = [...list.matchAll(/<(\w+) data-deploy-key="(\w+)" class="([^"]*)">/g)].map((m) => [m[1], m[2], m[3]!.includes('--danger')]);
+        expect(said).toEqual([['p', 'count', true], ['p', 'place', false], ['p', 'place', false]]);
+        expect(list).toContain('<span class="text-[var(--fg-3)]">: looks like a Stripe key</span>');
+        // CONTROL: a host that sends only the lines; nothing of them is lost.
+        const older = { ...item, deploy: { ...item.deploy!, keys: { looked: true, found: true, lines: ['2 places look like a key:', 'a.yml, line 2: looks like an AWS key'] } } } as DeckItem;
+        expect(markupText(renderToStaticMarkup(view(older)))).toContain('a.yml, line 2: looks like an AWS key');
     });
     it('in a notice it opens with its title and how many there are; the answers are held until the last of them was in view (Tynn #1744)', () => {
         const found = Array.from({ length: 23 }, (_, i) => ({ file: `src/f${i}.ts`, line: i + 1, what: 'an AWS key', mark: String(i), own: false })), html = renderToStaticMarkup(view(withKeys({ looked: true, found }), { bounded: true })), at = (part: string) => html.indexOf(part);
-        const order = ['atlas wants to deploy', '23 places look like a key', 'src/f0.ts', 'src/f22.ts', 'data-read-end', 'data-deploy-answer'].map(at);
+        const order = ['atlas wants to deploy', '23 places look like an AWS key', 'src/f0.ts', 'src/f22.ts', 'data-read-end', 'data-deploy-answer'].map(at);
         expect(order.every((x) => x >= 0)).toBe(true);
         expect(order).toEqual([...order].sort((a, b) => a - b));
         expect(html.slice(at('atlas wants to deploy'), at('23 places')).match(/<p[ >]/g)?.length ?? 0).toBeLessThan(4);
