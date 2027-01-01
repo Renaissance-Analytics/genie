@@ -423,7 +423,9 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         const todo: DeckItem = { ...asks(4), id: 'todo_4', source: 'user-list', title: 'Look at the pictures', blocking: false, priority: 'normal' };
         // Of an agent with a row, and of one without.
         const strangers = [mail, todo].map((i): DeckItem => ({ ...i, id: `${i.id}_b`, agentId: 'agent_gone', agentName: 'gone' }));
-        await host.items([mail, todo, ...strangers]);
+        // Forwarded from another computer, it is answered there: no card here.
+        const elsewhere: DeckItem = { ...asks(6), forwardedFrom: 'studio' };
+        await host.items([mail, todo, elsewhere, ...strangers]);
         await host.turned(false);
         expect(outside).toEqual([]);
         await host.turned(true);
