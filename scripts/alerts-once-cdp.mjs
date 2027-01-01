@@ -102,9 +102,7 @@ try {
     }
     await click(direct, '[data-form="connect-remote"] button[type="submit"]');
     await g.allow();
-    const atlasThere = (p) => until(() => p.evaluate(() => document.body.innerText.includes('atlas') && document.querySelector('[data-dashboard-filter="needsYou"]') !== null), 90_000);
     for (const p of [relayed, direct]) { await closeWhatsNew((e) => p.evaluate(e)); await p.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; }); }
-    check(await atlasThere(relayed) === true && await atlasThere(direct) === true, '0-CONTROL-two-windows-of-one-computer-are-open');
 
     const door = {};
     for (const [name, id] of Object.entries(AGENTS)) {
@@ -114,6 +112,10 @@ try {
         if (!server) throw new Error(`${name} was not given Genie’s MCP server`);
         door[name] = doorOf(name, server);
     }
+    // Both are windows of that computer: its two agents, which run now, are in each; the third is this computer's own, which has neither.
+    const agentsIn = (p) => p.evaluate((ids) => ids.every((id) => document.querySelector(`[data-agent="${id}"]`) !== null), Object.values(AGENTS)).catch(() => false);
+    const both = [await until(() => agentsIn(relayed), 60_000), await until(() => agentsIn(direct), 60_000)];
+    check(both.every((b) => b === true), '0-CONTROL-two-windows-of-one-computer-are-open', JSON.stringify(both));
     await sleep(4_000);
     const windows = [['relayed', relayed], ['direct', direct], ['own', g.viewer.page]];
     for (const [, p] of windows) await listen(p);
