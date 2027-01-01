@@ -415,6 +415,11 @@ export class ProcessBook {
         return this.#data.processes.some((p) => p.id === id);
     }
 
+    /** Every one that is kept, those of sleeping workspaces too: for what a version must stay for (main/set-to-use.ts), not for a list a person sees. */
+    everyOne(): readonly KeptProcess[] {
+        return this.#data.processes;
+    }
+
     kept(): readonly KeptProcess[] {
         return this.#data.processes.filter((p) => !this.#deps.asleep(p.workspaceId));
     }

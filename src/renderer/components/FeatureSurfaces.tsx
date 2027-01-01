@@ -2253,7 +2253,7 @@ function OlderVersions({ lang, offered, busy, onAction }: { lang: LangKey; offer
                     </li>
                 ))}
             </ul>
-            {lang === 'python' ? <p className="text-xs text-[var(--fg-2)]">Genie found no environment made from {offered.length === 1 ? 'it' : 'them'} in your workspaces. One you keep somewhere else would stop working.</p> : null}
+            {lang === 'python' ? <p className="text-xs text-[var(--fg-2)]">Genie found no environment made from {offered.length === 1 ? 'it' : 'them'} in your workspaces. It looks five folders deep and follows no links: one that lies deeper, behind a link or somewhere else would stop working.</p> : null}
             <div className="flex flex-wrap gap-2">
                 <ActButton size="sm" type="button" color="red" data-action="remove-older-confirm" disabled={busy} ask={{ kind: 'toolchain.removeOlder', lang, versions: offered.map((o) => o.version) }} onAction={onAction}>{offered.length === 1 ? 'Remove it' : `Remove all ${offered.length}`}</ActButton>
                 <Button size="sm" type="button" variant="ghost" data-action="remove-older-cancel" onClick={() => { setAsking(false); }}>Cancel</Button>

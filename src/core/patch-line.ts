@@ -63,6 +63,12 @@ export interface PatchOutcome {
     readonly failed?: { readonly version: string; readonly reason: string };
 }
 
+/**
+ * The languages whose older patches the person removes with one button (Tynn #1780). A program of another may run from a file of its own
+ * (one built with .NET does), and then nobody sees that it needs the version: there each version has its own Remove, as before.
+ */
+export const REMOVED_TOGETHER: ReadonlySet<DefaultLang> = new Set<DefaultLang>(['php', 'node', 'python']);
+
 /** An older patch of a line (Tynn #1780), for the language's own page. */
 export interface OlderVersion {
     readonly version: string;

@@ -94,7 +94,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
      * A new patch takes the older one's place (Tynn #1237, main/patch-replace.ts): the php sites and their move, what runs from a
      * folder. Absent (host start, before the sites are known) = nothing is removed.
      */
-    patches?: Pick<PatchReplacePorts, 'sites' | 'moveSite' | 'restartUsers' | 'inUse' | 'named' | 'environments' | 'log'> }): NonNullable<FeaturePorts['toolchain']> {
+    patches?: Pick<PatchReplacePorts, 'sites' | 'moveSite' | 'restartUsers' | 'inUse' | 'set' | 'environments' | 'log'> }): NonNullable<FeaturePorts['toolchain']> {
     const { providerHealth } = deps;
     // Tynn #970: Docker on Linux is a HEALTH beside its version, read as the user Genie runs as.
     const linuxUser = () => userInfo().username;

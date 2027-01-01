@@ -326,7 +326,8 @@ import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
 import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
-import { keptProcessesUnder, namedUnder, programsUnder } from './patch-replace.js';
+import { keptProcessesUnder, usersUnder } from './patch-replace.js';
+import { setToUse } from './set-to-use.js';
 import { environmentsMadeFrom } from './python-environments.js';
 import { langsOf } from './feature-toolchain.js';
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
@@ -3600,8 +3601,17 @@ async function main(): Promise<void> {
         ...(hostingStack ? { patches: {
             sites: () => hostingStack.sites.list().flatMap((site) => (site.serve?.mode === 'php' ? [{ id: site.id, host: site.host, pin: site.serve.version || null, running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting' }] : [])),
             moveSite: (id: string, to: string, back: string) => hostingStack.sites.movePhp(id, to, back),
-            inUse: async (dir: string) => programsUnder(dir, await listProcessesAsync()),
-            named: (dir: string) => namedUnder(dir, processSupervisor.list().map((p) => ({ name: p.name, command: processSupervisor.command(p.id) ?? '' }))),
+            inUse: async (dir: string) => usersUnder(dir, await listProcessesAsync({ byCommand: true }), processSupervisor.list()),
+            // Not only what runs or is awake (Tynn #1780): every workspace's own files, and every process and flow that is kept.
+            set: () => setToUse({
+                workspaces: () => hostRegistry.workspaceStates().map((w) => ({ id: w.id, name: basename(w.path), path: w.path })),
+                processes: () => {
+                    const kept = processBookNow?.everyOne();
+                    return kept === undefined ? null : [...kept, ...processSupervisor.list().filter((p) => !kept.some((k) => k.id === p.id)).map((p) => ({ name: p.name, workspaceId: p.workspaceId, command: processSupervisor.command(p.id) ?? '' }))];
+                },
+                flows: () => flowStoreNow?.everyOne() ?? null,
+                files: () => [join(userHome(), '.claude.json'), join(userHome(), '.cursor', 'mcp.json'), ...claudeHomes().flatMap((d) => [join(d, '.claude.json'), join(d, 'settings.json')]), join(legacyProviderHomes().codex, 'config.toml'), ...accounts.list().flatMap((a) => (a.provider === 'codex' && a.configDir !== undefined ? [join(a.configDir, 'config.toml')] : []))],
+            }),
             // Hibernated ones too: their environments need it when they wake.
             environments: (dir: string) => environmentsMadeFrom(dir, hostRegistry.workspaceStates().map((w) => ({ name: basename(w.path), path: w.path }))),
             restartUsers: async (dirs: readonly string[]) => {

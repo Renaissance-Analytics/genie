@@ -275,6 +275,9 @@ export class FlowStore {
     /** Re-plan clocks, file triggers and connected views after metadata changes; no archive write. */
     visibilityChanged(): void { for (const listener of this.#listeners) listener(); }
 
+    /** Every flow, those of sleeping workspaces too: for what a version must stay for (main/set-to-use.ts), not for a list a person sees. */
+    everyOne(): readonly FlowRecord[] { return this.#flows(); }
+
     list(workspaceId?: string): FlowRecord[] {
         const hidden = new Set(this.#hiddenWorkspaces());
         return this.#flows().filter((f) => !hidden.has(f.workspaceId) && (workspaceId === undefined || f.workspaceId === workspaceId));
