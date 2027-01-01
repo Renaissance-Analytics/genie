@@ -1640,7 +1640,7 @@ export class SessionHost {
      * turn was cut and who were not told so yet.
      */
     goesOn(): { readonly ids: AgentId[]; readonly midTurn: AgentId[] } {
-        const waits = [...this.#blockedStarts.keys()].filter((id) => this.endedForShutdown(id));
+        const waits = [...this.#blockedStarts.keys()].filter((id) => this.#waitsToGoOn(id));
         const ids = [...new Set([...this.#running.keys(), ...this.#startsAgain.keys(), ...waits])];
         return { ids, midTurn: ids.filter((id) => (this.#running.has(id) ? this.cutsTurn(id) : this.#startsAgain.get(id)?.cut === true) || this.#cutUntold(id)) };
     }
@@ -1649,6 +1649,8 @@ export class SessionHost {
         const move = this.#cutByMove.get(agentId);
         return (move?.of.turnCut === true && !move.paused) || [...this.#owedWords.get(agentId) ?? []].some((words) => words.cut === true);
     }
+    /** Ended for an update that was called off, and its start waits for something short. */
+    #waitsToGoOn(agentId: AgentId): boolean { return this.#blockedStarts.has(agentId) && this.endedForShutdown(agentId); }
 
     /** Of an agent that was stopped (Tynn #1771): its run is not over yet, or it left programs running, by name; `null` = it is over. */
     endingOf(agentId: AgentId): { readonly left?: string } | null {
@@ -1730,8 +1732,9 @@ export class SessionHost {
         if (this.#shutdownPending) return;
         for (const id of this.#running.keys()) this.#shutdownAgents.add(id);
         this.#shutdownPending = true;
-        // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one.
-        for (const id of this.#blockedStarts.keys()) if (this.endedForShutdown(id)) this.#returns?.(id, true);
+        // Not up yet since an update that was called off, waiting for a program that is being replaced: it comes back after this one, and the next
+        // Genie tells it to go on. Called off again, this one still has the words.
+        for (const id of this.#blockedStarts.keys()) if (this.#waitsToGoOn(id)) this.#returns?.(id, true, this.#cutUntold(id));
         // Ended over a plugin, and not up again: the same.
         for (const [id, entry] of [...this.#running, ...[...this.#betweenStarts].map(([of, b]) => [of, b.entry] as const)]) if (!entry.session.running && entry.startAgain !== undefined) this.#againAfterwards(id, entry);
         for (const id of this.#startsAgain.keys()) this.#againAfterUpdate(id);
@@ -5326,6 +5329,7 @@ export class SessionHost {
         // Between two runs it has none, or one that does not say whether its turn was cut. One the person stopped there is not among them.
         const again = this.#running.has(agentId) ? undefined : this.#startsAgain.get(agentId);
         if (again) return { running: false, turnState: 'idle', inTurn: again.cut };
+        if (this.#waitsToGoOn(agentId)) return { running: false, turnState: 'idle', inTurn: this.#cutUntold(agentId) };
         const now = this.probe(agentId);
         // Its turn ends with the stop it was asked for, and is not gone on with.
         return now && this.#running.get(agentId)?.session.stopAskedByYou === true ? { ...now, inTurn: false } : now;
