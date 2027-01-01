@@ -3,6 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { until } from './two-genies-relay.mjs';
 
+/** A press with the mouse at a place in the window, whatever is there: for a press BESIDE something. */
+export async function clickAt(p, x, y) {
+    await closeWhatsNew((expression) => p.evaluate(expression));
+    for (const type of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+}
+
 /** A press with the mouse, where nothing lies over it and it has come to rest. */
 export async function click(p, selector, ms = 20_000) {
     await closeWhatsNew((expression) => p.evaluate(expression));

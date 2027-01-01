@@ -24,6 +24,8 @@ export interface HostSays {
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     /** The share links listed, and where: a workspace's own list is not the machine's. */
     readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
+    /** The invitations that wait, and on which machine. */
+    readonly invitations?: { readonly of: string; readonly ids: readonly string[] } | undefined;
     /** What it is doing with the accounts now, asked here or anywhere else (core/at-work.ts). */
     readonly atWork?: readonly AtWork[] | undefined;
     /** ...and with everything FeatureAction asks for. */
@@ -85,8 +87,8 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
         return was !== undefined && is !== undefined && was.provider !== is.provider;
     }
     // The link that was asked for is in the list it was asked from.
-    if (action === 'access.new-link') {
-        const was = before?.links, is = now.links;
+    if (action === 'access.new-link' || action === 'contacts.invite') {
+        const list = action === 'access.new-link' ? 'links' : 'invitations', was = before?.[list], is = now[list];
         return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);

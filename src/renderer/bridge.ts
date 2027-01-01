@@ -46,6 +46,7 @@ export interface LocalOwnerBridge {
 }
 import type { LiveSession } from '../core/roster.js';
 import type { WhoHasAccessApi } from '../core/who-has-access.js';
+import type { ContactsBridge } from '../core/contacts-page.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
 import type { GAppsApi } from '../core/gapps.js';
 import type { TakeOverProbe } from '../core/observed.js';
@@ -225,6 +226,8 @@ export interface GenieBridge {
     pins?: PinsBridge;
     /** Who has access to this machine (Tynn #1292): this machine's own window only. */
     access?: WhoHasAccessApi;
+    /** Whom this machine is in contact with (Tynn #1555): its own window only. */
+    contacts?: ContactsBridge;
     /** The host's activity history (Tynn #1139). */
     activityLog?: ActivityLogBridge;
     /** What applies in a workspace, its answers and its open questions (Tynn #518): the host's, on every machine. */
@@ -930,7 +933,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, pins: local.pins, compliance: local.compliance, access: local.access, contacts: local.contacts, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

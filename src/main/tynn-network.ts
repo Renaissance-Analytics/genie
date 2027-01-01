@@ -238,6 +238,8 @@ export interface RelayHostHandle {
     stop(): void;
     /** Re-check every live session's grant with Tynn now, rather than at the next timer (a link was just revoked): one Tynn does not confirm ends. */
     revalidate(): Promise<void>;
+    /** End now the sessions this machine by itself no longer lets in, asking nobody. */
+    judge(): void;
 }
 
 /**
@@ -350,6 +352,7 @@ export function startRelayHost(input: {
     return {
         status: () => status,
         revalidate: async () => { await link?.revalidate(); },
+        judge: () => { link?.judge(); },
         stop() {
             stopped = true;
             if (retryTimer) clearTimeout(retryTimer);

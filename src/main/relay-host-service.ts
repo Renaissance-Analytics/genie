@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { TYNN_ROLE_RESTRICTED, effectiveRoleOf, type TynnRole } from '../core/tynn-role.js';
 import type { TynnWorkstationState } from '../renderer/features.js';
 import type { RelayHostHandle, RelayHostStatus } from './tynn-network.js';
+import { TynnUnreached } from './tynn-unreached.js';
 import type { LegacyIdentity } from './workstation-identity.js';
 import type { readWorkstationRole } from './workstation-role-reader.js';
 import type { WorkstationPort } from './workstation-service.js';
@@ -124,12 +125,12 @@ export class RelayHostService {
             const legacy = this.#legacy;
             const settled = legacy ? await this.#ports.workstation.legacyDone(host).catch(() => null) : null;
             const result = await this.#ports.workstation.ensure({ host, legacy: legacy && legacy.workstationId !== settled ? legacy : null })
-                .catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) }));
+                .catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error), ...(error instanceof TynnUnreached ? { unreached: { proxy: error.wrongProxy } } : {}) }));
             // Not registered (a key that could not be read, Tynn not reached): tried again by itself, backing off.
             // One that was removed is not (Tynn #1293): only a person adds it again.
             const removed = !result.ok && 'removed' in result && result.removed === true;
             if (removed) this.#registerRetries = 0; else if (!result.ok) this.#registerLater(); else { this.#registerRetries = 0; if (this.#legacy === legacy) this.#legacy = null; }
-            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId, role: this.#said } : { registered: false, reason: result.reason, ...(removed ? { removed: true as const } : {}), role: this.#said };
+            this.#workstation = result.ok ? { registered: true, host, workstationId: result.workstationId, role: this.#said } : { registered: false, reason: result.reason, ...(removed ? { removed: true as const } : {}), ...('unreached' in result && result.unreached ? { unreached: result.unreached } : {}), role: this.#said };
         }
         await this.readRole();
         await this.apply();
@@ -241,6 +242,11 @@ export class RelayHostService {
         this.#handle?.stop();
         this.#handle = null;
         this.#relay = { state: 'off' };
+    }
+
+    /** Whom this machine lets in changed here: who it no longer does is out now, and nobody is asked about the others. */
+    judge(): void {
+        this.#handle?.judge();
     }
 
     /** From a local window, over `engine.relayHost`; `start`, `stop` and `health` are the handlers `genie.relay-host` names. */
