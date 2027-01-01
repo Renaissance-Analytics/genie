@@ -1,3 +1,4 @@
+import type { DevicesUnread } from '../core/paired-devices-notice.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import type { PairRequest } from '../core/pair-confirm.js';
@@ -31,6 +32,10 @@ export interface RemoteAccessView {
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
     devices(): Device[];
+    /** Why the list of paired devices cannot be read now (Tynn #1733). */
+    devicesUnread?(): DevicesUnread | null;
+    /** Reads it again: rejects, in words, when it still cannot be. */
+    readDevicesAgain?(): Promise<unknown>;
     connections(): ReturnType<RemoteHost['connections']>;
     issuePin(options?: { replaces?: string }): unknown;
     revokeDevice(id: string): boolean | Promise<boolean>;
@@ -87,6 +92,8 @@ export class RemoteAccessReplica implements RemoteAccessView {
     asksLock(): boolean { return this.#status.asksLock === true; }
     activePin(): { code: string; expiresAt: number; replaces?: string | undefined } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
+    devicesUnread(): DevicesUnread | null { return this.#status.devicesUnread ?? null; }
+    readDevicesAgain(): Promise<unknown> { return this.#call('readDevices', []); }
     devices(): Device[] { return [...this.#status.devices]; }
     connections(): RemoteAccessStatus['connections'] { return [...this.#status.connections]; }
 

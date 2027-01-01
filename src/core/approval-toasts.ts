@@ -1,4 +1,4 @@
-import { deckBand, type DeckItem } from './deck.js';
+import { deckBand, ranOut, type DeckItem } from './deck.js';
 
 /**
  * APPROVALS AS PERSISTENT LEFT TOASTS (Tynn #730; the owner, 2026-11-14: "everything that lands in the Deck waiting for
@@ -12,7 +12,8 @@ import { deckBand, type DeckItem } from './deck.js';
  * - WHAT TOASTS: every APPROVAL waiting on the person — the approval queue's requests (`appr_`, a gated Genie workflow),
  *   a provider's own permission request (`approval:<agent>`), and whatever approval comes next (Tynn's, #699): an agent's
  *   question with inline answers whose id is not `q_`. NOT a ForceTheQuestion (`q_`: it has its own window), a forwarded
- *   item (answered on its host), a stale one (its agent no longer waits), or mail and to-dos.
+ *   item (answered on its host), a stale one (its agent no longer waits), one that ran out of time (`apprx_`: nothing waits for an
+ *   answer to it; it is on its agent's row, Tynn #1768), or mail and to-dos.
  * - ONE ACTIONABLE PLACE: the toast. The agent's page and its chat show a marker (agent-view.ts `approvalPlacement`); the
  *   Dashboard shows the item on its agent's row, as an item to open the agent, not a second set of buttons.
  * - ORDER: the Deck's own rank — blocking first, then priority, then the one waiting longest — so the first toast is the
@@ -21,8 +22,9 @@ import { deckBand, type DeckItem } from './deck.js';
  * - THEY NEVER EXPIRE. A toast leaves when its request leaves the snapshot: answered here, in the chat, on another device,
  *   cancelled, or swept by the queue's own timeout. Nothing here puts one off.
  * - DO NOT DISTURB (Settings → General, `do_not_disturb`): nothing pops; a request that arrives meanwhile waits on its
- *   agent's row, and turning DND off does not throw that backlog at the person — the question window's rule
- *   (main/question-window.ts), and Genie 1's.
+ *   agent's row, and is a toast like any other when it goes off, by hand or on its schedule (Tynn #1768; the owner, 2026-12-31:
+ *   "approval requests need to appear after coming out of DND just like FTQ does"). The question window does the same
+ *   (main/question-window.ts). What stood before it went on stays.
  */
 
 /** How many of Genie's own notices, and of its alerts, are drawn before "+N more". */
@@ -52,6 +54,7 @@ export const CARD_HEIGHT = 'max-h-[max(calc(var(--toast-room,100vh)-var(--toast-
 export function isApprovalToast(item: DeckItem): boolean {
     return item.source === 'agent-question'
         && !item.id.startsWith('q_')
+        && !ranOut(item)
         && item.answer.kind === 'inline'
         && item.forwardedFrom === null
         && item.stale === undefined;
@@ -73,7 +76,7 @@ export function limitStack<T>(items: readonly T[], expanded: boolean, limit = TO
 export interface ToastState {
     /** Every approval id seen so far, so an arrival is told from a request that was already there. */
     readonly seen: readonly string[];
-    /** Arrived while Do Not Disturb was on: never toasted, waiting on its agent's row. */
+    /** Arrived while Do Not Disturb is on: waiting on its agent's row, and a toast when it goes off (Tynn #1768). */
     readonly held: readonly string[];
     /** "+N more" opened: every toast drawn. */
     readonly expanded: boolean;
@@ -93,7 +96,7 @@ export function toastReducer(state: ToastState, event: ToastEvent): ToastState {
             const ids = toastable(event.items).map((i) => i.id);
             const present = new Set(ids);
             const arrivals = ids.filter((id) => !state.seen.includes(id));
-            const held = [...state.held.filter((id) => present.has(id)), ...(event.dnd ? arrivals : [])];
+            const held = event.dnd ? [...state.held.filter((id) => present.has(id)), ...arrivals] : [];
             const shownCount = ids.filter((id) => !held.includes(id)).length;
             // An expansion over a stack that fits is nothing: it folds away, so a later arrival starts collapsed.
             const expanded = state.expanded && shownCount > APPROVAL_LIMIT;

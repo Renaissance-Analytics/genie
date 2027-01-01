@@ -518,9 +518,12 @@ export function fitBoard(columns: readonly DashboardColumn[], { width, names, st
     return whole.length === counted.length && columnsMinPx(whole, names, words) <= width ? { columns: whole, short: false } : { columns: counted, short: true };
 }
 
-/** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
+/**
+ * The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). With Workspace gone
+ * there is no column left to give up, so the agent's name gives way: it is whole wherever there is room (Tynn #1842).
+ */
 export function dashboardGridTemplate(columns: readonly DashboardColumn[]): string {
-    return columns.map((column) => COLUMN_TRACK[column]).join(' ');
+    return columns.map((column) => column === 'agent' && !columns.includes('workspace') ? 'minmax(0,max-content)' : COLUMN_TRACK[column]).join(' ');
 }
 
 /** What the agent cell's provider logo says on hover about the account (Tynn #1084, #769), and whether it is a warning. */

@@ -524,6 +524,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'provider-health.ts': [1, LOOKED],
     'proxy-memory.ts': [1, OWN],
     'pty-ledger.ts': [1, OWN],
+    'remote-devices.ts': [1, OWN],
     'review-session.ts': [1, LOOKED],
     'safe-mode-host.ts': [1, OWN],
     'session-host.ts': [1, LOOKED],
