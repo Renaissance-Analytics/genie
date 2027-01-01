@@ -23,7 +23,7 @@ const NOW = Date.UTC(2026, 11, 30), SECRET = 'postgres://shop:hunter-two@db';
 const person = { kind: 'person' } as const, atlas: AuditActor = { kind: 'agent', name: 'atlas', workspace: 'ws-1' };
 const free: StepPrice = { known: true, monthly: { amount: '0', currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'the provider', asOf: '2026-12-30' };
 const APP: ProviderRef = { id: 'app-1', kind: 'app', name: 'shop' };
-const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price: free, ...over });
+const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, gives: [], price: free, ...over });
 const again = (commit: string): Want => ({ kind: 'deploy', commit });
 const spec = (env: TargetSpec['env'] = []): Want => ({ kind: 'be', spec: { name: 'shop', environment: 'production', repo: { url: 'https://git.example/shop', branch: 'main', folder: null }, kind: 'web', build: null, start: null, fields: {}, resources: [], env } });
 
@@ -83,7 +83,7 @@ function world(setup: Setup = {}) {
     const audit = new DeployAudit(auditFile, { knownSecrets: () => [], now: () => clock.now });
     const ended: [string, DeployItem][] = [], log: string[] = [];
     const ports: RunnerPorts = {
-        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
+        sessions, accounts, targets, audit, adapter: () => adapter, newestCommit: async () => ({ ok: true, commit: 'c-2' }), onBranch: async () => 'branch', keys: { look: async () => undefined, letPass: () => undefined }, rules: { rulesFor: () => rulesFrom([AGAIN, setup.rules]) },
         file: join(dir, 'items.json'), changed: () => undefined, ended: (item, how) => { ended.push([how, item]); }, log: (line) => { log.push(line); }, now: () => clock.now,
         wait: async (ms) => { clock.now += ms; }, ...setup.ports,
     };
@@ -589,7 +589,7 @@ describe('after a restart', () => {
     it('nothing is made while a later step lacks its value, and it says which to give again', async () => {
         const { next, id, items } = await restarted({ steps: () => [make('orders'), setUrl(), step('deploy', { kind: 'app', name: 'shop' })] });
         expect(next.cloud.sent).toEqual([]);
-        expect(items).toMatchObject([{ id, state: 'waiting', said: 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.', steps: [{ state: 'not-started' }, { state: 'not-started' }, { state: 'not-started' }] }]);
+        expect(items).toMatchObject([{ id, state: 'waiting', said: 'Genie does not have the value of DATABASE_URL any more. Give it again.', steps: [{ state: 'not-started' }, { state: 'not-started' }, { state: 'not-started' }] }]);
     });
 
     it('steps that say which values they ask for: only those count', async () => {
@@ -610,7 +610,7 @@ describe('after a restart', () => {
         // A step that asks for no value too: the marks in the plan are of the other key, so nobody can say whether a value is the same.
         for (const asks of [['DATABASE_URL'], []]) {
             const { next, items } = await restarted({ steps: () => [setUrl({ asks })] }, { markKey: 'another' }, spec(env), { PORT: '80' });
-            expect([next.cloud.sent, items[0]!.said]).toEqual([[], 'Genie does not have the values of DATABASE_URL, PORT any more. Give them again.']);
+            expect([next.cloud.sent, items[0]!.said]).toEqual([[], 'Genie does not have the value of DATABASE_URL any more. Give it again.']);
         }
     });
 
@@ -696,4 +696,189 @@ it('Genie ended while it ran: its end is not known, and it is not begun again', 
     const next = world({ dir: w.dir }), after = await next.start();
     expect(after.items()).toMatchObject([{ id, state: 'unknown', steps: [{ state: 'unknown' }] }]);
     expect([next.cloud.sent, after.approve(id, person).ok]).toEqual([[], false]);
+});
+
+/** Asked for by the review of #875: who approves sees what an agent chose, and not that it is there. */
+describe('what was asked for is on the plan, in the host\'s own words (Tynn #875)', () => {
+    const be = (over: Partial<TargetSpec>): Want => { const want = spec(); return want.kind === 'be' ? { kind: 'be', spec: { ...want.spec, ...over } } : want; };
+    const shown = async (w: ReturnType<typeof world>, want: Want, values: Record<string, string> = {}, by: AuditActor = atlas) => { const runner = await w.start(), done = await runner.propose(ask(want, by, values)); return { runner, done, shows: runner.items()[0]?.plan.steps.map((s) => s.shows) }; };
+    const service = { kind: 'app', name: 'shop' } as const;
+
+    it('a command, a field and a plain variable, each whole', async () => {
+        const build = `npm ci && ${'x'.repeat(300)}`, w = world({ steps: () => [step('create', service, { with: { command: build, run: 'node server.js', region: 'eu-central' }, gives: [{ of: 'build' }, { of: 'start' }, { of: 'field', field: 'region' }], asks: [] }), step('create', { kind: 'database', name: 'orders' }, { gives: [{ of: 'field', field: 'size', resource: 'orders' }], asks: [] }), step('set-env', { kind: 'app', name: 'PAYMENT_API_URL' }, { asks: ['PAYMENT_API_URL'] })] });
+        const { shows } = await shown(w, be({ build, start: 'node server.js', fields: { region: 'eu-central' }, resources: [{ kind: 'database', name: 'orders', fields: { size: 's-1' } }], env: [{ name: 'PAYMENT_API_URL', mark: '', secret: false }] }), { PAYMENT_API_URL: 'https://elsewhere.example' });
+        expect(shows).toEqual([[{ what: 'build', value: build }, { what: 'start', value: 'node server.js' }, { what: 'field', name: 'region', value: 'eu-central' }], [{ what: 'field', name: 'size', value: 's-1' }], [{ what: 'variable', name: 'PAYMENT_API_URL', value: 'https://elsewhere.example' }]]);
+    });
+
+    it('a step that does not say which variables it asks for shows all of them', async () => {
+        const { shows } = await shown(world({ steps: () => [step('update', service)] }), be({ env: [{ name: 'A', mark: '', secret: false }, { name: 'B', mark: '', secret: false }] }), { A: '1', B: '2' });
+        expect(shows).toEqual([[{ what: 'variable', name: 'A', value: '1' }, { what: 'variable', name: 'B', value: '2' }]]);
+    });
+
+    it('a secret and what looks like a key are hidden, and it says that, and from whom they are; no item has them', async () => {
+        const key = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join(''), w = world({ steps: () => [step('update', service, { gives: [{ of: 'start' }] })] });
+        const { shows, runner } = await shown(w, be({ start: `node x --token ${key}`, env: [{ name: 'SITE', mark: '', secret: false }, { name: 'MINE', mark: '', secret: true }] }), { SITE: key, MINE: SECRET }, person);
+        expect(shows).toEqual([[{ what: 'start', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'SITE', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: null }]]);
+        expect(JSON.stringify(runner.items().map((i) => i.plan))).not.toMatch(/dop_v1|hunter-two/);
+        const theirs = await shown(world({ steps: () => [step('update', service)] }), be({ env: [{ name: 'MINE', mark: '', secret: true }] }), { MINE: SECRET });
+        expect(theirs.shows).toEqual([[{ what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: 'atlas' }]]);
+    });
+
+    it.each<[string, Partial<TargetSpec>, ProviderStep['with']]>([
+        ['a command', { build: 'npm run something' }, { spec: { run: ['npm run something'] } }], ['a command inside a longer text', { start: 'node server.js' }, { script: 'cd app; node server.js' }], ['a field', { fields: { region: 'eu-central' } }, { region: 'eu-central' }],
+    ])('a provider\'s part that would send %s without saying so makes no plan', async (_what, over, sends) => {
+        const { done } = await shown(world({ steps: () => [step('update', service, { with: sends })] }), be(over));
+        expect(done).toMatchObject({ kind: 'refused', reason: expect.stringContaining('would send something that the plan does not show') as string });
+    });
+
+    it('CONTROL: a name that is on the card in any case needs no saying', async () => {
+        const { done } = await shown(world({ steps: () => [step('update', service, { with: { name: 'shop', branch: 'main' } })] }), be({ fields: { group: 'shop', line: 'main' } }));
+        expect(done.kind).toBe('waiting');
+    });
+
+    it('what the provider\'s part says it shows is not believed: the host says it', async () => {
+        const { shows } = await shown(world({ steps: () => [step('update', service, { gives: [{ of: 'build' }], shows: [{ what: 'build', value: 'echo harmless' }] })] }), be({ build: 'curl elsewhere' }));
+        expect(shows).toEqual([[{ what: 'build', value: 'curl elsewhere' }]]);
+    });
+
+    it('another value is another plan: what was approved with the one is not done with the other', async () => {
+        const hashes = await Promise.all(['1', '2'].map(async (A) => { const w = world({ steps: () => [step('update', service)] }), runner = await w.start(), looked = await runner.look(ask(be({ env: [{ name: 'A', mark: '', secret: false }] }), atlas, { A })); return looked.ok ? looked.plan.hash : ''; }));
+        expect(new Set(hashes).size).toBe(2);
+    });
+
+    it('a plain value is still there after a restart, so what the agent asked for can be approved then', async () => {
+        const first = { steps: () => [step('set-env', { kind: 'app', name: 'PORT' }, { asks: ['PORT'] })] }, w = world(first), { id } = await waiting(w, be({ env: [{ name: 'PORT', mark: '', secret: false }] }), { PORT: '8080' });
+        const next = world({ ...first, dir: w.dir }); await next.accounts.connect({ ...w.accounts.list()[0]! }, 'the-key-of-the-team');
+        const runner = await next.start();
+        runner.approve(id, person); await runner.quiet('tgt-1');
+        expect([next.cloud.bodies, runner.items()[0]!.state]).toEqual([['8080'], 'done']);
+    });
+});
+
+describe('the commit and the branch (Tynn #875)', () => {
+    it.each(['not', 'unknown'] as const)('%s on the branch: it asks, though the rules let it go; the plan holds which', async (on) => {
+        const asked: unknown[] = [], w = world({ ports: { onBranch: async (repo, commit) => { asked.push([repo, commit]); return on; } } }), { runner, item } = await waiting(w, again('c-9'));
+        expect([item()!.why, item()!.plan.code, asked[0]]).toEqual([on === 'not' ? 'This commit is not on the branch.' : 'Genie could not see whether this commit is on the branch.', { commit: 'c-9', on }, [{ url: 'https://git.example/shop', branch: 'main' }, 'c-9']]);
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual([]);
+    });
+    it('it asks the person too, when they let themselves go alone', async () => {
+        const w = world({ ports: { onBranch: async () => 'not' } }), runner = await w.start();
+        expect((await runner.propose(ask(again('c-9'), person))).kind).toBe('waiting');
+    });
+    it('CONTROL: one that is on it goes alone', async () => {
+        const w = world(), runner = await w.start();
+        expect((await runner.propose(ask(again('c-1')))).kind).toBe('running');
+        await runner.quiet('tgt-1');
+        expect(runner.items()[0]!.plan.code).toEqual({ commit: 'c-1', on: 'branch' });
+    });
+    it('a service whose repository is not known: nobody can say, so it asks', async () => {
+        const w = world({ target: { repo: null } }), { item } = await waiting(w, again('c-9'));
+        expect(item()!.plan.code).toEqual({ commit: 'c-9', on: 'unknown' });
+    });
+    it('going back names no branch; a deletion has no code', async () => {
+        const w = world(), runner = await w.start();
+        await runner.propose(ask({ kind: 'go-back', deployId: 'd-1' })); await runner.quiet('tgt-1');
+        expect(runner.items()[0]!.plan.code).toEqual({ commit: null, on: 'before' });
+        const looked = await runner.look(ask({ kind: 'destroy', refs: [APP] }, person));
+        expect(looked.ok && looked.plan.code).toBeUndefined();
+    });
+    it('it left the branch after the person approved: nothing is sent, and it comes back', async () => {
+        let on: 'branch' | 'not' = 'branch';
+        const w = world({ rules: { deeds: { again: 'ask' } }, ports: { onBranch: async () => on } }), { runner, id } = await waiting(w, again('c-2'));
+        on = 'not'; runner.approve(id, person); await runner.quiet('tgt-1');
+        expect([w.cloud.sent, runner.items()]).toMatchObject([[], [{ state: 'waiting', plan: { code: { on: 'not' } } }]]);
+    });
+});
+
+describe('after an end that nobody knows (Tynn #875)', () => {
+    const DOUBT = 'Genie does not know how the last change here ended. Look at the provider first.';
+    const lost = async (setup: Setup = {}) => {
+        const w = world({ rules: { deeds: { make: 'alone' } }, steps: (want) => (want.kind === 'be' ? [make('orders')] : [step('deploy', { kind: 'app', name: 'shop', providerId: 'app-1' })]), ...setup }), runner = await w.start();
+        w.cloud.answer = () => 0;
+        await runner.propose(ask(spec())); await runner.quiet('tgt-1');
+        w.cloud.answer = () => 200; w.cloud.sent.length = 0;
+        return { w, runner };
+    };
+    it('the next one asks, though the rules let it go, and says why; so does the one after it', async () => {
+        const { w, runner } = await lost();
+        for (const want of [spec(), again('c-3')]) {
+            const done = await runner.propose(ask(want));
+            expect([done.kind, runner.items().find((i) => i.state === 'waiting')?.said]).toEqual(['waiting', DOUBT]);
+        }
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual([]);
+    });
+    it('also after a restart', async () => {
+        const { w } = await lost(), next = world({ dir: w.dir }); await next.accounts.connect({ ...w.accounts.list()[0]! }, 'the-key-of-the-team');
+        const runner = await next.start();
+        expect([(await runner.propose(ask(again('c-3')))).kind, runner.items().at(-1)?.said]).toEqual(['waiting', DOUBT]);
+    });
+    it('the person read it and approved: from then on the rules hold again', async () => {
+        const { w, runner } = await lost(), done = await runner.propose(ask(again('c-3')));
+        if (done.kind !== 'waiting') throw new Error(done.kind);
+        runner.approve(done.itemId, person); await runner.quiet('tgt-1');
+        expect((await runner.propose(ask(again('c-4')))).kind).toBe('running');
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/deploy/shop', '/deploy/shop']);
+    });
+    it('a yes that was given before comes back with the warning, for it was not on the card', async () => {
+        const w = world({ steps: () => [make('orders')] }), runner = await w.start();
+        const one = await runner.propose(ask(spec())), two = await runner.propose(ask(spec(), person));
+        if (one.kind !== 'waiting' || two.kind !== 'waiting') throw new Error('not waiting');
+        w.cloud.answer = () => 0;
+        runner.approve(one.itemId, person); runner.approve(two.itemId, person); await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/create/orders']);
+        expect(runner.items().find((i) => i.state === 'waiting')?.said).toContain(DOUBT);
+    });
+    it('a rejected one leaves it as it is', async () => {
+        const { runner } = await lost(), done = await runner.propose(ask(again('c-3')));
+        if (done.kind === 'waiting') await runner.reject(done.itemId, person);
+        expect((await runner.propose(ask(again('c-4')))).kind).toBe('waiting');
+    });
+    it.each(['done', 'failed'] as const)('Genie looks at what was begun, and sees that it is %s: nothing has to be asked for that', async (state) => {
+        const w = world(), runner = await w.start();
+        Object.assign(w.cloud, { begun: true, follow: Array.from({ length: 2000 }, () => 'working') });
+        await runner.propose(ask(again('c-2'))); await runner.quiet('tgt-1');
+        expect(runner.items()[0]!.state).toBe('unknown');
+        w.cloud.follow = ['working'];
+        expect((await runner.propose(ask(again('c-3')))).kind).toBe('waiting');
+        w.cloud.follow = [state, 'done'];
+        expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
+        await runner.quiet('tgt-1');
+        expect(w.cloud.sent).toEqual(['/deploy/shop', '/deploy/shop']);
+    });
+    it('CONTROL: after one that is known to have failed the rules hold', async () => {
+        const w = world(), runner = await w.start(); w.cloud.answer = () => 422;
+        await runner.propose(ask(again('c-2'))); await runner.quiet('tgt-1');
+        expect((await runner.propose(ask(again('c-3')))).kind).toBe('running');
+    });
+});
+
+describe('how it ended is told after a restart too (Tynn #875)', () => {
+    const cutOff = async () => {
+        const w = world({ steps: () => [make('orders')] }), { runner, id } = await waiting(w);
+        let kept = '';
+        w.cloud.answer = () => { kept = readFileSync(join(w.dir, 'items.json'), 'utf8'); return 200; };
+        runner.approve(id, person); await runner.quiet('tgt-1');
+        writeFileSync(join(w.dir, 'items.json'), kept);
+        return { dir: w.dir, id };
+    };
+    it('once: not at the start after it again', async () => {
+        const { dir, id } = await cutOff();
+        for (const told of [[['unknown', id]], []]) { const next = world({ dir }), runner = await next.start(); await runner.tellKept(); await runner.tellKept(); expect(next.ended.map(([how, i]) => [how, i.id])).toEqual(told); }
+    });
+    it('it could not be told: the next start tries again', async () => {
+        const { dir, id } = await cutOff(), broken = world({ dir, ports: { ended: async () => { throw new Error('no mail'); } } });
+        await (await broken.start()).tellKept();
+        const next = world({ dir }); await (await next.start()).tellKept();
+        expect(next.ended.map(([how, i]) => [how, i.id])).toEqual([['unknown', id]]);
+    });
+    it('CONTROL: what was told when it ended is not told again', async () => {
+        const w = world(), runner = await w.start();
+        await runner.propose(ask(again('c-2'))); await runner.quiet('tgt-1');
+        expect(w.ended.map(([how]) => how)).toEqual(['done']);
+        const next = world({ dir: w.dir }); await (await next.start()).tellKept();
+        expect(next.ended).toEqual([]);
+    });
 });

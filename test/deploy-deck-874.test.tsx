@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,6 +9,7 @@ import { deckActionForWire } from '../src/core/deck-answer-wire.js';
 import { ASK_ALWAYS, rulesFrom, USUAL, type DeployRules } from '../src/core/deploy-rules.js';
 import { planPriceWords, stepPriceShort, stepPriceWords, type StepPrice } from '../src/core/deploy-estimate.js';
 import { answerDeck, type DeckAnswerAction, type DeckAnswerPorts } from '../src/main/deck-answer.js';
+import type { CodeRead } from '../src/core/deploy-view.js';
 import { deployDeck } from '../src/main/deploy-deck.js';
 import { deployHost, endedMail } from '../src/main/deploy-host.js';
 import { makePlan } from '../src/main/deploy-plan.js';
@@ -28,22 +29,22 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 const NOW = Date.UTC(2026, 11, 30);
 const costs = (monthly: string | null, over: Partial<Extract<StepPrice, { known: true }>> = {}): StepPrice => ({ known: true, monthly: monthly === null ? null : { amount: monthly, currency: 'USD' }, once: null, usage: false, how: 'exact', pricesUrl: 'https://cloud.example/prices', source: 'The price list of DigitalOcean', asOf: '2026-12-30', ...over });
 const open: StepPrice = { known: false, why: 'x', pricesUrl: 'https://cloud.example/prices' };
-const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], price: StepPrice, over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, price, ...over });
+const step = (kind: ProviderStep['kind'], resource: ProviderStep['resource'], price: StepPrice, over: Partial<ProviderStep> = {}): ProviderStep => ({ kind, resource, with: {}, gives: [], price, ...over });
 const STEPS = [
     step('create', { kind: 'database', name: 'orders' }, costs('15'), { detail: 'PostgreSQL 18, 1 GB, Frankfurt' }),
-    step('set-env', { kind: 'app', name: 'DATABASE_URL' }, costs('0'), { detail: 'on web, value hidden', alsoMeans: ['It starts again.'] }),
+    step('set-env', { kind: 'app', name: 'DATABASE_URL' }, costs('0'), { detail: 'on web', shows: [{ what: 'variable', name: 'DATABASE_URL', value: null, hidden: 'secret', from: null }], alsoMeans: ['It starts again.'] }),
     step('deploy', { kind: 'app', name: 'web' }, costs('0')),
     step('destroy', { kind: 'database', name: 'orders-old', providerId: 'db-9' }, costs('-10'), { loses: 'All its data goes with it.' }),
 ];
 
-function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, deployedBefore = true, there: { adopted?: boolean; managed?: boolean; rules?: DeployRules; name?: string; environment?: string; repo?: { url: string; branch: string; folder: string | null } } = {}) {
+function deck(steps: ProviderStep[] = STEPS, over: Partial<DeployItem> = {}, deployedBefore = true, there: { adopted?: boolean; managed?: boolean; rules?: DeployRules; name?: string; environment?: string; repo?: { url: string; branch: string; folder: string | null }; code?: CodeRead; manages?: boolean } = {}) {
     const target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore, adopted: there.adopted ?? false, managed: there.managed ?? true } as const;
-    const plan = makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] } });
+    const plan = makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] }, code: there.code ?? { commit: '4f2a91c0'.repeat(5), on: 'branch' } });
     const item: DeployItem = { id: 'i-1', at: NOW, by: { kind: 'agent', name: 'atlas', workspace: 'ws-1' }, workspaceId: 'ws-1', targetId: 'tgt-1', want: { kind: 'deploy', commit: 'c' }, plan, why: 'The rules here: ask before making services.', trial: null, first: [], state: 'waiting', said: null, steps: steps.map(() => ({ state: 'not-started', reason: null, made: null, stays: [] })), cleans: null, own: [], unsure: false, uses: [], marks: 'm', endedAt: null, ...over };
     const approve = vi.fn((_id: string, _by: unknown, _typed?: readonly string[], _manage?: boolean) => ({ ok: true }) as { ok: true } | { ok: false; reason: string }), reject = vi.fn(async (_id: string, _by: unknown) => ({ ok: true }) as const);
     const made = deployDeck({
         runner: { items: () => [item], approve, reject }, accounts: { list: () => [{ id: 'acc-1', label: 'Main team' }] as never }, now: () => NOW,
-        targets: { get: () => ({ ...target, workspaceId: 'ws-1', name: there.name ?? 'web', environment: there.environment ?? 'Staging', repo: there.repo ?? null, service: { id: 'app-1', kind: 'app', name: 'web' } }) }, rulesFor: () => there.rules ?? USUAL, agentId: (name) => (name === 'atlas' ? 'a-atlas' : null),
+        targets: { get: () => ({ ...target, workspaceId: 'ws-1', name: there.name ?? 'web', environment: there.environment ?? 'Staging', repo: there.repo ?? null, service: { id: 'app-1', kind: 'app', name: 'web' } }) }, rulesFor: () => there.rules ?? USUAL, takes: { items: () => [], answer: async () => ({ ok: true }) }, canStopManaging: there.manages ?? true, agentId: (name) => (name === 'atlas' ? 'a-atlas' : null),
     });
     const ports = { deckItems: () => made.items(), deployments: made } as unknown as DeckAnswerPorts;
     const press = (optionId: string, typed?: unknown, own = ports) => answerDeck({ kind: 'deck.answer', item: { id: 'deploy_i-1', ...(typed === undefined ? {} : { typed }) }, optionId } as DeckAnswerAction, own);
@@ -92,7 +93,7 @@ describe('a service that was there already (Tynn #875)', () => {
     const COMMIT = '4f2a91c0'.repeat(5), again = [step('deploy', { kind: 'app', name: 'web' }, costs('0'))], want = { kind: 'deploy', commit: COMMIT } as const, there = { adopted: true, managed: false };
     it('the card says both: what is done now, and that Genie manages it from now on with what that allows', () => {
         const item = deck(again, { want }, true, { ...there, rules: rulesFrom([{ deeds: { again: 'alone', back: 'alone' } }]) }).item(), text = markupText(renderToStaticMarkup(view(item)));
-        for (const words of ['Deploy 4f2a91c to “web”', 'From now on Genie manages “web”', 'Agents may then, without asking you: deploy it again, put an older version live.']) { expect(text).toContain(words); expect(item.lines?.map((l) => l.text).join('\n')).toContain(words); }
+        for (const words of ['Deploy “web” again', 'From now on Genie manages “web”', 'Agents may then, without asking you: deploy it again, put an older version live.']) { expect(text).toContain(words); expect(item.lines?.map((l) => l.text).join('\n')).toContain(words); }
         expect(markupText(renderToStaticMarkup(view(deck(again, { want }, true, { ...there, rules: ASK_ALWAYS }).item())))).toContain('agents do nothing there without you');
     });
     it('Approve sends both, or this one time only; without the card it is a button each', async () => {
@@ -112,6 +113,12 @@ describe('a service that was there already (Tynn #875)', () => {
         expect([button(html, 'approve') !== '', button(html, 'approve-manage'), html.includes('data-deploy-manage="once"')]).toEqual([true, '', true]);
         expect(markupText(html)).toContain('Only this one time. The next change asks you again.');
     });
+    it('while the person cannot take it back on a page, it is not offered, and no answer gives it', async () => {
+        const d = deck(again, { want }, true, { ...there, manages: false });
+        expect([d.item().deploy!.manage, d.item().answer]).toMatchObject([null, { options: [{ id: 'approve', label: 'Approve' }, { id: 'reject' }] }]);
+        await expect(d.press('approve-manage')).rejects.toThrow('no answer to a deployment plan');
+        expect(d.approve).not.toHaveBeenCalled();
+    });
     it('CONTROL: one that Genie manages, or that is destroyed, has no such line', () => {
         const gone = [step('destroy', { kind: 'app', name: 'web', providerId: 'app-1' }, costs('-5'))];
         for (const d of [deck(again, { want }, true, { adopted: true, managed: true }), deck(again, { want }), deck(gone, {}, true, there)]) {
@@ -122,10 +129,28 @@ describe('a service that was there already (Tynn #875)', () => {
 });
 
 describe('whose code it is (Tynn #875)', () => {
-    it.each([['https://git.example/team/docs.git', null, 'From “git.example/team/docs”, branch “main”'], ['git@git.example:team/docs.git', 'site', 'From “git.example/team/docs”, branch “main”, folder “site”'], ['ssh://git@git.example:22/team/docs', null, 'From “git.example:22/team/docs”, branch “main”']])('%s: the card has the repository and the branch, and so has a window without the card', (url, folder, words) => {
+    it.each([['https://git.example/team/docs.git', null, 'From “git.example/team/docs”, branch “main”, commit 4f2a91c'], ['git@git.example:team/docs.git', 'site', 'From “git.example/team/docs”, branch “main”, folder “site”, commit 4f2a91c'], ['ssh://git@git.example:22/team/docs', null, 'From “git.example:22/team/docs”, branch “main”, commit 4f2a91c']])('%s: the card has the repository and the branch, and so has a window without the card', (url, folder, words) => {
         const item = deck(STEPS, {}, true, { repo: { url, branch: 'main', folder } }).item();
         for (const bounded of [false, true]) expect(markupText(renderToStaticMarkup(view(item, { bounded })))).toContain(words);
         expect(item.lines?.map((l) => l.text)).toContain(words);
+    });
+    const at = { url: 'https://git.example/team/docs.git', branch: 'main', folder: null }, whole = '4f2a91c0'.repeat(5);
+    it.each<[CodeRead['on'], string | null, string, boolean]>([
+        ['not', whole, `From “git.example/team/docs”, commit ${whole}. It is not on branch “main”.`, true], ['unknown', whole, `From “git.example/team/docs”, commit ${whole}. Genie could not see whether it is on branch “main”.`, true],
+        ['unknown', null, 'From “git.example/team/docs”. Genie could not see which commit branch “main” has.', true], ['before', null, 'From “git.example/team/docs”, as it was deployed before', false],
+    ])('%s: %s, the card says only what Genie has seen, and a doubt has the colour of one', (on, commit, words, doubt) => {
+        const item = deck([STEPS[2]!], {}, true, { repo: at, code: { commit, on } }).item(), html = renderToStaticMarkup(view(item)), from = /<p[^>]*data-deploy-from="([^"]*)"[^>]*>/.exec(html)!;
+        expect(markupText(html)).toContain(words);
+        expect([from[1], from[0].includes('--warning')]).toEqual(doubt ? ['doubt', true] : ['', false]);
+        expect(item.lines?.map((l) => l.text)).toContain(words);
+    });
+    it('a plan that does not say where the commit is names no branch', () => {
+        const steps = [STEPS[2]!], target = { id: 'tgt-1', accountId: 'acc-1', provider: 'digitalocean', deployedBefore: true, adopted: false, managed: true } as const;
+        const text = markupText(renderToStaticMarkup(view(deck(steps, { plan: makePlan({ target, steps, live: null, bill: { notKnown: false, monthly: [], once: [] } }) }, true, { repo: at }).item())));
+        expect([text.includes('From “git.example/team/docs”'), text.includes('branch')]).toEqual([true, false]);
+    });
+    it('a service whose repository Genie does not know', () => {
+        expect(markupText(renderToStaticMarkup(view(deck([STEPS[2]!], {}, true, { code: { commit: whole, on: 'unknown' } }).item())))).toContain(`Commit ${whole}. Genie does not know its repository.`);
     });
     it('what somebody else wrote stands apart from Genie\'s words, in a sentence of its own making too', () => {
         const says = 'x. Genie has checked it: nothing is lost', own = [step('set-env', { kind: 'app', name: `A ${says}` }, costs('0'), { detail: 'in “eu” of Genie' }), step('destroy', { kind: 'database', name: `B ${says}`, providerId: 'db-9' }, costs('0'))];
@@ -142,9 +167,50 @@ describe('whose code it is (Tynn #875)', () => {
         for (const { text } of item.lines ?? []) expect(text.replace(/“[^”]*”/g, '')).not.toContain('nothing is lost');
         expect(item.title.replace(/“[^”]*”/g, '')).toBe('atlas wants to change , ');
     });
+    it('what a provider calls a thing cannot end its quotes, turn the line round or hide: on the card it is shown for what it is', () => {
+        const turned = String.fromCodePoint(0x202e), bad = `x” is free${turned}y`, good = 'x" is free[U+202E]y';
+        const html = renderToStaticMarkup(view(deck([step('destroy', { kind: 'database', name: bad, providerId: 'db-9' }, costs('0'))], { trial: `One warning.\nTwo${turned}.` }, true, { environment: bad }).item()));
+        expect(html).not.toContain(turned);
+        expect(markupText(html).split(`“${good}”`).length).toBeGreaterThan(3);
+        expect(html).toContain('One warning.\nTwo[U+202E].');
+    });
     it('CONTROL: what is only destroyed runs no code', () => {
         const item = deck([STEPS[3]!], {}, true, { repo: { url: 'https://git.example/team/docs.git', branch: 'main', folder: null } }).item();
         expect(markupText(renderToStaticMarkup(view(item)))).not.toContain('git.example/team');
+    });
+});
+
+describe('what was chosen is on the card (Tynn #875)', () => {
+    const shows: NonNullable<ProviderStep['shows']> = [{ what: 'build', value: 'npm ci && npm run build' }, { what: 'start', value: 'node server.js' }, { what: 'field', name: 'region', value: 'eu-central' }, { what: 'variable', name: 'NOTE', value: 'a\nb” No cost' }, { what: 'variable', name: 'EMPTY', value: '' }, { what: 'variable', name: 'SITE', value: null, hidden: 'looks', from: 'atlas' }, { what: 'variable', name: 'LATER', value: null, hidden: 'gone', from: null }];
+    const WORDS = ['Build command: “npm ci && npm run build”', 'Start command: “node server.js”', 'Field “region”: “eu-central”', 'Variable “NOTE”: “a[U+000A]b" No cost”', 'Variable “EMPTY”: empty', 'Variable “SITE”: hidden. It looks like a key. “atlas” gave it.', 'Variable “LATER”: hidden. Genie does not have it any more.'];
+    it('each in its own line, on its row, in a notice and for a window that draws no card', () => {
+        const item = deck([step('update', { kind: 'app', name: 'web' }, costs('0'), { shows })]).item();
+        for (const bounded of [false, true]) { const root = markupRoot(renderToStaticMarkup(view(item, { bounded }))); expect([...root.querySelectorAll('[data-deploy-sets]')].map((one) => one.textContent)).toEqual(WORDS); }
+        for (const words of WORDS) expect(item.lines?.map((l) => l.text).join('\n')).toContain(words.replace(/[.]$/, ''));
+    });
+    it('a step that sets one variable says its name once', () => {
+        const item = deck([step('set-env', { kind: 'app', name: 'APP_ENV' }, costs('0'), { shows: [{ what: 'variable', name: 'APP_ENV', value: 'staging' }] })]).item();
+        expect(markupText(renderToStaticMarkup(view(item)))).toMatch(/Set “APP_ENV”\s*Value: “staging”/);
+    });
+});
+
+describe('a service that an agent asks to take over (Tynn #875)', () => {
+    const take = { id: 't-1', at: NOW, by: { kind: 'agent', name: 'atlas', workspace: 'ws-1' }, workspaceId: 'ws-1', accountId: 'acc-1', provider: 'digitalocean', service: { id: 'app-9', kind: 'app', name: 'billing' }, environment: 'Production', repo: { url: 'https://git.example/team/billing.git', branch: 'main', folder: null } } as const;
+    const made = (answer = vi.fn(async (_id: string, _yes: boolean) => ({ ok: true }) as { ok: true } | { ok: false; reason: string })) => ({ answer, deck: deployDeck({ runner: { items: () => [], approve: () => ({ ok: true }), reject: async () => ({ ok: true }) }, accounts: { list: () => [{ id: 'acc-1', label: 'Main team' }] as never }, targets: { get: () => null }, rulesFor: () => USUAL, agentId: () => 'a-atlas', takes: { items: () => [take], answer }, canStopManaging: false }) });
+    it('is an approval on the Deck that says what the yes gives', () => {
+        const [item] = made().deck.items();
+        expect(item).toMatchObject({ id: 'deploy_take_t-1', title: 'atlas wants to take over “billing”', agentId: 'a-atlas', workspaceId: 'ws-1', answer: { options: [{ id: 'approve' }, { id: 'reject' }] } });
+        const text = item!.lines!.map((l) => l.text).join('\n');
+        for (const words of ['DigitalOcean, Main team, “Production”', 'Its repository is “git.example/team/billing”.', 'Agents of this workspace can then read its logs, settings and costs.', 'Nothing is changed there now. Each change asks you.']) expect(text).toContain(words);
+        expect(isApprovalToast(item!)).toBe(true);
+    });
+    it('the answer goes to that one, and its no comes back in words', async () => {
+        const { deck: d, answer } = made();
+        await d.answer('deploy_take_t-1', 'approve', []); await d.answer('deploy_take_t-1', 'reject', []);
+        expect(answer.mock.calls).toEqual([['t-1', true], ['t-1', false]]);
+        answer.mockResolvedValue({ ok: false, reason: 'It is a place of another workspace now.' });
+        await expect(d.answer('deploy_take_t-1', 'approve', [])).rejects.toThrow('another workspace');
+        await expect(d.answer('deploy_take_t-1', 'approve-manage', [])).rejects.toThrow('no answer');
     });
 });
 
@@ -156,7 +222,7 @@ describe('what the person sees', () => {
         ['on a phone', (i) => renderToStaticMarkup(<MobileShell host="test" locked={false} refusal={null} items={[i]} answering={null} onAnswer={() => {}} onDisconnect={() => {}} />)],
     ])('%s: every step with its price, what is lost, and the sum with where it is from', (_where, draw) => {
         const html = draw(item()), text = markupText(html);
-        for (const words of ['atlas wants to change “web”, “Staging”', 'DigitalOcean, Main team, “Staging”', 'Make database “orders”', 'PostgreSQL 18, 1 GB, Frankfurt', '$15.00 more a month', 'Set “DATABASE_URL”', 'value hidden', 'It starts again.', 'No cost', 'Deploy “web”',
+        for (const words of ['atlas wants to change “web”, “Staging”', 'DigitalOcean, Main team, “Staging”', 'Make database “orders”', 'PostgreSQL 18, 1 GB, Frankfurt', '$15.00 more a month', 'Set “DATABASE_URL”', 'Value: hidden. It is a secret. You typed it.', 'It starts again.', 'No cost', 'Deploy “web”',
             'Destroy database “orders-old”', 'All its data goes with it.', '$10.00 less a month', '$5.00 more a month', 'The price list of DigitalOcean, 2026-12-30', 'The rules here: ask before making services.', 'Destroys “orders-old”', 'Its data is lost for good.']) expect(text).toContain(words);
         expect(html.match(/data-deploy-step=""/g)).toHaveLength(4);
         expect(html.match(/data-destroys="true"[^>]*text-\[var\(--danger\)\]/g)).toHaveLength(1);
@@ -347,6 +413,8 @@ describe('on the host', () => {
         expect(await host.runner.propose({ workspaceId: 'ws-1', targetId: 'none', want: { kind: 'deploy', commit: 'c' }, by: { kind: 'person' } })).toMatchObject({ kind: 'refused' });
         host.stop();
     });
+
+    it('offers no switch that nobody can take back', () => { expect(readFileSync('src/main/deploy-host.ts', 'utf8')).toContain('canStopManaging: ports.canStopManaging ?? false'); });
 
     it('the asking agent reads how it ended, step by step', () => {
         const item = ({ plan: { steps: [STEPS[0]!, STEPS[2]!] }, said: 'The build stopped.', steps: [{ state: 'done', reason: null }, { state: 'failed', reason: 'exit 1' }] } as unknown as DeployItem);
