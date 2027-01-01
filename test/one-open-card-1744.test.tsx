@@ -319,7 +319,7 @@ describe('what a person writes in a card', () => {
  * here; that the browser makes it so is measured in the row.
  */
 describe('a card that is higher than its room', () => {
-    const room = { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 };
+    const room = { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0 };
     const column = () => q('[data-toast-column]')!;
     const card = () => q('[data-toast-corner]')!.querySelector<HTMLElement>(':scope > div')!;
     const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top) - room.at;
@@ -331,7 +331,7 @@ describe('a card that is higher than its room', () => {
     const byPerson = (to: number) => { act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); }); scrollTo(to); };
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
-        Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0 });
+        Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0 });
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
             const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
@@ -339,6 +339,7 @@ describe('a card that is higher than its room', () => {
             if (this.hasAttribute('data-toast-region')) return at(0, room.page);
             if (this.hasAttribute('data-toast-column')) return at(room.at, room.high);
             if (this.closest('[data-toast-corner]')) {
+                if (this.hasAttribute('data-test-below')) return at(cardTop + room.below, 20);
                 if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.at + room.high - room.foot), room.foot); }
                 return this.hasAttribute('data-read-end') ? at(cardTop, room.step) : at(cardTop, room.card);
             }
@@ -452,6 +453,20 @@ describe('a card that is higher than its room', () => {
         expect(top()).toBe(0);
         byPerson(-50); room.card = 520; drawnAgain();
         expect(top()).toBe(-60);
+    });
+    it('while the mouse is down on something, that stays under it, whatever is said above it meanwhile; else a press is lost', () => {
+        show([approval(1)]); later(); byPerson(-50);
+        const below = document.createElement('button'), at = () => Math.round(below.getBoundingClientRect().top), says = () => { room.card += 16; room.below += 16; drawnAgain(); };
+        below.setAttribute('data-test-below', ''); room.below = 400; card().appendChild(below);
+        const was = at();
+        act(() => { below.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+        says();
+        expect(at()).toBe(was);
+        // CONTROL: let go of, what is read stays where it is, and what is below gives way.
+        act(() => { window.dispatchEvent(new Event('pointerup')); });
+        const read = top();
+        says();
+        expect([top(), at()]).toEqual([read, was + 16]);
     });
     it('the window is made larger or smaller: what stood at the top edge still does, and no line of it is cut', () => {
         show([approval(1)]); later();
