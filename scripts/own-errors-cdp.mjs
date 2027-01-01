@@ -158,12 +158,7 @@ try {
     const whole = (read, to) => read !== null && read.text === `Genie’s update to ${to} was not installed.` && read.lines >= 1 && read.lines <= 2 && read.out === 0 && !read.over;
     const badge = () => page.evaluate(() => Number(document.querySelector('[data-deck-badge]')?.getAttribute('data-deck-badge') ?? 0));
     const opened = () => main.evaluate('globalThis.opened');
-    /** As a person does: a card whose words were all opened is read down before one of its buttons is pressed; until then they are held (Tynn #1744). */
-    const pressOn = async (id, option) => {
-        const on = `[data-notice-toast="${id}"] [data-action="card-read-on"]`;
-        for (let i = 0; i < 20 && await page.evaluate((sel) => document.querySelector(sel) !== null, on); i += 1) { await press(on); await sleep(150); }
-        await press(`[data-notice-toast="${id}"] [data-approval-option="${option}"]`);
-    };
+    const pressOn = (id, option) => press(`[data-notice-toast="${id}"] [data-approval-option="${option}"]`);
     const showAll = (id) => press(`[data-notice-toast="${id}"] [data-action="deck-expand"]`).catch((e) => console.log(`NOTE ${e.message}`));
     const one = (label, ms = 20_000) => until(label, async () => { const now = await drawn(); return now.length > 0 ? now : null; }, ms).catch(() => []);
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

@@ -1,5 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useReducer, useRef } from 'react';
+import { answersAtOnce } from '../../core/at-once.js';
 import { deckPreview, noticeClass, type DeckItem } from '../../core/deck.js';
 import { EMPTY_NOTICES, NOTICE_INFO_MS, noticeReducer, noticeView, type NoticeStackView } from '../../core/genie-notices.js';
 import { personText } from '../../core/person-text.js';
@@ -22,7 +23,7 @@ export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackVie
             {view.shown.map((item) => {
                 const action = noticeClass(item) === 'action';
                 return (
-                    <ToastFold key={item.id} id={item.id} needs={action} who={item.agentName} title={deckPreview(personText(item.title)).preview}>
+                    <ToastFold key={item.id} id={item.id} needs={action} atOnce={answersAtOnce(item)} who={item.agentName} title={deckPreview(personText(item.title)).preview}>
                     <div data-notice-toast={item.id} data-notice-class={action ? 'action' : 'info'}
                         className={`flex flex-col ${CARD_EDGE} bg-[var(--bg-1)] text-[13px] shadow-lg ${action ? 'after:border-[var(--warning)]/50' : 'after:border-[var(--border-1)]'}`}>
                         <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2 text-[11px] text-[var(--fg-3)]">
