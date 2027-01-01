@@ -152,9 +152,9 @@ describe('a computer without a host is told what it can do, and nothing that is 
         const { document, own } = load('setup');
         const page = own.genieSetup as Record<string, (r: unknown) => void>;
         page.opens!({ profile: 'client' });
-        expect(document.getElementById('first-sub')!.textContent).toBe('This computer has no host. Genie here works with your hosts on other computers.');
+        expect(document.getElementById('first-sub')!.textContent).toBe('This computer has no host. Genie is installed here without one.');
         page.ready!({ profile: 'client' });
-        expect(document.getElementById('ready-sub')!.textContent).toBe('When Genie opens, pick one of your hosts on other computers.');
+        expect(document.getElementById('ready-sub')!.textContent).toBe('This computer has no host, so no agents run on it.');
     });
 });
 
