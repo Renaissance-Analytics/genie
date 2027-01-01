@@ -1,5 +1,6 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useState } from 'react';
+import { useAlertHeld } from '../alert-held.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { personLine } from '../../core/person-text.js';
 import { limitStack } from '../../core/approval-toasts.js';
@@ -11,8 +12,8 @@ import { ToastFold } from '../toast-fold.js';
  * OS notification is only for when Genie is behind another app (App.tsx, core/alerts.ts alertDelivery).
  *
  * Since Tynn #730 it is drawn in the SAME column as the approval toasts (ToastColumn), above them, so the two never overlap,
- * with the same rule: three drawn, the rest "+N more", which expands. Newest nearest the corner. While a list of cards is opened under
- * them they stay at the top of what is seen of it, with the room of a card left under them (Tynn #1768).
+ * with the same rule: three drawn, the rest "+N more", which expands. Newest nearest the corner, and that one stays at
+ * the top of what is seen of the column while the cards under it are scrolled (Tynn #1768, alert-held.ts).
  */
 export interface AlertToast {
     readonly id: string;
@@ -32,14 +33,16 @@ export interface AlertToast {
     readonly stays?: true | undefined;
 }
 
-export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
-    const [expanded, setExpanded] = useState(false);
-    if (toasts.length === 0) return null;
+export function AlertToasts(props: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
+    return props.toasts.length === 0 ? null : <Alerts {...props} />;
+}
+function Alerts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
+    const [expanded, setExpanded] = useState(false), group = useAlertHeld();
     const { shown, more, expanded: open } = limitStack([...toasts].reverse(), expanded);
     return (
-        <div data-alert-toasts="" role="status" aria-live="polite" className="contents">
-            {shown.map((t) => (
-                <ToastFold key={t.id} id={t.id} needs={false} title={personLine(t.title)}>
+        <div ref={group} data-alert-toasts="" role="status" aria-live="polite" className="contents">
+            {shown.map((t, i) => (
+                <ToastFold key={t.id} id={t.id} needs={false} holds={i === 0} title={personLine(t.title)}>
                 <div data-alert-toast={t.id} className="flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">
                     <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-1.5 truncate font-medium"><WorkspaceSwatch color={t.color} /><span className="truncate">{personLine(t.title)}</span></p>

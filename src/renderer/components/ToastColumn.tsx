@@ -22,6 +22,7 @@ import { wholePixels } from '../toast-whole.js';
  * IT IS THE ONE THING THAT SCROLLS (Tynn #1744): no card has a height or a scroll of its own; the answers of the one it goes through stay at its
  * lower edge (CardFoot.tsx). Where those and the least that has to be read with them need more than half the height, it is as high as
  * that (`--toast-least`, read-down.ts), and it grows by the line of something more urgent, so that this covers nothing of the open card.
+ * By the newest of Genie's alerts as well, which stays there too (`--toast-alert`, alert-held.ts).
  *
  * The column itself takes no pointer events; each toast does, so the empty space around them still clicks through.
  */
@@ -39,7 +40,8 @@ export function ToastColumn({ children, leaveRoom = false, room = ROOMY }: { chi
         <div
             ref={column}
             data-toast-column=""
-            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${!half ? 'max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]' : `${(room.urgent?.size ?? 0) > 0 ? 'max-h-[round(down,max(50%,min(100%-9rem,50%+2.25rem)),var(--toast-px,1px))]' : 'max-h-[round(down,50%,var(--toast-px,1px))]'} min-h-[round(down,min(100%-9rem,var(--toast-least,0px)),var(--toast-px,1px))]`} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
+            {...(half ? { 'data-toast-half': '' } : {})}
+            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${!half ? 'max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]' : `${(room.urgent?.size ?? 0) > 0 ? 'max-h-[round(down,max(50%,min(100%-9rem,50%+2.25rem+var(--toast-alert,0px))),var(--toast-px,1px))]' : 'max-h-[round(down,calc(50%+var(--toast-alert,0px)),var(--toast-px,1px))]'} min-h-[round(down,min(100%-9rem,var(--toast-least,0px)),var(--toast-px,1px))]`} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
         >
             <ToastRoomContext.Provider value={room}>{children}</ToastRoomContext.Provider>
         </div>
