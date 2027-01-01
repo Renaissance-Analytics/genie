@@ -111,12 +111,22 @@ describe('the focus is seen, and what scrolls can be read by keyboard (#1777)', 
 });
 
 describe('the Updates window says what a host update does to the agents, the same in every line (#1777)', () => {
-    it('they pause briefly; no line says they keep working through it', () => {
-        const { document } = load('updates', UPDATES);
-        const list = document.getElementById('s-list')!;
+    const tool = (name: string, more = {}) => ({ tool: name, label: name, installed: '1', to: '2', tone: 'update-available', ...more });
+    it('they pause briefly for the host, and for their own program; no line says they keep working through it', () => {
+        const rows = [tool('claude-code'), tool('codex', { tone: 'security-update', advisory: 'A security fix' }), tool('composer')];
+        const { document } = load('updates', { ...UPDATES, tools: { host: true, rows } });
+        const list = document.getElementById('s-list')!, notes = (name: string) => [...document.querySelectorAll(`[data-tool="${name}"] .note, [data-tool="${name}"] .why`)].map((e) => e.textContent);
         expect(document.querySelector('[data-track="host"] .host-note')!.textContent).toBe('Includes a client update · agents pause briefly');
-        expect(list.textContent).toContain('Only the host pauses your agents, briefly.');
-        expect(list.textContent).not.toMatch(/keep working/);
+        expect(document.getElementById('list-lead')!.textContent).toBe('Each one updates on its own. Agents pause briefly for the host, Claude Code and Codex.');
+        expect(notes('claude-code')).toEqual(['Installed by your host · its agents pause briefly']);
+        expect(notes('codex')).toEqual(['A security fix', 'Installed by your host · its agents pause briefly']);
+        expect(notes('composer')).toEqual(['Installed by your host · no restart']);
+        expect(list.textContent).not.toMatch(/keep working|Only the host/);
+    });
+
+    it('a computer without a host: nothing here pauses an agent, and nothing is said of it', () => {
+        const { document } = load('updates', { ...UPDATES, tracks: [track('client'), track('browser')], tools: { host: false, rows: [] } });
+        expect(document.getElementById('list-lead')!.textContent).toBe('Each one updates on its own.');
     });
 });
 

@@ -100,6 +100,12 @@ const SHOTS = [
         { name: `went-back-newer-ready-${n}-agents`, width: 520, height: 640, open: false, went: 'newer', view: wentBack(n, true) },
         { name: `went-back-see-updates-${n}-agents`, width: 520, height: 569, open: false, went: 'dismissed', press: 'back-list', view: wentBack(n, false) },
     ]),
+    { name: 'updates-agents-own-programs', width: 520, height: 640, open: false, view: { ...VIEW, tools: { ...VIEW.tools, rows: [
+        { tool: 'claude-code', label: 'Claude Code', installed: '2.1.310', to: '2.1.358', tone: 'update-available' },
+        { tool: 'codex', label: 'Codex', installed: '0.167.0', to: '0.168.0', tone: 'security-update', advisory: 'A security fix' },
+        ...VIEW.tools.rows.slice(1),
+    ] } } },
+    { name: 'host-swapping-older-host', width: 520, height: 640, open: false, view: hostView('swapping', 3) },
     { name: 'launcher-first-all-ready', width: 520, height: 640, open: false, first: ['Update', 'Update', 'Update', 'Update', 'Update all'], view: firstView(false) },
     { name: 'launcher-first-updating', width: 520, height: 640, open: false, first: ['Updating…', 'Waiting…', 'Waiting…', 'Waiting…', 'Updating…'], view: firstView(true, { launcher: { step: 'updating' }, host: waits, client: waits, browser: waits }) },
     { name: 'launcher-first-kept', width: 520, height: 640, open: false, first: ['Retry', 'Waiting…', 'Updating…', 'Waiting…', 'Updating…'], why: KEPT, view: firstView(true, { launcher: { applyFailed: { why: KEPT, at: 1, build: '2026.12.19-1' } }, host: waits, client: { step: 'updating' }, browser: waits }) },
