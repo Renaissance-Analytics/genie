@@ -2472,8 +2472,6 @@ export class SessionHost {
         });
 
         entry.session = session;
-        // The run before it ended just now and its reason may still come: its line stands before this run's.
-        this.#running.get(record.id)?.session.writeFailure();
         this.#running.set(record.id, entry);
         this.#betweenStarts.delete(record.id);
         this.#lifecycle?.starting?.(record.id, entry.run, how.why ?? 'start');
