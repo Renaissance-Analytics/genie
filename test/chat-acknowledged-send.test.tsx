@@ -21,7 +21,7 @@ vi.mock('@particle-academy/react-fancy', async (original) => {
 });
 const flyout = await import('../src/renderer/components/ChatFlyout.js');
 const { ChatFlyout } = flyout;
-const { SendGrace, keepRefused } = await import('../src/core/send-grace.js');
+const { SendGrace } = await import('../src/core/send-grace.js');
 type ChatThread = import('../src/renderer/components/ChatFlyout.js').ChatThread;
 const chatSend = () => import('../src/core/chat-send.js');
 
@@ -79,16 +79,11 @@ async function settled(p: PromiseLike<unknown>): Promise<boolean> {
 
 describe('a failed send stays in the chat', () => {
     it('the host refuses (a file the provider cannot take): it stays with the reason, and the stored file is NOT released', async () => {
-        const { submit, k, calls, sends, said } = await composer(async () => ({ kind: 'failed', reason: 'Codex cannot take shot.png' }));
+        const { submit, calls, said } = await composer(async () => ({ kind: 'failed', reason: 'Codex cannot take shot.png' }));
         const result = submit('half-typed to lark', PICKED);
         expect(await result, 'the composer is empty: the message is in the chat').toBeUndefined();
         await vi.waitFor(() => expect(said()).toEqual([['half-typed to lark', 'refused', 'Codex cannot take shot.png']]));
         expect(calls.filter((c) => c[0] === 'release')).toEqual([]);
-        // The window goes: it is the kept draft again, files and all, which is what a restart comes back to.
-        k.change('a_lark', { v: 1, text: '', pills: [], attachments: [] });
-        expect(k.initial('a_lark')).toBeUndefined();
-        keepRefused(sends, k);
-        expect(k.initial('a_lark')?.text).toBe('half-typed to lark');
     });
 
     it('the send THROWS (an IPC error): it stays with the error’s words, never rejects silently', async () => {
@@ -103,6 +98,7 @@ describe('a failed send stays in the chat', () => {
         const html = renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error="Codex cannot take shot.png" />);
         expect(html).toContain('data-chat-send-error="a_lark"');
         expect(html).toContain('Not sent: Codex cannot take shot.png');
+        expect(html.match(/role="alert"/g), 'and is told it, once').toHaveLength(1);
         expect(renderToStaticMarkup(<flyout.ComposerSendError chat="a_lark" error={null} />)).toBe('');
     });
 });

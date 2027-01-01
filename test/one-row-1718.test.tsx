@@ -22,7 +22,7 @@ const ChatFlyout = Flyout as unknown as ComponentType<Record<string, unknown>>;
 const MobileAgent = Mobile as unknown as ComponentType<Record<string, unknown>>;
 
 type Row = Record<string, unknown> & { id: string; text: string };
-type Outcome = ChatSendOutcome | { kind: 'waiting'; reason: string };
+type Outcome = ChatSendOutcome;
 const TEXT = 'please look at the header';
 const agentRow = (n: number): Row => ({ id: `r${n}`, who: 'agent', from: 'atlas', text: `reply ${n}`, delivered: true, at: 1_000 * n });
 const mailRow = (n: number): Row => ({ id: `mail-${n}`, who: 'mail', from: 'wren → atlas', text: `mail ${n}`, delivered: true, at: 1_000 * n, mailId: `mail-${n}` });
@@ -120,6 +120,12 @@ describe('the chat: one row from the press to the end', () => {
         expect(mine()).toHaveLength(1);
         expect((over['sends'] as InstanceType<typeof SendGrace>).held('agent_a')).toEqual([]);
     });
+    it('what is sent says which machine its agent is on, so that it goes to no other', async () => {
+        over = { sends: new SendGrace(() => {}, { machine: 'relay:atlas' }) };
+        desktop.show();
+        await desktop.press();
+        expect(sent[0]![4]).toBe('relay:atlas');
+    });
     it('a command makes no message in the chat: its row goes when the host says it ran', async () => {
         desktop.show();
         await desktop.press('/compact');
@@ -177,7 +183,7 @@ describe('the list begins after the message', () => {
     });
 });
 
-describe('refused, or waiting', () => {
+describe('refused', () => {
     it('refused: it stays with the reason, and is sent again with the same words and the same id', async () => {
         desktop.show();
         await desktop.press();
@@ -214,13 +220,22 @@ describe('refused, or waiting', () => {
         expect(mine()).toHaveLength(1);
         expect(mine()[0]!.textContent).not.toContain('Not sent');
     });
-    it('waiting: it says what for', async () => {
+    it('the host wrote a prompt again under the same id: both rows are drawn, each with a key of its own, and the first stays the element it was', async () => {
+        const said = vi.spyOn(console, 'error').mockImplementation(() => {});
         desktop.show();
         await desktop.press();
-        await tell({ kind: 'waiting', reason: 'Genie is looking for updates' });
-        expect(mine()).toHaveLength(1);
-        expect(mine()[0]!.textContent).toContain('Waiting · Genie is looking for updates');
-        expect(mine()[0]!.textContent).not.toContain('Not sent');
+        await tell({ kind: 'sent' });
+        messages = [...messages, hostRow(3, desktop.id())];
+        desktop.show();
+        const element = mine()[0];
+        messages = [...messages, agentRow(4), hostRow(5, desktop.id())];
+        desktop.show();
+        messages = [...messages, agentRow(6)];
+        desktop.show();
+        expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r3', 'r5']);
+        expect(mine()[0]).toBe(element);
+        expect(said.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+        said.mockRestore();
     });
 });
 

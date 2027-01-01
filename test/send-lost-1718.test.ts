@@ -18,6 +18,13 @@ describe('what the window hears', () => {
         c.close();
         expect(await answer).toMatchObject({ ok: false, lost: true });
     });
+    it('the same for a message with a file: lost, not refused', async () => {
+        const f = await door(() => new Promise(() => {})), c = await f.client();
+        const answer = c.bridge.prompt('agent_a', 'hello', [{ name: 'plan.txt', type: 'text/plain', bytes: new TextEncoder().encode('made up') }], ID);
+        await vi.waitFor(() => expect(f.calls.some((x) => x.method === 'prompt')).toBe(true));
+        c.close();
+        expect(await answer).toMatchObject({ ok: false, lost: true });
+    });
     it('CONTROL: sent when the connection is gone already, it never left: refused, nothing lost', async () => {
         const f = await door(() => ({ ok: true })), c = await f.client();
         c.close();

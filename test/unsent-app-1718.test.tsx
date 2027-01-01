@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+import { act, forwardRef, useImperativeHandle } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentRow } from '../src/core/dashboard-view.js';
+import { formatRoute, parseRoute } from '../src/core/route.js';
+import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge } from '../src/renderer/bridge.js';
+import { registerAppIcons } from '../src/renderer/icons.js';
+import { useUnsent, type MachineSends } from '../src/renderer/use-unsent.js';
+
+/**
+ * TYPED TEXT IS NEVER LOST, IN THE WHOLE APP (Tynn #1718): the real App over a host that answers when it is told to. The page is taken away
+ * without a word and opened again, and its chat is looked at; what its agent did not take is sent under the id it was pressed with.
+ */
+const box = vi.hoisted(() => ({ submit: null as null | ((t: string, f: unknown[]) => unknown), draft: { v: 1, text: '', pills: [], attachments: [] } as unknown }));
+vi.mock('@particle-academy/react-fancy', async (original) => ({
+    ...(await original<typeof import('@particle-academy/react-fancy')>()),
+    PromptInput: forwardRef((props: Record<string, unknown>, ref) => {
+        box.submit = props['onSubmit'] as typeof box.submit;
+        useImperativeHandle(ref, () => ({ getDraft: () => box.draft, setDraft: (d: unknown) => { box.draft = d; }, focus: () => {} }));
+        return null;
+    }),
+}));
+const { App } = await import('../src/renderer/App.js');
+registerAppIcons();
+
+const AGENT = 'agent_atlas', TEXT = 'please look at the header';
+const row = { id: AGENT, name: 'atlas', provider: 'claude', workspaceId: 'ws_1', fidelity: 'declared', state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: [] } as unknown as AgentRow;
+const session = { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, startedAt: null };
+const quiet = <T extends object>(over: object = {}): T => new Proxy(over, {
+    get: (had, name) => name in had ? (had as Record<PropertyKey, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
+}) as T;
+type Answer = { ok: boolean; reason?: string; lost?: true };
+let prompts: Array<{ text: string; id: string | undefined; answer: (a: Answer) => Promise<void> }>, rows: unknown[], running: boolean;
+const host = (): GenieBridge => ({
+    snapshot: async () => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }], agents: [row] }), subscribe: () => () => {},
+    agentDetail: async () => ({ agent: { id: AGENT, name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: running ? session : null, rows, turns: 0, cost: null, refusal: null }) as unknown as AgentDetail,
+    subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: { ...NO_FEATURES, act: () => new Promise(() => {}) },
+    prompt: (_agent: string, text: string, _files: unknown, id?: string) => new Promise<Answer>((resolve) => { prompts.push({ text, id, answer: (a) => act(async () => { resolve(a); await new Promise((r) => setTimeout(r, 5)); }) }); }),
+}) as unknown as GenieBridge;
+
+let root: Root | null, page: HTMLDivElement;
+const wait = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+/** The page as it opens. */
+const load = async () => {
+    page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page);
+    await act(async () => { root!.render(<App bridge={host()} />); });
+    await wait();
+};
+/** And gone as a crash takes it: nothing of it is asked first. */
+const lose = async () => { page.remove(); const was = root!; root = null; gone.push(was); };
+const gone: Root[] = [];
+const mine = () => [...page.querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === TEXT);
+const press = async () => { await act(async () => { void box.submit!(TEXT, []); await new Promise((r) => setTimeout(r, 5)); }); };
+const click = async (of: ParentNode, action: string) => { await act(async () => { of.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click(); await new Promise((r) => setTimeout(r, 5)); }); };
+
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    window.localStorage.clear(); prompts = []; rows = []; running = true;
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://desk.example/#${formatRoute({ ...parseRoute('genie://dashboard'), chat: AGENT } as never)}`);
+});
+afterEach(() => { act(() => { root?.unmount(); for (const r of gone.splice(0)) r.unmount(); }); page.remove(); });
+
+describe('the page is loaded again in the middle', () => {
+    it('while it is sent: it stands in the chat, is not sent again by itself, and goes by the same id when the person says so', async () => {
+        await load();
+        await press();
+        expect(prompts).toHaveLength(1);
+        await lose();
+        await load();
+        expect(mine(), 'it stands in the chat').toHaveLength(1);
+        expect(mine()[0]!.textContent).toContain('Genie cannot tell whether it arrived');
+        expect((box.draft as { text: string }).text, 'never back in the box as new').toBe('');
+        expect(prompts, 'never sent twice').toHaveLength(1);
+        await click(mine()[0]!, 'send-again');
+        expect(prompts.map((p) => p.id)).toEqual([prompts[0]!.id, prompts[0]!.id]);
+        await prompts[1]!.answer({ ok: true });
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).not.toContain('cannot tell');
+    });
+    it('and the host had it: its row is the one', async () => {
+        await load();
+        await press();
+        rows = [{ seq: 1, at: 1_000, event: { kind: 'message', speaker: 'you', peerName: null, text: TEXT, sendId: prompts[0]!.id } }];
+        await lose();
+        await load();
+        await wait();
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).not.toContain('cannot tell');
+        expect(Object.keys(window.localStorage).filter((k) => k.startsWith('genie.unsent'))).toEqual([]);
+    });
+    it('CONTROL: one the host took is not there as unsent', async () => {
+        await load();
+        await press();
+        await prompts[0]!.answer({ ok: true });
+        await lose();
+        await load();
+        expect(mine()).toEqual([]);
+    });
+});
+
+describe('its agent does not run', () => {
+    it('kept over a reload, and its button sends it under the id it was pressed with; it stays in the chat until the host’s row is there', async () => {
+        await load();
+        await press();
+        await prompts[0]!.answer({ ok: false });
+        expect(mine()).toHaveLength(1);
+        await lose();
+        await load();
+        expect(mine(), 'kept').toHaveLength(1);
+        await click(page, 'send-all');
+        expect(prompts.map((p) => p.id)).toEqual([prompts[0]!.id, prompts[0]!.id]);
+        await prompts[1]!.answer({ ok: true });
+        expect(mine(), 'not gone in between').toHaveLength(1);
+        expect(mine()[0]!.textContent).toContain('Sent');
+    });
+});
+
+it('another machine’s agent of the same name: its messages are apart, and one held there does not go here', async () => {
+    let at: MachineSends | null = null;
+    const Shown = ({ machine }: { machine: string }) => { at = useUnsent(machine); return null; };
+    page = document.createElement('div'); document.body.appendChild(page); root = createRoot(page);
+    const show = (machine: string) => act(async () => { root!.render(<Shown machine={machine} />); });
+    await show('relay:one');
+    const one = at! as MachineSends;
+    await act(async () => { one.sends.send('genie', 'for one', { deliver: async () => ({ kind: 'failed', reason: 'no' }) }); });
+    await show('relay:two');
+    const two = at! as MachineSends;
+    expect(two.sends.held('genie')).toEqual([]);
+    await show('relay:one');
+    expect((at! as MachineSends).sends).toBe(one.sends);
+    expect(one.sends.held('genie').map((h) => h.machine)).toEqual(['relay:one']);
+});
