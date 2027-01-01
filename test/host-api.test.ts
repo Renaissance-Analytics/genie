@@ -220,6 +220,17 @@ describe('invoke', () => {
         expect(capabilityOf('agents.toolOutput' as never)).toBe('read');
     });
 
+    it('agents.gone (Tynn #1718): whether an agent was deleted for good, by the list that was read whole; a read, agent-scoped', async () => {
+        const f = fakes();
+        const api = buildHostApi({ ...f.deps, agentGone: (id: string) => id === 'agent_deleted' } as typeof f.deps);
+        expect(await api.invoke('agents.gone' as never, ['agent_deleted'])).toEqual({ ok: true, gone: true });
+        expect(await api.invoke('agents.gone' as never, ['agent_a'])).toEqual({ ok: true, gone: false });
+        expect(await api.invoke('agents.gone' as never, [7])).toMatchObject({ ok: false });
+        // A host that cannot tell says so: nothing is thrown away on that.
+        expect(await buildHostApi(f.deps).invoke('agents.gone' as never, ['agent_deleted'])).toMatchObject({ ok: false });
+        expect(capabilityOf('agents.gone' as never)).toBe('read');
+    });
+
     it('agents.attachment (Tynn #642): one image a thread kept, on demand, from the host; a read, agent-scoped; its arguments narrowed', async () => {
         const f = fakes();
         const asked: string[] = [];

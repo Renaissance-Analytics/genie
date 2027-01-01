@@ -143,6 +143,7 @@ const CALLS: Record<string, (id: string) => unknown[]> = {
     'agents.diagnose': (id) => [id],
     'agents.toolOutput': (id) => [id, 'call_1'],
     'agents.attachment': (id) => [id, 'att_1'],
+    'agents.gone': (id) => [id],
     'agents.olderMessages': (id) => [id, { before: 900 }],
     'agents.typing': (id) => [id, 'hello', 'window-pilot'],
 };
@@ -171,6 +172,14 @@ describe('they do what the window\'s do', () => {
         const fresh = new Registry(new Store(dir));
         await fresh.load({ name: 'alphar', healthy: true });
         expect(fresh.find(atlas.id)?.mode).toBe('automated');
+    });
+
+    it('whether an agent was deleted is asked of the list on the disk, and without it nobody is said to be', async () => {
+        const gone = (over: object, id = 'agent_deleted') => hostAloneApi(ports(engine(), over as never)).invoke('agents.gone', [id]);
+        expect(await gone({ agentGone: (id: string) => id === 'agent_deleted' })).toEqual({ ok: true, gone: true });
+        expect(await gone({ agentGone: (id: string) => id === 'agent_deleted' }, atlas.id)).toEqual({ ok: true, gone: false });
+        expect(await gone({})).toMatchObject({ ok: false });
+        expect(await readFile('src/main/genie-host.ts', 'utf8')).toContain('agentGone: (id) => hostRegistry.goneForGood(id),');
     });
 
     it('a setting that was changed tells the Pilot: the snapshot follows at once', async () => {

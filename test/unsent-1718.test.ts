@@ -235,6 +235,60 @@ describe('messages to one agent leave in the order they were pressed', () => {
     });
 });
 
+describe('taken back into a message box that is kept nowhere (a window on another computer, a phone)', () => {
+    const refused = async () => {
+        const p = page(portOf(disk()));
+        const { id } = p.sends.send('a', 'the words', { attachments: [FILE()], deliver: async () => ({ kind: 'failed', reason: 'the message is too long' }) });
+        await vi.waitFor(() => expect(p.sends.held()[0]!.stage).toBe('refused'));
+        await vi.waitFor(() => expect(readdirSync(join(home, 'unsent-messages'))).toHaveLength(1));
+        return { ...p, id };
+    };
+    it('it is out of the thread, and on the disk until the edited one is sent: the page loaded again has it, file and all', async () => {
+        const { sends, id } = await refused();
+        expect(sends.undo(id, () => 'box')?.text).toBe('the words');
+        expect(sends.held()).toEqual([]);
+        const next = await again();
+        expect(states(next.sends)).toEqual([['the words', 'refused', 'the message is too long', false]]);
+        expect(await next.sends.held()[0]!.attachments![0]!.file!.text()).toBe('made up');
+    });
+    it('so is one taken back in its five seconds, by Undo or Esc', async () => {
+        const { sends } = page(portOf(disk()));
+        sends.undo(sends.hold('a', 'one', { deliver: never }).id, () => 'box');
+        sends.hold('a', 'two', { deliver: never });
+        expect(sends.unsendLatest('a', () => 'box')?.text).toBe('two');
+        expect(states((await again()).sends)).toEqual([['one', 'refused', NOT_GONE, false], ['two', 'refused', NOT_GONE, false]]);
+    });
+    it('the edited one was sent, or the box was emptied: it is over, and another agent’s is not', async () => {
+        const { sends, id } = await refused();
+        sends.undo(id, () => 'box');
+        sends.undo(sends.hold('b', 'for another', { deliver: never }).id, () => 'box');
+        sends.boxDone('a');
+        expect(readdirSync(join(home, 'unsent-messages'))).toEqual([]);
+        expect(states((await again()).sends)).toEqual([['for another', 'refused', NOT_GONE, false]]);
+    });
+    it('the box itself is closed: it stands in the thread again', async () => {
+        const { sends, id } = await refused();
+        sends.undo(id, () => 'box');
+        sends.unbox();
+        expect(states(sends)).toEqual([['the words', 'refused', 'the message is too long', false]]);
+        expect(sends.sendNow(id)).toBe(true);
+    });
+});
+
+it('its agent was deleted: what was unsent to it goes with it, wherever it stands, and no other’s', async () => {
+    const { sends } = page(portOf(disk()));
+    sends.send('a', 'refused', { attachments: [FILE()], deliver: async () => ({ kind: 'failed', reason: 'no' }) });
+    sends.hold('a', 'waits', { deliver: never });
+    sends.undo(sends.hold('a', 'in the box', { deliver: never }).id, () => 'box');
+    sends.hold('b', 'another’s', { deliver: never });
+    await vi.waitFor(() => expect(readdirSync(join(home, 'unsent-messages'))).toHaveLength(1));
+    expect(sends.chats()).toEqual(['a', 'b']);
+    sends.forget('a');
+    expect(sends.chats()).toEqual(['b']);
+    expect(readdirSync(join(home, 'unsent-messages'))).toEqual([]);
+    expect((await again()).sends.held().map((h) => h.text)).toEqual(['another’s']);
+});
+
 it('what came from a file is read field by field: a state it does not know is one that may have gone', async () => {
     const raw = { id: 'x1', chat: 'a', text: 'kept words', state: 'later', draft: 7, files: [{ id: 3 }], seen: 'no' };
     const keep = new UnsentKeeper({ take: async () => [raw, null, { id: 'x2' }], save: () => {}, drop: () => {}, putFile: async () => null, readFile: async () => null } as UnsentPort, '');

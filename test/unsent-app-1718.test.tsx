@@ -13,11 +13,12 @@ import { useUnsent, type MachineSends } from '../src/renderer/use-unsent.js';
  * TYPED TEXT IS NEVER LOST, IN THE WHOLE APP (Tynn #1718): the real App over a host that answers when it is told to. The page is taken away
  * without a word and opened again, and its chat is looked at; what its agent did not take is sent under the id it was pressed with.
  */
-const box = vi.hoisted(() => ({ submit: null as null | ((t: string, f: unknown[]) => unknown), draft: { v: 1, text: '', pills: [], attachments: [] } as unknown }));
+const box = vi.hoisted(() => ({ submit: null as null | ((t: string, f: unknown[]) => unknown), change: null as null | ((d: unknown) => void), draft: { v: 1, text: '', pills: [], attachments: [] } as unknown }));
 vi.mock('@particle-academy/react-fancy', async (original) => ({
     ...(await original<typeof import('@particle-academy/react-fancy')>()),
     PromptInput: forwardRef((props: Record<string, unknown>, ref) => {
         box.submit = props['onSubmit'] as typeof box.submit;
+        box.change = (props['onDraftChange'] as typeof box.change | undefined) ?? null;
         useImperativeHandle(ref, () => ({ getDraft: () => box.draft, setDraft: (d: unknown) => { box.draft = d; }, focus: () => {} }));
         return null;
     }),
@@ -38,11 +39,12 @@ const quiet = <T extends object>(over: object = {}): T => new Proxy(over, {
     get: (had, name) => name in had ? (had as Record<PropertyKey, unknown>)[name] : typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
 }) as T;
 type Answer = { ok: boolean; reason?: string; lost?: true };
+let here: boolean, gone: () => Promise<unknown>, asked: string[];
 let prompts: Array<{ text: string; id: string | undefined; answer: (a: Answer) => Promise<void> }>, rows: unknown[], running: boolean;
 const host = (): GenieBridge => ({
-    snapshot: async () => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }], agents: [row] }), subscribe: () => () => {},
+    snapshot: async () => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }], agents: here ? [row] : [] }), subscribe: () => () => {},
     agentDetail: async () => ({ agent: { id: AGENT, name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: running ? session : null, rows, turns: 0, cost: null, refusal: null }) as unknown as AgentDetail,
-    subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: { ...NO_FEATURES, act: () => new Promise(() => {}) },
+    subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet({ gone: (id: string) => { asked.push(id); return gone(); } }), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, features: { ...NO_FEATURES, act: () => new Promise(() => {}) },
     prompt: (_agent: string, text: string, _files: unknown, id?: string) => new Promise<Answer>((resolve) => { prompts.push({ text, id, answer: (a) => act(async () => { resolve(a); await new Promise((r) => setTimeout(r, 5)); }) }); }),
 }) as unknown as GenieBridge;
 
@@ -55,18 +57,19 @@ const load = async () => {
     await wait();
 };
 /** And gone as a crash takes it: nothing of it is asked first. */
-const lose = async () => { page.remove(); const was = root!; root = null; gone.push(was); };
-const gone: Root[] = [];
+const lose = async () => { page.remove(); const was = root!; root = null; lost.push(was); };
+const lost: Root[] = [];
 const mine = () => [...page.querySelectorAll<HTMLElement>('[data-who="you"]')].filter((el) => el.querySelector('[data-chat-user-text]')?.textContent === TEXT);
 const press = async () => { await act(async () => { void box.submit!(TEXT, []); await new Promise((r) => setTimeout(r, 5)); }); };
 const click = async (of: ParentNode, action: string) => { await act(async () => { of.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click(); await new Promise((r) => setTimeout(r, 5)); }); };
 
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    window.localStorage.clear(); prompts = []; rows = []; running = true;
+    window.localStorage.clear(); prompts = []; rows = []; running = true; here = true; asked = []; gone = async () => ({ ok: true, gone: false });
+    box.draft = { v: 1, text: '', pills: [], attachments: [] };
     (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://desk.example/#${formatRoute({ ...parseRoute('genie://dashboard'), chat: AGENT } as never)}`);
 });
-afterEach(() => { act(() => { root?.unmount(); for (const r of gone.splice(0)) r.unmount(); }); page.remove(); });
+afterEach(() => { act(() => { root?.unmount(); for (const r of lost.splice(0)) r.unmount(); }); page.remove(); });
 
 describe('the page is loaded again in the middle', () => {
     it('while it is sent: it stands in the chat, is not sent again by itself, and goes by the same id when the person says so', async () => {
@@ -120,6 +123,61 @@ describe('its agent does not run', () => {
         await prompts[1]!.answer({ ok: true });
         expect(mine(), 'not gone in between').toHaveLength(1);
         expect(mine()[0]!.textContent).toContain('Sent');
+    });
+});
+
+const onDisk = () => Object.keys(window.localStorage).filter((k) => k.startsWith('genie.unsent'));
+const inBox = () => (box.draft as { text: string }).text;
+const pressRefused = async () => { await load(); await press(); await prompts[0]!.answer({ ok: false, reason: 'the message is too long' }); };
+
+describe('Edit, in a window that keeps no drafts', () => {
+    /** The page goes, its box with it. */
+    const reload = async () => { await lose(); box.draft = { v: 1, text: '', pills: [], attachments: [] }; await load(); };
+    it('loaded again before the edited one is sent: it stands in the chat again; sent, it is over', async () => {
+        await pressRefused();
+        await click(mine()[0]!, 'edit-send');
+        expect(inBox()).toBe(TEXT);
+        expect(mine(), 'in one place').toEqual([]);
+        await reload();
+        expect(mine()).toHaveLength(1);
+        expect(mine()[0]!.textContent).toContain('the message is too long');
+        expect(inBox()).toBe('');
+        await click(mine()[0]!, 'edit-send');
+        await act(async () => { void box.submit!('a shorter one', []); await new Promise((r) => setTimeout(r, 5)); });
+        await prompts[1]!.answer({ ok: true });
+        expect(onDisk()).toEqual([]);
+        await reload();
+        expect(mine()).toEqual([]);
+    });
+    it('the person empties the box: it is over', async () => {
+        await pressRefused();
+        await click(mine()[0]!, 'edit-send');
+        await act(async () => { box.change!({ v: 1, text: 'please', pills: [], attachments: [] }); });
+        expect(onDisk()).not.toEqual([]);
+        await act(async () => { box.change!({ v: 1, text: '', pills: [], attachments: [] }); });
+        expect(onDisk()).toEqual([]);
+    });
+});
+
+describe('its agent is not on the list any more', () => {
+    const openAgain = async () => { await pressRefused(); await lose(); here = false; await load(); };
+    it('deleted, as its own machine says: what was unsent to it goes', async () => {
+        gone = async () => ({ ok: true, gone: true });
+        await openAgain();
+        expect(asked).toEqual([AGENT]);
+        expect(onDisk()).toEqual([]);
+    });
+    it('not deleted (its workspace is hibernated), or its machine does not answer: nothing goes', async () => {
+        await openAgain();
+        expect(asked).toEqual([AGENT]);
+        expect(onDisk()).not.toEqual([]);
+        for (const answer of [async () => ({ ok: false, reason: 'unknown method' }), async () => { throw new Error('the connection closed'); }]) { gone = answer; await lose(); await load(); expect(onDisk()).not.toEqual([]); }
+    });
+    it('CONTROL: one on the list is not asked about', async () => {
+        gone = async () => ({ ok: true, gone: true });
+        await pressRefused();
+        expect(asked).toEqual([]);
+        expect(onDisk()).not.toEqual([]);
     });
 });
 

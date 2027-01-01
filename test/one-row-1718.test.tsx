@@ -277,7 +277,7 @@ describe('the phone page', () => {
     type Said = { id: string; at: number; event: Record<string, unknown> };
     let rows: Said[];
     const said = (n: number, text: string, more: Record<string, unknown> = {}): Said => ({ id: `r${n}`, at: 1_000 * n, event: { kind: 'message', speaker: 'agent', peerName: null, text, ...more } });
-    const show = () => act(() => root.render(<MobileAgent detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={onSend} onStart={() => {}} onResumeLimit={() => {}} {...over} />));
+    const show = (more: Record<string, unknown> = {}) => act(() => root.render(<MobileAgent {...more} detail={{ agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: up, rows, turns: 0, cost: null, refusal: null }} sending={false} onBack={() => {}} onSend={onSend} onStart={() => {}} onResumeLimit={() => {}} {...over} />));
     const press = async () => {
         act(() => { const el = box.querySelector<HTMLTextAreaElement>('textarea[name="text"]')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, TEXT); el.dispatchEvent(new Event('input', { bubbles: true })); });
         await act(async () => { box.querySelector('[data-mobile-composer]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 5)); });
@@ -295,6 +295,27 @@ describe('the phone page', () => {
         rows = [...rows, said(2, TEXT, { speaker: 'you', sendId: sent[0]![2] })];
         show();
         expect(mine().map((el) => el.dataset['chatMessage'])).toEqual(['r2']);
+    });
+    it('Edit: on this phone until the edited one is sent or the box is emptied; the page closed before that, it stands in the chat again', async () => {
+        const done: string[] = [], sends = new SendGrace(() => {}, { keep: { saved: () => {}, keptBack: () => {}, gone: (id: string) => { done.push(id); } } });
+        const field = () => box.querySelector<HTMLTextAreaElement>('textarea[name="text"]')!;
+        const type = (text: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), text); field().dispatchEvent(new Event('input', { bubbles: true })); });
+        const refuseAndEdit = async () => { await press(); await tell({ kind: 'failed', reason: 'no room there' }); await click('edit-send'); };
+        rows = [said(1, 'hello')];
+        show({ sends });
+        await refuseAndEdit();
+        expect(field().value).toBe(TEXT);
+        expect([mine(), done]).toEqual([[], []]);
+        act(() => root.render(null));
+        show({ sends });
+        expect(mine()[0]!.textContent).toContain('Not sent: no room there');
+        await click('edit-send');
+        type('');
+        expect([sends.chats(), done]).toEqual([[], [expect.any(String)]]);
+        await refuseAndEdit();
+        act(() => { box.querySelector('[data-mobile-composer]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+        expect(sends.held()).toHaveLength(1);
+        expect(done).toHaveLength(2);
     });
     it('refused: it stays with the reason, to be sent again', async () => {
         rows = [said(1, 'hello')];
