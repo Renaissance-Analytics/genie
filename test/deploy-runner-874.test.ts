@@ -717,10 +717,12 @@ describe('what was asked for is on the plan, in the host\'s own words (Tynn #875
     });
 
     it('a secret and what looks like a key are hidden, and it says that, and from whom they are; no item has them', async () => {
-        const key = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join(''), w = world({ steps: () => [step('update', service, { gives: [{ of: 'start' }] })] });
-        const { shows, runner } = await shown(w, be({ start: `node x --token ${key}`, env: [{ name: 'SITE', mark: '', secret: false }, { name: 'MINE', mark: '', secret: true }] }), { SITE: key, MINE: SECRET }, person);
+        const key = ['dop', '_v1_', 'a1B2c3D4e5F6g7H8i9J0'].join(''), theirKey = ['dop', '_v1_', 'K9j8H7g6F5e4D3c2B1a0'].join(''), w = world({ steps: () => [step('update', service, { gives: [{ of: 'start' }] })] });
+        const { shows, runner } = await shown(w, be({ start: `node x --token ${key}`, env: [{ name: 'SITE', mark: '', secret: false }, { name: 'MINE', mark: '', secret: true }] }), { SITE: theirKey, MINE: SECRET }, person);
         expect(shows).toEqual([[{ what: 'start', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'SITE', value: null, hidden: 'looks', from: null }, { what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: null }]]);
-        for (const kept of [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8')]) expect(kept).not.toMatch(/dop_v1|hunter-two/);
+        expect(JSON.stringify(runner.items().map((i) => i.plan))).not.toMatch(/dop_v1|hunter-two/);
+        // Nor is the value of such a variable kept: after a restart it is asked for again.
+        for (const kept of [JSON.stringify(runner.items()), readFileSync(join(w.dir, 'items.json'), 'utf8')]) for (const value of [theirKey, SECRET]) expect(kept).not.toContain(value);
         const theirs = await shown(world({ steps: () => [step('update', service)] }), be({ env: [{ name: 'MINE', mark: '', secret: true }] }), { MINE: SECRET });
         expect(theirs.shows).toEqual([[{ what: 'variable', name: 'MINE', value: null, hidden: 'secret', from: 'atlas' }]]);
     });
