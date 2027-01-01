@@ -85,6 +85,7 @@ describe('every tool needs a caller Genie knows', () => {
         councils: recorded<NonNullable<HostMcpPorts['councils']>>('councils'), compliance: recorded<NonNullable<HostMcpPorts['compliance']>>('compliance'), deploy: recorded<NonNullable<HostMcpPorts['deploy']>>('deploy'),
         hosting: recorded<NonNullable<HostMcpPorts['hosting']>>('hosting'), terminals: recorded<NonNullable<HostMcpPorts['terminals']>>('terminals'),
         issueWatch: recorded<NonNullable<HostMcpPorts['issueWatch']>>('issueWatch'), createAgent: recorded<NonNullable<HostMcpPorts['createAgent']>>('createAgent'),
+        agentMcp: recorded<NonNullable<HostMcpPorts['agentMcp']>>('agentMcp'),
     };
 
     it.each([[true], [false]])('with a window open (%s), each answers only a caller Genie knows', async (connected) => {

@@ -133,7 +133,7 @@ describe('Genie\'s own tools that act as the person are never granted', () => {
         // `playwright` too (Tynn #846): its install can wait on the person's approval.
         // `council` too (Tynn #865): a vote is a member agent's own.
         // `compliance` too (Tynn #512): it tells a repo's weak spots, and what it answers is marked as an agent's.
-        expect([...PERSON_ONLY_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentinbox', 'compliance', 'computerLoad', 'council', 'createAgent', 'deploy', 'flows', 'imDone', 'lists', 'mail', 'manageTerminals', 'pages', 'pin', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp', 'workspaceTabs'].sort());
+        expect([...PERSON_ONLY_TOOLS].sort()).toEqual(['ForceTheQuestion', 'agentMcp', 'agentinbox', 'compliance', 'computerLoad', 'council', 'createAgent', 'deploy', 'flows', 'imDone', 'lists', 'mail', 'manageTerminals', 'pages', 'pin', 'plan', 'playwright', 'processes', 'services', 'sites', 'thumbsUp', 'workspaceTabs'].sort());
         for (const id of PERSON_ONLY_TOOLS) {
             // `deploy` is in the catalog once Genie has a provider to deploy to (Tynn #875); before that an app that lists it is refused as well.
             if (id === 'deploy' && !DEPLOYS) expect(genie.get(id) ?? null).toBeNull();

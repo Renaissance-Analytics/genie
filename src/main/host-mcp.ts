@@ -52,6 +52,8 @@ export interface HostMcpPorts {
      * AGENT.md, its registry — genie-host.ts wires createThroughAddAgent). Absent = this host cannot, and the tool says so.
      */
     readonly createAgent?: import('./mcp-tools-agents.js').AgentToolsDeps['create'];
+    /** `agentMcp` (Tynn #1033): this host's sites, and the operations an agent's settings use. Absent = no such tool. */
+    readonly agentMcp?: import('./genie-tool-deps.js').GenieToolParts['agentMcp'];
     /** The agent the person already approved in Tynn (Tynn #1180). Absent = the person is asked in the Deck, always. */
     readonly approvedInTynn?: import('./mcp-tools-agents.js').AgentToolsDeps['approvedInTynn'];
     /** The host's own registry (P3.2): a workspace's path, its default agent, the address slugs. */
@@ -113,7 +115,7 @@ export interface HostMcpPorts {
     /** openFileForUser with no window: shown when the next window connects. */
     readonly openFileLater: (call: ForwardedToolCall) => void;
     /** A tool's moment for the window: a glow, a thumbs-up, an action signal. Dropped with no window. */
-    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
+    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string; forPerson?: true } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
     /** The agent's calls while forwarded to the window (shared with the stores' approval gate, genie#1360). */
     readonly forwardedCalls?: Map<string, import('./mcp-tools.js').McpCall>;
     /** Where the endpoint is remembered (`<genieHome>/mcp-endpoint.json`). */
@@ -216,6 +218,7 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.playwright ? { playwright: ports.playwright } : {}),
             ...(ports.councils ? { councils: ports.councils, log: ports.log } : {}),
             ...(ports.pins ? { pins: ports.pins } : {}),
+            ...(ports.agentMcp ? { agentMcp: ports.agentMcp, log: ports.log } : {}),
             ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
             ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),

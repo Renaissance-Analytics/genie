@@ -99,7 +99,7 @@ describe('what the host hands over for the tools', () => {
     };
     /** A host that has everything: none of it is used here. */
     const inert: unknown = new Proxy(() => inert, { get: (_of, key) => (typeof key === 'symbol' || key === 'then' ? undefined : inert) });
-    const EVERYTHING = ['processes', 'flows', 'playwright', 'councils', 'pins', 'compliance', 'deploy', 'computerLoad', 'openedBy', 'mail', 'issueWatch', 'securityNotices', 'crossStation', 'hosting', 'workspaceTrusted', 'workspaceTrustedNow', 'openInBrowser', 'serviceExec', 'terminals', 'terminalEnv'] as const satisfies ReadonlyArray<keyof HostMcpPorts>;
+    const EVERYTHING = ['processes', 'flows', 'playwright', 'councils', 'pins', 'compliance', 'deploy', 'computerLoad', 'openedBy', 'mail', 'issueWatch', 'securityNotices', 'crossStation', 'hosting', 'workspaceTrusted', 'workspaceTrustedNow', 'openInBrowser', 'serviceExec', 'terminals', 'terminalEnv', 'agentMcp'] as const satisfies ReadonlyArray<keyof HostMcpPorts>;
 
     it('each part of it is taken by the step between, and each part Genie’s own tools know of reaches them', async () => {
         await start(Object.fromEntries(EVERYTHING.map((name) => [name, inert])) as Partial<HostMcpPorts>);

@@ -1,8 +1,8 @@
 {
-  "$id": "https://raw.githubusercontent.com/Renaissance-Analytics/tynn.ai/main/contracts/workspace-ux/0.15.0/workspace-ux.json",
+  "$id": "https://raw.githubusercontent.com/Renaissance-Analytics/tynn.ai/main/contracts/workspace-ux/0.17.0/workspace-ux.json",
   "contract": "workspace-ux",
-  "version": "0.15.0",
-  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.15.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.15.0 is the pull board (the PM cutover's web UI, Tynn #1054): the board is one per repository, by Slice state, with WIP counters and Pull next; a card moves only by a verb, and the action ids are the verbs (slice.run, release.activate, task.submit) on paths named for the model (/slices/…, /releases/…). The old board's page, levels, drag and status transitions are gone, and so are the two old surfaces beside it; issues are triaged with a link back instead of copied; the rule settings left the Details page for the Rules page. 0.14.0 was the rename and nothing else. It also names the Spike page (Tynn #936): Spike groups and their measured results, read and decided through the PM routes; a memo is signed on tynn.ai only. It also names the Rules page (Tynn #935): the owner reads and edits the rules and decides agents' proposals through the PM routes.",
+  "version": "0.17.0",
+  "about": "The workspace UX tynn.ai and Genie both offer, surface by surface: what a person can DO there, what STATES they see, and the API each action uses. tynn.ai, Genie and genie-cloud each declare against it, and each repo's checks fail when its code and this file disagree. Canonical in Renaissance-Analytics/tynn.ai at contracts/workspace-ux/0.17.0/workspace-ux.json, published on main and never rewritten (genie#1295). Genie and genie-cloud carry a byte-identical copy beside a pin that records the version and sha256 of these bytes. Version 0.17.0 takes is_ops_project out of the Details write (Tynn #1390): which other projects the agents of a project may also work in is said on tynn.ai, under Agents in the project's Details, by adding and removing them. A client that still sends it is not refused; the field is ignored and the rest of the save is stored (write.ignored). Nothing else changes. 0.16.0 was the Home's Details with new_work and invitations, sacred_agent_name ignored in the write, and the web's doors for a move to another release.",
   "placeholders": {
     "{P}": "the web project prefix: /u/{user}/{project} or /o/{organization}/{project}",
     "{projectId}": "the Tynn project's id (the workspace's project.json tynn.projectId)"
@@ -443,10 +443,26 @@
         },
         {
           "id": "slice.move",
+          "web": "POST slices.move",
           "api": {
             "method": "POST",
             "path": "/slices/{sliceId}/move"
           }
+        },
+        {
+          "id": "slice.releases",
+          "web": "GET slices.releases",
+          "api": null
+        },
+        {
+          "id": "release.slices",
+          "web": "GET releases.slices",
+          "api": null
+        },
+        {
+          "id": "release.slices.move",
+          "web": "POST releases.slices.move",
+          "api": null
         },
         {
           "id": "slice.claim",
@@ -1322,7 +1338,9 @@
           "ai_guidance",
           "knowledge",
           "repositories",
+          "new_work",
           "members",
+          "invitations",
           "agents",
           "workflow",
           "approvals",
@@ -1349,9 +1367,11 @@
             "auto_version_number",
             "versioning_pattern",
             "max_active_releases",
-            "is_ops_project",
-            "is_gapp",
-            "sacred_agent_name"
+            "is_gapp"
+          ],
+          "ignored": [
+            "sacred_agent_name",
+            "is_ops_project"
           ],
           "answer": "the Home, section details, as it now stands"
         },
@@ -1425,6 +1445,32 @@
             "rules_url",
             "can_open_rules"
           ],
+          "newWork": [
+            "can_change",
+            "on",
+            "originals",
+            "every_repository",
+            "repositories",
+            "problem"
+          ],
+          "newWorkRepository": [
+            "slug",
+            "left_out",
+            "original",
+            "original_left_out"
+          ],
+          "newWorkProblem": [
+            "text",
+            "action"
+          ],
+          "invitation": [
+            "id",
+            "email",
+            "role",
+            "state",
+            "at",
+            "can_send_again"
+          ],
           "agent": [
             "id",
             "name",
@@ -1449,6 +1495,8 @@
             "can_open_rules"
           ]
         },
+        "newWork": "Null for whoever may not edit, and for a project with no repository on GitHub. It is changed on tynn.ai only: this version has no door for it.",
+        "invitations": "Empty for whoever may not edit. state is waiting, ended or cancelled, and at is when it ends, ended or was cancelled. Never a link: it goes to the person's email only.",
         "rules": "The approval, claim, signing, review and WIP rules are not on the Home: details.workflow, each repository row and each agent row carry rules_url, and whether the person may open it (can_open_rules, can_manage_rules)."
       },
       "states": [

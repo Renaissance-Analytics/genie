@@ -152,7 +152,11 @@ describe('the options handed to the provider’s driver', () => {
 
     it('the session host asks the registry for the workspace’s default before each launch', () => {
         const host = src('src/main/session-host.ts');
-        expect(host.match(/workspaceMcpOff: this\.#workspaceMcpOffFor\?\.\(record\) \?\? \[\]/g) ?? []).toHaveLength(2);
+        // Read in one place, `offNow`: a prepared start asks it right before its launch, a direct one as it launches (Tynn #1033).
+        expect(host.match(/const offNow = \(\)[^\n]*const workspaceMcpOff = this\.#workspaceMcpOffFor\?\.\(record\) \?\? \[\]; return \{ workspaceMcpOff, /g) ?? []).toHaveLength(1);
+        expect(host).toMatch(/const handedOver = \([^\n]*\{ workspaceMcpOff, off \} = offNow\(\)\)/);
+        expect(host.match(/#driverFor\(record, cwd, record\.threadId, \{[^\n]*\.\.\.handedOver\((?:prepared, last|mcpServers)\)/g) ?? []).toHaveLength(2);
+        expect(host).toMatch(/const last = offNow\(\), prepared = [^\n]*\n\s*const factory = this\.#driverFor\(/);
         expect(host.match(/mcpPolicyOptions\(record, extras\?\.mcpServers \?\? \[\], extras\?\.workspaceMcpOff \?\? \[\](?:\)|, extras\?\.mcpHeldOff \?\? \[\]\))/g) ?? []).toHaveLength(2);
         expect(src('src/main/genie-host.ts')).toMatch(/workspaceMcpOffFor: \(record\) => hostRegistry\.workspaceMcpOff\(record\.workspaceId\)/);
     });

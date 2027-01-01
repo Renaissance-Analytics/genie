@@ -1,5 +1,5 @@
 import { isApprovalToast, limitStack, TOAST_LIMIT } from './approval-toasts.js';
-import { deckBand, noticeClass, type DeckItem } from './deck.js';
+import { deckBand, noticeClass, ranOut, type DeckItem } from './deck.js';
 import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
 
 /**
@@ -20,7 +20,8 @@ import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
  *     no row is left behind). It never counts as waiting.
  * - ORDER: action first, then the Deck's own rank. Three drawn, the rest "+N more" (`limitStack`, the column's one rule).
  * - DO NOT DISTURB: nothing pops. An ACTION arrival is held behind "+N more" — still counted, one click away; an INFO
- *   arrival waits, not drawn and not counted, until Do Not Disturb goes off; only then does its time start (Tynn #1342).
+ *   arrival waits, not drawn and not counted. When it goes off, both are drawn as if they had just come (Tynn #1768), and only
+ *   then does an INFO one's time start (Tynn #1342).
  */
 
 /** How long an INFO notice is drawn before the window puts it away. */
@@ -37,7 +38,7 @@ export function dismissedByTime(item: DeckItem): boolean {
 export interface NoticeState {
     /** Every notice id seen so far, so an arrival is told from one that was already there. */
     readonly seen: readonly string[];
-    /** ACTION arrivals while Do Not Disturb was on: behind "+N more", not drawn as cards. */
+    /** ACTION arrivals while Do Not Disturb is on: until it goes off, behind "+N more", not drawn as cards. */
     readonly held: readonly string[];
     /** INFO arrivals while Do Not Disturb is on: not drawn and not counted until it goes off, so their time has not started. */
     readonly waiting: readonly string[];
@@ -75,7 +76,7 @@ export function noticeReducer(state: NoticeState, event: NoticeEvent): NoticeSta
             const ids = list.map((i) => i.id);
             const present = new Set(ids);
             const arrivals = list.filter((i) => !state.seen.includes(i.id));
-            const held = [...state.held.filter((id) => present.has(id)), ...(event.dnd ? arrivals.filter((i) => noticeClass(i) === 'action').map((i) => i.id) : [])];
+            const held = event.dnd ? [...state.held.filter((id) => present.has(id)), ...arrivals.filter((i) => noticeClass(i) === 'action').map((i) => i.id)] : [];
             const waiting = event.dnd ? [...state.waiting.filter((id) => present.has(id)), ...arrivals.filter((i) => noticeClass(i) === 'info').map((i) => i.id)] : [];
             const expired = state.expired.filter((id) => present.has(id));
             const next: NoticeState = { seen: ids, held, waiting, expired, expanded: state.expanded };
@@ -99,7 +100,7 @@ export interface NoticeStackView {
     /** How many live notices there are in all. */
     readonly total: number;
     readonly expanded: boolean;
-    /** The INFO cards drawn now: the ones the window times out. */
+    /** The INFO cards drawn now: the ones the window times out. Not a request that ran out: that stays until it is dismissed. */
     readonly timed: readonly string[];
 }
 
@@ -113,6 +114,6 @@ export function noticeView(state: NoticeState, items: readonly DeckItem[], onBoa
         more: live.length - shown.length,
         total: live.length,
         expanded,
-        timed: shown.filter((i) => noticeClass(i) === 'info').map((i) => i.id),
+        timed: shown.filter((i) => noticeClass(i) === 'info' && !ranOut(i)).map((i) => i.id),
     };
 }

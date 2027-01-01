@@ -1,5 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ApprovalHoldContext } from './approval-hold.js';
+import { heldIn } from './alert-held.js';
 import type { CardRead } from './card-read.js';
 
 /** What of a card stands in view, measured from its top. */
@@ -57,23 +58,26 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         const read = () => {
             const at = box.getBoundingClientRect(), foot = answers(), footed = foot?.getBoundingClientRect(), high = footed?.height ?? 0;
             const end = box.querySelector(READ_END), need = end ? end.getBoundingClientRect().bottom - at.top : at.height - high;
-            const c = column.getBoundingClientRect(), urgent = Math.max(0, ...[...column.querySelectorAll('[data-urgent]')].map((line) => line.getBoundingClientRect().height));
-            return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + urgent, urgent, reads: end ? need : Math.min(need, TEXT_AT_LEAST) };
+            const c = column.getBoundingClientRect(), urgent = Math.max(0, ...[...column.querySelectorAll('[data-urgent]')].map((line) => line.getBoundingClientRect().height)), alert = heldIn(column), over = urgent + alert;
+            return { at, foot, footTop: footed?.top ?? at.bottom, high, need, c, edge: c.top + over, urgent, alert, over, reads: end ? need : Math.min(need, TEXT_AT_LEAST) };
         };
         const look = (): void => {
             let now = read();
             // The column may be as high as that takes, and the answers stay at its edge where there is so much room (ToastColumn.tsx).
             const page = column.parentElement?.getBoundingClientRect().height ?? 0, room = page > 0 ? Math.max(page - KEPT_FREE, page / 2) : Infinity;
-            const least = `${Math.ceil(now.high + now.reads + now.urgent)}px`, flows = now.foot !== null && now.high + Math.min(now.reads, TEXT_BESIDE_LINES) + now.urgent > room;
+            const least = `${Math.ceil(now.high + now.reads + now.over)}px`, flows = now.foot !== null && now.high + Math.min(now.reads, TEXT_BESIDE_LINES) + now.urgent > room;
             if (column.style.getPropertyValue('--toast-least') !== least) column.style.setProperty('--toast-least', least);
             box.toggleAttribute('data-foot-flows', flows);
             const pad = flows ? '' : `${Math.ceil(now.high)}px`;
             // A field that is reached with the keyboard is not left under the answers.
             if (column.style.scrollPaddingBottom !== pad) column.style.scrollPaddingBottom = pad;
+            // Nor under what stays at the top edge.
+            const over = now.alert > 0 ? `${now.alert}px` : '';
+            if (column.style.scrollPaddingTop !== over) column.style.scrollPaddingTop = over;
             now = read();
             const rises = last === null || Math.abs(last.high - now.at.height) > 0.5 || Math.abs(last.room - now.c.height) > 0.5;
             if (rises && now.at.height > now.c.bottom - now.edge) {
-                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.urgent, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
+                lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.over, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
                 const moved = down?.el.isConnected && box.contains(down.el) ? down.el.getBoundingClientRect().top - down.top : null;
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
                 const to = byHand ? now.edge + Math.min(last?.from ?? 0, 0) : now.edge + lines;
@@ -121,6 +125,7 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             for (const name of LET_GO) window.removeEventListener(name, letGo, true);
             column.style.removeProperty('--toast-least');
             column.style.scrollPaddingBottom = '';
+            column.style.scrollPaddingTop = '';
         };
     }, [card, up]);
     const onward = useCallback(() => { const column = card.current?.closest('[data-toast-column]'); if (column) column.scrollTop += Math.max(24, view.current() - 24); }, [card]);

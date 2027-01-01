@@ -6,6 +6,7 @@ import { noticeClass, urgency, type DeckItem } from '../core/deck.js';
 import { RestsContext, useComesUp } from './approval-hold.js';
 import { typedInside, typingLost } from './lost-typing.js';
 import { CardReadContext } from './card-read.js';
+import { heldIn } from './alert-held.js';
 import { useReadDown } from './read-down.js';
 import { ShownContext, useShown } from './kept-tabs.js';
 
@@ -94,7 +95,7 @@ export function useToastRoom(ids: readonly string[], waits: readonly string[], [
 }
 
 /** One card of the column, or its line. `title` is what the line says, `who` the agent it is from, said before it unless it begins with it; `needs` that it waits for the person: then it is one of those of which one is open. */
-export function ToastFold({ id, title, who = null, needs = false, atOnce = false, children }: { id: string; title: string; who?: string | null | undefined; needs?: boolean; /** Its answers never wait for it to be read (core/at-once.ts). */ atOnce?: boolean; children: ReactNode }) {
+export function ToastFold({ id, title, who = null, needs = false, holds = false, atOnce = false, children }: { id: string; title: string; who?: string | null | undefined; needs?: boolean; /** It stays at the top edge where the column has the room (alert-held.ts). */ holds?: boolean; /** Its answers never wait for it to be read (core/at-once.ts). */ atOnce?: boolean; children: ReactNode }) {
     const room = useContext(ToastRoomContext), { tight, open, onOpen, asked } = room;
     const shown = useShown();
     const folds = tight || needs, folded = folds && open !== null && open !== cardOf(id), urgent = folded && room.urgent?.has(cardOf(id)) === true, comesUp = useComesUp(shown && !folded);
@@ -110,7 +111,7 @@ export function ToastFold({ id, title, who = null, needs = false, atOnce = false
         asked.current = null;
         const at = card.current?.getBoundingClientRect(), column = card.current?.closest('[data-toast-column]')?.getBoundingClientRect();
         if (at && column && at.height > 0) {
-            const line = Math.max(0, ...[...card.current!.closest('[data-toast-column]')!.querySelectorAll('[data-urgent]')].map((el) => el.getBoundingClientRect().height)), from = column.top + line;
+            const line = Math.max(0, ...[...card.current!.closest('[data-toast-column]')!.querySelectorAll('[data-urgent]')].map((el) => el.getBoundingClientRect().height)), from = column.top + line + heldIn(card.current!.closest<HTMLElement>('[data-toast-column]')!);
             // One higher than its room was put at its top already (read-down.ts); one that fits is to be seen whole.
             if (at.height > column.bottom - from ? at.top >= column.top && at.top < column.bottom : at.top >= from - 1 && at.bottom <= column.bottom + 1) return;
         }
@@ -130,7 +131,7 @@ export function ToastFold({ id, title, who = null, needs = false, atOnce = false
     }, [folded]);
     return (
         // The open one lies in the corner, what is more urgent right above it, then the other lines. The order is the column's (ToastColumn).
-        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-corner': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? `${stays ? 'sticky top-0 z-10 ' : ''}-order-1` : ''}`}>
+        <div data-toast-fold={folded ? 'line' : 'card'} data-toast-id={id} {...(folds && !folded ? { 'data-toast-corner': '' } : {})} {...(holds && !(folds && !folded) ? { 'data-toast-holds': '' } : {})} className={`pointer-events-auto shrink-0 ${folds && !folded ? '-order-2' : urgent ? `${stays ? 'sticky top-[var(--toast-alert,0px)] z-10 ' : ''}-order-1` : holds ? '[[data-alert-held]_&]:sticky [[data-alert-held]_&]:top-0 [[data-alert-held]_&]:z-10' : ''}`}>
             {folded ? (
                 <Button type="button" size="xs" labelClassName="contents" data-toast-line={id} {...(urgent ? { 'data-urgent': '' } : {})} aria-expanded={false} title={whose === null ? title : `${whose}: ${title}`} onClick={() => { pressed.current = true; onOpen(id); }}
                     className={`flex h-7 w-full items-center justify-start gap-1.5 rounded-lg border px-3 text-left text-[12px] shadow-lg ${!stays && (room.urgent?.size ?? 0) > 0 ? 'scroll-mt-9' : ''} ${urgent ? 'border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] font-semibold dark:border-[var(--warning)] dark:bg-[color-mix(in_srgb,var(--warning)_22%,var(--bg-1))] hover:border-[var(--warning)] hover:bg-[color-mix(in_srgb,var(--warning)_30%,var(--bg-1))] dark:hover:bg-[color-mix(in_srgb,var(--warning)_30%,var(--bg-1))]' : 'bg-[var(--bg-1)]'} ${urgent ? '' : needs ? 'border-[var(--warning)]/40' : 'border-[var(--border-1)]'}`}>

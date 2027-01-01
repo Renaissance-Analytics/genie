@@ -323,7 +323,7 @@ describe('what a person writes in a card', () => {
  * here; that the browser makes it so is measured in the row.
  */
 describe('a card that is higher than its room', () => {
-    const room = { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0 };
+    const room = { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0, alert: 0 };
     const column = () => q('[data-toast-column]')!;
     const card = () => q('[data-toast-corner]')!.querySelector<HTMLElement>(':scope > div')!;
     const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top) - room.at;
@@ -337,7 +337,7 @@ describe('a card that is higher than its room', () => {
     const pressOn = (el: Element) => act(() => { for (const name of ['pointerdown', 'pointerup']) el.dispatchEvent(new Event(name, { bubbles: true })); });
     const drawnAgain = () => act(() => { for (const tell of [...watching]) tell(); });
     beforeEach(() => {
-        Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0 });
+        Object.assign(room, { at: 0, high: 389, card: 499, foot: 60, line: 0, page: 0, step: 0, below: 0, alert: 0 });
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
             const at = (y: number, height: number) => ({ x: 0, y, left: 0, right: 300, width: 300, top: y, bottom: y + height, height, toJSON: () => null }) as DOMRect;
@@ -349,7 +349,8 @@ describe('a card that is higher than its room', () => {
                 if (this.closest('[data-card-foot]')) { const own = cardTop + room.card - room.foot; return at(card().hasAttribute('data-foot-flows') ? own : Math.min(own, room.at + room.high - room.foot), room.foot); }
                 return this.hasAttribute('data-read-end') ? at(cardTop, room.step) : at(cardTop, room.card);
             }
-            // It stays at the top edge while the card behind it is scrolled.
+            // They stay at the top edge while the card behind them is scrolled.
+            if (this.hasAttribute('data-toast-holds')) return at(room.at, room.alert);
             if (this.hasAttribute('data-urgent')) return at(room.at, room.line);
             return at(0, 0);
         });
@@ -591,6 +592,50 @@ describe('a card that is higher than its room', () => {
         more(); openLine('appr_2');
         const line = q('[data-urgent]')!;
         expect([line.closest('[data-toast-fold]')!.classList.contains('sticky'), top()]).toEqual([true, 28]);
+    });
+    // What Genie says beside a card that waits is not pushed out of view by it, however the column is scrolled (Tynn #1768).
+    const told = (id: string): AlertToast => ({ id, title: `atlas broke ${id}`, body: 'Codex is not installed' });
+    const held = () => [column().hasAttribute('data-alert-held'), column().style.getPropertyValue('--toast-alert')];
+    it('of Genie’s alerts the newest stays at the top edge, above a line of something more urgent, and a card opens below both', () => {
+        Object.assign(room, { page: 900, line: 28, alert: 90, high: 584 });
+        show([approval(1), approval(2), approval(5, { priority: 'urgent' })], { alerts: [told('t1'), told('t2')] });
+        more(); openLine('appr_2');
+        expect([held(), top()]).toEqual([[true, '98px'], 126]);
+        expect(all('[data-toast-holds]').map((e) => e.getAttribute('data-toast-id'))).toEqual(['t2']);
+        expect(q('[data-toast-holds]')!.className).toContain('[[data-alert-held]_&]:sticky');
+        expect(q('[data-urgent]')!.closest('[data-toast-fold]')!.className).toContain('sticky top-[var(--toast-alert,0px)]');
+        // The keyboard brings nothing under it.
+        expect(column().style.scrollPaddingTop).toBe('98px');
+    });
+    it('what lies under that alert was not in view', () => {
+        Object.assign(room, { page: 900, alert: 90, high: 487, card: 1000 });
+        show([approval(1)], { alerts: [told('t1')] }); later();
+        // Scrolled on so far that the lines after those read lie under the alert: they were jumped over.
+        for (const to of [-271, 0]) byPerson(to);
+        expect(allow()).toBe(true);
+        // CONTROL: 20 px less far none is.
+        for (const to of [-513, -291, -100, 0]) byPerson(to);
+        expect(allow()).toBe(false);
+    });
+    it('it comes and goes, and nothing moves: the column is higher by as much, at its top', () => {
+        Object.assign(room, { page: 900, card: 1000 });
+        show([approval(1)]); later(); byPerson(-300);
+        const was = [column().scrollTop, foot(), allow()];
+        Object.assign(room, { alert: 90, at: -98, high: 487 });
+        show([approval(1)], { alerts: [told('t1')] }); drawnAgain();
+        expect([held()[0], column().scrollTop, foot(), allow()]).toEqual([true, ...was]);
+        expect(column().className).toContain('50%+var(--toast-alert,0px)');
+        Object.assign(room, { alert: 0, at: 0, high: 389 });
+        show([approval(1)]); drawnAgain();
+        expect([held(), column().scrollTop, foot(), allow()]).toEqual([[false, ''], ...was]);
+    });
+    it('in a window that has no room to be higher it scrolls with the rest and covers nothing', () => {
+        Object.assign(room, { page: 540, alert: 90 });
+        show([approval(1)], { alerts: [told('t1')] }); drawnAgain();
+        expect([held(), top()]).toEqual([[false, ''], 0]);
+        // CONTROL: one with room.
+        room.page = 560; drawnAgain();
+        expect(held()).toEqual([true, '98px']);
     });
     it('the column is as high as the answers with the least of the text need, also where half the page is less', () => {
         show([approval(1)]); drawnAgain();

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { OS_AGENT_NAME } from './os-agent.js';
+import type { AppMcpEntry } from './app-mcp.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 import type { IssueWatchSetting } from './issue-watch.js';
 import type { CarryOver } from './carry-over.js';
@@ -145,6 +146,10 @@ export interface AgentRecord {
     readonly mcpOn?: readonly string[];
     /** Every MCP server one of its sessions reported, by name: what its Settings can list while it is not running. */
     readonly mcpSeen?: readonly string[];
+    /** The MCP servers of its workspace's apps that it is given (Tynn #1033, core/app-mcp.ts). Absent = none. */
+    readonly appMcp?: readonly AppMcpEntry[];
+    /** The agent that asked for this one (createAgent, Tynn #1033). Absent = the person made it, or it is from before this was kept. */
+    readonly createdBy?: string;
     /** The entries of Codex's files its last start went without (Tynn #1246, core/codex-not-used.ts). Absent = none. */
     readonly mcpLeftOut?: readonly McpLeftOut[];
     /**

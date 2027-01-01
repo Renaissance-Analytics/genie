@@ -556,6 +556,36 @@ try {
         for (; presses < 40 && (await held()).ok; presses += 1) { await press('[data-approval-toast] [data-action="card-read-on"]'); await sleep(200); }
         const readDown = await held();
         check('held-until-read', unread.ok === true && unread.more && presses > 1 && readDown.ok === false, 'the answers are held until the long command was read down to its end', { unread, readDown, presses });
+        // WHAT GENIE SAYS BESIDE IT STAYS IN VIEW (Tynn #1768), however the column is scrolled, and covers and moves nothing (Tynn #1744).
+        const was = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        const beside = () => page.evaluate(() => {
+            const px = (n) => Math.round(n * 10) / 10, c = document.querySelector('[data-toast-column]'), b = c.getBoundingClientRect(), card = document.querySelector('[data-toast-corner]').getBoundingClientRect(), foot = document.querySelector('[data-toast-corner] [data-card-foot]').getBoundingClientRect();
+            const said = c.querySelector('[data-toast-holds]'), at = said?.getBoundingClientRect(), hit = at ? document.elementFromPoint(at.left + 30, at.top + at.height / 2) : null;
+            return { held: c.hasAttribute('data-alert-held'), columnTop: px(b.top), page: px(c.parentElement.getBoundingClientRect().height), scroll: px(c.scrollTop), ends: c.scrollTop >= -1, cardTop: px(card.top), footTop: px(foot.top), inner: [...c.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).length, said: at ? { top: px(at.top), bottom: px(at.bottom), whole: at.top >= b.top - 1 && at.bottom <= b.bottom + 1 && said.contains(hit) } : null };
+        });
+        const tells = (n) => page.evaluate((i) => { window.genieAlertProbe({ kind: 'broken', workspace: 'sample', agent: `helper-${i}`, agentId: null, detail: 'Codex is not installed on this computer' }); return true; }, n);
+        await size(1440, 900);
+        const inCard = await page.evaluate(() => { const b = document.querySelector('[data-toast-corner]').getBoundingClientRect(), c = document.querySelector('[data-toast-column]').getBoundingClientRect(); return { x: c.left + 120, y: Math.max(b.top, c.top) + 60 }; });
+        await wheel(inCard, -2_000);
+        const without = await beside(); await tells(1); await tells(2);
+        await until('what Genie says', () => page.evaluate(() => document.querySelectorAll('[data-alert-toast]').length === 2)); await sleep(500);
+        const told = await beside();
+        check('an-alert-moves-nothing', without.said === null && told.held && told.said?.whole && told.scroll === without.scroll && told.cardTop === without.cardTop && told.footTop === without.footTop && told.columnTop < without.columnTop && told.inner === 0, 'two alerts come in: the column is higher at its top, the card and its answers stand where they stood', { without, told });
+        await wheel(inCard, 2_000);
+        const ended = await beside();
+        check('an-alert-stays-in-view', ended.ends && ended.cardTop < ended.columnTop && ended.said?.whole && Math.abs(ended.said.top - ended.columnTop) <= 1 && ended.footTop === without.footTop && ended.inner === 0, 'the column scrolled to its end: the newest is whole at its top edge', ended);
+        await shot('11a-an-alert-beside-1440');
+        await size(1024, 768); const small = await beside();
+        check('an-alert-stays-in-view-1024', small.held && small.said?.whole && small.inner === 0, 'at 1024 it is a line, and stays too', small);
+        await shot('11b-an-alert-beside-1024');
+        await size(1440, 500); const low = await beside();
+        check('a-low-window-gives-an-alert-no-place', !low.held && low.inner === 0, 'with no room for both it scrolls with the rest', low);
+        await shot('11c-an-alert-in-a-low-window');
+        await size(1440, 900);
+        for (let i = 0; i < 2; i++) { await press('[data-alert-toast-dismiss]'); await sleep(300); }
+        const after = await beside();
+        check('an-alert-that-goes-moves-nothing', after.said === null && !after.held && after.columnTop === without.columnTop && after.footTop === without.footTop, 'both closed: the column and the answers are where they were', { without, after });
+        await size(was.width, was.height);
         await press('[data-approval-toast] [data-approval-option][data-tone="ok"]');
         now = await until('the answer', async () => { const o = await over(); return [...o.cards, ...o.lines].every((x) => x.id !== ASK) ? o : null; }, 20_000).catch(over);
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);

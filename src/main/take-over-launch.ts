@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, rmSync, writeFileSync }
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
+import { skillPolicyLaunch } from '../core/agent-skill-switches.js';
 import type { AgentRecord } from '../core/identity.js';
 import { notFoundWords, startsByName, unsafeBatchArgument } from '../core/program-lookup.js';
 import { commandWord, terminalProgram, type ProviderProgramPorts } from '../core/provider-program.js';
@@ -26,6 +27,8 @@ import { pidAlive } from './engine-launch.js';
  *
  * BOTH GET GENIE'S OWN SERVER THE SAME WAY, not from the workspace's files: a `genie` there may be the person's own, broken or for
  * somewhere else, and is left as it is. Its token is named by the variable every Take Over has (core/take-over-env.ts), never written.
+ *
+ * A SKILL SWITCHED OFF FOR THE AGENT is off here too, as in its sessions (Tynn #1764).
  */
 export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** What Codex reads the key from. */ readonly env?: Readonly<Record<string, string>> | undefined; /** Why it has no Tynn, which its window says. */ readonly noTynn?: NoTynn | undefined; ended(): void } | { readonly ok: false; readonly reason: string };
 
@@ -67,13 +70,13 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
 
     let key: TakeOverKey = { server: null, why: 'failed' };
     try { key = await ports.tynn(record); } catch (error) { ports.log?.(`take over: no Tynn key for ${record.name}: ${reasonOf(error)}`); }
-    if (record.provider === 'codex') return codexLaunch(started.join(' '), key, ports.genie?.() ?? null, ports.codexFiles?.(record) ?? [], ports.caller);
+    if (record.provider === 'codex') return codexLaunch(started.join(' '), skillPolicyLaunch(record).codex, key, ports.genie?.() ?? null, ports.codexFiles?.(record) ?? [], ports.caller);
     const problems: string[] = [];
     for (const place of ports.places) {
         // Windows runs a batch file through cmd, which reads some characters of a path as part of a command: no quoting stops it.
         if (commandWord(place) === null || unsafeBatchArgument(program.file, [place]) !== null) { problems.push(`${place} has a character that cannot be given to ${program.file}`); continue; }
         try {
-            const files = await privateFiles(place, key.server, ports);
+            const files = await privateFiles(place, key.server, skillPolicyLaunch(record).claude, ports);
             // Before the files: the last of those takes every word after it.
             const sources = ports.ownSettingsOnly === true ? ['--setting-sources', 'user'] : [];
             return { ok: true, command: [...started, ...sources, ...files.args.map(commandWord)].join(' '), ...(key.why === null ? {} : { noTynn: key.why }), ended: files.remove };
@@ -90,13 +93,13 @@ export const codexKeepsTo = (...variables: readonly string[]): string[] =>
 /** A server in its files, off for this start. Codex wants a whole entry even of one that is off; nothing is asked at this address. */
 const codexOff = (name: string, program: boolean): string[] => [`mcp_servers.${name}.enabled=false`, program ? `mcp_servers.${name}.command=off` : `mcp_servers.${name}.url=http://127.0.0.1:1`];
 
-function codexLaunch(command: string, key: TakeOverKey, genie: string | null, files: readonly string[], caller: string | undefined): TakeOverLaunch {
+function codexLaunch(command: string, skills: readonly string[], key: TakeOverKey, genie: string | null, files: readonly string[], caller: string | undefined): TakeOverLaunch {
     const own: McpServer[] = genie === null ? [] : [{ type: 'http', name: 'genie', url: genie, headers: [] }];
     const given = codexGiven([...own, ...(key.server === null ? [] : [key.server])], files);
     const named = (name: string): McpServer | undefined => given.servers.find((s) => (given.ours.get(s.name) ?? s.name) === name);
     const server = named('tynn'), genies = named('genie');
     // The person's own `genie` goes off only for Genie's to stand in its place.
-    const set = given.off.filter((name) => name === 'tynn' || genies !== undefined).flatMap((name) => codexOff(name, given.programs.has(name)));
+    const set = [...skills, ...given.off.filter((name) => name === 'tynn' || genies !== undefined).flatMap((name) => codexOff(name, given.programs.has(name)))];
     if (genies !== undefined && genie !== null) set.push(`mcp_servers.${genies.name}.url=${genie}`, `mcp_servers.${genies.name}.bearer_token_env_var=GENIE_MCP_TOKEN`, ...(caller === undefined ? [] : [`mcp_servers.${genies.name}.http_headers.${SESSION_HEADER}=${caller}`]));
     const bearer = server !== undefined && 'url' in server ? server.headers.find((h) => h.name === 'Authorization')?.value.replace(/^Bearer /, '') : undefined;
     if (server !== undefined && 'url' in server && bearer !== undefined) set.push(`mcp_servers.${server.name}.url=${server.url}`, `mcp_servers.${server.name}.bearer_token_env_var=${CODEX_TYNN_KEY}`);
@@ -110,7 +113,7 @@ const inUse = new Set<Promise<void>>();
 export const takeOverFilesGone = async (): Promise<void> => { await Promise.all(inUse); };
 
 /** The settings, and the key when there is one, in a new folder that is only this user's before anything is in it. */
-async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOverLaunchPorts): Promise<{ readonly args: readonly string[]; remove(): void }> {
+async function privateFiles(place: string, tynn: McpServer | null, skills: object, ports: TakeOverLaunchPorts): Promise<{ readonly args: readonly string[]; remove(): void }> {
     mkdirSync(place, { recursive: true });
     const folder = mkdtempSync(join(place, `take-over-${process.pid}-`));
     const written: string[] = [];
@@ -130,7 +133,7 @@ async function privateFiles(place: string, tynn: McpServer | null, ports: TakeOv
         await ports.restrict(folder);
         const write = (name: string, value: object): string => { const file = join(folder, name); written.push(file); writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); return file; };
         const server = tynn !== null && 'url' in tynn ? { type: tynn.type, url: tynn.url, headers: Object.fromEntries(tynn.headers.map((h) => [h.name, h.value])) } : null;
-        const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
+        const args = ['--settings', write('settings.json', { ...CLAUDE_LAUNCH_SETTINGS, ...skills, ...(server === null ? { deniedMcpServers: [{ serverName: 'tynn' }] } : {}) })];
         const genie = ports.genie?.() ?? null;
         const servers = { ...(genie === null ? {} : claudeMcpConfig({ mcpUrl: genie, headers: ports.caller === undefined ? {} : { [SESSION_HEADER]: ports.caller } }).mcpServers), ...(server === null ? {} : { tynn: server }) };
         // Last: it takes every word after it.
