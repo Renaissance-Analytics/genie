@@ -19,7 +19,7 @@ export type FilesPart = 'docs' | 'config';
 export type FilesHold = 'missing' | 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
 export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
     missing: 'Genie writes nothing here while this workspace’s folder is not there; it writes these files by itself once the folder is back, or once you show where it is now with Locate folder on the Dashboard.',
-    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it. What would run then is listed at the top of this page.',
+    untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, and the top of this page lists what would run then.',
     unread: 'Genie wrote nothing here because it could not read whether this workspace is trusted; it tries again by itself.',
     'no-hosting': 'Genie wrote nothing here because its hosting did not start, so it cannot tell whether this workspace is trusted; it tries again by itself.',
     asleep: 'Genie writes nothing here while it is hibernated.',

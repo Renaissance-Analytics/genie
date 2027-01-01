@@ -22,7 +22,7 @@ const SURFACE = '[data-surface="agent"] [data-top-bar]', WORKSPACE = '[data-surf
 const openChat = async (kit) => { if (await kit.has('[data-chat-strip]')) await kit.press('[data-chat-strip]'); };
 const LAST_AGAIN = '[data-chat="pinned"] [data-chat-carried]';
 const APPLY = '[data-review="builtin:which-obligations-apply"]';
-const TRUST_HERE = '[data-action="trust-workspace-from-files"]';
+const TRUST_HERE = '[data-action="trust-workspace-from-files"]', UNTRUST = '[data-action="ws-untrust"]';
 const reviewIn = async (kit, answer) => {
     await kit.press('[data-compliance-tab="runs"]');
     if (answer) { answer(); await kit.press(`${APPLY} [data-action="run-review"]`); await kit.until(`${APPLY} [data-review-ended="no_report"]`); }
@@ -72,7 +72,7 @@ export const PAGES = [
 
     // The Agent files card (Tynn #1779): a file that is in the way, and the Trust button in the card itself, pressed once for real. Last, for it ends the trust of that workspace.
     { id: 'agent-files-in-the-way', route: workspace('settings'), ready: '[data-ws-agent-files]', see: '[data-agent-file][data-ok="false"] [data-agent-file-path]', once: async (kit) => { await kit.press('[data-action="ws-sync-agent-files"]'); await kit.until('[data-agent-file-path]'); } },
-    { id: 'agent-files-not-trusted', route: workspace('settings', NOTES), ready: '[data-ws-agent-files]', see: TRUST_HERE, once: async (kit) => { runsSomething(kit.folders.notes); for (const it of [TRUST_HERE, '[data-action="ws-untrust"]']) { await kit.until(it, 90_000); await kit.press(it); } await kit.until(TRUST_HERE); } },
+    { id: 'agent-files-not-trusted', route: workspace('settings', NOTES), ready: '[data-ws-agent-files]', see: TRUST_HERE, once: async (kit) => { runsSomething(kit.folders.notes); for (const it of [UNTRUST, TRUST_HERE, UNTRUST]) { await kit.until(it); await kit.press(it); } await kit.until(TRUST_HERE); } },
 ];
 
 /** Words of an address that show no page of their own, each with the reason. */
