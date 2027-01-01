@@ -25,7 +25,11 @@ html,body{height:100%;overflow:hidden;user-select:none}
 /* The first screen has one thing to press: the lamp and its words stand in the middle above it. */
 .hero.first{margin:auto auto 18px}
 .hero.first ~ .foot{margin-top:auto}
-.details{display:none;max-height:150px;overflow:auto;font-size:11.5px;white-space:pre-wrap;color:var(--muted);margin-top:8px}
+/* Nothing here is pressed together: the lamp is smaller after a failure and small beside the details, and what is still too long scrolls. */
+#s-install .body{overflow-y:auto}
+#s-install .body>*{flex-shrink:0}
+#install-hero.hero-sm{margin:0 auto 6px}
+.details{display:none;max-height:84px;overflow:auto;font-size:11.5px;white-space:pre-wrap;color:var(--muted);margin-top:8px}
 .details.open{display:block}
 </style>
 </head>
@@ -138,6 +142,11 @@ html,body{height:100%;overflow:hidden;user-select:none}
   document.addEventListener('focusin', function (e) { send({ kind: 'focus', id: e.target.id || e.target.getAttribute('data-act') }); });
   var state = { screen: 's-choose', percent: 0, error: null };
 
+  function lampSize() {
+    var hero = $('install-hero'), open = $('details').classList.contains('open');
+    hero.classList.toggle('hero-sm', open);
+    hero.classList.toggle('hero-sm-c', !open && hero.classList.contains('bad'));
+  }
   function show(id) {
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('on', s.id === id); });
     state.screen = id;
@@ -156,6 +165,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
   $('show-details').addEventListener('click', function () {
     var open = $('details').classList.toggle('open');
     $('show-details').textContent = open ? 'Hide details' : 'Show details';
+    lampSize();
   });
   $('retry').addEventListener('click', function () { send({ kind: 'retry' }); });
   $('get-installer').addEventListener('click', function () { send({ kind: 'get-installer' }); });
@@ -213,6 +223,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       if (state.screen !== 's-install') show('s-install');
       state.error = f.detail;
       $('install-hero').classList.add('bad');
+      lampSize();
       $('install-hero').style.setProperty('--p', '100');
       $('install-title').textContent = f.title;
       $('install-sub').textContent = 'Nothing was changed on this computer.';
@@ -253,6 +264,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       $('install-bar').hidden = false; $('install-bar').classList.remove('bad'); $('install-bar').style.setProperty('--p', '0%');
       $('steps').textContent = ''; $('why').hidden = true; $('details').textContent = ''; $('details').classList.remove('open');
       $('show-details').textContent = 'Show details';
+      lampSize();
       $('fail-actions').hidden = true;
       $('install').disabled = false;
       show('s-choose');
