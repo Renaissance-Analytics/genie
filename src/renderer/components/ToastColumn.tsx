@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ToastRoomContext, type ToastRoom } from '../toast-fold.js';
 import { toastRoom } from '../toast-scrollers.js';
+import { wholePixels } from '../toast-whole.js';
 
 /**
  * THE ONE BOTTOM-LEFT TOAST COLUMN (Tynn #730): the approval stack and Genie's own alert toasts (genie#1211) share it, so
@@ -30,13 +31,15 @@ export function ToastColumn({ children, leaveRoom = false, room = ROOMY }: { chi
     const column = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
         const el = column.current, page = el?.parentElement;
-        return el && page && typeof ResizeObserver !== 'undefined' ? toastRoom(page, el) : undefined;
+        if (!el || !page || typeof ResizeObserver === 'undefined') return undefined;
+        const whole = wholePixels(el), room = toastRoom(page, el);
+        return () => { room(); whole(); };
     }, []);
     return (
         <div
             ref={column}
             data-toast-column=""
-            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${!half ? 'max-h-[calc(100%-9rem)]' : `${(room.urgent?.size ?? 0) > 0 ? 'max-h-[max(50%,min(100%-9rem,50%+2.25rem))]' : 'max-h-[50%]'} min-h-[min(100%-9rem,var(--toast-least,0px))]`} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
+            className={`pointer-events-none absolute bottom-4 left-4 z-30 flex ${!half ? 'max-h-[round(down,calc(100%-9rem),var(--toast-px,1px))]' : `${(room.urgent?.size ?? 0) > 0 ? 'max-h-[round(down,max(50%,min(100%-9rem,50%+2.25rem)),var(--toast-px,1px))]' : 'max-h-[round(down,50%,var(--toast-px,1px))]'} min-h-[round(down,min(100%-9rem,var(--toast-least,0px)),var(--toast-px,1px))]`} w-[372px] max-w-[calc(100%-2rem)] flex-col-reverse gap-2 overflow-y-auto`}
         >
             <ToastRoomContext.Provider value={room}>{children}</ToastRoomContext.Provider>
         </div>

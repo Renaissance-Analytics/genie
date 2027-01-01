@@ -574,7 +574,7 @@ describe('a card that is higher than its room', () => {
     it('the column is as high as the answers with the least of the text need, also where half the page is less', () => {
         show([approval(1)]); drawnAgain();
         expect(column().style.getPropertyValue('--toast-least')).toBe('156px');
-        expect(column().className).toContain('min-h-[min(100%-9rem,var(--toast-least,0px))]');
+        expect(column().className).toContain('min-h-[round(down,min(100%-9rem,var(--toast-least,0px)),var(--toast-px,1px))]');
     });
     it('in a window with no room for both, the answers stand after the text and are pressed once it was read down to them', () => {
         Object.assign(room, { high: 150, page: 280, card: 499, foot: 60 });

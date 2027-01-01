@@ -218,6 +218,14 @@ try {
         f = await read();
         check('form-answered', f.submit && f.can && f.missing === null, 'its last answer can be pressed, and then Answer', f);
         await shot('16-the-form-filled-1024x700');
+        // Half of a window of an odd height is no whole pixel, nor is a card: its start and its end stand alike at each.
+        for (const high of [701, 702, 703, 733]) {
+            await size(1024, high);
+            await wheel((await read()).middle, -100); const from = await read();
+            await wheel(from.middle, 100); const to = await read();
+            check(`form-at-its-end-in-a-window-${high}-high`, from.toEnd > 0 && to.toEnd === 0 && to.y === from.y, 'its end is its edge, and Answer has not moved', { from: from.y, to: to.y, toEnd: [from.toEnd, to.toEnd] });
+        }
+        await size(1024, 700);
     };
 
     /** THE LAST BUTTONS OF AN AGENT'S SETTINGS at 480, nothing made longer: the wheel brings them out, and a press does what they say. */
