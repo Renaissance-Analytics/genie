@@ -9,8 +9,9 @@
 //! when nothing is installed and its packages are beside it. A silent install (`/S`, `install --from`) shows none.
 //!
 //! The window offers no kind of install (Tynn #1801: a computer without a host keeps that, `install::kept_profile`).
-//! It installs (`install::install_from_with`, each manifest checked, then each file, with its progress on the ring and the bar), starts the host (profile both), and on Open Genie closes; the caller then opens the
-//! client window and becomes the launcher. Its words for a failure are the install's own.
+//! It installs (`install::install_from_with`, each manifest checked, then each file, with its progress on the
+//! ring and the bar), starts the host (profile both), and on Open Genie closes; the caller then opens the client window and
+//! becomes the launcher. Its words for a failure are the install's own.
 
 use crate::install::{install_from_with, InstallOptions, Profile, Progress};
 use crate::layout::{Roots, Track};
