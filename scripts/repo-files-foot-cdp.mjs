@@ -13,12 +13,14 @@ import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, gone, hostPid, killHard, launch, makeHome, sleep, until } from './crash-cdp-lib.mjs';
+import { endOwnRun } from './end-own-tree.mjs';
 import { seedLivedIn, SHOP } from './lived-in/world.mjs';
 
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this launches Electron; it runs only on CI or a test machine'); process.exit(2); }
 
 const PORT = 9575, INSPECT = 9576, OUT = resolve(process.argv[2] ?? 'ci-out/repo-files-foot');
 mkdirSync(OUT, { recursive: true });
+const BEGAN = Date.now();
 const failures = [];
 const check = (ok, name, detail = '') => { console.log(`### repo-files-foot ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 600)}`}`); if (!ok) failures.push(name); return ok; };
 
@@ -29,7 +31,13 @@ async function finish() {
     if (ending) return;
     ending = true;
     for (const [from, to] of [[h.hostLog, 'genie-host.log'], [join(h.root, 'electron-foot.log'), 'electron.log']]) { try { if (existsSync(from)) copyFileSync(from, join(OUT, to)); } catch { /* held */ } }
-    for (const pid of [app?.child?.pid, hostPid(h)].filter((p) => Number.isInteger(p))) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', String(pid)); }
+    // The host's own helpers end by themselves once it has gone, a moment after it: the row waits for them too (Tynn #1031).
+    if (process.platform === 'win32') {
+        const ended = await endOwnRun({ app: app?.child ?? null, hostPid: hostPid(h), since: BEGAN });
+        check(ended.ok, 'z-everything-started-is-ended', ended.ok ? '' : `LEFT RUNNING by this row's own cleanup: ${ended.words}`);
+    } else {
+        for (const pid of [app?.child?.pid, hostPid(h)].filter((p) => Number.isInteger(p))) { killHard(pid); if (!(await gone(pid, 10_000))) check(false, 'z-everything-started-is-ended', String(pid)); }
+    }
     try { rmSync(h.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* the VM is deleted anyway */ }
     console.log(`### repo-files-foot=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
     process.exit(failures.length === 0 ? 0 : 1);
