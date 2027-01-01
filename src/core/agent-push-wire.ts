@@ -14,6 +14,7 @@
  */
 
 import { measureAgentRead } from './agent-read-timing.js';
+import { mailOf, withMail } from './mail-once.js';
 
 export interface RowsPatch<R> {
     /** The push this patch applies to; `null` = a full ledger (`keep` is 0). */
@@ -85,7 +86,7 @@ export const grewTogether = (rows: readonly unknown[]): object | undefined => ma
  * when the payload was a patch for a base it does not hold (it waits for the full ledger main sends a new watcher).
  */
 export class AgentDetailReceiver<D extends object, R> {
-    #held: { seq: number; rows: readonly R[] } | null = null;
+    #held: { seq: number; rows: readonly R[]; mail: ReturnType<typeof mailOf> } | null = null;
 
     apply(payload: AgentPushPayload<D, R>): (D & { rows: readonly R[] }) | null | undefined {
         const { rows } = payload;
@@ -97,9 +98,11 @@ export class AgentDetailReceiver<D extends object, R> {
             next = rows.keep === this.#held.rows.length && rows.append.length === 0 ? this.#held.rows : [...this.#held.rows.slice(0, rows.keep), ...rows.append];
         }
         const was = rows.base === null ? null : this.#held;
+        const detail = payload.detail === null ? null : withMail(was?.mail, payload.detail);
+        if (detail === undefined) return undefined;
         if (next !== was?.rows) marks.set(next, (was !== null && rows.keep >= was.rows.length - 1 && next.length >= was.rows.length ? marks.get(was.rows) : undefined) ?? {});
-        this.#held = { seq: payload.seq, rows: next };
-        return payload.detail === null ? null : { ...payload.detail, rows: next };
+        this.#held = { seq: payload.seq, rows: next, mail: mailOf(detail) };
+        return detail === null ? null : { ...detail, rows: next };
     }
 
     /** Forget what is held: the next patch is ignored until a full ledger arrives. */

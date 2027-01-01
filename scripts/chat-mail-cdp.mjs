@@ -5,6 +5,8 @@
  *
  *   1. Each stretch of mail is one line of one row at 1440, 1050 and 480; the person's answer stands in their words; no JSON anywhere.
  *   2. One that could not be delivered is seen without opening the line.
+ *   4. In the list the person whose agent wrote can be read, also with long names, and the workspace gives way first; both ends whole for
+ *      the pointer and the keyboard (Tynn #1802).
  *   3. A press opens the list and moves nothing above it; by the keyboard too. An entry opens its message in the AgentInbox.
  *
  *   node scripts/chat-mail-cdp.mjs [out-dir]        CHAT_MAIL_PICTURES=1: the pictures alone, of any version of the chat
@@ -64,7 +66,14 @@ said(busy, 'you', 'Move the billing page to the new accounts table and ask wren 
 for (let i = 0; i < 5; i += 1) mail(busy + min + i * 25_000);
 council(busy + 3.5 * min, 'Your vote is needed on orbit-api-0047', { event: 'round_opened', tier: 'required' });
 said(busy + 5 * min, 'agent', 'The billing page reads the new table. I asked wren about the queue and go on with the tests meanwhile.');
-for (let i = 0; i < 12; i += 1) mail(busy + 6 * min + i * 30_000);
+// Three of another person's agents, one with names as long as they come, and what was answered to it.
+const PERSON = 'Alexandra Montgomery', AWAY = 'peer:ws_visiting:release-coordinator@customer-portal-rewrite', NEAR = 'peer:ws_visiting:helper@sample-project', at2 = { station: 'ws_visiting', stationName: PERSON };
+const AWAY_ONES = [];
+for (let i = 0; i < 12; i += 1) {
+    const over = i === 4 ? { from: NEAR, to: ATLAS, origin: { ...at2, id: 'their_1' } } : i === 5 ? { from: AWAY, to: ATLAS, origin: { ...at2, id: 'their_2' } } : i === 6 ? { from: ATLAS, to: AWAY, outbound: { ...at2, state: 'delivered', attempts: 1, deliveredAt: iso(busy + 10 * min) } } : null;
+    const id = mail(busy + 6 * min + i * 30_000, over ?? {});
+    if (over) AWAY_ONES.push(id);
+}
 const ANSWER = mail(busy + 13 * min, { from: 'human', to: ATLAS, text: 'Answer to your question q_90ef0195-4818-43f9-9273-3442f387948c:\n- **Old column** — Drop the old column now, or keep it for one release?\n  → Keep it for one release\n  Note: the report page of the finance team still reads it' });
 mail(busy + 14 * min);
 council(busy + 15 * min, 'A vote on orbit-api-0047: 2 of 3', { event: 'vote_recorded' });
@@ -156,6 +165,39 @@ try {
         await sleep(300);
         check(shut === 0 && (await list()) === 3, `3-${width}-Enter-closes-it-and-Space-opens-it`, { shut, again: await list() });
         await click(`${LINE} [data-action="mail-line"]`);
+        // 4. The stretch with another person's agents.
+        const THEIRS = `${CHAT} [data-chat-message="${lines[1]?.id}"]`;
+        await p.evaluate((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); }, THEIRS);
+        await click(`${THEIRS} [data-action="mail-line"]`);
+        await sleep(400);
+        const ends = await p.evaluate((ids) => ids.map((id) => {
+            const entry = document.querySelector(`[data-mail-entry="${id}"]`), part = (n) => entry?.querySelector(`[data-mail-${n}]`), row = entry?.getBoundingClientRect();
+            const whole = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect().width <= e.getBoundingClientRect().width + 0.1; };
+            const of = (n) => { const e = part(n); if (!e) return null; const r = e.getBoundingClientRect(); return { says: e.textContent, whole: whole(e), wide: Math.round(r.width), inside: r.left >= row.left && r.right <= row.right }; };
+            return { agent: of('agent'), workspace: of('workspace'), person: of('person'), words: Math.round(part('preview')?.getBoundingClientRect().width ?? 0) };
+        }), AWAY_ONES);
+        check(ends.length === 3 && ends.every((e) => e.person?.says === `@${PERSON}` && e.person.whole && e.person.inside), `4-${width}-the-person-can-be-read`, ends);
+        check(ends.every((e) => e.agent?.whole || (e.workspace?.wide ?? 99) <= 16), `4-${width}-the-workspace-gives-way-first`, ends);
+        check(ends.every((e) => e.words >= 60), `4-${width}-and-the-words-still-have-room`, ends.map((e) => e.words));
+        if (width === 480) check(ends.some((e) => e.workspace?.whole === false), '4-480-CONTROL-there-is-too-little-room-for-all', ends);
+        await picture(`4-whose-agent-${width}`);
+        // By the keyboard, then by the pointer.
+        const LONG = `[data-open-mail="${AWAY_ONES[1]}"]`, WHOLE = `release-coordinator@customer-portal-rewrite@${PERSON} → atlas`;
+        const tip = () => p.evaluate(() => { const t = document.querySelector('[role="tooltip"]'), r = t?.getBoundingClientRect(); return t ? { says: t.textContent, inside: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight } : null; });
+        const told = (t) => t !== null && t.says.includes(WHOLE) && t.inside;
+        await p.evaluate((sel) => { document.querySelector(sel)?.focus(); }, LONG);
+        await sleep(600);
+        const byKey = await tip();
+        await picture(`4-who-wrote-whole-${width}`);
+        await p.evaluate(() => { document.activeElement?.blur(); });
+        await sleep(200);
+        const none = await tip(), spot = await at(LONG);
+        if (spot) await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot, button: 'none' });
+        await sleep(600);
+        const byPointer = await tip();
+        check(told(byKey) && none === null && told(byPointer), `4-${width}-both-ends-whole-by-the-keyboard-and-by-the-pointer`, { byKey, none, byPointer });
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, button: 'none' });
+        await click(`${THEIRS} [data-action="mail-line"]`);
         check(last !== undefined, `1-${width}-CONTROL-the-newest-stretch-is-there`);
     }
     if (!ONLY_PICTURES) {

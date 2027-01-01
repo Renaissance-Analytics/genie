@@ -17,11 +17,13 @@ import { compactionWords, joinCompactions, saidTwice } from './compaction.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
+import type { HeldSend } from './send-grace.js';
 import { promptDeliveries } from './prompt-delivery.js';
 import { messageLines } from './chat-window.js';
 import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
+import { awayEnd, type MailEnd } from './mail-line.js';
 import { outsideSender } from './outside-comms.js';
 import { continuesReply, joinThoughts } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
@@ -70,6 +72,8 @@ export interface ChatMessage {
     id: string;
     /** Mail with the person, on this side or the other (Tynn #1772): in full view. Other mail is in the line of its stretch (core/mail-line.ts). */
     person?: 'wrote' | 'got';
+    /** A mail's two ends in parts, where the one is an agent of another workstation (Tynn #1802). */
+    ends?: { from: MailEnd; to: MailEnd };
     /** What a mail of Genie's or of an app says it is about. */
     subject?: string;
     /** The oldest mail the host still sends. */
@@ -108,6 +112,10 @@ export interface ChatMessage {
     silentSince?: number | null;
     /** Taken back by the person while it was queued (Tynn #843): never delivered, kept in the thread to edit or remove. */
     withdrawn?: boolean;
+    /** The id the window gave it as it was sent (Tynn #1718), from the host's row or on the window's own copy (`send`): one key for both. */
+    sendId?: string;
+    /** This window's own copy, until the host's row is here (core/sent-rows.ts). */
+    send?: HeldSend;
     /** Its durable queue id, for restarting/sending or discarding an unsent draft. */
     promptId?: string;
     /** A failed Send/Discard press, kept beside the draft so it can be tried again. */
@@ -222,6 +230,10 @@ export interface ChatThreadView {
     fidelity: Fidelity;
     unread: number | null;
     messages: readonly ChatMessage[];
+    /** Sends the host has in a row that is no message here: a command it ran (Tynn #1718). */
+    taken?: readonly string[];
+    /** The person's newest message, once it was answered: the turn in which the agent wrote after it is over (Tynn #1718). */
+    answered?: string;
     /** `null` until the agent's detail has been read — not "Idle". */
     context: ChatContext | null;
     /** WHAT THE AGENT IS DOING, for the end of the chat (Tynn #1549), until it has answered. `null` = nothing, or its last line says it. */
@@ -500,6 +512,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         const withdrawn = delivery === 'withdrawn';
         const waits = who === 'you' && delivered ? waiting.get(row.id) : undefined;
         out.push({ id: row.id, who, from, text: e.text, delivered, at: row.at,
+            ...(e.sendId === undefined ? {} : { sendId: e.sendId }),
             ...(withdrawn ? { withdrawn: true } : {}),
             ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
             ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
@@ -576,20 +589,6 @@ export function waitingMessages(ledger: readonly TimedEvent[]): Map<string, Chat
     return new Map([...waits].map(([m, w]) => [m, w.waiting]));
 }
 
-/**
- * WHAT THE CHAT FOLLOWS (beta.33 item 6): a person at the end of the thread stays at its end while this changes — a new
- * message, AND the last message growing as the agent writes it. Keyed on the count alone, a reply streamed below the
- * fold of a chat that did not move, and was seen only when the next message arrived ("when the message closes").
- */
-export function chatFollowKey(agentId: string | null, messages: readonly { readonly id: string; readonly text: string; readonly who?: ChatWho }[]): string {
-    const last = messages[messages.length - 1];
-    // A reply can grow above the person's own message or a mail card (Tynn #1235): it moves the end too.
-    let above = messages.length - 1;
-    while (above >= 0 && messages[above]!.who !== 'agent') above -= 1;
-    const reply = above >= 0 && above < messages.length - 1 ? messages[above] : undefined;
-    return `${agentId ?? ''}:${messages.length}:${last ? `${last.id}:${last.text.length}` : ''}${reply ? `:${reply.id}:${reply.text.length}` : ''}`;
-}
-
 /** Rows after which nothing earlier changes a chat message: each resets the waiting state, and starts a fresh run of thoughts. */
 const BOUNDARY = new Set(['turn', 'stopped', 'run']);
 
@@ -643,15 +642,18 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     }
     const drawn = read ? tailMessages(read, rows, start, more) : [];
     // From the rows the messages were read from, never from further back: an update reads the ledger's tail.
-    const activity = read ? chatActivity(read, start > 0 ? read.rows.slice(start) : read.rows, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
+    const tail = !read ? [] : start > 0 ? read.rows.slice(start) : read.rows, activity = read ? chatActivity(read, tail, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
+    const taken = commandsTaken(tail), answered = answeredOf(tail, messages);
     return {
         agentId: subjectId,
         name: detail?.agent.name ?? row?.name ?? subjectId,
         fidelity: detail?.agent.fidelity ?? row?.fidelity ?? 'declared',
         unread: null,
         messages,
+        ...(taken.length > 0 ? { taken } : {}),
+        ...(answered === null ? {} : { answered }),
         context: detail ? chatContext(detail, coming) : null,
         activity,
         loaded: conversation !== null && !waiting,
@@ -665,6 +667,9 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}), ...(detail.session.account.movesTo.holds ? { holds: detail.session.account.movesTo.holds } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
+
+/** Of the newest rows, the sends the host ran as a command, which the chat draws no message for (Tynn #1718). */
+const commandsTaken = (rows: readonly TimedEvent[]): string[] => rows.slice(-200).flatMap(({ event: e }) => (e.kind === 'notice' && e.sendId !== undefined ? [e.sendId] : []));
 
 /** When the newest row that `is` one came; `null` = there is none, or it carried no time. */
 const lastAt = (rows: readonly TimedEvent[], is: (e: StreamEvent) => boolean): number | null => rows.findLast((r) => is(r.event))?.at ?? null;
@@ -702,12 +707,25 @@ const switchingTo = (label: string): string => `Switching to ${label}`;
 function unanswered(rows: readonly TimedEvent[], messages: readonly ChatMessage[], s: LiveSession | null): ChatMessage | null {
     const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true && x.unsure !== true && (x.delivered || x.queued === true));
     if (!m || m.queued === true) return m ?? null;
-    const at = rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
+    const at = handedAt(rows, m);
     // An agent between turns has ended the one it began, also when nothing says so; but a run that began for an account move goes on with it.
     const between = s?.running === true && s.starting !== true && s.account?.restarting !== true && s.turnState !== 'working' && s.inTurn !== true;
     const moved = rows.findLastIndex((r) => r.event.kind === 'run' && r.event.quiet === true);
     const over = (e: StreamEvent): boolean => e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'run' && e.quiet !== true) || (e.kind === 'message' && e.speaker === 'agent');
     return at >= 0 && !rows.slice(at + 1).some((r, i) => over(r.event) || (r.event.kind === 'turn' && between && at + 1 + i > moved)) ? m : null;
+}
+
+/** Where a message was handed over: its own row, or the later one that says so. */
+const handedAt = (rows: readonly TimedEvent[], m: ChatMessage): number => rows.findLastIndex((r) => r.id === m.id || (m.promptId !== undefined && r.event.kind === 'prompt_delivery' && r.event.id === m.promptId));
+
+/** The person's newest message, when the turn in which the agent wrote after it is over; else `null`. */
+function answeredOf(rows: readonly TimedEvent[], messages: readonly ChatMessage[]): string | null {
+    const m = messages.findLast((x) => x.who === 'you' && x.withdrawn !== true), at = m && m.queued !== true ? handedAt(rows, m) : -1;
+    if (!m || at < 0) return null;
+    // Sent while a turn about something else ended, it starts one of its own: that one answers it.
+    const from = Math.max(at, rows.findLastIndex((r) => r.event.kind === 'turn' && r.event.by === 'you'));
+    const wrote = rows.findIndex((r, i) => i > from && r.event.kind === 'message' && r.event.speaker === 'agent');
+    return wrote >= 0 && rows.some((r, i) => i > wrote && (r.event.kind === 'finished' || r.event.kind === 'stopped' || r.event.kind === 'turn')) ? m.id : null;
 }
 
 /**
@@ -832,9 +850,11 @@ function mailRows(messages: readonly MailLike[], self: string, selfName: string,
         .map((m, i, all) => {
             const at = Date.parse(m.sentAt);
             const delivered = m.readAt != null;
-            return { id: m.id, who: 'mail' as const, from: `${name(m.from, m.fromName)} → ${name(m.to, m.toName)}`, text: m.text, delivered, at: Number.isNaN(at) ? null : at, mailId: m.id,
+            const from = name(m.from, m.fromName), to = name(m.to, m.toName), end = (id: string, said: string): MailEnd => (readPeer(id) ? awayEnd(said) : { name: said });
+            return { id: m.id, who: 'mail' as const, from: `${from} → ${to}`, text: m.text, delivered, at: Number.isNaN(at) ? null : at, mailId: m.id,
                 ...(!delivered && m.deliveryRefusal ? { reason: m.deliveryRefusal.reason } : {}),
                 ...(m.from === 'human' ? { person: 'wrote' as const } : m.to === 'human' ? { person: 'got' as const } : {}),
+                ...(readPeer(m.from) || readPeer(m.to) ? { ends: { from: end(m.from, from), to: end(m.to, to) } } : {}),
                 ...(m.subject ? { subject: m.subject } : {}),
                 ...(i === 0 && all.length === MAILS_SENT ? { oldest: true as const } : {}),
             };
@@ -913,6 +933,8 @@ export function chatSendFor(agent: { fidelity: Fidelity; workspaceId: string; pr
 /** A message the renderer could not deliver: the agent was not running. Kept, never dropped (§4.4). */
 export interface Draft {
     id: string;
+    /** The machine its agent is on ('' or absent = this one). */
+    machine?: string;
     agentId: string;
     text: string;
     /** When you sent it — a real time, the renderer's own clock. */
@@ -931,7 +953,8 @@ export interface Draft {
  * they wrote — so it stays until it is sent or discarded.
  */
 export function withDrafts<T extends { agentId: string; messages: readonly ChatMessage[] }>(thread: T, drafts: readonly Draft[], opts: { running?: boolean } = {}): T {
-    const mine = drafts.filter((d) => d.agentId === thread.agentId).sort((a, b) => a.at - b.at);
+    // One the host has after all is its row.
+    const mine = drafts.filter((d) => d.agentId === thread.agentId && !thread.messages.some((m) => m.sendId === d.id)).sort((a, b) => a.at - b.at);
     if (mine.length === 0) return thread;
     const pending = mine.map((d): ChatMessage => ({
         id: d.id, who: 'you', from: 'you', text: d.text, delivered: false, at: d.at, resend: opts.running === true ? 'send' : 'restart',

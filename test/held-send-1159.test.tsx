@@ -8,10 +8,10 @@ import type { ChatSendOutcome } from '../src/core/chat-send.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
 
 /**
- * A MESSAGE SENT TO A HELD AGENT WAS NOT SENT, AND SAYS SO (Tynn #1159, issue #846). Nothing sends it later: the draft stays in
- * the box. "Not sent yet", gone when the agent started, read as if it went by itself. So the line says it was not sent and must
- * be sent again, and once the agent runs it says that too, until the next send or until the draft is emptied. The phone emptied
- * its box on every send, refused or not: the words were lost. They stay until the host has taken them.
+ * A MESSAGE SENT TO A HELD AGENT WAS NOT SENT, AND SAYS SO (Tynn #1159, issue #846). Nothing sends it later. "Not sent yet", gone when the
+ * agent started, read as if it went by itself. So the line says it was not sent and must be sent again, and once the agent runs it says
+ * that too, until it is sent or taken out. Since Tynn #1718 the message is in the chat from the press on, and the line is on it there, on
+ * the desktop and on the phone; the box is empty, and the words come back into it to be edited.
  */
 const seen = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock('@particle-academy/react-fancy', async (original) => ({
@@ -39,9 +39,9 @@ const line = () => q('[data-start-held]');
 
 describe('the desktop composer', () => {
     const show = (over: Record<string, unknown> = {}) => act(() => root.render(<ChatFlyout thread={{ agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages: [] }} onSend={async () => heldOutcome} onClose={() => {}} {...over} />));
-    const props = () => seen.at(-1)! as { onSubmit: (t: string, f: unknown[]) => Promise<{ ok: boolean; error: string } | undefined>; onSubmitError: (e: unknown) => void; onDraftChange?: (d: unknown) => void };
-    /** One send as react-fancy makes it: the answer awaited, its error handed back, the draft kept. */
-    const send = () => act(async () => { const p = props(); const r = await p.onSubmit('hello', []); if (r?.ok === false) p.onSubmitError(r.error); });
+    const props = () => seen.at(-1)! as { onSubmit: (t: string, f: unknown[]) => Promise<undefined>; onDraftChange?: (d: unknown) => void };
+    /** One send as react-fancy makes it. */
+    const send = () => act(async () => { await props().onSubmit('hello', []); await new Promise((r) => setTimeout(r, 5)); });
 
     it('held: says it was not sent, why, and to send it again; as progress', async () => {
         show();
@@ -62,24 +62,25 @@ describe('the desktop composer', () => {
         expect(line()?.textContent).toBe(STARTED);
     });
 
-    it('goes when the draft is emptied, not while words are left in it', async () => {
+    it('goes when it is taken out, not while something else is typed', async () => {
         show();
         await send();
         show({ agentRunning: true });
-        act(() => props().onDraftChange?.(draft('hello again')));
+        act(() => props().onDraftChange?.(draft('something else')));
         expect(line()?.textContent).toBe(STARTED);
-        act(() => props().onDraftChange?.(draft('')));
+        act(() => q('[data-action="remove-send"]')!.click());
         expect(line()).toBeNull();
         expect(q('[data-chat-send-error]')).toBeNull();
     });
 
-    it('goes with the next send', async () => {
+    it('goes when it is sent again', async () => {
         show();
         await send();
         show({ agentRunning: true, onSend: async () => ({ kind: 'sent' }) });
-        await send();
+        await act(async () => { q('[data-action="send-again"]')!.click(); await new Promise((r) => setTimeout(r, 5)); });
         expect(line()).toBeNull();
         expect(q('[data-chat-send-error]')).toBeNull();
+        expect(box.textContent).toContain('hello');
     });
 
     it('a hold that ends in a real refusal is said in red, with that reason', async () => {
@@ -108,48 +109,54 @@ describe('the phone composer', () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const send = () => act(async () => { q('[data-mobile-composer]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await Promise.resolve(); });
-    const sendLine = () => q('[data-mobile-composer] [data-start-held]');
+    const send = () => act(async () => { q('[data-mobile-composer]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 5)); });
+    const sendLine = () => q('[data-chat-held] [data-start-held]');
+    const said = () => q('[data-chat-held] [data-chat-user-text]')?.textContent;
 
-    it('held: the words stay in the box, on screen, with the same line; Start is still offered', async () => {
+    it('held: the words stay in the chat, on screen, with the same line; Start is still offered', async () => {
         show();
         type('hello');
         await send();
         show({ detail: heldDetail });
-        expect(words()?.value).toBe('hello');
+        expect(said()).toBe('hello');
         expect(sendLine()?.textContent).toBe(WAITING);
         expect(q('[data-action="start-agent"]')).not.toBeNull();
     });
 
-    it('once it runs: the words are still there, and the line says to send them now; gone when the box is emptied', async () => {
+    it('once it runs: the words are still there, and the line says to send them now; Edit brings them back into the box', async () => {
         show();
         type('hello');
         await send();
         show({ detail: heldDetail });
         show();
-        expect(words()?.value).toBe('hello');
+        expect(said()).toBe('hello');
         expect(sendLine()?.textContent).toBe(STARTED);
-        type('');
+        act(() => q('[data-action="edit-send"]')!.click());
         expect(sendLine()).toBeNull();
-        expect(words()).not.toBeNull();
+        expect(words()?.value).toBe('hello');
     });
 
-    it('any other refusal keeps the words too; a send that went empties the box', async () => {
+    it('any other refusal keeps the words too; sent again, they stay until the host has them in the chat', async () => {
         show({ onSend: async () => ({ kind: 'failed', reason: 'no' }) });
         type('hello');
         await send();
-        expect(words()?.value).toBe('hello');
-        expect(sendLine()).toBeNull();
-        show({ onSend: async () => ({ kind: 'sent' }) });
-        await send();
         expect(words()?.value).toBe('');
+        expect(said()).toBe('hello');
+        expect(sendLine()).toBeNull();
+        expect(q('[data-chat-send-error]')?.textContent).toContain('Not sent: no');
+        show({ onSend: async () => ({ kind: 'sent' }) });
+        await act(async () => { q('[data-action="send-again"]')!.click(); await new Promise((r) => setTimeout(r, 5)); });
+        expect(said()).toBe('hello');
+        expect(q('[data-chat-send-error]')).toBeNull();
     });
 
-    it('a photo of a refused message is kept with it', async () => {
+    it('a photo of a refused message is kept with it, and comes back with it', async () => {
         show();
         const input = q<HTMLInputElement>('input[data-attach="camera"]')!;
         act(() => { Object.defineProperty(input, 'files', { value: [new File(['x'], 'shot.jpg', { type: 'image/jpeg' })], configurable: true }); input.dispatchEvent(new Event('change', { bubbles: true })); });
         await send();
+        expect(q('[data-chat-held]')?.textContent).toContain('shot.jpg');
+        act(() => q('[data-action="edit-send"]')!.click());
         expect(q('[data-pending-attachment="shot.jpg"]')).not.toBeNull();
     });
 

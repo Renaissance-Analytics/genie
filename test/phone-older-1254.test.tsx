@@ -118,6 +118,20 @@ describe('the phone’s chat of a busy agent', () => {
         expect(box.querySelector('[data-chat-beginning]')).toBeNull();
     });
 
+    it('at the end of its chat it stays there when a row comes in far above the last one while an old one goes (Tynn #1718)', async () => {
+        const log = fakeLog([]), rows = span(1, 40);
+        await open(bridgeOf(log.ask), detail(rows.filter((_, i) => i !== 20)));
+        layOut();
+        const n = shown().length, last = shown().at(-1), end = n * HIGH - FRAME, had = shown();
+        swipeTo(end);
+        // What the browser does as a row above goes.
+        scroller().scrollTop = end - HIGH;
+        await open(bridgeOf(log.ask), detail(rows.filter((_, i) => i !== 5)));
+        expect([shown().length, shown().at(-1)], 'CONTROL: as many, the same one last').toEqual([n, last]);
+        expect(shown(), 'CONTROL: another one among them').not.toEqual(had);
+        expect(scroller().scrollTop).toBeGreaterThanOrEqual(end);
+    });
+
     it('at the top a page more is asked for and said, the message being read does not move, back to the beginning', async () => {
         const all = span(880, 1000);
         const log = fakeLog(all);
