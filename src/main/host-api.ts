@@ -20,6 +20,7 @@ import { councilsOwnAnswers, isCouncilsMethod } from './council-page.js';
 import { isPinsMethod, pinsOwnAnswers } from './pin-store.js';
 import { isModelServersMethod, modelServersOwnAnswers } from './model-servers-host.js';
 import { accessOwnAnswers, isAccessMethod } from './who-has-access.js';
+import { contactsOwnAnswers, isContactsMethod } from './contacts-page.js';
 import { LEAVING_CHOICES, type LeavingChoice } from '../core/agent-archive.js';
 import { acceptedWider, type WiderSettings } from '../core/shared-agent-settings.js';
 import { LOCAL_EVENTS, RESTRICTED_CALL_CONTEXT, TYPING_EVENT, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -444,6 +445,8 @@ export function buildHostApi(deps: HostApiDeps): HostApi {
         if (isModelServersMethod(method)) return modelServersOwnAnswers(() => null)[method]!(args, context);
         // So is who has access to this machine (Tynn #1292).
         if (isAccessMethod(method)) return accessOwnAnswers(() => null)[method]!(args, context);
+        // And whom it is in contact with (Tynn #1555).
+        if (isContactsMethod(method)) return contactsOwnAnswers(() => null)[method]!(args, context);
         if (isActivityLogMethod(method)) return answerActivityLog(deps.activityLog, method, args, context);
         if (isComplianceMethod(method)) return answerCompliance(deps.compliance, method, args, context);
         switch (method) {

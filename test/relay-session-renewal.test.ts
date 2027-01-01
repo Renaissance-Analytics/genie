@@ -95,8 +95,12 @@ let tynn: ReturnType<typeof fakeTynn>;
 let connections: ServerConnection[];
 /** Tynn's last word on this machine: it lets only its owner's machines and share links in (Tynn #1293). */
 let narrow = false;
+/** How often Tynn was asked whether a grant still holds. */
+let asked = 0;
 /** The contacts of this machine: relationship, and the workstation it is with (Tynn #1556). */
 let contacts: Array<[string, string]> = [];
+/** Tynn gives no answer to whether a grant still holds (Tynn #1587). */
+let silent = false;
 const ended: string[] = [];
 
 /** Let queued frames land (microtasks), without moving the clock. */
@@ -108,7 +112,9 @@ beforeEach(async () => {
     tynn = fakeTynn();
     connections = [];
     narrow = false;
+    asked = 0;
     contacts = [];
+    silent = false;
     ended.length = 0;
     link = relayHostLink({
         socket: relay.socket,
@@ -122,6 +128,8 @@ beforeEach(async () => {
         validateGrant: async (token) => {
             const check = verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID });
             if (!check.ok) return check;
+            asked += 1;
+            if (silent) return { ok: false, reason: 'Tynn did not answer', unanswered: true };
             return tynn.introspect(token) ? check : { ok: false, reason: 'grant is no longer active' };
         },
         revalidateMs: 30_000,
@@ -287,6 +295,28 @@ describe('the mail session of a contact, when nothing changed', () => {
         contacts = [];
         await link.revalidate(); await settle();
         expect(transport.closedBecause()).toMatch(/no such contact/);
+    });
+    it('goes on while Tynn gives no answer, and a cut ends it at once then too', async () => {
+        const transport = await contact();
+        silent = true;
+        expect(await connections.at(-1)!.recheck!()).toBe('Tynn did not answer');
+        await vi.advanceTimersByTimeAsync(31_000); await settle();
+        expect(asked).toBeGreaterThan(1);
+        expect(transport.closedBecause()).toBeNull();
+        contacts = [];
+        link.judge(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
+    });
+    it('a cut ends it at once and asks Tynn about nobody, so while it does not answer no other session ends with it', async () => {
+        const { transport: other } = await guest();
+        const transport = await contact();
+        contacts = [];
+        asked = 0;
+        link.judge(); await settle();
+        expect(transport.closedBecause()).toMatch(/no such contact/);
+        expect([other.closedBecause(), asked]).toEqual([null, 0]);
+        await link.revalidate(); await settle();
+        expect([other.closedBecause(), asked]).toEqual([null, 1]);
     });
 });
 

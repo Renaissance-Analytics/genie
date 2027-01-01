@@ -5,6 +5,7 @@ import { isUnchecked, TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersi
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import { TynnTooOldError, tynnTooOld, type TynnTooOld, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
+import { TynnUnreached } from './tynn-unreached.js';
 import { SIGNS_IN_BY_ITSELF } from '../core/cloud-machine.js';
 import type { KeychainRead, KeychainResult, SecretName } from './keychain.js';
 import type { MigrationSource, OldRead } from './keychain-migration.js';
@@ -633,7 +634,7 @@ export class TynnAccount implements TynnAccountPort {
         let interrupt!: () => void;
         const interrupted = new Promise<never>((_resolve, reject) => {
             interrupt = () => {
-                reject(init.signal?.aborted ? cancelled() : new Error(UNREACHABLE));
+                reject(init.signal?.aborted ? cancelled() : new TynnUnreached(UNREACHABLE, null));
                 controller.abort();
             };
         });
@@ -643,7 +644,7 @@ export class TynnAccount implements TynnAccountPort {
             clearTimeout(timer);
             init.signal?.removeEventListener('abort', interrupt);
         };
-        const failure = (named?: string) => init.signal?.aborted ? cancelled() : new Error(named ?? UNREACHABLE);
+        const failure = (named?: string, wrongProxy: string | null = null, cause?: unknown) => init.signal?.aborted ? cancelled() : new TynnUnreached(named ?? UNREACHABLE, wrongProxy, { cause });
         try {
             const res = await Promise.race([this.#ports.fetch(url.href, {
                 method: init.method, headers, credentials: credential || anonymous ? 'omit' : 'include', redirect: 'error', signal: controller.signal,
@@ -658,9 +659,9 @@ export class TynnAccount implements TynnAccountPort {
         } catch (error) {
             cleanup();
             const proxy = (error as { proxy?: unknown } | null)?.proxy;
-            if (typeof proxy !== 'string') throw failure();
+            if (typeof proxy !== 'string') throw failure(undefined, null, error);
             this.#noteRoute(proxy);
-            throw failure((error as Error).message);
+            throw failure((error as Error).message, (error as { wrong?: unknown }).wrong === true ? proxy : null);
         }
     }
 

@@ -7,7 +7,8 @@
  *
  * Two agents are in the middle of a turn, and a third was stopped by the person. Genie is stopped and started again, once each:
  *   quit       Quit in Genie's window, "Shut down everything"
- *   tray       "Shut down everything" in the launcher's tray, its question answered with the keyboard
+ *   tray       "Shut down everything" in the launcher's tray, its question answered with the keyboard. On Windows with real clicks on the
+ *              icon and on the entry, from another program's window: Windows lets only what the person clicked come to the front.
  *   shut-down  `genie shut-down`
  *   stop-host  the tray's "Stop host" and "Start host" (`genie stop-host`, `genie ensure-host`), with no window open
  * Each time both agents run again, from a new provider, and go on with their turn; the third stays stopped.
@@ -21,7 +22,7 @@ import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { WIN, alive, attach, check, cleanQuit, failures, gone, hostPid, killHard, launch, makeHome, readOr, running, since, sleep, step, tickerOff, tickerOn, ticksOf, twoStreamingAgents, until, whyOf } from './crash-cdp-lib.mjs';
-import { pressKey } from './launcher-row-lib.mjs';
+import { pressInQuestion, questionInFront, run, shot, trayHand, windowInFront } from './launcher-row-lib.mjs';
 
 const refuse = (why) => { console.error(`stop-remembers: CANNOT RUN: ${why}`); process.exit(2); };
 if (process.env.GENIE_TEST_MACHINE !== '1') refuse('it starts and stops Genie: a test machine only (GENIE_TEST_MACHINE=1)');
@@ -30,6 +31,7 @@ if (!existsSync(LAUNCHER) || !existsSync(PACKAGES)) refuse(`no launcher or packa
 if (!WIN) chmodSync('scripts/stub-codex.mjs', 0o755);
 const OUT = resolve(process.argv[2] ?? 'ci-out/stop-remembers'), PORT = 9561, INSPECT = 9562;
 mkdirSync(OUT, { recursive: true });
+run.out = OUT;
 const WAYS = ['quit', 'tray', 'shut-down', 'stop-host'];
 
 const h = makeHome('stop-remembers'), CODE = join(h.root, 'code'), RUNTIME = join(h.genie, 'runtime'), LAUNCHER_LOG = join(OUT, 'launcher.log');
@@ -77,16 +79,35 @@ async function closeWindows() {
     if (closed.code !== 0 || !await until(() => app.exited, 30_000)) throw new Error(`Genie's window did not close: ${closed.out.slice(0, 200)}`);
 }
 
+/** Another program's window, clicked by the person: what is in front as they go to the tray. */
+async function otherProgram() {
+    const TITLE = 'Another program';
+    const form = `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.Text = '${TITLE}'; $f.Width = 700; $f.Height = 500; $f.StartPosition = 'CenterScreen'; $f.Show(); $f.Hide(); $f.Show(); [System.Windows.Forms.Application]::Run($f)`;
+    const child = spawn('powershell', ['-NoProfile', '-Command', form], { stdio: 'ignore', windowsHide: true });
+    const there = await until(() => { const c = trayHand('click', { Name: TITLE }); return c.ok ? c : null; }, 30_000);
+    check(there !== null && there.front?.title === TITLE, 'tray: CONTROL: another program is in front first', JSON.stringify(there ?? windowInFront()));
+    return child;
+}
+
 const STOP = {
     quit: async () => { await cleanQuit(session.inspector); await session.cdp.closed(); },
     tray: async () => {
         await closeWindows();
         const from = readOr(LAUNCHER_LOG).length, said = () => readOr(LAUNCHER_LOG).slice(from);
-        const chosen = cli(['tray-act', 'shutDown'], 30_000);
-        check(chosen.code === 0 && await until(() => /asking: Shut down everything[?]/.test(said()), 20_000) === true, 'tray: CONTROL: it asks first', said().slice(-200));
-        await sleep(3_000);
-        // Cancel has the focus: the next button is "Shut down everything".
-        pressKey(WIN ? '{TAB}' : 'Tab'); await sleep(500); pressKey(WIN ? '{ENTER}' : 'Return');
+        const pid = launcherPid(), other = WIN ? await otherProgram() : null;
+        const clicked = WIN ? [trayHand('panel'), trayHand('entry', { Name: 'Shut down everything' })] : [];
+        for (const c of clicked) check(c.ok, 'tray: CONTROL: the icon and the entry took a click', JSON.stringify(c));
+        const chosen = WIN || cli(['tray-act', 'shutDown'], 30_000).code === 0;
+        check(chosen && await until(() => /asking: Shut down everything[?]/.test(said()), 20_000) === true, 'tray: CONTROL: it asks first', said().slice(-200));
+        await until(() => questionInFront(windowInFront(), pid), 10_000);
+        shot('tray-question.png');
+        const front = windowInFront();
+        check(questionInFront(front, pid), 'tray: the question is in front, so the keys reach it', JSON.stringify(front));
+        // Cancel has the focus: the next button is "Shut down everything". Never pressed while something else is in front.
+        const tab = pressInQuestion(WIN ? '{TAB}' : 'Tab', pid); await sleep(500);
+        const enter = tab.ok ? pressInQuestion(WIN ? '{ENTER}' : 'Return', pid) : { ok: false, front: tab.front };
+        other?.kill();
+        if (!check(tab.ok && enter.ok, 'tray: Tab and Enter were pressed in the question', JSON.stringify(tab.ok ? enter.front : tab.front))) throw new Error('the question of the tray did not have the keyboard');
         await until(() => /shut down everything: |cancelled/.test(said()), 60_000);
         check(/shut down everything: the host stopped/.test(said()), 'tray: CONTROL: the question was answered "Shut down everything"', said().slice(-300));
     },
