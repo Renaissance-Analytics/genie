@@ -106,10 +106,16 @@ export interface UpdaterPort {
      */
     launcherFirst?(): Promise<void>;
     /**
-     * Who installs takes it over, before `restarting` is said and any window leaves (Tynn #1129). A rejection ends the
-     * install in words with every window still open. Absent = `quitAndInstall` hands it over itself (the helper).
+     * Who installs takes it over, with every agent at a safe point and before anything is stopped (Tynn #1146) or any window
+     * leaves (Tynn #1129); it starts nothing before this host has ended. A rejection ends the install in words with everything
+     * still running. Absent = `quitAndInstall` hands it over itself (the helper).
      */
     handOver?(): Promise<void>;
+    /**
+     * Right before this host ends for an update it handed over (Tynn #1146): who took it is asked again, and started when it is
+     * gone. Bounded, never rejects; `false` = nobody has it. `windows`: Genie's window was open as the update began.
+     */
+    beforeExit?(windows: boolean): Promise<boolean>;
     /** The install will not happen (Tynn #729): the helper's upgrade lease from `prepareInstall` is given back. */
     releaseInstall?(): Promise<void>;
 }
@@ -448,6 +454,19 @@ export class UpdateHost {
                 return this.failedInstall(error, true);
             }
         }
+        /*
+         * TAKEN WHILE EVERYTHING STILL RUNS (Tynn #1146). This host cannot start again what it stops below: only the host after
+         * it does, from the record. So the launcher says yes first, with every agent at a safe point and nothing stopped; it waits
+         * for this host's end before it starts anything. A no ends the update here. After a yes there is no way back in this
+         * process: whatever else goes wrong, it goes to its end, and the launcher has one host run after it.
+         */
+        if (this.options.port.handOver) {
+            try {
+                await this.options.port.handOver();
+            } catch (error: unknown) {
+                return this.failedInstall(error, true);
+            }
+        }
         const interrupted = drain.interrupted;
         const stopping = (step: 'agents' | 'processes' | 'restarting', left: number): InstallProgress => ({ step, agents: live.length, left, ...(interrupted.length ? { interrupted } : {}) });
         // §7.4: the existing record-before-stop path remains the only restore-roster writer.
@@ -464,20 +483,23 @@ export class UpdateHost {
         progress(stopping('processes', stillStopping));
         // What else the install stops before the scan (P5b: genie-host's sites and front door, P5a.3's order; containers stay).
         if (!clientOnly) await this.options.stopHosted?.().catch(() => undefined);
+        let unseen = '';
+        const running = await Promise.resolve().then(() => this.options.processes()).catch((error: unknown): readonly RunningProcess[] => {
+            unseen = ` What else ran from Genie’s folder could not be looked at (${error instanceof Error ? error.message : String(error)}).`;
+            return [];
+        });
         const orphans = orphansUnder(
-            await this.options.processes(),
+            running,
             this.options.installDir,
             [this.options.ownPid, ...(this.options.spare?.() ?? [])],
             this.options.caseInsensitive,
         );
         await Promise.all(orphans.map((p) => Promise.resolve(this.options.kill(p.pid)).catch(() => false)));
-        // TAKEN BEFORE ANYONE LEAVES (Tynn #1129): every window leaves on `restarting`, and only the launcher's swap opens
-        // Genie again. Said first, a swap nobody took left the person with no Genie at all.
-        if (this.options.port.handOver) await this.options.port.handOver();
+        // Every window leaves on `restarting`, and only the launcher's swap opens Genie again: it was taken above (Tynn #1129).
         progress(stopping('restarting', stillStopping));
         const ended = clientOnly ? 'Only the window was updated; genie-host and every agent kept running. ' : this.options.agents ? `${endedReport(live)}${stillStopping > 0 ? ` (${stillStopping} still stopping when the installer started)` : ''}. ` : '';
         const cutOff = interrupted.length > 0 ? `Stopped mid-turn: ${interrupted.map((a) => a.name).join(', ')}${drain.timedOut ? ' (120-second wait expired)' : drain.forced ? ' (Upgrade now chosen)' : ''}. ` : '';
-        const result: InstallResult = { killed: orphans, report: `${ended}${cutOff}${orphanReport(orphans)}` };
+        const result: InstallResult = { killed: orphans, report: `${ended}${cutOff}${unseen ? unseen.trim() : orphanReport(orphans)}` };
         this.last = result;
         (this.options.defer ?? ((fn, ms) => { setTimeout(fn, ms); }))(() => {
             try {

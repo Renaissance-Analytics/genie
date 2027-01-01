@@ -201,6 +201,8 @@ export class UpdatesService {
     #config: UpdaterConfig = { allowPrerelease: false, autoDownload: false };
     #nextId = 1;
     #windowPids: number[] = [];
+    /** Genie's window was open as the install on its way began (Tynn #1146): each leaves before this host ends. */
+    #windowsAtInstall = false;
     /** Every local window linked now, by its link, with its pid (Tynn #898): each is spared by the teardown and waited for. */
     readonly #windows = new Map<string, number>();
     /** The launcher's own update, being waited for before an install. */
@@ -244,6 +246,15 @@ export class UpdatesService {
                 setTimeout(() => { void this.#host.check(false).catch(() => undefined); }, 0);
             },
         };
+    }
+
+    /**
+     * RIGHT BEFORE THIS HOST ENDS FOR AN UPDATE (Tynn #1146), everything of it stopped and its record still there: the launcher
+     * that said yes is asked once more, and started when it is gone, so that one host runs after this one. Never throws.
+     */
+    async beforeExit(): Promise<void> {
+        const has = await this.#options.port?.beforeExit?.(this.#windowsAtInstall || this.#windows.size > 0).catch(() => false);
+        if (has === false) this.#log('updater: no launcher has the update as this host ends; Genie starts again, with what ran, when it is opened');
     }
 
     /** The launcher's Updates window, asked for by a window's "Updates (N)"; `false` with no launcher. */
@@ -350,6 +361,7 @@ export class UpdatesService {
                         if (checked.phase !== 'available' && checked.phase !== 'downloaded') throw new Error('There is no update to install.');
                         await this.#host.download();
                     }
+                    this.#windowsAtInstall = this.#windows.size > 0;
                     const started = this.#host.install();
                     if (started === null) throw new Error('The update is not ready to install.');
                     void started;
@@ -359,6 +371,7 @@ export class UpdatesService {
                 if (own) await own;
                 const pid = args[0];
                 this.#windowPids = caller.window && typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? [pid] : [];
+                this.#windowsAtInstall = caller.window || this.#windows.size > 0;
                 return this.#host.install();
             }
             default:

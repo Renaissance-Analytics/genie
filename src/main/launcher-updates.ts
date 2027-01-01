@@ -15,8 +15,11 @@ import type { UpdaterPort } from './updater.js';
  * - `download`: nothing; the launcher made the build ready at its check.
  * - `prepareInstall`: the offer is still ready (`launcher.updates`), before anything is stopped.
  * - `handOver`: a host update asks `launcher.apply {track: host, afterPid}` — the launcher waits for this pid, points,
- *   starts the new host, and goes back if it does not answer — and only then do the windows leave and this host exit
- *   (UpdatesService); a client-only one asks for its track alone.
+ *   starts the new host, and goes back if it does not answer — and only then are agents and sites stopped (Tynn #1146), do the
+ *   windows leave and does this host exit (UpdatesService); a client-only one asks for its track alone.
+ * - `beforeExit` (Tynn #1146): a launcher can end between its yes and this host's end, and then nobody would start a host. Right
+ *   before it ends, this host asks again: the launcher that took it has one swap of both asks, one started since takes it here,
+ *   and with none running this host starts it.
  *
  * - `launcherFirst` (Tynn #1234): the launcher updates before the host, since it is the launcher that swaps the host. Asked
  *   for before anything of this host stops, and waited for: a new launcher answers, or the old one says why it was kept. Either
@@ -46,7 +49,16 @@ function throughHandOver(call: LauncherCall, wait: LauncherWait): LauncherCall {
     };
 }
 
-export interface LauncherWait { readonly waitMs?: number; readonly everyMs?: number }
+export interface LauncherWait {
+    readonly waitMs?: number;
+    readonly everyMs?: number;
+    /** Starts the launcher, for `beforeExit`; `false` = its program is not here. */
+    readonly start?: () => boolean;
+}
+/** How long `beforeExit` holds the end of a host whose launcher does not answer, in all. */
+export const LAUNCHER_BEFORE_EXIT_MS = 30_000;
+/** How long it waits for the word that Genie's window opens: the launcher opens it after the swap, and answers then. */
+const OPEN_ASKED_MS = 1_000;
 
 interface Row {
     readonly track?: unknown;
@@ -127,6 +139,16 @@ async function updateLauncherFirst(call: LauncherCall, wait: LauncherWait): Prom
 export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: LauncherWait = {}): UpdaterPort & { handOver(): Promise<void>; launcherFirst(): Promise<void> } {
     let offered: Offered | null = null;
     const patient = throughHandOver(call, wait);
+    const beforeExit = async (windows: boolean): Promise<boolean> => {
+        const ask = [{ track: 'host', afterPid: ownPid }];
+        if ((await call('launcher.apply', ask)).ok) return true;
+        // Between two of itself (its own update), or gone. It is started only when none is there at all.
+        if ((await call('launcher.status')).ok) return (await patient('launcher.apply', ask)).ok;
+        if (wait.start?.() !== true || !(await patient('launcher.apply', ask)).ok) return false;
+        // The one that is gone knew that Genie was open, and would have opened it again.
+        if (windows) await Promise.race([call('launcher.openWindow'), new Promise((r) => setTimeout(r, wait.waitMs ?? OPEN_ASKED_MS))]);
+        return true;
+    };
     return {
         // The channel is the launcher's (state.json, `launcher.channel`); the host's own setting is told to it.
         configure: (config) => { void call('launcher.channel', [{ channel: config.allowPrerelease ? 'dev' : 'stable' }]); },
@@ -155,6 +177,10 @@ export function launcherUpdaterPort(call: LauncherCall, ownPid: number, wait: La
             const answer = await patient('launcher.apply', args);
             if (!answer.ok) throw new Error(`Genie’s launcher did not take the update: ${answer.reason}`);
         },
+        beforeExit: (windows) => Promise.race([
+            beforeExit(windows).catch(() => false),
+            new Promise<boolean>((r) => { setTimeout(() => r(false), wait.waitMs === undefined ? LAUNCHER_BEFORE_EXIT_MS : wait.waitMs * 4).unref(); }),
+        ]),
         // Handed over already: what is left is this host's own end (UpdatesService).
         quitAndInstall: () => {},
     };

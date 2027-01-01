@@ -17,7 +17,7 @@ import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
 import { CliReadings, FOLDER_WAIT_MS, MESSAGE_WAIT_MS, READING_END_MS } from '../core/cli-readings.js';
 import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
-import { RestoreStates } from '../core/restore-states.js';
+import { RestoreStates, backWords } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
@@ -177,7 +177,7 @@ import { spawnBrowserProcess, spawnGenieWindow, spawnUpdaterProcess, windowExitO
 import { helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
 import { updateFailedFile } from './update-failed-file.js';
 import { launcherClientFailedFile, launcherFailedFile } from './launcher-failed-file.js';
-import { latestFailed } from '../core/update-failed.js';
+import { latestFailed, withWhatCameBack } from '../core/update-failed.js';
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
@@ -238,7 +238,8 @@ import { pidAlive } from './engine-launch.js';
 import { hostBrowserStart } from './host-browser-start.js';
 import { callLauncher, launcherReachable, launcherWire } from './launcher-control.js';
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
-import { launcherLink } from '../core/launcher-link.js';
+import { LAUNCHER_ENV, launcherLink } from '../core/launcher-link.js';
+import { launcherProgram } from './launcher-place.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
 import { HeldWakes, MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
@@ -797,7 +798,9 @@ async function main(): Promise<void> {
         ...(toolchain.repairCli ? { repairCli: (provider, progress) => cliReadings.updating(provider, `Genie is repairing ${providerName(provider)}; this agent starts by itself when that is done.`, () => toolchain.repairCli!(provider, progress), () => progress(`Waiting for Genie to finish reading ${providerName(provider)}`)) } : {}),
     });
     /** Where each agent the last host stopped is now (Tynn #1153), for `engine.activity` and beside its row (Tynn #1164). */
-    const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow });
+    /** Told as one that the last host stopped comes back, or does not (Tynn #1146). */
+    const whenBack: Array<() => void> = [];
+    const restoreStates = new RestoreStates({ running: (id) => sessionsForInbox?.probe(id as AgentId)?.running === true, name: (id) => hostRegistry.find(id as AgentId)?.name ?? id, safeMode: safeNow, changed: () => { for (const told of whenBack) told(); } });
     for (const provider of START_PROVIDERS) providerHold.hold(provider, `Genie is checking ${providerName(provider)} for an update; this agent starts by itself when that is done.`);
     // Opened here, before the start's updates (Tynn #1067), so what they read takes the OS's proxy routes like every other.
     const proxyMemory = ProxyMemory.open(join(runtime, 'host-proxy.json'), say);
@@ -1487,11 +1490,20 @@ async function main(): Promise<void> {
     const probeAtStop = orAboutToStart((id) => host.probeAtStop(id), aboutToStart);
     /** Who comes back after a stop, an update's or this host's own (main/shutdown-record.ts). */
     const recordAtStop = (givenUp?: () => boolean) => registryStore.atQuitStep((lists) => recordShutdown({ agents: () => hostRegistry.listAgents(), probe: probeAtStop, ...lists, ...(givenUp ? { givenUp } : {}) }));
+    /** The launcher, when it ended between its yes to an update and this host's end (Tynn #1146): it serves, and starts no host by itself. */
+    const startLauncher = (): boolean => {
+        const program = launcherProgram({ runtimeDir: runtime, execPath: process.execPath, platform: process.platform, env: process.env, home: homedir(), read: readOrNull, exists: existsSync, alive: pidAlive });
+        if (program === null) { lifecycleLog('updater: the launcher is gone, and its program is not here'); return false; }
+        lifecycleLog(`updater: the launcher is gone; starting ${program}`);
+        const env = { ...process.env };
+        for (const name of LAUNCHER_ENV) delete env[name];
+        return spawnGenieWindow({ file: program, args: ['serve'] }, env) !== null;
+    };
     const updatesService = new UpdatesService({
         // A cloud workstation's image is what is updated, and that is started on tynn.ai (Tynn #1567).
         ...(managed ? { unavailable: UPDATED_ON_TYNN } : capabilities.window ? {} : { unavailable: NO_UPDATES_HERE }),
         ...(updatesFromLauncher ? {
-            port: launcherUpdaterPort((method, args) => callLauncher(launcherForUpdates, method, args ?? []), process.pid),
+            port: launcherUpdaterPort((method, args) => callLauncher(launcherForUpdates, method, args ?? []), process.pid, { start: startLauncher }),
             openLauncher: async () => (await callLauncher(launcherForUpdates, 'launcher.openUpdates', [])).ok,
         } : {}),
         host: {
@@ -1540,7 +1552,7 @@ async function main(): Promise<void> {
         log: (line) => { say(line); lifecycleLog(line); },
         // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
         // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
-        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [launcherFailedFile(home, build, say), launcherClientFailedFile(home, say)] : [])]),
+        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [withWhatCameBack(launcherFailedFile(home, build, say), () => backWords(restoreStates.now()), (listener) => { whenBack.push(listener); }), launcherClientFailedFile(home, say)] : [])]),
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
             writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log'), to: updatesService.dump().version, from: runningVersion });
@@ -4833,6 +4845,8 @@ async function main(): Promise<void> {
             stopping.step('saves');
             const unsaved = await savesSettled(SAVES_ON_STOP_MS);
             if (unsaved > 0) lifecycleLog(`host shutdown: ${unsaved} file(s) were still being saved after ${SAVES_ON_STOP_MS / 1000} s`);
+            // While its record still says that this host runs: no launcher starts another beside it (Tynn #1146).
+            if (why === 'an update is installing') await updatesService.beforeExit();
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();

@@ -787,7 +787,9 @@ const STATES_FRESH: Duration = Duration::from_secs(1);
 /// THE HOST WENT BACK: WHERE EACH AGENT IS, asked of the host at each look, never assumed (Tynn #1153, issue #840: every agent
 /// was ticked "back" while none ran). `agents.states` for the window's list, and their count in the sentence.
 fn with_agent_states(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
-    if h["phase"] != "rolled-back" {
+    // A host that went back, or that runs again after an update that failed once it had stopped (Tynn #1146).
+    let stopped = h["steps"].as_array().map_or(false, |s| s.iter().any(|p| p == "stopping"));
+    if h["phase"] != "rolled-back" && !(h["phase"] == "failed" && stopped) {
         return h;
     }
     let names: Vec<String> = h["agents"]["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
@@ -1148,51 +1150,84 @@ fn point_host(roots: &Roots, host_build: &str, client: Option<&str>) -> Result<(
     })
 }
 
+/// THE HOST THAT GAVE THE UPDATE OVER, WAITED FOR UNTIL IT HAS GONE: nothing is started while it lives (Tynn #1146). It asks for
+/// the swap while it still runs everything, and stops its agents and sites after the yes. As long as its stop moves it is
+/// waited for, up to `StopBounds`' maximum; one that stands still for `host::host_gone` is ended. What it says it is at
+/// meanwhile is in the Updates window (Tynn #1684).
+fn wait_host_gone(shared: &Shared, roots: &Roots, pid: u32, from: Option<&str>, to: &str) {
+    let (asked_at, mut moved) = (Instant::now(), Instant::now());
+    let (mut said, mut at) = (None, None);
+    while !wait_gone(pid, Duration::from_millis(250)) {
+        let step = host::stop_progress(roots, pid);
+        if step != at {
+            at = step;
+            moved = Instant::now();
+        }
+        if moved.elapsed() >= host::host_gone() || asked_at.elapsed() >= host::StopBounds::DEFAULT.max {
+            end(pid);
+            wait_gone(pid, Duration::from_secs(10));
+            return;
+        }
+        let now = host::stopping_said(roots, pid);
+        if now != said {
+            said = now;
+            shared.host_phase("stopping", from, to, said.clone());
+        }
+    }
+}
+
+/// AN UPDATE THAT FAILED ONCE THE HOST HAD STOPPED (Tynn #1146): the host that is installed is started, which brings back what
+/// ran, and only then is it said, with what runs now. Where each agent is, is the host's word at each look (`with_agent_states`).
+fn runs_again(shared: &Shared, roots: &Roots, keys: &[VerifyingKey], from: Option<&str>, to: &str, why: &str) {
+    let why = why.trim_end_matches('.');
+    let now = match host::ensure_host_within(roots, keys, host::StartBounds::from_env()) {
+        Ok(_) => format!("Genie runs on {} again.", host::read_record(roots).map(|r| r.build).or_else(|| from.map(str::to_string)).unwrap_or_else(|| "the host it had".to_string())),
+        Err(e) => format!("The host did not start again ({}); open Genie to start it. The host's log: {}", e.words, host::host_log(roots).display()),
+    };
+    shared.host_phase("failed", from, to, Some(format!("{why}. {now}")));
+}
+
 /// THE SWAP, once the host that drained has said it is going (`launcher.apply {track: host, afterPid}`): wait for its pid,
 /// point the host and its client, start the new host; a new host whose start stands still is ended and the old one
 /// started again, with what the drain recorded put back (Tynn #1153). What every open window is told, when the client moved.
 pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value> {
     let keys = keys::trusted_keys(roots);
-    let Ok(st) = state::read(&roots.state_file()) else { return None };
+    let asked = shared.host_update();
+    let st = match state::read(&roots.state_file()) {
+        Ok(st) => st,
+        Err(why) => {
+            let (from, to) = (asked["from"].as_str(), asked["to"].as_str().unwrap_or(""));
+            shared.host_phase("stopping", from, to, None);
+            wait_host_gone(shared, roots, after_pid, from, to);
+            runs_again(shared, roots, &keys, from, to, &format!("The host was not updated: {why}"));
+            return None;
+        }
+    };
     let from = current_of(&st, Track::Host);
     let prev_client = current_of(&st, Track::Client);
-    let asked = shared.host_update();
     let exact = asked["to"].as_str().filter(|_| asked["phase"] == "draining" && asked["exactly"] == true);
     let found = match exact {
         Some(b) => verify_build(roots, Track::Host, b, &keys, HashScope::Executables).ok().map(|m| (b.to_string(), m)),
         None => ready_build(roots, &keys, Track::Host, from.as_deref()),
     };
     let Some((to, m)) = found else {
-        shared.host_phase("failed", from.as_deref(), "", Some("The host stopped for an update, but no host update is ready here.".to_string()));
-        let _ = host::ensure_host(roots, &keys);
+        let to = asked["to"].as_str().unwrap_or("").to_string();
+        shared.host_phase("stopping", from.as_deref(), &to, None);
+        wait_host_gone(shared, roots, after_pid, from.as_deref(), &to);
+        runs_again(shared, roots, &keys, from.as_deref(), &to, "The host stopped for an update, but no host update is ready here");
         return None;
     };
     shared.host_phase("stopping", from.as_deref(), &to, None);
-    // What it says it is at meanwhile is in the Updates window (Tynn #1684).
-    let (asked_at, mut said) = (Instant::now(), None);
-    while !wait_gone(after_pid, Duration::from_millis(250)) {
-        if asked_at.elapsed() >= host::HOST_GONE {
-            end(after_pid);
-            wait_gone(after_pid, Duration::from_secs(10));
-            break;
-        }
-        let now = host::stopping_said(roots, after_pid);
-        if now != said {
-            said = now;
-            shared.host_phase("stopping", from.as_deref(), &to, said.clone());
-        }
-    }
+    wait_host_gone(shared, roots, after_pid, from.as_deref(), &to);
     if exact.is_some() {
         if let Err(why) = exactly(roots, &keys, &to, from.as_deref()) {
-            shared.host_phase("failed", from.as_deref(), &to, Some(format!("The host {to} was looked at again right before the change and was not used: {why}")));
-            let _ = host::ensure_host(roots, &keys);
+            runs_again(shared, roots, &keys, from.as_deref(), &to, &format!("The host {to} was looked at again right before the change and was not used: {why}"));
             return None;
         }
     }
     shared.host_phase("swapping", from.as_deref(), &to, None);
     if let Err(why) = point_host(roots, &to, m.with_client.as_deref()) {
-        shared.host_phase("failed", from.as_deref(), &to, Some(why));
-        let _ = host::ensure_host(roots, &keys);
+        runs_again(shared, roots, &keys, from.as_deref(), &to, &why);
         return None;
     }
     shared.host_phase("starting", from.as_deref(), &to, None);
@@ -1230,7 +1265,8 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
             };
             shared.host_phase("rolling-back", Some(&back), &to, None);
             if let Err(e) = point_host(roots, &back, prev_client.as_deref()) {
-                shared.host_phase("failed", Some(&back), &to, Some(e));
+                // Still pointed at the new one, whose start may go better now than no host at all.
+                runs_again(shared, roots, &keys, Some(&back), &to, &format!("The new host {short}, and Genie could not go back to {back}: {e}"));
                 return None;
             }
             match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {

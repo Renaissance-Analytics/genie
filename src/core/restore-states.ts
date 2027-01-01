@@ -22,6 +22,19 @@ export interface RestoreStatesPorts {
     readonly running: (agentId: string) => boolean;
     readonly name: (agentId: string) => string;
     readonly safeMode: () => boolean;
+    /** Where one of them is has changed (Tynn #1146). */
+    readonly changed?: () => void;
+}
+
+/** Who runs again after an update that failed once everything was stopped (Tynn #1146); `null` = no agent ran. */
+export function backWords(agents: readonly RestoredAgent[]): string | null {
+    const all = agents.length, back = agents.filter((a) => a.state === 'back').length, not = agents.filter((a) => a.state === 'not-started');
+    if (all === 0) return null;
+    if (back === all) return all === 1 ? 'Your agent runs again.' : `All ${all} agents run again.`;
+    if (back === 0 && not.length === 0) return `Genie starts your ${all === 1 ? 'agent' : `${all} agents`} again by itself.`;
+    const head = all === 1 ? '' : `${back} of ${all} agents ${back === 1 ? 'runs' : 'run'} again. `;
+    if (not.length === 0) return `${head}Genie starts the others by itself.`;
+    return `${head}Did not come back: ${not.map((a) => a.name).join(', ')}. ${not.length === 1 ? 'Start it from its page.' : 'Start them from their pages.'}`;
 }
 
 export class RestoreStates {
@@ -36,10 +49,14 @@ export class RestoreStates {
 
     /** The agents the last host's end recorded, read before any is started. */
     expect(ids: readonly string[]): void { this.#ids = [...new Set(ids)]; }
-    started(id: string): void { this.#settled.add(id); this.#failed.delete(id); }
-    failed(id: string, why = 'It could not start.'): void { this.#settled.add(id); this.#failed.set(id, why); }
+    started(id: string): void {
+        if (this.#settled.has(id) && !this.#failed.has(id)) return;
+        this.#settled.add(id); this.#failed.delete(id);
+        this.#ports.changed?.();
+    }
+    failed(id: string, why = 'It could not start.'): void { this.#settled.add(id); this.#failed.set(id, why); this.#ports.changed?.(); }
     /** This host starts none of them: safe mode kept them, or a window restores them (boot-restore-owner.ts). */
-    nothingStarts(): void { for (const id of this.#ids) this.#settled.add(id); }
+    nothingStarts(): void { for (const id of this.#ids) this.#settled.add(id); this.#ports.changed?.(); }
 
     #runs(id: string): boolean {
         if (!this.#ports.running(id)) return false;
