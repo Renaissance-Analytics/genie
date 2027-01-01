@@ -346,6 +346,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             lock: () => requestBridge((bridge) => bridge.access!.lock()),
             remove: () => requestBridge((bridge) => bridge.access!.remove()),
             addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
+            openSignIn: () => requestBridge((bridge) => bridge.access!.openSignIn()),
+            cancelAddAgain: () => requestBridge((bridge) => bridge.access!.cancelAddAgain()),
         },
         // The people whose agents reach this machine's, and the other way (Tynn #1555); heard again after every reconnect.
         contacts: {
