@@ -108,6 +108,27 @@ it('the window of another computer, whose link drops and comes back while Do Not
     expect(now()[0]).toBe('appr_1');
 });
 
+it('the same window with Do Not Disturb off: what came while the link was down is said once it is known that it is off, by the system when Genie is behind', async () => {
+    const outside: string[] = [];
+    vi.stubGlobal('Notification', class { static permission = 'granted'; constructor(title: string, o: { body: string }) { outside.push(`${title} | ${o.body}`); } close(): void {} });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+        computers[FIRST] = { settings: dnd(false), estate: estate(), asked: [] };
+        at(`http://desk.example/?remote=${encodeURIComponent(FIRST)}#genie://dashboard`);
+        await act(async () => { root.render(<App />); });
+        await until(() => shown().dnd === false && (page.props as ShellProps).snapshot.agents.length === 1, 'the window never showed the other computer');
+        const broken = { ...row, state: 'broken', reason: 'Codex is not installed' } as AgentRow;
+        computers[FIRST] = { estate: { ...estate(asks('appr_1')), agents: [broken] } as unknown as GenieSnapshot, asked: [] };
+        await act(async () => { for (const l of [...closes]) l(links[0]!, 'the other computer went away'); });
+        await until(() => links.length > 1 && badge() !== null, 'the window never came back');
+        await some();
+        expect(outside).toEqual([]);
+        await given(FIRST, 'features.snapshot', dnd(false));
+        await some();
+        expect(outside.map((t) => /Waits for approval|Broken/.exec(t)?.[0]).sort()).toEqual(['Broken', 'Waits for approval']);
+    } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+});
+
 it('from a computer with Do Not Disturb to one without: what waits on the first is not in the second’s window, not for a moment', async () => {
     computers[FIRST] = { settings: dnd(true), estate: estate(asks('appr_first'), HOSTS), asked: [] };
     // The second says at once that it may be disturbed, and its list takes longer.
