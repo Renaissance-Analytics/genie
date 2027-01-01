@@ -9,17 +9,22 @@ import { onceShowable } from '../core/window-activation.js';
  * to the first button. Until then no key answers, Esc included.
  *
  * Its page has no script and needs nothing of Genie's: a data URL with a form for each button, which main takes as the answer. A page
- * that does not come leaves the question to its limit.
+ * that does not come leaves the question to its limit. Its seconds run down in the style sheet, and a screen reader hears them once.
  */
 const WIDTH = 480, HEIGHT = 220;
 const ANSWER = 'genie-close:';
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export interface CloseQuestionOptions { readonly title?: string; readonly message: string; readonly detail?: string; readonly buttons?: readonly string[]; readonly cancelId?: number; readonly signal?: AbortSignal }
+export interface CloseQuestionOptions { readonly title?: string; readonly message: string; readonly detail?: string; readonly buttons?: readonly string[]; readonly cancelId?: number; readonly signal?: AbortSignal; /** It goes by itself after so many seconds. */ readonly closesIn?: number | undefined }
 
 export function closeQuestionPage(o: CloseQuestionOptions): string {
     const buttons = (o.buttons ?? []).map((words, at) => `<form action="${ANSWER}${at}"><button${at === 0 ? ' class="first"' : ''}>${escapeHtml(words)}</button></form>`).join('');
+    const s = o.closesIn;
+    const closes = s === undefined ? '' : ` Without an answer Genie closes in <span class="left" aria-hidden="true"></span><span class="heard">${s}</span> s.`;
+    const runsDown = s === undefined ? '' : `@property --left{syntax:"<integer>";inherits:false;initial-value:${s}}@keyframes left{from{--left:${s}}to{--left:0}}
+.left{font-variant-numeric:tabular-nums}.left::after{counter-reset:left var(--left);content:counter(left);animation:left ${s}s steps(${s},end) forwards}
+.heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}`;
     return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(o.title ?? 'Genie')}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
 :root{color-scheme:light dark}html,body{margin:0;height:100%}
@@ -31,8 +36,8 @@ button.first{background:#18181b;border-color:#18181b;color:#fff}button.first:hov
 button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 @media (prefers-color-scheme:dark){main{background:#18181b;color:#f4f4f5}#detail{color:#a1a1aa}button{background:#27272a;border-color:#3f3f46}button:hover{background:#3f3f46}
 button.first{background:#f4f4f5;border-color:#f4f4f5;color:#18181b}button.first:hover{background:#d4d4d8}button:focus-visible{outline-color:#60a5fa}}
-</style></head><body><main role="alertdialog" aria-labelledby="message" aria-describedby="detail" tabindex="-1" autofocus>
-<div class="words"><p id="message">${escapeHtml(o.message)}</p><p id="detail">${escapeHtml(o.detail ?? '')}</p></div><div class="buttons">${buttons}</div></main></body></html>`;
+${runsDown}</style></head><body><main role="alertdialog" aria-labelledby="message" aria-describedby="detail" tabindex="-1" autofocus>
+<div class="words"><p id="message">${escapeHtml(o.message)}</p><p id="detail">${`${escapeHtml(o.detail ?? '')}${closes}`.trim()}</p></div><div class="buttons">${buttons}</div></main></body></html>`;
 }
 
 /** The number of the button, or `cancelId` once it is put away, as `dialog.showMessageBox` says it. */

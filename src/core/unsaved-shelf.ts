@@ -61,6 +61,9 @@ export interface LostEdit extends UnsavedPlace {
     readonly edit: UnsavedEdit | null;
 }
 
+/** What went with Genie, by its name. */
+export type GoneWithout = Pick<LostEdit, 'machine' | 'workspaceId' | 'path'>;
+
 /** What a panel asks for: `documents` are the file types it has a plugin's editor for, and a document of another type stays here. */
 export interface TakeWhich { readonly only?: string | undefined; readonly without?: readonly string[] | undefined; readonly documents?: readonly string[] | undefined }
 
@@ -187,6 +190,12 @@ export class UnsavedShelf {
         for (const held of this.#held.values()) if (held.written !== held.edit) { const { machine, workspaceId, path, at } = held.edit; add({ machine, workspaceId, path, why: held.notKept ?? 'late', panel: held.panel, at, edit: held.edit }); }
         for (const files of this.#notHanded.values()) for (const one of files) add(one);
         return [...all.values()].sort((a, b) => a.path.localeCompare(b.path));
+    }
+
+    /** From when the newest edit of this file is that is on disk, or `null`. */
+    keptAt(file: GoneWithout): number | null {
+        const at = this.#in(file).flatMap(({ edit, written }) => (edit.path === file.path && written !== null ? [written.at] : []));
+        return at.length === 0 ? null : Math.max(...at);
     }
 
     /** It is in its file now, saved from outside a panel. */

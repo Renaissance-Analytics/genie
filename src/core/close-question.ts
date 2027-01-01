@@ -1,4 +1,4 @@
-import { namesOf, type LostEdit } from './unsaved-shelf.js';
+import { namesOf, type GoneWithout, type LostEdit } from './unsaved-shelf.js';
 
 /**
  * THE QUESTION BEFORE GENIE CLOSES (Tynn #1360). What is typed in files and not saved is on disk and comes back, so most of the time
@@ -27,10 +27,13 @@ export const WHEN_AN_UPDATE_CLOSES: CloseTimes = { handOverMs: 1_500, answerMs: 
 /** For the question to appear, with a minimised window under it first, before its limit runs: the seconds it says are seconds it can be read. */
 export const APPEARS_MS = 1_000;
 
+/** A question that is there for less cannot be read and answered: none is put up any more. */
+const SHORTEST_MS = 3_000;
+
 /** A page hands over what is typed within a second or so; after this it has not. */
 const LATE_MS = 5_000;
 
-export interface CloseQuestionWords { readonly title: string; readonly message: string; readonly detail: string; readonly buttons: readonly string[] }
+export interface CloseQuestionWords { readonly title: string; readonly message: string; readonly detail: string; readonly buttons: readonly string[]; /** In how many seconds Genie closes without an answer. */ readonly closesIn?: number }
 
 const ANSWERS: readonly CloseAnswer[] = ['save', 'close', 'cancel'];
 /** The button that was pressed; anything else keeps Genie open. */
@@ -38,14 +41,12 @@ export const answerOf = (button: number): CloseAnswer => ANSWERS[button] ?? 'can
 
 export function closeQuestion(lost: readonly LostEdit[], answerMs: number | null): CloseQuestionWords {
     const silent = lost.filter((l) => l.why === 'late').map((l) => l.path);
-    const detail: string[] = [];
-    if (silent.length > 0) detail.push(`No answer from the window with ${namesOf(silent)}. Saving may not work.`);
-    if (answerMs !== null) detail.push(`Without an answer Genie closes in ${Math.round(answerMs / 1000)} seconds.`);
     return {
         title: 'Unsaved changes',
         message: `${namesOf(lost.map((l) => l.path))} ${lost.length === 1 ? 'is' : 'are'} not saved. If you close without saving, your edits are lost.`,
-        detail: detail.join(' '),
+        detail: silent.length > 0 ? `No answer from the window with ${namesOf(silent)}. Saving may not work.` : '',
         buttons: ['Save', 'Close without saving', ...(answerMs === null ? ['Cancel'] : [])],
+        ...(answerMs === null ? {} : { closesIn: Math.floor(answerMs / 1000) }),
     };
 }
 
@@ -66,8 +67,8 @@ export interface ClosePorts {
     /** `null` once it is in its file, or why not. Settles within `ms`. */
     save(edit: LostEdit, ms: number): Promise<string | null>;
     notSaved(words: string): void;
-    /** Edits in these files go with Genie and nobody chose that: said at the next start. None: Genie stays after all. */
-    goneWithout(paths: readonly string[]): void;
+    /** Edits in these files go with Genie, should it end now, and nobody chose that: said at the next start. All of them each time; none once they are saved, given up, or Genie stays. */
+    goneWithout(files: readonly GoneWithout[]): void;
     /** What the person gave up is another now. */
     givenUp?(): void;
     log(line: string): void;
@@ -90,7 +91,12 @@ export class CloseQuestion {
     /** Whether there may be something to ask about: known at once, for a close that cannot wait to find out. */
     needed(which: Which = ALL): boolean { return this.#lost(which).length > 0; }
 
-    /** True once Genie, or that window, may go. False: it stays, or a later close that has a limit asks in its place. */
+    /**
+     * True once Genie, or that window, may go. False: it stays, or a later close that has a limit asks in its place.
+     *
+     * With a limit there is ONE END for all of it, however often something else was typed meanwhile: whoever waits ends the window then.
+     * So the names are written down before anything is waited for, and a further question gets what is left of the time.
+     */
     async mayClose(times: CloseTimes, which: Which = ALL): Promise<boolean> {
         const hurried = times.answerMs !== null;
         if (this.#out !== null) {
@@ -101,23 +107,38 @@ export class CloseQuestion {
         const out = new AbortController();
         this.#out = out;
         const given = new Set(hurried ? this.#givenUp : []);
+        const end = times.answerMs === null ? Infinity : Date.now() + times.handOverMs + APPEARS_MS + times.answerMs + times.saveMs;
+        const left = (): number => Math.max(0, end - Date.now());
+        const unsaved = (): readonly LostEdit[] => this.#lost(which).filter((l) => !given.has(keyOf(l)));
+        /** Save was tried for these and did not work, or nobody answered: there is no further question. */
+        const refused = new Set<string>();
+        let asks = true;
         try {
             for (;;) {
-                await Promise.all(this.#ports.windows().map((window) => this.#ports.handOver(window, times.handOverMs)));
+                if (hurried) this.#ports.goneWithout(unsaved());
+                await Promise.all(this.#ports.windows().map((window) => this.#ports.handOver(window, Math.min(times.handOverMs, left()))));
                 if (out.signal.aborted) return false;
-                const lost = this.#lost(which).filter((l) => !given.has(keyOf(l)));
+                const lost = unsaved();
+                if (hurried) this.#ports.goneWithout(lost);
                 if (lost.length === 0) {
                     // One window that goes is not the end of Genie: what comes after it asks for itself.
                     if (which === ALL) this.#gives(given);
                     return true;
                 }
-                const answer = await this.#answer(lost, times.answerMs, out.signal);
+                const answerMs = times.answerMs === null ? null : Math.min(times.answerMs, left() - APPEARS_MS - times.saveMs);
+                if (answerMs !== null && (!asks || answerMs < SHORTEST_MS)) {
+                    const silent = lost.map((l) => l.path).filter((path) => !refused.has(path));
+                    if (silent.length > 0) this.#ports.log(`closing without an answer: ${namesOf(silent)} not saved`);
+                    return true;
+                }
+                const answer = await this.#answer(lost, answerMs, out.signal);
                 if (out.signal.aborted || answer === 'cancel') return false;
-                if (answer === null) { this.#ports.log(`closing without an answer: ${namesOf(lost.map((l) => l.path))} not saved`); this.#ports.goneWithout(lost.map((l) => l.path)); return true; }
+                // Once more round: what was typed while the question was there goes too.
+                if (answer === null) { asks = false; continue; }
                 if (answer === 'close') { for (const l of lost) given.add(keyOf(l)); continue; }
-                const failed = (await Promise.all(lost.map((l) => this.#save(l, times.saveMs)))).filter((f) => f !== null);
+                const failed = (await Promise.all(lost.map((l) => this.#save(l, Math.min(times.saveMs, left()))))).filter((f) => f !== null);
                 if (out.signal.aborted) return false;
-                if (hurried) { for (const f of failed) this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); this.#ports.goneWithout(failed.map((f) => f.path)); return true; }
+                if (hurried) { for (const f of failed) { asks = false; refused.add(f.path); this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); } continue; }
                 if (failed.length > 0) { this.#ports.notSaved(notSavedWords(failed)); return false; }
             }
         } finally { if (this.#out === out) this.#out = null; }
@@ -140,8 +161,8 @@ export class CloseQuestion {
         this.#updating = on;
     }
 
-    /** The computer shuts down: nothing waits for an answer. */
-    force(): void { this.#out?.abort(); }
+    /** The computer shuts down: nothing waits for an answer, and the next start says what went. */
+    force(): void { this.#ports.goneWithout(this.#lost(ALL).filter((l) => !this.#givenUp.has(keyOf(l)))); this.#out?.abort(); }
 
     #lost(which: Which): readonly LostEdit[] { return this.#ports.windows().length === 0 ? [] : this.#ports.lost().filter(which); }
 

@@ -1721,14 +1721,14 @@ async function boot(): Promise<void> {
         const ask = () => askInWindow(here, over, options);
         return over ? inFront(over, ask) : ask();
     };
-    const lost = new LostEdits(join(app.getPath('userData'), 'lost-edits.json'));
+    const lost = new LostEdits(join(app.getPath('userData'), 'lost-edits.json'), Date.now, (file) => unsavedFiles.keptAt(file));
     lostEdits = lost;
     const lostBefore = lost.before();
     if (lostBefore !== null) mainErrors.editsLost(lostBefore);
     closing = new CloseQuestion(closePorts({
         windows: unsavedWindows, shelf: unsavedFiles, show: message,
         notSaved: (words) => { void message({ type: 'warning', title: 'Not saved', message: words, buttons: ['OK'], noLink: true }); },
-        goneWithout: (paths) => { lost.goneWithout(paths); },
+        goneWithout: (files) => { lost.goneWithout(files); },
         givenUp: () => { unsavedCount?.changed(); },
         log: (line) => { rendererErrorLog?.(line); },
     }));
@@ -2308,9 +2308,9 @@ function mountMainWindow(show: boolean, reason = 'launch'): void {
     window.on('closed', () => { setImmediate(() => { endClientOnLastWindow('the main window closed'); }); });
     // Windows ends a session (shutdown, restart, sign-out) WITHOUT a before-quit (Electron documents it): quit on the
     // way out so the shutdown runs, without a question nothing could answer.
-    window.on('session-end', () => { quit.force(); app.quit(); });
-    // A question that is open goes with it: nothing holds up a shutdown.
+    // First what goes with it is written down, and a question that is open is taken away: nothing holds up a shutdown.
     window.on('session-end', () => { closing?.force(); });
+    window.on('session-end', () => { quit.force(); app.quit(); });
     askBeforeClosing(window);
     browserPane = new BrowserPane(electronBrowserView(window, { frontDoorPort: deps.frontDoorPort, caPem: deps.caPem }), deps.routes);
     // What the page did (a link, a redirect, back/forward) is the address bar and the history buttons — pushed, not polled.
@@ -2563,9 +2563,9 @@ app.on('window-all-closed', () => { endClientOnLastWindow('every window closed')
 // macOS and Linux announce a shutdown, restart or sign-out: delay it, quit without a question nothing could answer.
 // Waking from sleep: a Genie that shows signed out to Tynn asks again (the network is often what was missing).
 powerMonitor.on('resume', () => { void handProxyAnswers?.(); if (ownProtocolTunnelled) void ownProtocol.call('tynn.recheck', []); });
+powerMonitor.on('shutdown', () => { closing?.force(); });
 powerMonitor.on('shutdown', (event?: { preventDefault(): void }) => {
     event?.preventDefault();
     quit.force();
     app.quit();
 });
-powerMonitor.on('shutdown', () => { closing?.force(); });

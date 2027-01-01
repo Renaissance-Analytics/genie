@@ -51,7 +51,7 @@ import {
 } from '../core/remote-protocol.js';
 import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
-import { readInstallAsk } from '../core/update-unsaved.js';
+import { readInstallAsk, unsavedOf } from '../core/update-unsaved.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
@@ -1500,8 +1500,15 @@ export class RemoteHost {
                 if (!this.#fullControl(connection)) return refuse(needsFullControl(this.#hostName));
                 // Blocked changes stop everybody but the owner, who set it.
                 if (this.#locked && !auth.isOwner) return refuse(CHANGES_BLOCKED);
-                const running = this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id, ...(readInstallAsk(args[0]).anyway === true ? { anyway: true } : {}) }).finally(() => { this.#updating = null; }));
-                try { return ok(await running); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
+                const anyway = readInstallAsk(args[0]).anyway === true;
+                const ask = () => this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id, ...(anyway ? { anyway } : {}) }).finally(() => { this.#updating = null; }));
+                try {
+                    for (;;) {
+                        const joined = this.#updating !== null, answer = await ask();
+                        // Another person's ask, held back for unsaved edits, is no answer to "Update anyway" (Tynn #1360).
+                        if (!(anyway && joined && unsavedOf(answer) > 0)) return ok(answer);
+                    }
+                } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
             case 'agent.watch':
                 if (connection.local) return this.#watchLocalAgent(connection, String(args[0] ?? ''), true) ? ok({ watching: true }) : refuse('this host does not offer agent details');

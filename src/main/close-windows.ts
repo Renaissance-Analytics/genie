@@ -1,6 +1,6 @@
 import { answerOf, type CloseAnswer, type ClosePorts, type CloseQuestionWords } from '../core/close-question.js';
 import type { AskedOfWindow, SavedInWindow } from '../core/unsaved-files.js';
-import type { LostEdit, UnsavedShelf } from '../core/unsaved-shelf.js';
+import type { GoneWithout, LostEdit, UnsavedShelf } from '../core/unsaved-shelf.js';
 
 /**
  * WHAT THE QUESTION BEFORE GENIE CLOSES ASKS OF THE WINDOWS (Tynn #1360): to hand over what is typed in them, and to save a file. Each
@@ -71,13 +71,13 @@ export async function saveThrough(windows: AskWindows, shelf: Pick<UnsavedShelf,
 
 /** In no page of Genie's, so that it is there also when a window hangs. `front`: it goes by itself, so it has to be seen (question-in-front.ts), over one of the windows `holding` the edits, and no key meant for something else may answer it (close-question-window.ts). */
 export interface MessageBox {
-    (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }, front: boolean, holding: readonly number[]): Promise<{ readonly response: number }>;
+    (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal; closesIn?: number }, front: boolean, holding: readonly number[]): Promise<{ readonly response: number }>;
 }
 
 /** Enter and Esc keep Genie open where that is a choice. Where it is not, Enter is no answer, and Esc and the X are no answer (`null`), never the button that gives the edits up. */
 export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal, holding: readonly number[]): Promise<CloseAnswer | null> {
     const cancel = 2, stays = words.buttons.length > cancel;
-    const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal }, !stays, holding);
+    const { response } = await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: stays ? cancel : 0, cancelId: cancel, noLink: true, signal, ...(words.closesIn === undefined ? {} : { closesIn: words.closesIn }) }, !stays, holding);
     return stays || response === 0 || response === 1 ? answerOf(response) : null;
 }
 
@@ -86,7 +86,7 @@ export function closePorts(input: {
     readonly shelf: Pick<UnsavedShelf, 'flush' | 'lost' | 'saved'>;
     readonly show: MessageBox;
     readonly notSaved: (words: string) => void;
-    readonly goneWithout: (paths: readonly string[]) => void;
+    readonly goneWithout: (files: readonly GoneWithout[]) => void;
     readonly givenUp?: () => void;
     readonly log: (line: string) => void;
 }): ClosePorts {
