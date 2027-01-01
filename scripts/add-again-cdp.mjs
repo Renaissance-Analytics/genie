@@ -12,6 +12,7 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { Cdp } from './crash-cdp-lib.mjs';
 import { seedLivedIn } from './lived-in/world.mjs';
@@ -90,10 +91,10 @@ try {
 
     // The browser of this computer: it notes what it was asked to open, and what comes back from it is a second launch of Genie.
     const main = await Cdp.connect((await until(async () => (await (await fetch(`http://127.0.0.1:${g.host.port + 200}/json/list`)).json())[0], 30_000)).webSocketDebuggerUrl, 'the main inspector');
-    const electron = "process.getBuiltinModule('node:module').createRequire(process.execPath)('electron')";
-    await main.evaluate(`(() => { const { shell } = ${electron}; globalThis.__went = []; shell.openExternal = async (url) => { globalThis.__went.push(url); }; return true; })()`);
+    const inMain = async (fn, ...args) => { const frame = await callFunction((method, params) => main.send(method, params), fn, args); if (frame.error || frame.result?.exceptionDetails) throw new Error(JSON.stringify(frame.error ?? frame.result.exceptionDetails).slice(0, 400)); };
+    await inMain(() => { const { shell } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); globalThis.__went = []; shell.openExternal = async (url) => { globalThis.__went.push(url); }; return true; });
     const went = async () => (await main.evaluate('globalThis.__went')).filter((url) => url.includes('/genie/callback')).length;
-    const back = (code) => main.evaluate(`(() => { const { app } = ${electron}; app.emit('second-instance', {}, ['genie', '--', 'genie://oauth/callback?token=${code}'], '.', undefined); return true; })()`);
+    const back = (code) => inMain((token) => { const { app } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); app.emit('second-instance', {}, ['genie', '--', 'genie://oauth/callback?token='.concat(token)], '.', undefined); return true; }, code);
 
     // ── REMOVED ON TYNN ── and the sign-in from before it adds nothing back.
     remove(g.state);

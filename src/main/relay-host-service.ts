@@ -3,7 +3,7 @@ import type { TynnWorkstationState } from '../renderer/features.js';
 import type { AddAgain, AddAgainResult } from './add-again.js';
 import type { RelayHostHandle, RelayHostStatus } from './tynn-network.js';
 import { TynnUnreached } from './tynn-unreached.js';
-import type { LegacyIdentity } from './workstation-identity.js';
+import { REMOVED_FROM_TYNN, type LegacyIdentity } from './workstation-identity.js';
 import type { OwnWorkstation, readOwnWorkstation } from './own-workstation-reader.js';
 import type { WorkstationPort } from './workstation-service.js';
 
