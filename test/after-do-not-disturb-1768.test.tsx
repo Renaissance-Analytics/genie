@@ -51,6 +51,8 @@ function hostWith(first: DeckItem[]) {
         /** The line drops with every call still open on it, and is made again. */
         drops: () => act(async () => { is({ phase: 'starting' }); no(new Error('the line closed')); }),
         back: () => act(async () => { is({ phase: 'ready', revision: link.revision + 1 }); }),
+        /** The line could not be made, and the window gave up on it. */
+        fails: () => act(async () => { is({ phase: 'failed', reason: 'Genie did not answer' }); no(new Error('Genie did not answer')); }),
         turned: (on: boolean) => act(async () => { tell(dnd(on)); }),
     };
 }
@@ -126,6 +128,73 @@ describe('a window that is loaded while Do Not Disturb is on', () => {
         expect(column()).toEqual(NOTHING);
         await there.turned(false);
         expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
+    });
+
+    it('the window has no computer for a while, and is given it again: nothing pops', async () => {
+        const before = hostWith([asks(1), HOSTS]), again = hostWith([asks(1), HOSTS]);
+        await open(before);
+        await before.settings(dnd(true));
+        await act(async () => { root.render(<App />); });
+        expect(column()).toEqual(NOTHING);
+        await open(again);
+        expect(column()).toEqual(NOTHING);
+        await again.settings(dnd(true));
+        expect(column()).toEqual(NOTHING);
+    });
+
+    it('the line failed and is made again with Retry: what comes before the settings waits for them', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.fails();
+        await host.back();
+        await host.items([asks(1), HOSTS]);
+        expect(column()).toEqual(NOTHING);
+        await host.settings(dnd(true));
+        expect(column()).toEqual(NOTHING);
+        await host.turned(false);
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_1'], notices: true });
+    });
+});
+
+describe('a small notice pops up no more than a card does', () => {
+    const small = () => [...page.querySelectorAll('[data-alert-toast]')].map((e) => e.textContent ?? '');
+    const question: DeckItem = { ...asks(7), id: 'q_7', title: 'Which pictures?', answer: { kind: 'form', fields: 1 } };
+    beforeEach(() => { vi.spyOn(document, 'hasFocus').mockReturnValue(true); });
+
+    it('on: an agent asks, and nothing of it pops; it is on the agent’s row. CONTROL: off, it is said', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.settings(dnd(true));
+        await host.items([question, asks(1)]);
+        expect(small()).toEqual([]);
+        expect(page.querySelectorAll('[data-waiting-badge]').length).toBeGreaterThan(0);
+        await host.turned(false);
+        await host.items([question, asks(1), { ...question, id: 'q_8', title: 'Which words?' }]);
+        expect(small().join()).toContain('Which words?');
+    });
+
+    it('not while the settings are waited for', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.items([question]);
+        expect(small()).toEqual([]);
+    });
+});
+
+describe('a request that ran out of time waits for nothing', () => {
+    const over: DeckItem = { ...asks(1), id: 'apprx_1', title: 'npm run step-1: expired, no answer in 30 min', blocking: false, answer: { kind: 'inline', options: [{ id: 'dismiss', label: 'Dismiss' }] } };
+
+    it('it ran out during Do Not Disturb: it is no card when that goes off, and counts for none; it is on the agent’s row', async () => {
+        const host = hostWith([]);
+        await open(host);
+        await host.settings(dnd(true));
+        await host.items([asks(1), asks(2)]);
+        await host.items([over, asks(2)]);
+        await host.turned(false);
+        expect(column()).toEqual({ approvals: 1, drawn: ['appr_2'], notices: false });
+        await host.items([over]);
+        expect(column()).toEqual(NOTHING);
+        expect(page.querySelector('[data-waiting-badge]')).not.toBeNull();
     });
 });
 
