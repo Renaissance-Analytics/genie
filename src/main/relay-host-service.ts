@@ -223,7 +223,7 @@ export class RelayHostService {
         if (this.#start !== start) return;
         if (!identity) {
             this.#relay = { state: 'unavailable', reason: `Genie could not read this machine’s key${why}. It tries again by itself.` };
-            this.#cancelBegin = this.#ports.schedule?.(ROLE_RETRY_MS[Math.min(tries, ROLE_RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
+            this.#cancelBegin = this.#ports.schedule?.(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => { if (this.#start === start) void this.#begin(host, start, tries + 1); }) ?? (() => {});
             this.#changed();
             return;
         }
