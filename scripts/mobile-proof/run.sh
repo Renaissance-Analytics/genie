@@ -150,6 +150,8 @@ rm -rf /tmp/genie-stub-claude-received
 if [ "${MOBILE_PROOF:-}" = why ]; then
     # On the PATH, as a person has them: only so can one be broken, or not there. And a machine with a long name, put back at the end.
     unset GENIE2_CLAUDE_BINARY GENIE2_CODEX_BINARY
+    # Genie updates a provider's program at its start: the real one would come in beside these, and be the one it runs.
+    export GENIE_TEST_MACHINE=1 GENIE_TEST_STARTUP_UPDATE_MS=1
     for name in claude codex; do cp "$TREE/scripts/mobile-proof/stub-why.mjs" "$HOME/fakebin/$name" && chmod +x "$HOME/fakebin/$name"; done
     echo '{ "type": "module" }' > "$HOME/fakebin/package.json"
     NAME_BEFORE="$(cat /proc/sys/kernel/hostname)"
@@ -192,6 +194,7 @@ else
     MOBILE_WS="$WS" TAILNET_IP="$IP" node scripts/mobile-proof/drive.mjs
 fi
 DRIVE=$?
+[ "${MOBILE_PROOF:-}" != why ] || cp "$HOME/.genie/logs/genie-host.log" "$EVIDENCE/why/" 2>/dev/null || echo 'no log of genie-host'
 [ -z "${NAME_BEFORE:-}" ] || sudo sysctl -q -w "kernel.hostname=$NAME_BEFORE"
 
 echo "=== what the remote socket is bound to (ss -ltn)"

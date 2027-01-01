@@ -20,6 +20,8 @@ const IP = process.env.TAILNET_IP ?? '100.100.7.7';
 const DNS = 'omarchy-test.tailnet-proof.ts.net';
 const PAGE = `https://${DNS}:7421/mobile`;
 const CERT = join(homedir(), '.genie', 'runtime', 'mobile-tls', 'cert.pem');
+/** Where Claude Code's own installer puts it, which goes before the PATH. */
+const VENDORS = join(homedir(), '.local', 'bin', 'claude');
 const CLAUDE = join(homedir(), 'fakebin', 'claude'), NEXT = '/tmp/genie-stub-why.json';
 mkdirSync(OUT, { recursive: true });
 const checks = [];
@@ -36,7 +38,7 @@ async function doesNotStart(g, w) {
     if (w.is === 'broken') { renameSync(CLAUDE, `${CLAUDE}.aside`); writeFileSync(CLAUDE, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1, 2, 3]), { mode: 0o755 }); }
     if (w.is === 'not-installed') rmSync(CLAUDE);
     writeFileSync(NEXT, JSON.stringify({ says: w.says, plugin: w.plugin }));
-    await g.call((id) => { void (window.genieTest ?? window.genie).agents.restart(id, 'graceful').catch(() => {}); return true; }, w.id);
+    await g.call((id) => { window.answered = null; void (window.genieTest ?? window.genie).agents.restart(id, 'graceful').then((r) => { window.answered = r ?? 'nothing'; }, (e) => { window.answered = String(e); }); return true; }, w.id);
     if (w.plugin) {
         await until(30_000, async () => (await failureOf(g, w.id)).running === true);
         await g.call((id) => { void (window.genieTest ?? window.genie).prompt(id, 'Look at the spring catalogue before it goes out.').catch(() => {}); return true; }, w.id);
@@ -46,7 +48,7 @@ async function doesNotStart(g, w) {
         const now = await failureOf(g, w.id);
         if (now.start === null || !same(now, was)) { was = now; since = Date.now(); return null; }
         return Date.now() - since > 3_000 ? now : null;
-    }).then(async (got) => got ?? failureOf(g, w.id));
+    }).then(async (got) => { console.log(`  ${w.is}: the start answered ${JSON.stringify(await g.evaluate('window.answered'))?.slice(0, 400)}`); return got ?? failureOf(g, w.id); });
 }
 
 /** What the phone shows of it. */
@@ -112,6 +114,7 @@ async function drive(g, page) {
         });
         if (w.is === 'switch-off' || w.is === 'plugin') await onlyLooks(g, page, w);
     }
+    check('no other Claude Code came in meanwhile', !existsSync(VENDORS), VENDORS);
 }
 
 /** The machine sets the phone to View while it looks, and back. */
@@ -134,7 +137,7 @@ try {
     for (let i = 0; i < 40 && !remote.url; i++) { await sleep(500); remote = await within(30_000, 'features.snapshot', g.evaluate('(window.genieTest ?? window.genie).features.snapshot().then((d) => d.remote)')); }
     check('remote access listens on the tailnet name', remote.url === `wss://${DNS}:7421/genie`, `url=${remote.url}`);
     const copies = (process.env.PATH ?? '').split(':').map((dir) => join(dir, 'claude')).filter((file) => existsSync(file));
-    check('the Claude Code of this check is the only one here', same([...new Set(copies)], [CLAUDE]), copies.join(', '));
+    check('the Claude Code of this check is the only one here', same([...new Set(copies)], [CLAUDE]) && !existsSync(VENDORS), copies.join(', '));
     check('this machine has a long name', hostname().length >= 40, hostname());
     const spki = createHash('sha256').update(new X509Certificate(readFileSync(CERT)).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
     rmSync('/tmp/phone-why', { recursive: true, force: true });
