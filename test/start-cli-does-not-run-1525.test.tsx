@@ -169,6 +169,44 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.stream()).toHaveLength(1);
     }, 60_000);
 
+    it('a check that never answers: its stream says that it failed once the wait is over, with no stop (Tynn #1530)', async () => {
+        await claudeIs(QUITS);
+        let open = (): void => {};
+        const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
+        await m.start();
+        expect(m.stream()).toEqual([]);
+        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringContaining('The run failed: Claude Code quit as it started and gave no reason.')]); }, { timeout: 15_000, interval: 50 });
+        open(); await settle(m.book);
+        expect(m.stream()).toHaveLength(1);
+    }, 60_000);
+
+    it('started again while it is being checked: the line of the run before stands in its chat before all of the new run (Tynn #1530)', async () => {
+        await claudeIs(QUITS);
+        let open = (): void => {};
+        const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held });
+        await m.start();
+        await m.start();
+        m.host.notice(m.record.id, 'said in the new run', { chat: true });
+        const { rows } = await m.host.historyRows(m.record.id, { limit: 100, maxBytes: 1_000_000 });
+        const said = rows.map((r) => (r.event as { message?: string }).message ?? '').filter((words) => words.startsWith('The run failed: ') || words === 'said in the new run');
+        expect(said).toEqual([expect.stringMatching(/^The run failed: /), 'said in the new run', expect.stringMatching(/^The run failed: /)]);
+        open(); await settle(m.book);
+    }, 60_000);
+
+    it('what another agent is asked for meanwhile does not write its line before the reason is known (Tynn #1530)', async () => {
+        await claudeIs(QUITS);
+        let open = (): void => {};
+        const held = new Promise<void>((done) => { open = done; }), m = machine({ checked: () => held }), other = mintAgentId();
+        await m.start();
+        await m.host.tell(other, 'a word');
+        await m.host.toolOutput(other, 'none');
+        await m.host.attachment(other, 'none');
+        await m.host.historyRows(other, { limit: 10, maxBytes: 10_000 });
+        expect(m.stream()).toEqual([]);
+        open();
+        await vi.waitFor(() => { expect(m.stream()).toEqual([expect.stringContaining('The run failed: Claude Code is installed but does not run')]); }, { timeout: 20_000, interval: 50 });
+    }, 60_000);
+
     it('CONTROL: a start whose reason is known keeps it, and no check is asked for', async () => {
         await claudeIs('#!/bin/sh\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)" && exit 0\necho "Not logged in" >&2\nexit 1\n');
         const m = machine();
