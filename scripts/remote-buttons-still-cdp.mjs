@@ -68,12 +68,15 @@ const LATER = async () => {
         'a short name': () => words(badge.querySelector('[title*="REMOTE"]'), 'REMOTE - pc'),
         'a count': () => words(q('[data-action="agent-mail"]'), 'Agents 3'),
         'the update of the host': () => { const s = document.createElement('span'); s.textContent = 'Update available'; s.className = 'shrink-0 whitespace-nowrap max-2xl:hidden'; (q('[data-action="host-menu"]') ?? badge.querySelector('[title*="REMOTE"]').parentElement).append(s); return () => s.remove(); },
-        'one more chip': () => { const s = document.createElement('span'); s.textContent = 'new'; s.className = 'shrink-0 px-1'; q('[data-title-end]').prepend(s); return () => s.remove(); },
+        // Messages from other workstations come into the room of the name, or to the inbox where there is none.
+        'what comes from outside': () => { const room = q('[data-title-name-room]'); if (!room) return () => {}; const s = document.createElement('span'); s.textContent = 'scout on another workstation -> atlas'; s.className = 'shrink-0 overflow-hidden whitespace-nowrap px-1'; room.prepend(s); return () => s.remove(); },
+        'no update is due': () => { const u = q('[data-action="the update"]'); u.style.display = 'none'; return () => { u.style.display = ''; }; },
+        'the flow ends': () => { const f = q('[data-flow-pills]'); f.style.display = 'none'; return () => { f.style.display = ''; }; },
     };
     for (const [what, draw] of Object.entries(put)) {
         const undo = draw(); window.dispatchEvent(new Event('resize')); await frame();
         const now = at();
-        out.push({ what, moved: Object.keys(start).filter((k) => now[k] !== start[k]).map((k) => `${k} ${start[k]} -> ${now[k]}`), out: [...document.querySelectorAll('[data-title-bar] button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1; }).length });
+        out.push({ what, moved: Object.keys(start).filter((k) => now[k] !== start[k] && !(what === 'no update is due' && k === 'the update') && !(what === 'the flow ends' && /flow/i.test(k))).map((k) => `${k} ${start[k]} -> ${now[k]}`), out: [...document.querySelectorAll('[data-title-bar] button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1; }).length });
         undo(); await frame();
     }
     return out;
@@ -223,7 +226,7 @@ try {
         await act(g.host.page, { kind: 'remote.lock' }); await step('blocked', (s) => s.locked);
         await act(g.host.page, { kind: 'remote.unlock' }); await step('not blocked any more', (s) => !s.locked);
         const log = await remote.evaluate(() => window.stillSeen.log), seen = moves(log), names = [...new Set(log.flatMap((l) => Object.keys(l.at)))];
-        check(['Search', 'GApps', 'DoNotDisturb', 'AgentInbox', 'account claude', 'the update', 'the flow', 'Stop of the flow', 'agent-mail', 'take-control', 'disconnect-host'].every((n) => names.includes(n)), `3-CONTROL-every-button-is-watched-${width}`, names.join(', '));
+        check(['Search', 'GApps', 'DoNotDisturb', 'AgentInbox', 'account claude', 'the update', 'agent-mail', 'take-control', 'disconnect-host'].every((n) => names.includes(n)) && (names.includes('the flow') ? names.includes('Stop of the flow') : width === 384 && names.some((n) => /^[0-9]+ flows · /.test(n))), `3-CONTROL-every-button-is-watched-${width}`, names.join(', '));
         check(steps.every((s) => s.endsWith(':yes')), `3-CONTROL-control-really-changed-${width}`, steps.join(', '));
         check(seen.moved.length === 0, `3b-no-button-moves-when-control-changes-${width}`, seen.moved.join('; '));
         check(seen.onto.length === 0, `3c-Disconnect-stays-off-the-others-places-${width}`, seen.onto.join('; '));
@@ -240,13 +243,17 @@ try {
             await wide(width);
             const bar = await read();
             check(titleBarWhole(bar), `3g-all-of-it-is-whole-${width}-${who.replace(' ', '-')}`, JSON.stringify(bar));
+            const few = await remote.evaluate(() => document.querySelector('[data-flow-stop]') === null);
+            if (few) { await click(remote, '[data-flow-more]'); check(await has(remote, '[role="dialog"] [data-flow-stop]', 5_000), `3h-the-flows-are-behind-one-button-${width}`); }
             const stop = await remote.evaluate(() => { const b = document.querySelector('[data-flow-stop]'), r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return b.contains(hit) ? 'Stop' : hit?.closest('[data-action]')?.getAttribute('data-action') ?? hit?.tagName ?? null; });
             check(stop === 'Stop', `3h-the-flow-can-be-stopped-${width}-${who.replace(' ', '-')}`, stop);
+            if (few) { await remote.shot(join(OUT, `2c-the-flows-behind-one-button-${width}-${who === 'this window' ? 'dark' : 'light'}.png`)); await click(remote, '[data-flow-more]'); await sleep(300); }
             // Read as it is drawn: what is hidden or cut is not said.
             const said = await remote.evaluate(() => [...document.querySelectorAll('[data-remote-says]')].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility === 'visible').map((e) => ({ text: e.innerText, cut: e.scrollWidth > e.clientWidth })));
-            const want = who === 'this window' ? 'you are driving' : 'Second Person is driving';
+            // The window that it was taken from is told that.
+            const want = who === 'this window' ? /^you are driving$/ : /^Second Person (is driving|took control)$/;
             // By the widths: side by side with all the rest at 1440, and in the second row at 1024. Else who has it is in the button.
-            if (width === 1440 || width === 1024 || who === 'this window') check(said.some((s) => s.text === want && !s.cut), `3i-who-has-control-is-there-to-read-${width}-${who.replace(' ', '-')}`, JSON.stringify(said));
+            if (width === 1440 || width === 1024 || who === 'this window') check(said.some((s) => want.test(s.text) && !s.cut), `3i-who-has-control-is-there-to-read-${width}-${who.replace(' ', '-')}`, JSON.stringify(said));
             else check((await remote.evaluate(() => { const b = document.querySelector('[data-action="take-control"]'); return b !== null && b.title === b.getAttribute('aria-label') ? b.title : ''; })) === 'Take control from Second Person', `3i-who-has-control-is-in-the-buttons-tooltip-${width}`);
         }
     }
@@ -255,7 +262,7 @@ try {
         await wide(width);
         const seen = await remote.evaluate(LATER);
         say(`  ${width} px: ${JSON.stringify(seen)}`);
-        check(seen.every((s) => s.moved.length === 0) && seen.length === 5, `3e-nothing-that-comes-later-moves-a-button-${width}`, seen.filter((s) => s.moved.length).map((s) => `${s.what}: ${s.moved.join(', ')}`).join(' | '));
+        check(seen.every((s) => s.moved.length === 0) && seen.length === 7, `3e-nothing-that-comes-later-moves-a-button-${width}`, seen.filter((s) => s.moved.length).map((s) => `${s.what}: ${s.moved.join(', ')}`).join(' | '));
         check(seen.every((s) => s.out === 0), `3f-and-nothing-runs-out-${width}`, seen.filter((s) => s.out).map((s) => s.what).join(', '));
     }
     if (!(await state(remote))?.driving) await remote.evaluate(() => window.genieTestRemote.takeBaton({ force: true }).then(() => true));

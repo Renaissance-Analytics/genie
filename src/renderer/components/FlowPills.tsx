@@ -2,6 +2,7 @@ import { HostButton } from './HostButton.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, Popover } from '@particle-academy/react-fancy';
 import { flowPills, NARROW_BAR_PX, NARROW_PILLS_SHOWN, PILLS_SHOWN, pausedWords, type EndedFlow, type FlowPill, type LiveFlow } from '../../core/flow-pills.js';
+import { FLOWS_LEAST } from '../../core/title-fit.js';
 import { useWorkspaceColor, wsStyle } from '../workspace-colors.js';
 
 export interface FlowPillsProps {
@@ -15,8 +16,8 @@ export interface FlowPillsProps {
     readonly onOpen?: ((flowId: string) => unknown) | undefined;
     /** Stops the flow's run (Tynn #833). Absent = no Stop is offered. */
     readonly onStop?: ((flowId: string) => unknown) | undefined;
-    /** A window on another machine (Tynn #1737): its bar keeps one room for them, so one pill, cut sooner, and the rest behind "+N". */
-    readonly away?: boolean | undefined;
+    /** A window on another machine (Tynn #1737): the room its bar keeps for them, in px. One pill, its Stop and the rest behind "+N", each at its place also while another is not there. */
+    readonly away?: number | undefined;
 }
 
 /**
@@ -57,12 +58,12 @@ function StateIcon({ state }: { state: FlowPill['state'] }) {
 const PILL = 'flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)]';
 
 /** One pill: the flow's name, its state's icon, the workspace colour as the edge. A button that opens the flow. */
-function Pill({ pill, onOpen, row, away }: { pill: FlowPill; onOpen?: ((flowId: string) => unknown) | undefined; row?: boolean; away?: boolean | undefined }) {
+function Pill({ pill, onOpen, fills, row }: { pill: FlowPill; onOpen?: ((flowId: string) => unknown) | undefined; /** As wide as its place. */ fills?: boolean; row?: boolean }) {
     const color = useWorkspaceColor(pill.workspaceId);
     if (!onOpen) {
         return (
             <span data-flow-pill={pill.flowId} data-flow-state={pill.state} {...(color ? { 'data-workspace-color': color } : {})} style={wsStyle(color)} title={`${pill.name} · ${wordsOf(pill)}`}
-                className={`${PILL} ${row ? 'w-full' : 'max-w-32'}`}>
+                className={`${PILL} ${fills ? 'w-full' : 'max-w-32'}`}>
                 <StateIcon state={pill.state} />
                 <span className="truncate">{pill.name}</span>
             </span>
@@ -73,6 +74,8 @@ function Pill({ pill, onOpen, row, away }: { pill: FlowPill; onOpen?: ((flowId: 
             action="flow.open"
             of={pill.flowId}
             size="xs"
+            // Its name is cut at the pill's end, not drawn over what stands beside it.
+            labelClassName="contents"
             type="button"
             data-flow-pill={pill.flowId}
             data-flow-state={pill.state}
@@ -81,7 +84,7 @@ function Pill({ pill, onOpen, row, away }: { pill: FlowPill; onOpen?: ((flowId: 
             title={`${pill.name} · ${wordsOf(pill)}`}
             aria-label={`${pill.name}, ${wordsOf(pill)}. Open the run`}
             run={() => onOpen(pill.flowId)}
-            className={`[-webkit-app-region:no-drag] flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${row ? 'w-full justify-start' : away ? 'max-w-22 shrink-0 max-sm:min-w-7 max-sm:shrink' : 'max-w-40 shrink-0'}`}
+            className={`[-webkit-app-region:no-drag] flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full border border-l-[3px] border-[var(--border-1)] border-l-[var(--ws,var(--border-2))] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${fills ? `w-full ${row ? 'justify-start' : 'justify-center'}` : 'max-w-40 shrink-0'}`}
         >
             <StateIcon state={pill.state} />
             <span className="truncate">{pill.name}</span>
@@ -120,28 +123,32 @@ export function FlowPills({ live, ended, now, workspaceId, onOpen, onStop, away 
         into();
         return () => { cancelAnimationFrame(frame); if (document.activeElement === document.body || list.current?.contains(document.activeElement)) plus.current?.focus({ preventScroll: true }); };
     }, [open]);
-    const narrow = useNarrow();
-    const { shown, more } = flowPills({ live, ended, now, workspaceId, max: narrow || away ? NARROW_PILLS_SHOWN : PILLS_SHOWN });
-    if (shown.length === 0) return null;
+    const narrow = useNarrow(), far = away !== undefined;
+    const fit = flowPills({ live, ended, now, workspaceId, max: narrow || far ? NARROW_PILLS_SHOWN : PILLS_SHOWN });
+    if (fit.shown.length === 0) return null;
+    // No room for one and its Stop: all of them behind one button (Tynn #1737).
+    const one = far && away < FLOWS_LEAST, all = [...fit.shown, ...fit.more], shown = one ? [] : fit.shown, more = one ? all : fit.more;
+    const many = `${all.length} ${all.length === 1 ? 'flow' : 'flows'} · ${one ? [...new Set(all.map(wordsOf))].join(', ') : ''}`;
     return (
-        <div data-flow-pills="" role="group" aria-label="Running flows" className={`[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1 ${away ? 'max-sm:min-w-0 max-sm:shrink' : ''}`}>
+        <div data-flow-pills="" role="group" aria-label="Running flows" className="[-webkit-app-region:no-drag] flex shrink-0 items-center gap-1" style={far ? { width: `${away}px` } : undefined}>
             {shown.map((p) => (
-                <span key={p.flowId} className="flex min-w-0 items-center gap-0.5">
-                    <Pill pill={p} onOpen={onOpen} away={away} />
-                    {onStop ? <StopFlowButton pill={p} onStop={onStop} /> : null}
+                <span key={p.flowId} className={`flex min-w-0 items-center gap-0.5 ${far ? 'flex-1' : ''}`}>
+                    {far ? <span className="flex min-w-0 flex-1"><Pill pill={p} onOpen={onOpen} fills /></span> : <Pill pill={p} onOpen={onOpen} />}
+                    {far ? <span data-flow-stop-place="" className="flex size-5 shrink-0">{onStop ? <StopFlowButton pill={p} onStop={onStop} /> : null}</span> : onStop ? <StopFlowButton pill={p} onStop={onStop} /> : null}
                 </span>
             ))}
+            {far && !one && more.length === 0 ? <span aria-hidden="true" data-flow-more-place="" className="w-[30px] shrink-0" /> : null}
             {more.length > 0 ? (
                 <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
                     <Popover.Trigger>
-                        <Button ref={plus} size="xs" type="button" data-flow-more={more.length} aria-label={`${more.length} more flows`} className="[-webkit-app-region:no-drag] shrink-0 rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]">
-                            +{more.length}
+                        <Button ref={plus} size="xs" type="button" data-flow-more={more.length} aria-label={one ? many : `${more.length} more flows`} title={one ? many : undefined} labelClassName={one ? 'contents' : undefined} className={`[-webkit-app-region:no-drag] shrink-0 rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] py-0 text-[11px] text-[var(--fg-2)] hover:bg-[var(--bg-2)] ${one ? 'flex size-6 items-center justify-center p-0' : far ? 'w-[30px] justify-center px-0' : 'px-2'}`}>
+                            {one ? <StateIcon state={all[0]!.state} /> : `+${more.length}`}
                         </Button>
                     </Popover.Trigger>
-                    <Popover.Content role="dialog" aria-label="More running flows" className="flex w-56 flex-col gap-1 border-[var(--border-1)] bg-[var(--surface-raised)] p-2 text-[var(--fg-1)]">
+                    <Popover.Content role="dialog" aria-label={one ? 'Running flows' : 'More running flows'} className="flex w-56 flex-col gap-1 border-[var(--border-1)] bg-[var(--surface-raised)] p-2 text-[var(--fg-1)]">
                         <div ref={list} className="contents">{more.map((p) => (
                             <span key={p.flowId} className="flex items-center gap-1">
-                                <Pill pill={p} onOpen={onOpen ? (id) => { setOpen(false); onOpen(id); } : undefined} row />
+                                <Pill pill={p} onOpen={onOpen ? (id) => { setOpen(false); onOpen(id); } : undefined} fills row />
                                 {onStop ? <StopFlowButton pill={p} onStop={onStop} /> : null}
                             </span>
                         ))}</div>

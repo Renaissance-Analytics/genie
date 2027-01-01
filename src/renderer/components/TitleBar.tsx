@@ -3,7 +3,7 @@ import { LESS } from './title-less.js';
 import { browserPlatformHints, Button, detectPlatform, Icon, modifierKeyLabel, Popover, Tooltip, type FancyPlatform } from '@particle-academy/react-fancy';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { FEATURE_ICONS } from '../../core/rail-view.js';
-import { ALL_FITS, TIGHTER, TITLE_GAP, titleFit, type TitleFit } from '../../core/title-fit.js';
+import { ALL_FITS, FLOWS_AWAY, FLOWS_LEAST, OUTSIDE_LEAST, TIGHTER, TITLE_GAP, titleFit, type TitleFit } from '../../core/title-fit.js';
 import { TITLE_BAR_HEIGHT } from '../../core/window.js';
 import type { GAppListing } from '../../core/gapps.js';
 import { GAppStoreFlyout, type GAppStoreActions } from './GAppStore.js';
@@ -227,7 +227,7 @@ function useTitleFit(controls: number, away: boolean): [RefObject<HTMLDivElement
             // Where it stands with what is free beside it; out of the row it has the gap to gain as well.
             room: route?.classList.contains('invisible') ? wide('data-title-spacer') - TITLE_GAP : wide('data-route') + wide('data-title-spacer'), end: (end?.childElementCount ?? 0) > 0, away,
         });
-        setFit((now) => (now.second === next.second && now.word === next.word && now.version === next.version && now.address === next.address && now.place === next.place && now.badge === next.badge ? now : next));
+        setFit((now) => (now.second === next.second && now.word === next.word && now.version === next.version && now.address === next.address && now.place === next.place && now.badge === next.badge && now.away?.name === next.away?.name && now.away?.flows === next.away?.flows ? now : next));
         // What fills the window begins under the bar (core/preview-full.ts): its drag area would take their clicks.
         document.documentElement.style.setProperty('--title-bar-height', `${el.getBoundingClientRect().height}px`);
     };
@@ -245,6 +245,37 @@ function useTitleFit(controls: number, away: boolean): [RefObject<HTMLDivElement
         return () => { observer.disconnect(); gone(); };
     }, []);
     return [bar, fit];
+}
+
+/**
+ * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
+ * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
+ * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
+ * has a widest, and it alone gives way in its row: down to what is left of it without the sender's name, which is cut first.
+ * It gives way so much sooner that not even a part of a pixel is left for the others: that alone made an ellipsis of the end of a name.
+ * So the workstation's name stays as it is, however long the names are (Tynn #1643).
+ *
+ * In a window on another machine it comes into the room of the workspace's name, which has one width, and is its icon alone where that is
+ * too little for names (Tynn #1737): so nothing moves when it comes or goes.
+ */
+function OutsideChip({ outside, room }: { outside: NonNullable<TitleBarProps['outside']>; /** What it has in a window on another machine. */ room?: number | undefined }) {
+    const list = outside.exchanges, newest = list[list.length - 1]!, more = list.length - 1;
+    const bare = room !== undefined && room < OUTSIDE_LEAST;
+    return (
+        <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
+            onClick={() => outside.onOpen?.()} title={list.map((e) => `${e.from} → ${e.to}`).join('\n')} aria-label={`Messages from other workstations: ${list.length}`}
+            className={`[-webkit-app-region:no-drag] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25 ${room === undefined ? 'max-w-[340px] shrink-[9999999] px-2' : bare ? 'w-7 shrink-0 justify-center px-0' : 'max-w-full px-2'}`}
+            // Its least width is all but the sender's name: that column alone has none.
+            style={bare ? { display: 'flex' } : { display: 'grid', minWidth: room === undefined ? 'min-content' : 0, gridTemplateColumns: 'max-content minmax(0, max-content) max-content max-content', gridAutoColumns: 'max-content', gridAutoFlow: 'column' }}>
+            <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
+            {bare ? null : <>
+                <span data-title-outside-from="" className={`col-start-2 min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
+                <Icon name="arrow-right" size="xs" className="col-start-3 shrink-0" />
+                <span data-title-outside-to="" className={`col-start-4 shrink-0 truncate font-medium ${room === undefined ? 'max-w-[110px]' : 'max-w-[72px]'}`}>{newest.to}</span>
+                {more > 0 ? <span data-title-outside-more={more} className="col-start-5 shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
+            </>}
+        </Button>
+    );
 }
 
 /** Here the second row begins. */
@@ -294,6 +325,10 @@ export function TitleBar(props: TitleBarProps) {
     }, [platform]);
 
     const [bar, fit] = useTitleFit(controlsInset, Boolean(remote));
+    const far = remote ? fit.away ?? { name: 2 * OUTSIDE_LEAST, flows: FLOWS_AWAY } : null;
+    const outside = props.outside && props.outside.exchanges.length > 0 && !scopedHome ? props.outside : null;
+    /** A window on another machine with no room for it in the bar says it at the AgentInbox, which is where it leads. */
+    const atInbox = outside !== null && far !== null && far.name === 0 ? `Messages from other workstations: ${outside.exchanges.length}` : null;
     /** What this window may do there where there is no control to take (`null`: there is), and who has it. */
     const fixed = !remote ? null : remote.readonly ? 'read only' : remote.viewOnly ? 'view only' : remote.locked ? 'changes blocked' : remote.driving ? 'you are driving' : null;
     const says = !remote ? '' : remote.lostTo && remote.lostTo === remote.driver ? `${remote.lostTo} took control` : remote.driver ? `${remote.driver} is driving` : 'nobody is driving';
@@ -311,6 +346,19 @@ export function TitleBar(props: TitleBarProps) {
         ? (modifier === 'Ctrl' ? 'Ctrl K' : `${modifier}K`)
         : hotkeyLabel(paletteKey, (platform ?? resolved) === 'apple' ? 'darwin' : 'generic');
 
+    const named = workspace ? (
+        <span data-title-workspace={workspace.name} title={workspace.name} className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)]">
+            <WorkspaceSwatch color={workspace.color} />
+            <span className="truncate">{workspace.name}</span>
+        </span>
+    ) : null;
+    /* It takes the room that is left, up to its own length, so it never makes a second row. */
+    const where = (
+        <span data-route className={`min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] ${fit.address ? 'w-0 max-w-max grow-[9999]' : AWAY}`}>
+            {route}
+        </span>
+    );
+
     return (
         <div
             ref={bar}
@@ -319,7 +367,7 @@ export function TitleBar(props: TitleBarProps) {
             // The bar is the window's drag region (the OS title bar is hidden); every control inside
             // opts out below. The right padding is the width of the native window buttons the overlay
             // draws there on Windows/Linux — zero where there is no overlay.
-            className={`relative flex min-h-9 shrink-0 items-center gap-x-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag] ${fit.second ? 'flex-wrap' : ''}`}
+            className={`relative flex min-h-9 shrink-0 items-center border-b border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 [-webkit-app-region:drag] ${far && far.name === 0 && far.flows < FLOWS_LEAST ? 'gap-x-1' : 'gap-x-3'} ${fit.second ? 'flex-wrap' : ''}`}
             // The measured space the native buttons take, plus the bar's own padding: nothing sits under them. They are as tall
             // as the first row; a second one has the whole width.
             data-controls-inset={controlsInset}
@@ -441,17 +489,18 @@ export function TitleBar(props: TitleBarProps) {
                     </Tooltip>
                 ) : noIcon}
                 {inbox ? (
-                    <Tooltip content={inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox'} placement="bottom" className={tipBeside(inbox.open)}>
+                    <Tooltip content={[inbox.unread ? `AgentInbox · ${inbox.unread} unread` : 'AgentInbox', ...(atInbox ? [atInbox] : [])].join(' · ')} placement="bottom" className={tipBeside(inbox.open)}>
                         <Button variant="ghost" size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="AgentInbox"
                             data-inbox-icon={inbox.open ? 'open' : 'closed'}
-                            aria-label={inbox.unread ? `AgentInbox, ${inbox.unread} unread` : 'AgentInbox'}
+                            aria-label={[inbox.unread ? `AgentInbox, ${inbox.unread} unread` : 'AgentInbox', ...(atInbox ? [atInbox] : [])].join('. ')}
+                            {...(atInbox ? { 'data-title-outside': outside!.exchanges.length } : {})}
                             aria-pressed={inbox.open}
                             onClick={inbox.onToggle}
-                            className={`[-webkit-app-region:no-drag] relative flex size-6 items-center justify-center rounded-md hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] ${inbox.open ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}
+                            className={`[-webkit-app-region:no-drag] relative flex size-6 items-center justify-center rounded-md hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)] ${inbox.open ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : atInbox ? 'bg-[var(--accent)]/15 text-[var(--accent)]' : 'text-[var(--fg-3)]'}`}
                         >
-                            <Icon name="mail" size="sm" />
+                            {atInbox ? <Icon name="radio-tower" size="sm" className="animate-pulse" /> : <Icon name="mail" size="sm" />}
                             {inbox.unread ? (
                                 <span data-inbox-badge={inbox.unread} className="absolute -right-1 -top-1 min-w-[14px] rounded-full bg-[var(--warning)] px-1 text-center font-mono text-[9px] leading-[14px] text-black">
                                     {inbox.unread > 99 ? '99+' : inbox.unread}
@@ -459,7 +508,7 @@ export function TitleBar(props: TitleBarProps) {
                             ) : null}
                         </Button>
                     </Tooltip>
-                ) : noIcon}
+                ) : atInbox ? <span data-title-outside={outside!.exchanges.length} role="img" aria-label={atInbox} title={atInbox} className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)]/15 text-[var(--accent)]"><Icon name="radio-tower" size="sm" className="animate-pulse" /></span> : noIcon}
                 {share ? (
                     <Tooltip content="Share this workstation" placement="bottom">
                         <Button variant="ghost" size="xs" labelClassName="contents"
@@ -511,22 +560,14 @@ export function TitleBar(props: TitleBarProps) {
             {fit.second === 'place' ? <TitleBreak /> : null}
             {/* Where you are: the workspace, the address, the running flows; and the room that is left. */}
             <div data-title-place="" className={`flex max-w-full shrink grow basis-0 items-center gap-x-3 ${fit.second === 'place' ? 'min-h-[30px]' : 'min-h-[35px]'}`} style={{ minWidth: `${fit.place}px`, ...(fit.second === 'end' ? { marginRight: `${controlsInset}px` } : {}) }}>
-            {workspace ? (
-                <span data-title-workspace={workspace.name} title={workspace.name} className={`flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-[var(--fg-2)] ${remote && flows ? 'max-sm:hidden' : ''}`}>
-                    <WorkspaceSwatch color={workspace.color} />
-                    <span className="truncate">{workspace.name}</span>
-                </span>
-            ) : null}
-            {/* It takes the room that is left, up to its own length, so it never makes a second row. */}
-            <span data-route className={`min-w-0 truncate font-mono text-[11px] text-[var(--fg-4)] ${fit.address ? 'w-0 max-w-max grow-[9999]' : AWAY}`}>
-                {route}
-            </span>
+            {/* On another machine the name, the address and what comes from outside share one room, by the window's width alone (Tynn #1737): the flows beside it stand still. */}
+            {far ? (far.name === 0 ? null : <span data-title-name-room="" className="flex shrink-0 items-center gap-x-3" style={{ width: `${far.name}px` }}>{outside ? <OutsideChip outside={outside} room={far.name} /> : <>{named}{workspace && far.name < OUTSIDE_LEAST ? null : where}</>}</span>) : <>{named}{where}</>}
 
             {/*
              * THE RUNNING FLOWS sit RIGHT of the address (the owner, beta.65: "on the wrong side. these should be on the
              * right side of the view address"). Here a flow starting or ending moves nothing left of the address.
              */}
-            {flows ? <FlowPills {...flows} away={Boolean(remote)} /> : null}
+            {flows ? <FlowPills {...flows} away={far?.flows} /> : null}
 
             {/*
              * The spacer keeps the chips below at the right end whatever the address and the pills measure (it took the
@@ -571,34 +612,7 @@ export function TitleBar(props: TitleBarProps) {
                     <RateLimitPills {...accountPills} />
                 </div>
             ) : null}
-            {/*
-              * INCOMING FROM OUTSIDE (Tynn #1111; the owner, 2026-11-25: "a visual display in the genie header during the exchange
-              * on the right side … host related data like machine name, and incoming activity"): while an exchange goes on, who
-              * wrote from which workstation, to whom here, and how many more. A click opens the inbox. no-drag: a click is ours. It
-              * has a widest, and it alone gives way in its row: down to what is left of it without the sender's name, which is cut first.
-              * It gives way so much sooner that not even a part of a pixel is left for the others: that alone made an ellipsis of the end of a name.
-              * So the workstation's name stays as it is, however long the names are (Tynn #1643).
-              */}
-            {props.outside && props.outside.exchanges.length > 0 && !scopedHome ? (() => {
-                const list = props.outside.exchanges;
-                const newest = list[list.length - 1]!;
-                const more = list.length - 1;
-                const title = list.map((e) => `${e.from} → ${e.to}`).join('\n');
-                return (
-                    <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-title-outside={list.length}
-                        onClick={() => props.outside?.onOpen?.()} title={title} aria-label={`Messages from other workstations: ${list.length}`}
-                        // It comes and goes: beside another machine's badge it stands first, so that only itself is pushed (Tynn #1737).
-                        className={`[-webkit-app-region:no-drag] max-w-[340px] shrink-[9999999] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--accent)]/15 px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/25 ${remote ? 'order-first' : ''}`}
-                        // Its least width is all but the sender's name: that column alone has none.
-                        style={{ display: 'grid', minWidth: 'min-content', gridTemplateColumns: 'max-content minmax(0, max-content) max-content max-content', gridAutoColumns: 'max-content', gridAutoFlow: 'column' }}>
-                        <Icon name="radio-tower" size="xs" className="shrink-0 animate-pulse" />
-                        <span data-title-outside-from="" className={`col-start-2 min-w-0 truncate font-mono ${LESS.words}`}>{newest.from}</span>
-                        <Icon name="arrow-right" size="xs" className="col-start-3 shrink-0" />
-                        <span data-title-outside-to="" className="col-start-4 max-w-[110px] shrink-0 truncate font-medium">{newest.to}</span>
-                        {more > 0 ? <span data-title-outside-more={more} className="col-start-5 shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5">{`+${more}`}</span> : null}
-                    </Button>
-                );
-            })() : null}
+            {outside && !far ? <OutsideChip outside={outside} /> : null}
             {/* Health is a DOT, not a word: the word would be read as a status message, and this is a persistent reading. */}
             {workstation && !scopedHome ? (
                 <div

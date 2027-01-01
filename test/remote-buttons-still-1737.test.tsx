@@ -2,10 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BADGES } from '../src/core/title-fit.js';
+import { BADGES, FLOWS_AWAY } from '../src/core/title-fit.js';
 import type { VisitMail } from '../src/core/guest-mail.js';
 import { connectEnded, overForGood, relayConnectView, YOU_LEFT } from '../src/core/relay-connect.js';
 import type { AskAgentMail } from '../src/renderer/components/AgentMailButton.js';
+import { FlowPills } from '../src/renderer/components/FlowPills.js';
 import { RelayConnecting } from '../src/renderer/components/RelayConnecting.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 
@@ -87,10 +88,12 @@ describe('the badge of the other machine', () => {
     });
     it('what comes and goes at the right end stands before the buttons that stay', async () => {
         await draw({}, { outside: { exchanges: [{ id: 'e1', from: 'a', to: 'b', at: 1 }], onOpen: () => {} } as never });
-        for (const at of ['[data-title-outside]', '[data-workstation-health]']) expect(q(at)!.className.split(' '), at).toContain('order-first');
+        expect(q('[data-workstation-health]')!.className.split(' ')).toContain('order-first');
+        // What comes from outside has the room of the name, which is there without it too.
+        expect([q('[data-title-end] [data-title-outside]'), q('[data-title-name-room] [data-title-outside]') !== null]).toEqual([null, true]);
         // CONTROL: on its own machine the bar keeps its order.
         await draw({}, { remote: null, outside: { exchanges: [{ id: 'e1', from: 'a', to: 'b', at: 1 }], onOpen: () => {} } as never });
-        for (const at of ['[data-title-outside]', '[data-workstation-health]']) expect(q(at)!.className.split(' '), at).not.toContain('order-first');
+        expect([q('[data-workstation-health]')!.className.includes('order-first'), q('[data-title-end] [data-title-outside]') !== null]).toEqual([false, true]);
     });
     it('control is offered where there is some to take, and nowhere else', async () => {
         for (const [what, remote] of STATES) {
@@ -154,8 +157,39 @@ describe('Agents, before its first answer', () => {
     });
 });
 
-describe('more flows than one on another machine', () => {
+describe('the running flows of another machine', () => {
     const flow = (id: string) => ({ flowId: id, name: `Flow ${id}`, workspaceId: 'w1', at: new Date(0).toISOString() });
+    const bar = (live: string[], may: object = { onOpen: () => {}, onStop: () => {} }) => ({ flows: { live: live.map(flow), ended: [], now: 0, ...may } as never });
+    const drawn = () => [q('[data-flow-pills]')!.style.width, ...[...q('[data-flow-pills]')!.children].map((e) => [...e.children].length || 1)];
+    it('the flow, its Stop and "+N" have each their place, whether it may be stopped and whether there are more', async () => {
+        await draw({}, bar(['a', 'b']));
+        const was = drawn();
+        expect(was[0]).toBe(`${FLOWS_AWAY}px`);
+        expect(q('[data-flow-stop-place] [data-flow-stop]')).not.toBeNull();
+        await draw({ viewOnly: true }, bar(['a', 'b'], {}));
+        expect([drawn(), q('[data-flow-stop]'), q('[data-flow-stop-place]') !== null]).toEqual([was, null, true]);
+        await draw({}, bar(['a']));
+        expect([q('[data-flow-more]'), q('[data-flow-more-place]') !== null]).toEqual([null, true]);
+    });
+    it('the name of a flow is cut in its pill, here and on its own machine', async () => {
+        for (const more of [{}, { remote: null }]) {
+            await draw({}, { ...bar(['a']), ...more });
+            // The button's own wrapper takes no part: with one the name ran over what stands beside it.
+            expect(q('[data-flow-pill] .truncate')!.parentElement!.className.split(' ').includes('contents') || q('[data-flow-pill] .truncate')!.parentElement === q('[data-flow-pill]')).toBe(true);
+        }
+    });
+    it('no room for one: all of them behind one button, each with its Stop', async () => {
+        const went: string[] = [];
+        await act(async () => { root.render(<FlowPills live={['a', 'b'].map(flow)} ended={[]} now={0} away={30} onOpen={() => {}} onStop={(id) => { went.push(id); }} />); });
+        expect([q('[data-flow-pill]'), q('[data-flow-stop]')]).toEqual([null, null]);
+        const one = q('[data-flow-more="2"]')!;
+        expect(one.getAttribute('aria-label')).toBe('2 flows · running');
+        await act(async () => { one.click(); await new Promise((r) => setTimeout(r, 60)); });
+        const stops = [...q('[aria-label="Running flows"][role="dialog"]')!.querySelectorAll<HTMLElement>('[data-flow-stop]')];
+        expect(stops.map((s) => s.getAttribute('data-flow-stop')).sort()).toEqual(['a', 'b']);
+        act(() => stops[0]!.click()); await flush();
+        expect(went).toHaveLength(1);
+    });
     it('the others open from "+N" with their Stop, the focus goes to them and comes back', async () => {
         const stopped: string[] = [];
         await draw({}, { flows: { live: [flow('a'), flow('b'), flow('c')], ended: [], now: 0, onOpen: () => {}, onStop: (id: string) => { stopped.push(id); } } as never });
