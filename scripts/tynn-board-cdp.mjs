@@ -271,7 +271,10 @@ try {
             await sleep(400);
             return places();
         };
+        // The field still has the focus from the choice before: pressed again, it offers all of them.
+        const focused = await page(() => document.activeElement === document.querySelector('[data-release-picker] input'));
         await pick('All releases', 'all every');
+        check(focused && read.at(-1) === 'all every', `P6-${at}-pressed-again-right-after-a-choice-it-offers-all`, { focused, read: read.at(-1) });
         for (const repo of ['all', 'repo-2']) {
             await press(`[data-tynn-repo-pick="${repo}"]`);
             await until(() => read.at(-1) === `${repo} every`, 10_000, 100);
