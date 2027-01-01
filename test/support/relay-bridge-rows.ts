@@ -56,6 +56,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.switchOffCodexEntry', 'refuse', [A, null]),
         row('agents.putBackCodexEntry', 'refuse', [A, 'entry']),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
+        row('agents.setAppMcp', 'allow', [A, { remove: 'shop' }], [[B, { remove: 'shop' }]]),
+        row('agents.appMcp', 'allow', [A], [[B]]),
         row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),
         row('agents.setPermissions', 'allow', [A, 'ask'], [[B, 'ask']]),

@@ -229,7 +229,7 @@ export class HostsSync {
             const key = this.#tried ?? this.#key();
             const { added, removed } = nameChanges(attempt.current, this.#deps.names());
             this.#ask = { key, added, removed, manualBlock: attempt.manualBlock, at: this.#ask?.key === key ? this.#ask.at : (this.#deps.now ?? Date.now)() };
-            this.#land({ changed: false, elevated: false, error: `waiting for your approval in the Deck: ${hostsApprovalTitle(added, removed)}`, manualBlock: attempt.manualBlock, awaitingApproval: true });
+            this.#land({ changed: false, elevated: false, error: `waiting for your approval on the Dashboard, under “Needs you”: ${hostsApprovalTitle(added, removed)}`, manualBlock: attempt.manualBlock, awaitingApproval: true });
         }).catch(() => undefined);
     }
 

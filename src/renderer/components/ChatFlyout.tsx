@@ -1,5 +1,6 @@
 import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { followDrag } from '../drag-edge.js';
 import { accountLine, type MoveAfter } from '../../core/account-move.js';
 import type { MoveHold } from '../../core/move-hold.js';
 import type { SwitchWay } from '../../core/account-settings.js';
@@ -504,7 +505,7 @@ function ChatFlyoutBody({
     const setWidth =(w: number) => { setOwnDockWidth(w); onDockWidth?.(w); };
 
     /**
-     * Drag the LEFT edge (the panel is anchored right). Pointer capture keeps the drag alive over whatever is underneath;
+     * Drag the LEFT edge (the panel is anchored right), also over a hosted site (drag-edge.ts);
      * the width is clamped so the view keeps its room, handed up live so the reserve follows, and written once, when the
      * drag ends.
      */
@@ -515,13 +516,10 @@ function ChatFlyoutBody({
         let last = from;
         const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth, dockKeep); if (next === last) return; last = next; setWidth(last); };
         const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
             // A drag that never moved the edge (it was already at the window's limit) leaves the saved width alone (Tynn #787).
             if (last !== from) writeChatDockWidth(storage, last);
         };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
+        followDrag(e, { move: onMove, done: onUp });
     };
     /** The same separator from the keyboard: arrows move the edge 16px, and the width is kept. */
     const keyResize = (e: ReactKeyboardEvent<HTMLDivElement>) => {

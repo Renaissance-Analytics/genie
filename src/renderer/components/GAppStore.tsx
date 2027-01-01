@@ -73,7 +73,7 @@ export function GAppStoreFlyout({ open, onClose, apps, actions }: { open: boolea
         const here = actions!.workspace;
         const scope = !review.update && here !== null && !everywhere ? [here.id] : 'workstation' as const;
         setReviewing(null);
-        void perform(review.update ? `Waiting for your answer on the Deck to update ${review.name}…` : `Waiting for your answer on the Deck to install ${review.name}…`, async () => {
+        void perform(review.update ? `Waiting for your answer on the Dashboard to update ${review.name}…` : `Waiting for your answer on the Dashboard to install ${review.name}…`, async () => {
             await actions!.api.install(folder, { scope, consent: { digest: review.digest, items: review.items } });
             await reread();
             return `${review.name} ${review.version} is installed.`;

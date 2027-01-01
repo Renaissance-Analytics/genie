@@ -45,7 +45,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'agents.delete': ['agent_a', 'unmount', [], false], 'agents.switchDriver': ['agent_a', 'codex'],
     'agents.setBudget': ['agent_a', null], 'agents.setMode': ['agent_a', 'manual'],
     'agents.setAccessScope': ['agent_a', 'self'], 'agents.setAccessAgents': ['agent_a', null], 'agents.setAutoApprove': ['agent_a', false],
-    'agents.setManageTabs': ['agent_a', false], 'agents.setDrivePages': ['agent_a', false], 'agents.setAppWakeCap': ['agent_a', 12], 'agents.setMcpServer': ['agent_a', 'slack', false], 'agents.setSkill': ['agent_a', 'deploy', false],
+    'agents.setManageTabs': ['agent_a', false], 'agents.setDrivePages': ['agent_a', false], 'agents.setAppWakeCap': ['agent_a', 12], 'agents.setMcpServer': ['agent_a', 'slack', false], 'agents.setAppMcp': ['agent_a', { add: { site: 'shop' } }], 'agents.appMcp': ['agent_a'], 'agents.setSkill': ['agent_a', 'deploy', false],
     activity: ['work'], 'agents.setIssueWatch': ['agent_a', null], 'agents.setPermissions': ['agent_a', 'ask'],
     'agents.setModel': ['agent_a', null], 'agents.models': ['agent_a', false], 'agents.renewTynnKey': ['agent_a', false], 'agents.settleTynnSync': ['agent_a', 'mine', 'model', 'opus'], 'agents.diagnose': ['agent_a'], 'agents.toolOutput': ['agent_a', 'call_1'], 'agents.gone': ['agent_a'], 'agents.attachment': ['agent_a', '0123456789abcdef0123456789abcdef'], 'agents.olderMessages': ['agent_a', { before: 900 }], 'agents.typing': ['agent_a', 'hello', 'window-1'],
     'workspaces.previewAdd': [ROOT], 'workspaces.confirmAdd': [ROOT],

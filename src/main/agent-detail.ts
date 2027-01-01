@@ -1,4 +1,5 @@
 import { appWakeCapOf } from '../core/app-inbox.js';
+import { appMcpAddress, appMcpOf, type AppSite } from '../core/app-mcp.js';
 import { chatCommsOf } from '../core/chat-view.js';
 import type { CodexNotUsed } from '../core/codex-not-used.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
@@ -38,6 +39,8 @@ export interface AgentDetailPorts {
     readonly tynnKeyState?: (agentId: string) => TynnKeyState | null;
     /** The entries of its workspace's .codex/config.toml that Genie switched off (Tynn #1246). */
     readonly codexSwitchedOff?: (record: AgentRecord) => readonly CodexNotUsed[];
+    /** Its workspace's sites, for its app MCP servers' addresses (Tynn #1033). Absent = this host runs none, and its page has no such list. */
+    readonly appSites?: (workspaceId: string) => readonly AppSite[];
     /** How its settings stand with Tynn (Tynn #1005); null or absent = nothing to say. */
     readonly tynnSync?: (agentId: string) => AgentSyncView | null;
 }
@@ -81,6 +84,8 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
             ...(record.mcpSeen && record.mcpSeen.length > 0 ? { mcpSeen: record.mcpSeen } : {}),
             ...(record.mcpOn && record.mcpOn.length > 0 ? { mcpOn: record.mcpOn } : {}),
             ...(notUsed.length > 0 ? { codexNotUsed: notUsed } : {}),
+            // The MCP servers of its workspace's apps that it is given (Tynn #1033).
+            ...(ports.appSites ? { appMcp: appMcpOf(record).map((e) => ({ name: e.name, address: appMcpAddress(e, ports.appSites!(record.workspaceId)) })) } : {}),
             // What its workspace has off by default, which it inherits where it made no choice.
             ...((ports.registry.workspaceMcpOff?.(record.workspaceId) ?? []).length > 0 ? { workspaceMcpOff: ports.registry.workspaceMcpOff!(record.workspaceId) } : {}),
             // What it hears from IssueWatch now: its own setting, or the default its place in the workspace gives it (Tynn #806).

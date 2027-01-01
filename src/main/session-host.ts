@@ -482,7 +482,8 @@ export function claudeOptionsFor(record: AgentRecord, cwd: string, resumeSession
  * approve, and each Genie/Tynn tool that acts for the person gates itself. Approving `genie` alone declined the other
  * one Genie had just handed the agent; prism-slave's ledger, 2026-10-22 20:56:36Z: `Codex asked "tynn" for an answer this
  * driver cannot give (form): Allow the tynn MCP server to run tool "project"?. Declined. Set mcpToolApproval for "tynn"
- * to let its tools run without asking.` A server a person wrote by hand lives in Codex's own config.toml, is never in
+ * to let its tools run without asking.` So is an app's server of the workspace (Tynn #1033): the person gave it to this agent, and a
+ * Claude agent runs it unasked as well. A server a person wrote by hand lives in Codex's own config.toml, is never in
  * this list, and keeps Codex's default — prism refuses an approval naming a server it was not given, so with no servers
  * there is nothing to approve. The chosen model goes on thread/start and thread/resume; none = Codex's own.
  */
@@ -1065,6 +1066,7 @@ export class SessionHost {
     readonly #markGenieWords: ((agentId: AgentId) => void) | undefined;
     readonly #prepareMcpServers: ((record: AgentRecord, cwd: string, signal: AbortSignal) => Promise<readonly McpServer[]>) | undefined;
     readonly #builtInMcpServers: readonly McpServer[];
+    readonly #appMcpServersFor: ((record: AgentRecord) => readonly McpServer[]) | undefined;
     readonly #onTurnNumbered: ((agentId: AgentId, n: number) => void) | undefined;
     readonly #helperLinks: HelperKeep | undefined;
     readonly #onPlan: ((agentId: AgentId, steps: readonly { content: string; status: string }[]) => void) | undefined;
@@ -1208,6 +1210,11 @@ export class SessionHost {
          * (mcpOffFor): off, the provider is not given it at all, so it costs the agent no context. Absent = none.
          */
         builtInMcpServers?: readonly McpServer[];
+        /**
+         * THE MCP SERVERS OF ITS WORKSPACE'S APPS THAT THIS AGENT IS GIVEN (Tynn #1033; core/app-mcp.ts), each where it is now. Asked
+         * before each launch; handed after the servers above and never in place of one of them, and none in a run that is not trusted.
+         */
+        appMcpServersFor?: (record: AgentRecord) => readonly McpServer[];
         /**
          * A turn STARTED and took its number — main writes it to the record (`lastTurn`) for the next start. At the start,
          * not the end: a turn cut off by an exit or a quit had already taken its number, and the next run numbered it again.
@@ -1355,6 +1362,7 @@ export class SessionHost {
         this.#markGenieWords = options.markGenieWords;
         this.#prepareMcpServers = options.prepareMcpServers;
         this.#builtInMcpServers = options.builtInMcpServers ?? [];
+        this.#appMcpServersFor = options.appMcpServersFor;
         this.#onTurnNumbered = options.onTurnNumbered;
         this.#onPlan = options.onPlan;
         this.#helperLinks = options.helperLinks;
@@ -2055,16 +2063,26 @@ export class SessionHost {
             const off = new Set(mcpOffFor(record, this.#workspaceMcpOffFor?.(record) ?? []));
             return [...servers, ...this.#builtInMcpServers.filter((b) => !off.has(b.name) && !servers.some((s) => sameMcpServer(s, b)))];
         };
-        const mcpServers = withBuiltIn(this.#mcpServersFor?.(record) ?? []);
+        // The app servers of its workspace last (Tynn #1033): none takes the place of one Genie hands over itself.
+        const apps = this.#appMcpServersFor?.(record) ?? [], appNames = new Set<string>();
+        const withApps = (servers: readonly McpServer[]): readonly McpServer[] => {
+            const more = apps.filter((a) => !servers.some((s) => sameMcpServer(s, a)));
+            for (const a of more) appNames.add(a.name);
+            return [...servers, ...more];
+        };
+        const mcpServers = withApps(withBuiltIn(this.#mcpServersFor?.(record) ?? []));
         // CODEX MERGES A SERVER INTO ITS FILES' ENTRY OF THAT NAME (Tynn #1230): beside one that is not Genie's, Genie's own goes by
         // another name. Its files are read at each launch, and everything after this knows the servers by Genie's names.
         let given: CodexGiven | null = null;
-        const handedOver = (servers: readonly McpServer[]): { mcpServers: readonly McpServer[]; mcpHeldOff?: readonly string[]; codexArgs?: readonly string[] } => {
-            if (record.provider !== 'codex') return { mcpServers: servers };
+        // What is off is read once, at the spawn: a server switched off while the start was prepared is not handed over and disabled at
+        // once, which the driver refuses (Tynn #1033).
+        const offNow = (): { workspaceMcpOff: readonly string[]; off: readonly string[] } => { const workspaceMcpOff = this.#workspaceMcpOffFor?.(record) ?? []; return { workspaceMcpOff, off: mcpOffFor(record, workspaceMcpOff) }; };
+        const handedOver = (servers: readonly McpServer[], { workspaceMcpOff, off } = offNow()): { mcpServers: readonly McpServer[]; workspaceMcpOff: readonly string[]; mcpHeldOff?: readonly string[]; codexArgs?: readonly string[] } => {
+            if (record.provider !== 'codex') return { mcpServers: servers, workspaceMcpOff };
             const codexHome = account?.configDir ?? legacyProviderHomes().codex;
-            given = codexGiven(servers, codexConfigFiles(cwd, codexHome), undefined, codexManagedFile(codexHome));
+            given = codexGiven(servers, codexConfigFiles(cwd, codexHome), undefined, codexManagedFile(codexHome), off);
             // An entry Codex would not start with is left out of this start (Tynn #1246).
-            return { mcpServers: given.servers, mcpHeldOff: [...new Set([...given.off, ...given.leftOut.keys()])], codexArgs: codexLeftOutArgs(given.leftOut) };
+            return { mcpServers: given.servers, workspaceMcpOff, mcpHeldOff: [...new Set([...given.off, ...given.leftOut.keys()])], codexArgs: codexLeftOutArgs(given.leftOut) };
         };
         const serviceEnv = this.#serviceEnvFor?.(record.workspaceId) ?? {};
         // Its account's folder follows the main one (Tynn #1182): made ready now, so a change there reaches this start.
@@ -2084,7 +2102,8 @@ export class SessionHost {
             // documented flag or override turns that layer off for one launch, so Codex does not start here until the
             // person trusts the workspace. Claude Code has those flags (claudeTrustOptions) and starts restricted.
             if (untrusted !== null && record.provider === 'codex') throw new McpPreparationError('codexUntrusted');
-            const prepared = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : mcpServers;
+            const genies = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : withBuiltIn(this.#mcpServersFor?.(record) ?? []);
+            const ready = untrusted === null ? withApps(genies) : genies;
             if (signal.aborted) throw new Error('Preparation was cancelled.');
             // Before the spawn. What the look could not read counts as one.
             const starting = this.#running.get(record.id), looks = (this.#withoutProjectFilesFor !== undefined || this.#pluginGuard !== undefined) && record.provider === 'claude' && starting !== undefined;
@@ -2131,7 +2150,8 @@ export class SessionHost {
             if (account && (this.#accountReady?.(account) ?? null) !== null) throw new McpPreparationError('accountFolder');
             if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
             if (record.threadId === null) this.#ranUnasked.delete(record.id);
-            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : own ? { withoutProject: own } : {}), ...(plugins ? { plugins } : {}), ...(unasked ? { unasked } : this.#ranUnasked.has(record.id) ? { later: true as const } : {}) });
+            const last = offNow(), prepared = ready.filter((s) => !last.off.includes(s.name));
+            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared, last), serviceEnv, ...(untrusted ? { untrusted } : own ? { withoutProject: own } : {}), ...(plugins ? { plugins } : {}), ...(unasked ? { unasked } : this.#ranUnasked.has(record.id) ? { later: true as const } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');
             const current = this.#running.get(record.id);
             if (current) {
@@ -2164,7 +2184,7 @@ export class SessionHost {
             waitingFor = 'the provider to answer';
             startPhase('handshake');
             return factory;
-        }) : this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...handedOver(mcpServers), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [] });
+        }) : this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...handedOver(mcpServers), serviceEnv });
         if (!driverFactory) {
             const reason = `Genie cannot run a "${record.provider}" agent. It stays registered and idle.`;
             this.refusals.set(record.id, reason);
@@ -2321,7 +2341,8 @@ export class SessionHost {
             ...(entry.account?.method === 'key' ? { keyRefusal: ((label) => () => keyRefusedWords(this.#accountOn(entry)?.label ?? label))(entry.account.label) } : {}),
             ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
-            onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
+            // Those of its apps are on its record, and not learnt from what a session says (Tynn #1033).
+            onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given).filter((r) => !appNames.has(r.name))),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
             onOverloadExited: (failed) => this.#restartToResend(record, cwd, failed),

@@ -86,6 +86,8 @@ function fakes() {
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },
             setAppWakeCap: async (id, cap) => { calls.push(`agent-app-wake-cap:${id}:${String(cap)}`); return { ok: true }; },
             setMcpServer: async (id, name, on) => { calls.push(`agent-mcp:${id}:${String(name)}:${String(on)}`); return { ok: true }; },
+            setAppMcp: async (id, change) => { calls.push(`agent-app-mcp:${id}:${JSON.stringify(change)}`); return { ok: true }; },
+            appMcp: async (id) => { calls.push(`agent-app-mcp-look:${id}`); return { trusted: true, servers: [], found: [], silent: [] }; },
             setSkill: async (id, name, on) => { calls.push(`agent-skill:${id}:${String(name)}:${String(on)}`); return { ok: true }; },
             setIssueWatch: async (id, setting) => { calls.push(`agent-issue-watch:${id}:${JSON.stringify(setting)}`); return { ok: true }; },
             setPermissions: async (id, permissions) => { calls.push(`agent-permissions:${id}:${permissions}`); return { ok: true }; },

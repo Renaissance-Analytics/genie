@@ -25,7 +25,7 @@ import { A, B, ROWS, STAGED } from './support/relay-bridge-rows.js';
  */
 const PLACED: Readonly<Record<string, readonly string[]>> = {
     'OCVRW': [
-        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.gone',
+        'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.gone', 'agents.appMcp',
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
         'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
@@ -37,7 +37,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
     'OC--W': [
         'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'prompt', 'resolvePrompt', 'addAgent', 'answerApproval',
         'agents.restart', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setMode', 'agents.setAccessScope',
-        'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill',
+        'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setAppMcp', 'agents.setSkill',
         'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.typing', 'workspaces.addRepo', 'workspaces.removeRepo',
         'workspaces.removeRepoLock', 'workspaces.locateRepo', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setDefaultAgent',
         'workspaces.setColor', 'workspaces.setMcpServer', 'terminals.open', 'terminals.scratch', 'terminals.write', 'terminals.resize',
