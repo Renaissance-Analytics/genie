@@ -1,10 +1,12 @@
 import { Icon, Sidebar } from '@particle-academy/react-fancy';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
+import { readBoardChoice, writeBoardChoice, type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import type { ReleaseKind } from '../../core/release-kind.js';
 import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { FormsOfWorkspace, wasSaved, whenDeleted } from '../kept-forms.js';
+import { deviceStore } from '../device-store.js';
+import { useReleaseList } from '../release-list.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
@@ -62,6 +64,11 @@ export function TynnSectionNav({ current, onSection, offered }: { current: TynnS
  */
 export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: TynnTabHost }) {
     const [query, setQuery] = useState<TynnPageQuery>({});
+    // Kept with what was chosen on the board: whether shipped releases are offered is one wish (Tynn #1815).
+    const [shipped, setShipped] = useState(() => readBoardChoice(deviceStore(), workspaceId).shipped);
+    const offerShipped = (on: boolean) => { setShipped(on); writeBoardChoice(deviceStore(), workspaceId, { ...readBoardChoice(deviceStore(), workspaceId), shipped: on }); };
+    const { releases, unread, load } = useReleaseList(host, workspaceId);
+    useEffect(() => { void load(); }, [load]);
     const [state, setState] = useState<TynnPageState<HomeView>>({ state: 'loading' });
     const [op, setOp] = useState<BoardOp | null>(null);
     const [lastInput, setLastInput] = useState<TynnPageActionInput | null>(null);
@@ -109,6 +116,11 @@ export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: 
             onSave={save}
             onRetry={lastInput ? () => { void save(lastInput); } : undefined}
             live={live}
+            shipped={shipped}
+            onShipped={offerShipped}
+            releases={Array.isArray(releases) && releases.length > 0 ? releases : null}
+            releasesUnread={unread}
+            onLoadReleases={load}
         />
     );
 }
@@ -252,11 +264,6 @@ export function TynnRulesTab({ workspaceId, host }: { workspaceId: string; host:
 }
 
 /** The tab: the page nav, and the page that is open. */
-/** This device's store; `null` where there is none, or it refuses. */
-function deviceStore(): Storage | null {
-    try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
-}
-
 export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initialSection, updates }: { workspaceId: string; host: TynnTabHost; issues?: TynnIssuesHost | undefined; initialSection?: TynnSectionId; updates?: TynnUpdateControls | undefined }) {
     // A GENIE AND A TYNN THAT DO NOT MATCH (PM GC-1) are one notice in place of the page, whichever page found out.
     const [mismatch, setMismatch] = useState<TynnMismatchShown | null>(null);
