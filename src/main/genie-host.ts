@@ -3963,6 +3963,7 @@ async function main(): Promise<void> {
         hostName: hostname(),
         features: hostFeatures,
         registry: phoneRegistry,
+        agentGone: (id) => hostRegistry.goneForGood(id),
         engine: () => host,
         cwdFor: phoneCwd,
         // A changed agent setting is one line of this host's lifecycle log (Tynn #1053).

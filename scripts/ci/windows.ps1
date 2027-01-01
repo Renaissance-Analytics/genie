@@ -67,7 +67,7 @@ $Rows = @(
     'installer-over-faults',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'remote-buttons-still', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'who-gets-in', 'contacts', 'only-look', 'title-bar-menus', 'remote-buttons-still', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'message-stays', 'inbox-answers', 'account-key',
     'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'machine-pages', 'dashboard-buttons', 'workspace-buttons', 'add-workspace', 'inbox-buttons', 'git-address', 'inbox-narrow', 'browser-buttons', 'site-inside', 'files-buttons', 'agent-key-renew-guest', 'agent-keys-again', 'alerts-awake', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -611,6 +611,7 @@ function Row-guest-mail { Two-Genies 'guest-mail' 'scripts/guest-mail-cdp.mjs' }
 function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/browser-workstation-cdp.mjs' }
 function Row-browser-windows { Two-Genies 'browser-windows' 'scripts/browser-windows-cdp.mjs' }
 function Row-remote-long-chat { Two-Genies 'remote-long-chat' 'scripts/remote-long-chat-cdp.mjs' }
+function Row-message-stays { Two-Genies 'message-stays' 'scripts/message-stays-cdp.mjs' }
 function Row-inbox-answers { Two-Genies 'inbox-answers' 'scripts/inbox-answers-cdp.mjs' }
 function Row-account-key { Two-Genies 'account-key' 'scripts/account-key-cdp.mjs' }
 function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
@@ -990,7 +991,7 @@ function Ceiling([string]$name) {
         { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
         { $_ -in 'shared-listed', 'actions-show', 'agent-keys-again' } { return 840 }
         { $_ -in 'who-has-access', 'contacts', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions', 'machine-pages', 'dashboard-buttons', 'alerts-awake' } { return 960 }
-        { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
+        { $_ -in 'remote-long-chat', 'message-stays', 'inbox-answers', 'actions-everywhere', 'inbox-buttons', 'git-address', 'inbox-narrow', 'files-buttons' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key', 'workspace-buttons' } { return 1080 }
         { $_ -in 'full-control', 'only-look', 'long-install', 'add-workspace', 'browser-buttons', 'site-inside' } { return 1200 }
         { $_ -in 'machine-lock', 'who-gets-in', 'remote-buttons-still' } { return 1320 }

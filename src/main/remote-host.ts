@@ -10,6 +10,7 @@ import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import { REMOTE_FRAME_MAX_BYTES, fitRemoteFrame } from '../core/remote-frame.js';
 import { deferLargeVisuals } from '../core/question-visual-parts.js';
 import { AgentPush } from './agent-push.js';
+import { mailOf, mailOnce } from '../core/mail-once.js';
 import { hasFullControl, needsFullControl, ownersAlone } from '../core/full-control.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { BATON_REFUSAL, CHANGES_BLOCKED, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
@@ -51,7 +52,7 @@ import {
 } from '../core/remote-protocol.js';
 import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
-import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_MAIL_ONCE, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
 import { devicesUnreadToDevice, devicesUnreadWords, type DevicesLost, type DevicesUnread } from '../core/paired-devices-notice.js';
@@ -284,6 +285,8 @@ interface Connection {
     agentPush: AgentPush<LocalAgentDetail, unknown> | null;
     /** The windows of a phone, or of a window of another machine, on the agents it watches (core/mobile-wire.ts). */
     readonly watching: Map<string, WindowState<WireRow>>;
+    /** The mail it holds of each agent it watches (Tynn #1718, core/mail-once.ts). */
+    readonly watchedMail: Map<string, ReturnType<typeof mailOf>>;
     /** Its answers that were larger than a frame, waiting to be read in parts (Tynn #1260). */
     parts: AnswerParts | null;
     /** Independent activity views belonging to this admitted local window. */
@@ -1114,7 +1117,7 @@ export class RemoteHost {
     }
 
     #accept(socket: ServerConnection): void {
-        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, waits: null, profile: null, local: false, agentPush: null, watching: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
+        const connection: Connection = { id: `conn_${++this.#next}`, socket, auth: null, deviceId: null, pendingPair: null, waits: null, profile: null, local: false, agentPush: null, watching: new Map(), watchedMail: new Map(), parts: null, activityViews: new Set(), tynnWatches: new Map(), filesViews: null, blobs: null, uploads: null, uploadOpening: null, pages: null, content: null, batonWatch: false, deckOnly: false, stationLink: false, deckSent: null, summaryOnly: false, remoteOnly: false, settingsOnly: false, registryOnly: false, frontdoorOnly: false, companion: null, negotiated: null, outside: null };
         this.#connections.set(connection.id, connection);
         socket.onMessage((text) => { void this.#onFrame(connection, text); });
         socket.onClose((ended) => {
@@ -1616,6 +1619,7 @@ export class RemoteHost {
             case 'agent.unwatch': {
                 if (connection.local) return ok({ unwatched: this.#watchLocalAgent(connection, String(args[0] ?? ''), false) });
                 const unwatched = connection.watching.delete(String(args[0] ?? ''));
+                connection.watchedMail.delete(String(args[0] ?? ''));
                 // What the forwarding window sends follows (Tynn #662).
                 if (unwatched) this.#changed();
                 return ok({ unwatched });
@@ -1847,7 +1851,7 @@ export class RemoteHost {
             if (!file) return { ok: false, reason: 'that upload is not finished on this connection; send it again' };
             return { ok: true, args: [args[0], args[1], file] };
         }
-        if (method === 'prompt' && args.length > 2 && args[2] !== undefined) {
+        if (method === 'prompt' && args.length > 2 && args[2] !== undefined && args[2] !== null) {
             if (!Array.isArray(args[2])) return { ok: false, reason: 'attachments are a list' };
             const files: Array<{ name: string; type: string; bytes: Uint8Array }> = [];
             for (const a of args[2] as unknown[]) {
@@ -1899,6 +1903,7 @@ export class RemoteHost {
         const opened = held ? widenWindow(held, rows, room) : openWindow(rows, options, room);
         const first = !connection.watching.has(agentId);
         connection.watching.set(agentId, opened.state);
+        connection.watchedMail.set(agentId, mailOf(rest));
         if (!this.#stopListening) this.#listen();
         // A newly watched agent is one the forwarding window must now send (Tynn #662).
         if (first) this.#changed();
@@ -1944,10 +1949,21 @@ export class RemoteHost {
         if (!state) return NOT_SENT;
         if (payload === null || payload === undefined) {
             connection.watching.delete(agentId);
+            connection.watchedMail.delete(agentId);
             return { seq: state.seq + 1, detail: null, rows: { base: null, keep: 0, append: [] } };
         }
         const { rows = [], ...whole } = payload as { rows?: readonly WireRow[] } & Record<string, unknown>;
-        const frame = this.#frameBytes(connection), rest = fitDetail(whole, frame);
+        const frame = this.#frameBytes(connection), rest = fitDetail(whole, frame), held = connection.watchedMail.get(agentId);
+        connection.watchedMail.set(agentId, mailOf(rest));
+        // Its mail once (Tynn #1718): on the push before, so with rows that begin anew it is whole too.
+        if (held && 'comms' in rest && supports(connection.negotiated, CAP_MAIL_ONCE)) {
+            const patched = { ...rest, comms: mailOnce(held, mailOf(rest)) };
+            const next = nextWindow(state, rows, roomForRows(patched, frame));
+            if (next.rows.base !== null) {
+                connection.watching.set(agentId, next.state);
+                return { seq: next.state.seq, detail: patched, rows: next.rows };
+            }
+        }
         const next = nextWindow(state, rows, roomForRows(rest, frame));
         connection.watching.set(agentId, next.state);
         return { seq: next.state.seq, detail: rest, rows: next.rows };
@@ -2030,6 +2046,7 @@ export class RemoteHost {
         connection.agentPush ??= new AgentPush<LocalAgentDetail, unknown>({
             detailFor: (id) => source.detailFor(id),
             send: (id, payload, read) => this.#sendLocalAgent(connection, id, payload, read),
+            mailOnce: () => supports(connection.negotiated, CAP_MAIL_ONCE),
             room: () => connection.content?.room !== false,
             failed: (error) => { console.warn(`[genie] an agent's detail could not be built for its window: ${error instanceof Error ? error.message : String(error)}`); },
             schedule: this.#schedule,
