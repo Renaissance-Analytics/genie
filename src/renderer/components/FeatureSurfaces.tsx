@@ -2563,7 +2563,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     Sidebar, embedded in the page; its items sit left, the page on screen is aria-current="page", and they ring on
                     keyboard focus only. The Sidebar draws the <nav aria-label="Settings"> itself (`navLabel`), and `keyboardNav` makes
                     the items one tab stop that Up / Down / Home / End move through. The search box sits above it, outside the nav. */}
-                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-16 [scrollbar-gutter:stable_both-edges]' : 'w-56 px-2'}`}>
+                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-16 [scrollbar-gutter:stable_both-edges]' : 'w-64 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
                     {/* Folded, Fancy's sidebar is 64 px wide unless it is told to take its column's width (Tynn #1317). */}
                     <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow} className="w-full">

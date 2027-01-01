@@ -143,6 +143,8 @@ async function ownComputer() {
     await mine.size(1920, 1000); await until(async () => await menu() === 'full', 10_000); await sleep(600);
     sign = await signAt(mine, NAV);
     check(await menu() === 'full' && sign?.text === '2 not let in' && sign.whole, '4c-and-in-words-where-the-menu-has-them', JSON.stringify(sign));
+    const cut = await mine.evaluate((s) => [...document.querySelectorAll(`${s}, ${s} *`)].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible').map((e) => e.textContent), NAV);
+    check(cut.length === 0, '4c-and-its-name-is-read-whole-beside-it', JSON.stringify(cut));
     await shot(mine, '09-settings-menu-in-words-1920-dark', 1920);
     await mine.size(1440, 900); await sleep(600);
     await click(mine, NAV);
