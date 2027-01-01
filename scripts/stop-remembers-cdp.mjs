@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { WIN, alive, attach, check, cleanQuit, failures, gone, hostPid, killHard, launch, makeHome, readOr, running, since, sleep, step, tickerOff, tickerOn, ticksOf, twoStreamingAgents, until, whyOf } from './crash-cdp-lib.mjs';
+import { liveProvider } from './provider-ticks.mjs';
 import { pressInQuestion, questionInFront, run, shot, trayHand, windowInFront } from './launcher-row-lib.mjs';
 
 const refuse = (why) => { console.error(`stop-remembers: CANNOT RUN: ${why}`); process.exit(2); };
@@ -48,10 +49,10 @@ async function inPage(cdp, fn, ...args) {
     return f.result.result.value;
 }
 
-/** The live provider an agent's own rows name, or null. Each provider counts its ticks from 1, so the highest number may still be the one before's. */
+/** The live provider that an agent's own rows name last, or null. */
 async function streams(id) {
-    const { running: up, pids } = await ticksOf(session.cdp, id);
-    return up ? pids.findLast((pid) => alive(pid)) ?? null : null;
+    const { running: up, ticks } = await ticksOf(session.cdp, id);
+    return up ? liveProvider(ticks, alive) : null;
 }
 
 /** Genie started: its launcher, and the host through it. */
@@ -139,13 +140,14 @@ async function round(way, two, third) {
     step(way, 'both agents in the middle of a turn, the third stopped');
     const before = [];
     for (const a of two) before.push(await streams(a.id));
-    check(before.every((pid) => alive(pid)) && new Set(before).size === 2, `${way}: CONTROL: each has its own live provider`, before.join(' '));
+    const pids = before.map((p) => p?.pid), old = new Set(before.map((p) => p?.key));
+    check(before.every((p) => p !== null) && old.size === 2, `${way}: CONTROL: each has its own live provider`, pids.join(' '));
     check(await running(session.cdp, third.id) === false, `${way}: CONTROL: the third is stopped`);
     const host = hostPid(h), launcher = launcherPid(), from = readOr(h.lifecycle).length;
     step(way, 'Genie is stopped');
     await STOP[way]();
     check(await gone(host, 240_000) && (way === 'stop-host' || await gone(launcher, 60_000)), `${way}: CONTROL: the host${way === 'stop-host' ? '' : ' and the launcher'} ended`, `${host} ${launcher}`);
-    check(before.every((pid) => !alive(pid)), `${way}: CONTROL: their providers ended`, before.join(' '));
+    check(pids.every((pid) => !alive(pid)), `${way}: CONTROL: their providers ended`, pids.join(' '));
     await until(() => app.exited, 30_000);
     const [ran, cut] = listed(), ids = two.map((a) => a.id).sort();
     check(JSON.stringify([...ran].sort()) === JSON.stringify(ids), `${way}: the two that ran are kept for the next start, and only they`, JSON.stringify(ran));
@@ -154,7 +156,7 @@ async function round(way, two, third) {
     await start(); await open(`after-${way}`);
     const back = new Set();
     await until(async () => {
-        for (const [i, a] of two.entries()) { const pid = await streams(a.id); if (pid !== null && pid !== before[i]) back.add(a.id); }
+        for (const a of two) { const now = await streams(a.id); if (now !== null && !old.has(now.key)) back.add(a.id); }
         return back.size === 2;
     }, 90_000, 1_000);
     for (const a of two) check(back.has(a.id), `${way}: ${a.name} came back by itself and goes on with its turn`, back.has(a.id) ? '' : await whyOf(session.cdp, a.id));
@@ -169,8 +171,7 @@ async function round(way, two, third) {
         await until(() => running(session.cdp, a.id), 30_000, 1_000);
         await inPage(session.cdp, (id) => (window.genieTest ?? window.genie).prompt(id, 'Stream ticks until stopped.'), a.id);
     }
-    const old = new Set(before);
-    if (!await until(async () => { for (const a of two) { const pid = await streams(a.id); if (pid === null || old.has(pid)) return false; } return true; }, 60_000, 1_000)) throw new Error(`${way}: the agents do not stream again`);
+    if (!await until(async () => { for (const a of two) { const now = await streams(a.id); if (now === null || old.has(now.key)) return false; } return true; }, 60_000, 1_000)) throw new Error(`${way}: the agents do not stream again`);
 }
 
 async function main() {

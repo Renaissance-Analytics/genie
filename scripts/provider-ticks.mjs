@@ -10,6 +10,12 @@ export function providerTicks(rows) {
 
 const keyOf = tick => JSON.stringify([tick.pid, tick.generation, tick.bornAt]);
 
+/** The provider that said the newest tick, when its process is there; its `key` is its own even when Windows gives its number to another process. */
+export function liveProvider(ticks, alive) {
+    const pid = [...new Set(new Map(ticks.map((t) => [t.tick, t.pid])).values())].findLast((p) => alive(p));
+    return pid === undefined ? null : { pid, key: String(pid) };
+}
+
 /** The same process generation must advance after Start; PID reuse and old history cannot decide the result. */
 export function freshProviderGauge({ startedAt, before }) {
     const previous = new Set(before.map(keyOf));
