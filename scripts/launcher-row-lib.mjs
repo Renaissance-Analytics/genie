@@ -337,6 +337,12 @@ export function pressKey(key) {
     if (WIN) spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${key === 'Escape' ? '{ESC}' : key}')`], { timeout: SYNC_MS, windowsHide: true });
     else spawnSync('wtype', ['-k', key], { timeout: SYNC_MS });
 }
+/** The keys that work a window without a mouse, as this system's keyboard names them; `Back` is Shift and Tab together. */
+const PERSON_KEYS = WIN ? { Tab: '{TAB}', Back: '+{TAB}', Enter: '{ENTER}', Space: ' ' } : { Tab: 'Tab', Enter: 'Return', Space: 'space' };
+export function personKey(name) {
+    if (name === 'Back' && !WIN) spawnSync('wtype', ['-M', 'shift', '-k', 'Tab', '-m', 'shift'], { timeout: SYNC_MS });
+    else pressKey(PERSON_KEYS[name]);
+}
 /** Windows: the person's hand on the tray and on the launcher's question (scripts/tray-hand.ps1): `{ ok, front, said }`. */
 export function trayHand(what, args = {}) {
     const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts', 'tray-hand.ps1'), '-Do', what, ...Object.entries(args).flatMap(([name, value]) => value === true ? [`-${name}`] : [`-${name}`, String(value)])], { encoding: 'utf8', timeout: 60_000, windowsHide: true });

@@ -264,6 +264,15 @@ wait_for 'setup: failed' 120 || { cat "$SETUP_LOG"; fail 'the tampered package d
 sleep 2.5
 stands_clear
 grim "$OUT/launcher-setup-failed-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-failed-linux.png"
+# By keyboard alone (Tynn #1777): Tab to Show details, the page saying where the focus is, and Return opens them.
+for _ in 1 2 3 4 5 6; do
+    wtype -k Tab >>"$OUT/keys.log" 2>&1; sleep 0.5
+    [ "$(grep 'setup: the focus is on' "$SETUP_LOG" | tail -1)" = 'setup: the focus is on show-details' ] && break
+done
+[ "$(grep 'setup: the focus is on' "$SETUP_LOG" | tail -1)" = 'setup: the focus is on show-details' ] || { cat "$SETUP_LOG"; fail 'Tab does not reach Show details'; }
+grim "$OUT/launcher-setup-keys-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-keys-linux.png"
+press_return; sleep 1
+grim "$OUT/launcher-setup-keys-details-linux.png" && echo "SCREENSHOT $OUT/launcher-setup-keys-details-linux.png"
 cat "$SETUP_LOG"
 grep -q 'do not match its signed manifest' "$SETUP_LOG" || fail 'the refusal does not say why in the launcher'"'"'s words'
 kill "$TAMPER_PID" 2>/dev/null || true

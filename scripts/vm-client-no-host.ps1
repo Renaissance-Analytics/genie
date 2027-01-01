@@ -4,7 +4,7 @@ In-Session as the standard user genie, never on a person's desktop. Two installs
 a data root of its own (GENIE_CODE_ROOT, GENIE_HOME), from the package-tracks row's signed packages:
 
   A, the `client` profile: no host folder, no host. Opened by its launcher (`Genie.exe`), the client starts NO process
-     and shows the host directory, empty: "No host on this computer. Pick a host, or add one." Photographed at 1280x800
+     and shows the host directory, empty: "No host on this computer, and none paired with it." Photographed at 1280x800
      through its debugger (host-directory-empty-windows.png). Then the hosts it paired with, seeded as device-hosts.json
      holds them (addresses only), are listed (host-directory-paired-windows.png).
   B, the `both` profile: its launcher starts its host. The client of A, beside it, never touches it: the same pid and the
@@ -123,7 +123,7 @@ $aClient = Start-Client $aCode $aHome $null $PortA
 node scripts/host-directory-cdp.mjs $PortA $Out host-directory-empty-windows.png | Tee-Object -Variable emptyOut | Out-Host
 if ($LASTEXITCODE -ne 0) { Fail 'the empty directory was not photographed (above)' }
 $r = Rows ($emptyOut -join "`n")
-if ($r.empty -ne 'No host on this computer. Pick a host, or add one.') { Fail "the empty state says '$($r.empty)'" }
+if ($r.empty -ne 'No host on this computer, and none paired with it.') { Fail "the empty state says '$($r.empty)'" }
 if (-not $r.add) { Fail 'no Add a host' }
 # Paired with two hosts, as main/device-tokens.ts writes it: addresses only, the tokens in a keychain A does not have.
 Set-Content -Path (Join-Path $aHome 'runtime\device-hosts.json') -Value '{"hosts":["wss://studio.example:7443","ws://10.0.0.5:7443"]}' -Encoding ascii
