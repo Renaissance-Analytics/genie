@@ -23,8 +23,11 @@ type ActivityProbe = Pick<NonNullable<GenieBridge['activityLog']>, 'probe'> | un
  * finish or mail item, or an agent that turned broken, plays its registered sound (if that row and
  * the master switch are on) and raises a toast naming the WORKSPACE and the AGENT. The first
  * snapshot after boot alerts nobody.
+ *
+ * `quiet`: Do Not Disturb is on, or not known yet. Then nothing pops, here or from the system (Tynn #1768): what asks is a card or
+ * a question window when it goes off, and the rest is on the agent's row and in Activity. Which sounds are heard is alertSound's.
  */
-export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: AlertShown) => void, activityLog: ActivityProbe): void {
+export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<string, boolean | string>> | null, show: (toast: AlertShown) => void, activityLog: ActivityProbe, quiet = settings?.do_not_disturb === true): void {
     const prev = useRef<AlertSnapshot | null>(null);
     // The last handoff time seen per agent (Tynn #658): a finish alerts once, however its row comes and goes.
     const handoffsSeen = useRef<ReadonlyMap<string, number | null>>(new Map());
@@ -34,11 +37,12 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
     raise.current = (alert: Alert): void => {
         // The chosen sound — a wav or the Default chime — through the one player Preview uses too.
         playAlertSound(alertSound(alert.kind, settings ?? {}), alertVolume(alert.kind, clientSoundValues()));
+        if (quiet) return;
         // The agent's workspace colour beside its address (genie#1300).
         const color = snapshot.workspaces?.find((w) => w.id === alert.workspace)?.color;
         // What needs the person has a toast here that stays, so in front there is only its sound: a notice of Genie's own (Tynn
-        // #1068), and what a council asks (Tynn #1199), whose card is not drawn under Do Not Disturb.
-        const hasCard = alert.kind === 'genieneeds' || (alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true && settings?.do_not_disturb !== true);
+        // #1068), and what a council asks (Tynn #1199).
+        const hasCard = alert.kind === 'genieneeds' || alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true;
         show({ ...toastFor(alert, slugsFor(addressed({ workspaces: snapshot.workspaces ?? [], hibernatedWorkspaces: snapshot.hibernatedWorkspaces }))), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
     };
     useEffect(() => {

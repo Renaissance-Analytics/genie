@@ -474,6 +474,12 @@ export function forgetHost(current: FeatureData): FeatureData {
     return { ...rest, settings: { values: null, waiting: true } };
 }
 
+/** The same host over a new link, asked for what it has now: settings that could not be read are waited for again (Tynn #1768). */
+export function askedAgain(current: FeatureData): FeatureData {
+    const now = forgetNumber(current);
+    return now.settings.values === null ? { ...now, settings: { values: null, waiting: true } } : now;
+}
+
 /** The host was asked and has no answer to give: what waited for its settings waits no longer (Tynn #1715). */
 export function settingsUnread(current: FeatureData): FeatureData {
     return current.settings.waiting ? { ...current, settings: { values: null } } : current;

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NO_FEATURES, type GenieBridge } from './bridge.js';
-import { EMPTY_FEATURES, forgetHost, forgetNumber, newestSnapshot, settingsUnread, withAnswer, type FeatureAction, type FeatureData } from './features.js';
+import { askedAgain, EMPTY_FEATURES, forgetHost, newestSnapshot, settingsUnread, withAnswer, type FeatureAction, type FeatureData } from './features.js';
 
 /** Asks the host this window shows, and shows what it answers. */
 export interface AskedHost { act(action: FeatureAction): Promise<FeatureData> }
@@ -25,14 +25,17 @@ export function useFeatures(bridge: GenieBridge | undefined, link: number): read
     useLayoutEffect(() => {
         if (known.current === link) return;
         known.current = link;
-        setData(forgetNumber);
-        void (bridge?.features ?? NO_FEATURES).snapshot().then((d) => { if (shown.current === bridge) setData((cur) => newestSnapshot(cur, d)); }, () => { if (shown.current === bridge && lineIsUp(bridge)) setData(settingsUnread); });
+        setData(askedAgain);
+        if (!bridge) return;
+        void (bridge.features ?? NO_FEATURES).snapshot().then((d) => { if (shown.current === bridge) setData((cur) => newestSnapshot(cur, d)); }, () => { if (shown.current === bridge && lineIsUp(bridge)) setData(settingsUnread); });
     }, [link, bridge]);
     useEffect(() => {
-        const features = bridge?.features ?? NO_FEATURES;
-        let live = true;
         // Another host numbers its snapshots from its own start: forget this one's, so its first is taken.
         setData(forgetHost);
+        // No host is no answer: a window whose link dropped has none until it is back, and waits for that one's settings (Tynn #1768).
+        if (!bridge) return;
+        const features = bridge.features ?? NO_FEATURES;
+        let live = true;
         // The NEWER snapshot wins, whichever lands last (genie#1393): pushes and a click's answer race.
         // A connection that failed is said by the local protocol's own banner, with Retry.
         // One that dropped is made again, and the host is asked again above: until then its settings are still waited for.

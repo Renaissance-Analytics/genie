@@ -93,21 +93,14 @@ describe('an approval that arrives', () => {
 });
 
 describe('under Do Not Disturb no card is drawn', () => {
-    it('so the small notice is the one that is said', () => {
+    it('nor a small notice; the card is there when it goes off, and is the one notice then (Tynn #1768)', () => {
         draw({ dnd: true, chat: null });
         draw({ items: [BIRCH] });
         expect(cards()).toEqual([]);
-        expect(small()).toHaveLength(1);
-        expect(small()[0]).toContain('npm publish');
-    });
-
-    it('and not when the open chat has it; another agent’s is', () => {
-        draw({ dnd: true });
-        draw({ items: [ATLAS] });
-        expect(small()).toEqual([]);
-        draw({ items: [ATLAS, BIRCH] });
-        expect(small()).toHaveLength(1);
-        expect(small()[0]).toContain('npm publish');
+        expect(drawn).toEqual([]);
+        draw({ dnd: false });
+        expect(cards()).toEqual(['approval:a2']);
+        expect(drawn).toEqual([]);
     });
 });
 

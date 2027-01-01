@@ -63,7 +63,7 @@ import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
-import { formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
+import { cardsWait, formStaysOpen, toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -1501,6 +1501,7 @@ function DesktopApp({ bridge }: AppProps) {
     useRunningHeard(features.toolchain?.running);
     // After a switch the window holds the other computer's until the first answer: that one's says nothing of what was put away here.
     const featuresHere = useReadHere(shownAt);
+    const listIsHere = featuresHere(hostSnapshot);
     const refusalsAway = usePutAwayOf(shownAt, featuresHere(features) ? features.toolchain : null);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
@@ -1528,7 +1529,7 @@ function DesktopApp({ bridge }: AppProps) {
     // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
-    useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
+    useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog, cardsWait(features.settings));
     // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
     // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
     useEffect(() => resolvedBridge?.onAction?.((action) => {
@@ -2874,6 +2875,7 @@ function DesktopApp({ bridge }: AppProps) {
             // workspace (core/chat-scope.ts), so the composer never quietly keeps a project the person left (beta.26).
             onNavigate={(r) => navigate(carryChat(r, parsed, snapshot.agents, openedThreads))}
             features={features}
+            listIsHere={listIsHere}
             marketplace={resolvedBridge?.marketplace}
             access={remote.state?.connected === true ? undefined : ownWindowBridge()?.access}
             contacts={remote.state?.connected === true ? undefined : ownWindowBridge()?.contacts}

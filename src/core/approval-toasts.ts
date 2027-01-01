@@ -12,7 +12,8 @@ import { deckBand, type DeckItem } from './deck.js';
  * - WHAT TOASTS: every APPROVAL waiting on the person — the approval queue's requests (`appr_`, a gated Genie workflow),
  *   a provider's own permission request (`approval:<agent>`), and whatever approval comes next (Tynn's, #699): an agent's
  *   question with inline answers whose id is not `q_`. NOT a ForceTheQuestion (`q_`: it has its own window), a forwarded
- *   item (answered on its host), a stale one (its agent no longer waits), or mail and to-dos.
+ *   item (answered on its host), a stale one (its agent no longer waits), one that ran out of time (`apprx_`: nothing waits for an
+ *   answer to it; it is on its agent's row, Tynn #1768), or mail and to-dos.
  * - ONE ACTIONABLE PLACE: the toast. The agent's page and its chat show a marker (agent-view.ts `approvalPlacement`); the
  *   Dashboard shows the item on its agent's row, as an item to open the agent, not a second set of buttons.
  * - ORDER: the Deck's own rank — blocking first, then priority, then the one waiting longest — so the first toast is the
@@ -53,6 +54,7 @@ export const CARD_HEIGHT = 'max-h-[max(calc(var(--toast-room,100vh)-var(--toast-
 export function isApprovalToast(item: DeckItem): boolean {
     return item.source === 'agent-question'
         && !item.id.startsWith('q_')
+        && !item.id.startsWith('apprx_')
         && item.answer.kind === 'inline'
         && item.forwardedFrom === null
         && item.stale === undefined;

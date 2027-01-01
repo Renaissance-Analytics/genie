@@ -136,12 +136,13 @@ describe('what a council asks has a card that stays, so no passing notice says i
         expect(said()).toEqual(['appr_1']);
     });
 
-    it('under Do Not Disturb there is no card, so the notice says it, and goes when it is settled', () => {
+    it('under Do Not Disturb nothing says it until that goes off, when it is a card (Tynn #1768)', () => {
         settings = { notification_sounds: false, do_not_disturb: true };
         show(deck([]));
         show(deck([ASK]));
-        expect(said()).toEqual([ASK]);
-        show(deck([]));
+        expect(said()).toEqual([]);
+        settings = { notification_sounds: false, do_not_disturb: false };
+        show(deck([ASK]));
         expect(said()).toEqual([]);
     });
 
