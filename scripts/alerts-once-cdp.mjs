@@ -78,8 +78,8 @@ try {
     let record = null, space = null;
     const g = live = await twoGenies({
         out: OUT, say, grant: { cap: 'control', scope: ['host:all'] },
-        host: { port: 9507, agents: Object.entries(AGENTS).map(([name, id]) => ({ id, name })), seed: ({ temp, workspace }) => { record = join(temp, 'genie-stub-codex-record-servers'); space = workspace; } },
-        viewer: { port: 9508 },
+        host: { port: 9621, agents: Object.entries(AGENTS).map(([name, id]) => ({ id, name })), seed: ({ temp, workspace }) => { record = join(temp, 'genie-stub-codex-record-servers'); space = workspace; } },
+        viewer: { port: 9622 },
     });
     await g.host.start(); await g.viewer.start();
     const own = g.host.page, relayed = await g.connect();
