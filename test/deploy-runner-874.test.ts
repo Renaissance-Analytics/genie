@@ -876,7 +876,7 @@ describe('how it ended is told after a restart too (Tynn #875)', () => {
         expect(next.ended.map(([how, i]) => [how, i.id])).toEqual([['unknown', id]]);
     });
     it('a plan with a step that this Genie does not know is left in the file and out of the list, so the card of no plan can stop the start', async () => {
-        const w = world(), { runner } = await waiting(w), file = join(w.dir, 'items.json'), kept = JSON.parse(readFileSync(file, 'utf8')) as { items: DeployItem[] };
+        const w = world({ steps: () => [make('orders')] }), { runner } = await waiting(w), file = join(w.dir, 'items.json'), kept = JSON.parse(readFileSync(file, 'utf8')) as { items: DeployItem[] };
         expect(runner.items()).toHaveLength(1);
         const [one] = kept.items, plan = makePlan({ ...one!.plan, steps: one!.plan.steps.map((s) => ({ ...s, kind: 'of-another-genie' as 'deploy' })) });
         writeFileSync(file, JSON.stringify({ items: [{ ...one!, plan }] }));
