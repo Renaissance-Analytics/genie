@@ -341,8 +341,10 @@ const TRACK: Readonly<Record<ActivityColumn, string>> = {
  * folds, its words are on the event's second line, so the event column takes Context's share as well (4 + 6): at ~552 px the
  * Agent column kept its 3 : 4 and the second line was cut to a word (the first #1141 picture at 1280).
  */
-export function activityGridTemplate(columns: readonly ActivityColumn[]): string {
+export function activityGridTemplate(columns: readonly ActivityColumn[], actions = false): string {
     // Without the agent's column it is the narrowest board there is (382 px in a 480 px window): the row stays inside it, beside an Answer.
     const what = columns.includes('context') ? TRACK.what : columns.includes('agent') ? 'minmax(150px,10fr)' : 'minmax(120px,10fr)';
-    return columns.map((c) => (c === 'what' ? what : TRACK[c])).join(' ');
+    // Beside Genie's chat the workspace has folded: a name is cut there and the context has room over, so the two share alike (Tynn #1134).
+    const beside = columns.includes('context') && !columns.includes('workspace');
+    return columns.map((c) => (c === 'what' ? what : beside && c === 'agent' ? 'minmax(124px,5fr)' : beside && c === 'context' ? 'minmax(100px,5fr)' : c === 'actions' && actions ? `minmax(${ACTIONS_PX.withAction + RIGHT_EDGE_PX}px,auto)` : TRACK[c])).join(' ');
 }

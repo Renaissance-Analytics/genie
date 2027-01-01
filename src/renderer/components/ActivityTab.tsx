@@ -63,6 +63,8 @@ export interface ActivityTabProps {
  * event text instead of being cut to a few letters. The template is set on the table (style), once.
  */
 const GRID = 'grid gap-x-3';
+/** Room for three digits, whatever it says (the log keeps 500 rows): a number that gets shorter moves nothing beside it. */
+const NUMBER = 'inline-block min-w-[3ch] text-left font-mono text-[var(--fg-4)]';
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
 const EDGE = 'border-l-2 pl-[18px] pr-5';
 const NEEDS_ROW: Readonly<Record<ActivityNeeds['tone'], string>> = {
@@ -103,7 +105,9 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
         observer.observe(tableEl);
         return () => observer.disconnect();
     }, [tableEl]);
-    const fit = fitActivityColumns({ width: pinnedWidth ?? measured, actions: view.items.some((i) => i.type === 'event' && i.needs !== null) });
+    // By everything on the list, not by what the filters leave: the columns stand still while somebody types.
+    const acts = activityTabCounts(cues, still).needs > 0;
+    const fit = fitActivityColumns({ width: pinnedWidth ?? measured, actions: acts });
     const has = (c: ActivityColumn) => fit.columns.includes(c);
     const folds = fit.folded.length > 0;
     const handledLines = (cue: SoundCue): CueHandled[] => (cue.about ?? []).map((a) => handledOf?.(a.deckId) ?? null).filter((l): l is CueHandled => l !== null);
@@ -141,7 +145,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                 onClick={() => setFilter((f) => ({ ...f, kind: k.kind as ActivityKind }))}
                                 className={`h-[26px] shrink-0 grow gap-1 whitespace-nowrap rounded-none px-2.5 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'bg-[var(--bg-1)] text-[var(--fg-3)]'}`}>
                                 {k.icon ? <Icon name={k.icon} size="xs" className={`mr-1 ${k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`} /> : null}
-                                {k.label}{' '}<span className="font-mono text-[10.5px] text-[var(--fg-4)]">{view.counts[k.kind]}</span>
+                                {k.label}{' '}<span data-activity-number="" className={`${NUMBER} text-[10.5px]`}>{view.counts[k.kind]}</span>
                             </Button>
                         );
                     })}
@@ -162,9 +166,10 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     className={`h-[26px] shrink-0 whitespace-nowrap text-xs ${filter.needsFirst ? 'text-[var(--fg-1)] ring-1 ring-[var(--warning)]' : 'text-[var(--fg-2)]'}`}>
                     Needs you first
                 </Button>
-                <Button type="button" size="xs" variant="ghost" data-activity-unseen-only="" aria-pressed={filter.unseenOnly === true}
+                <Button type="button" size="xs" icon="circle-dot" data-activity-unseen-only="" aria-pressed={filter.unseenOnly === true}
+                    title={filter.unseenOnly ? 'Show what you have seen too' : 'Show only what is new'}
                     onClick={() => setFilter((f) => ({ ...f, unseenOnly: !f.unseenOnly }))}
-                    className={`h-[26px] shrink-0 whitespace-nowrap text-xs ${filter.unseenOnly ? 'text-[var(--fg-1)] ring-1 ring-[var(--accent)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)]'}`}>
+                    className={`h-[26px] shrink-0 whitespace-nowrap text-xs ${filter.unseenOnly ? 'text-[var(--fg-1)] ring-1 ring-[var(--accent)]' : 'text-[var(--fg-2)]'}`}>
                     Unseen only
                 </Button>
                 <span className="ml-auto flex min-w-0 grow items-center justify-end gap-2">
@@ -172,16 +177,18 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     <Input type="search" size="xs" aria-label="Search activity" placeholder="Search activity" value={filter.text ?? ''} leading={<Icon name="search" size="xs" />}
                         onValueChange={(text) => setFilter((f) => ({ ...f, text }))} />
                 </span>
-                {shownIds.length > 0 && onClear ? (
+                {/* With nothing to clear it stays, and cannot be pressed: gone, it would move the search beside it while somebody types. */}
+                {onClear ? (
                     <HostButton type="button" size="xs" variant="ghost" icon="trash-2" action="activity.clear" of="all" data-activity-clear-all=""
-                        title={`${filtered ? 'Take the rows shown off this list.' : 'Take every row off this list.'} ${KEEPS}`}
+                        disabled={shownIds.length === 0}
+                        title={shownIds.length === 0 ? 'Nothing here to clear' : `${filtered ? 'Take the rows shown off this list.' : 'Take every row off this list.'} ${KEEPS}`}
                         run={() => onClear(shownIds)} className="text-xs text-[var(--fg-3)] hover:text-[var(--fg-1)]">
-                        Clear all <span className="ml-1 font-mono text-[11px] text-[var(--fg-4)]">{shownIds.length}</span>
+                        Clear all <span data-activity-number="" className={`${NUMBER} ml-1 text-[11px]`}>{shownIds.length}</span>
                     </HostButton>
                 ) : null}
                 </span>
             </div>
-            <div ref={setTableEl} role="table" aria-label="Activity" data-activity-folded={fit.folded.join(' ')} style={{ gridTemplateColumns: activityGridTemplate(fit.columns) }} className={`${GRID} min-h-0 flex-1 content-start overflow-auto`}>
+            <div ref={setTableEl} role="table" aria-label="Activity" data-activity-folded={fit.folded.join(' ')} style={{ gridTemplateColumns: activityGridTemplate(fit.columns, acts) }} className={`${GRID} min-h-0 flex-1 content-start overflow-auto [scrollbar-gutter:stable]`}>
                 <div role="row" data-activity-columns="" className={`${SUBGRID} ${EDGE} h-7 items-center border-b border-[var(--border-1)] border-l-transparent text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]`}>
                     {fit.columns.map((c) => <span key={c} role="columnheader" data-activity-col={c} aria-label={c === 'dot' ? 'New' : undefined} className={`truncate ${c === 'actions' ? 'text-right' : ''}`}>{COLUMN_LABEL[c]}</span>)}
                 </div>
@@ -248,8 +255,8 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                     </span>
                                 ) : null}
                             </span>
-                            {has('context') ? <span role="cell" data-activity-col="context" className="flex min-w-0 items-center gap-2 text-[var(--fg-2)]">{contextCell}</span> : null}
-                            <span role="cell" data-activity-col="actions" className="flex items-center justify-end gap-0.5">
+                            {has('context') ? <span role="cell" data-activity-col="context" className={`flex min-w-0 items-center gap-2 text-[var(--fg-2)] [grid-row:1] ${needs ? '[grid-column:-3/-2]' : '[grid-column:-3/-1] pr-16'}`}>{contextCell}</span> : null}
+                            <span role="cell" data-activity-col="actions" className="flex items-center justify-end gap-0.5 [grid-column:-2/-1] [grid-row:1]">
                                 {needs && !reviewHere ? cta(item, needs, true) : null}
                                 {here ? (
                                     // THE DETAIL IS A POPOVER (Tynn #1118): portaled out of the row, so the board's width never cuts it
