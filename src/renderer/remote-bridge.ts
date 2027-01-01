@@ -670,6 +670,22 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             letFewerIn: (code) => answer('access.letIn', code),
             remove: () => answer('access.remove'),
             addAgain: () => answer('access.addAgain'),
+        }, contacts: {
+            read: (fresh) => read('contacts.read', fresh),
+            invite: (input) => answer('contacts.invite', input),
+            withdraw: (id) => answer('contacts.withdraw', id),
+            open: (link) => answer('contacts.open', link),
+            accept: (input) => answer('contacts.accept', input),
+            decline: (link) => answer('contacts.decline', link),
+            change: (id, change) => answer('contacts.change', id, change),
+            show: (id, agents, off) => answer('contacts.show', id, agents, off),
+            cut: (id) => answer('contacts.cut', id),
+            subscribe: (onChange) => {
+                let live = true;
+                const off = on(LOCAL_EVENTS.contacts, () => { if (live) onChange(); });
+                queueMicrotask(() => { if (live) onChange(); });
+                return () => { live = false; off(); };
+            },
         } } : {}),
         councils: {
             overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },

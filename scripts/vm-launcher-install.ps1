@@ -129,7 +129,7 @@ if (-not $done) { Shot 'installer-stuck.png'; Stop-Process -Id $proc.Id -Force -
 Write-Output "the installer exited $($proc.ExitCode)"
 if ($proc.ExitCode -ne 0) { Fail "the installer failed (exit $($proc.ExitCode))" }
 if (-not (Test-Path (Join-Path $Prog 'packages'))) { Fail 'the bare install left no packages beside the launcher for its first run' }
-node scripts/launcher-setup-cdp.mjs 9481 $Out both
+node scripts/launcher-setup-cdp.mjs 9481 $Out
 if ($LASTEXITCODE -ne 0) {
     Shot 'setup-window-screen.png'
     foreach ($f in @('logs\genie-launcher.log', 'logs\genie-host.log')) { $p = Join-Path $Data $f; if (Test-Path $p) { Write-Output "--- $f"; Get-Content $p -Tail 30 } }
@@ -249,7 +249,7 @@ $fHome = Join-Path $env:LOCALAPPDATA 'GenieFailRowHome'
 $env:GENIE_CODE_ROOT = $fCode; $env:GENIE_HOME = $fHome; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9482'
 try {
     $fp = Start-Process -FilePath (Join-Path $Prog 'Genie.exe') -ArgumentList @('setup', '--from', $Tampered) -PassThru
-    node scripts/launcher-setup-cdp.mjs 9482 $Out both fail
+    node scripts/launcher-setup-cdp.mjs 9482 $Out fail
     $failShown = ($LASTEXITCODE -eq 0)
     [void]$fp.WaitForExit(30000)
 } finally {

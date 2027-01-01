@@ -8,9 +8,10 @@
 //! it) and the launcher shows these screens itself on its first run: `genie setup --from <packages>`, or `Genie.exe` alone
 //! when nothing is installed and its packages are beside it. A silent install (`/S`, `install --from`) shows none.
 //!
-//! The window asks the profile, installs (`install::install_from_with`, each manifest checked, then each file, with its
-//! progress on the ring and the bar), starts the host (profile both), and on Open Genie closes; the caller then opens the
-//! client window and becomes the launcher. Its words for a failure are the install's own.
+//! The window offers no kind of install (Tynn #1801: a computer without a host keeps that, `install::kept_profile`).
+//! It installs (`install::install_from_with`, each manifest checked, then each file, with its progress on the
+//! ring and the bar), starts the host (profile both), and on Open Genie closes; the caller then opens the client window and
+//! becomes the launcher. Its words for a failure are the install's own.
 
 use crate::install::{install_from_with, InstallOptions, Profile, Progress};
 use crate::layout::{Roots, Track};
@@ -174,8 +175,8 @@ fn eval(proxy: &EventLoopProxy<Resident>, call: &str, arg: &Value) {
 }
 
 /// The install in its own thread, its progress said in the window.
-fn install(proxy: EventLoopProxy<Resident>, roots: Roots, mut options: InstallOptions, keys: Vec<VerifyingKey>, profile: Profile) {
-    options.profile = profile;
+fn install(proxy: EventLoopProxy<Resident>, roots: Roots, options: InstallOptions, keys: Vec<VerifyingKey>) {
+    let profile = options.profile;
     std::thread::spawn(move || {
         let mut steps = Steps { profile, checked: false, files_total: 0, files_done: 0, host_files: (0, 0), window_files: (0, 0), starting_host: false };
         eval(&proxy, "progress", &steps.view());
@@ -299,13 +300,13 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
                     Some("drag") => {
                         let _ = window.drag_window();
                     }
+                    Some("loaded") => eval(&proxy, "opens", &json!({"profile": options.profile.as_str()})),
                     Some("minimize") => window.set_minimized(true),
                     Some("close") if !installing => *control_flow = ControlFlow::Exit,
                     Some("install") if !installing && installed.is_none() => {
-                        let profile = msg["profile"].as_str().and_then(Profile::parse).unwrap_or(Profile::Both);
                         installing = true;
-                        println!("setup: installing ({})", profile.as_str());
-                        install(proxy.clone(), roots.clone(), options.clone(), keys.clone(), profile);
+                        println!("setup: installing ({})", options.profile.as_str());
+                        install(proxy.clone(), roots.clone(), options.clone(), keys.clone());
                     }
                     Some("get-installer") => match open_download_page(&window) {
                         Ok(()) => println!("setup: opened the download page {DOWNLOAD_URL}"),
@@ -888,6 +889,9 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
         forget_shown(surface);
         if slot.take().is_some() {
             surface.open_flag().store(false, std::sync::atomic::Ordering::SeqCst);
+            if surface == Surface::Panel {
+                crate::tray::panel_changed();
+            }
             ui_say!("genie: {} closed", surface.name());
         }
     }
@@ -909,6 +913,7 @@ pub fn run_resident(data_dir: PathBuf) -> Result<(), String> {
                 match surface_window(target, &mut context, &proxy, Surface::Panel, panel_html(&model)) {
                     Ok((window, webview)) => {
                         Surface::Panel.open_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+                        crate::tray::panel_changed();
                         keep_current(Surface::Panel, std::sync::Arc::clone(&ctx), proxy.clone());
                         panel = Some(OpenSurface { window, webview, ctx, anchor, focused: false, shown: false, size: (300.0, 470.0) });
                     }

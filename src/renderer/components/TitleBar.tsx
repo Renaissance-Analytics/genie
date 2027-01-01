@@ -401,7 +401,8 @@ export function TitleBar(props: TitleBarProps) {
                 ))}
                 {dnd ? (
                     <Tooltip content={dnd.view.tooltip} placement="bottom">
-                        <Button variant="ghost" size="xs" labelClassName="contents"
+                        {/* On is unmistakable: a square filled with Fancy's amber, not a tinted glyph among grey ones. */}
+                        <Button variant={dnd.view.on ? 'default' : 'ghost'} {...(dnd.view.on ? { color: 'amber' as const } : {})} size="xs" labelClassName="contents"
                             type="button"
                             data-system-icon="DoNotDisturb"
                             data-dnd={dnd.view.on ? 'on' : 'off'}
@@ -409,9 +410,8 @@ export function TitleBar(props: TitleBarProps) {
                             aria-pressed={dnd.view.on}
                             aria-busy={dndPending || undefined}
                             onClick={toggleDnd}
-                            // On is unmistakable: a filled warning-coloured square, not a tinted glyph among grey ones.
                             className={`[-webkit-app-region:no-drag] flex size-6 items-center justify-center rounded-md ${dnd.view.on
-                                ? 'bg-[var(--warning)] text-black hover:bg-[var(--warning)]/80'
+                                ? ''
                                 : 'text-[var(--fg-3)] hover:bg-[var(--bg-2)] hover:text-[var(--fg-1)]'} ${dndPending ? 'opacity-60' : ''}`}
                         >
                             <span data-dnd-icon={dnd.view.icon} className="contents"><Icon name={dnd.view.icon} size="sm" /></span>

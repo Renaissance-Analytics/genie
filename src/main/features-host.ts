@@ -100,6 +100,8 @@ export interface HostFeaturesPorts {
     readonly atWorkChanged?: (list: readonly AtWork[]) => void;
     readonly resolveAddress: (address: string) => Resolution;
     readonly mailRefusal: (address: string) => string | null;
+    /** The person writes to this agent themselves (feature-personal.ts). */
+    readonly personWrites?: (agentId: string) => () => void;
     readonly workspaceIds: () => readonly string[];
     readonly runFlow: (id: string) => Promise<unknown>;
     /** The person's Stop on a flow's run (Tynn #833). Absent = this host cannot stop runs. */
@@ -182,6 +184,8 @@ export class HostFeatures {
     /** What changed in the background, and when: an action that began before it read the lists too early (Tynn #1396). */
     readonly #cameByItself = new Map<Came, number>();
     #cameCount = 0;
+    /** How often a check asked for each tool: an answer to a question from before writes over nothing (Tynn #1769). */
+    readonly #askedAnew = new Map<string, number>();
     #firstLook: 'not yet' | 'under way' | 'over' = 'not yet';
     #seq = 0;
     #closed = false;
@@ -211,7 +215,7 @@ export class HostFeatures {
         this.#services = {
             settings: ports.settings, knowledge: ports.knowledge, flows: ports.flows, inbox: ports.inbox, attention: ports.attention,
             agentAddresses: () => ports.roster().map(record => ({ address: agentAddress(record, ports.workspaceSlugs?.() ?? new Map()), agentId: record.id, name: record.name })),
-            resolveAddress: address => ports.resolveAddress(address), mailRefusal: address => ports.mailRefusal(address),
+            resolveAddress: address => ports.resolveAddress(address), mailRefusal: address => ports.mailRefusal(address), ...(ports.personWrites ? { personWrites: (id: string) => ports.personWrites!(id) } : {}),
             workspaceIds: () => ports.workspaceIds(), flowScheduler: { runNow: id => ports.runFlow(id), ...(ports.stopFlow ? { stopRun: (id: string) => ports.stopFlow!(id) } : {}) },
             ...(ports.resumeAgentLimit ? { resumeAgentLimit: (id: string) => ports.resumeAgentLimit!(id) } : {}),
             pluginsRefresh: () => ports.refreshPlugins(),
@@ -401,6 +405,8 @@ export class HostFeatures {
         const kept = withSharedToolchain(caller.state, this.#shared), state = this.#toolFacts.toolStatuses === null ? kept : { ...kept, ...this.#toolFacts };
         const next = { ...state };
         const cameBefore = this.#cameCount;
+        /** The tools this action's own check asked for, and what had come by then. */
+        const askedHere = new Map<string, number>();
         const ui = this.#presentation(context, needsPresentation(action));
         if (action.kind.startsWith('browser.') && !ui?.browser) throw new Error(OWN_WINDOW);
         if (action.kind === 'remote.answerPair' && context.origin !== 'local-window') {
@@ -428,6 +434,11 @@ export class HostFeatures {
             update: (tool: string, version?: string, progress?: (step: string | null) => void, _elevate?: unknown, options?: { readonly systemUpdate?: boolean }) => (options ? tc.update(tool, version, progress, elevate, options) : tc.update(tool, version, progress, elevate)),
             // Tynn #970: Docker's Start asks THIS connection too.
             ...(tc.startDocker ? { startDocker: () => (this.ports.hosting ? this.ports.hosting.api.dockerStartedBy(() => tc.startDocker!(elevate)) : tc.startDocker!(elevate)) } : {}),
+            ...(tc.checkTool ? { checkTool: (tool: string) => {
+                askedHere.set(tool, this.#cameCount);
+                this.#askedAnew.set(tool, (this.#askedAnew.get(tool) ?? 0) + 1);
+                return tc.checkTool!(tool);
+            } } : {}),
             login: async provider => {
                 const started = await this.ports.signIn?.(provider, context);
                 if (!started) return { ok: false, reason: 'this host cannot start a sign-in' };
@@ -459,7 +470,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, deployments: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),
@@ -478,7 +489,9 @@ export class HostFeatures {
         }
         this.#check(context);
         // A look that began before another window's update ended has read what was here before it: the newer row stays (Tynn #984).
-        const own = changedRow(action), since = this.#cameSince(cameBefore), came = since.filter((what) => what !== own);
+        const own = changedRow(action), since = this.#cameSince(cameBefore);
+        // What came before this check asked for it is older than what the check knows (Tynn #1769).
+        const came = since.filter((what) => what !== own && (this.#cameByItself.get(what) ?? 0) > (what.startsWith(TOOL) ? askedHere.get(what.slice(TOOL.length)) ?? 0 : 0));
         if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
             const shown = this.#toolFacts.toolStatuses;
             next.toolStatuses = next.toolStatuses.map((t) => (came.includes(`${TOOL}${t.tool}`) ? shown?.find((s) => s.tool === t.tool) ?? t : t));
@@ -489,7 +502,8 @@ export class HostFeatures {
             if (own !== null) this.#came([own]);
             // Its own row came while its look had already gone on without it, and that is told once: read again, and nobody waits for it (Tynn #984).
             if (own !== null && since.includes(own) && next.toolStatuses?.some((t) => t.checking && `${TOOL}${t.tool}` === own)) void this.#reprobe([own.slice(TOOL.length)]);
-            await this.#readAgain(came);
+            // The late answer to this check's own question is in its row already: asked once, and nobody waits for it again.
+            await this.#readAgain(came.filter((what) => !(what.startsWith(TOOL) && askedHere.has(what.slice(TOOL.length)))));
             this.#check(context);
         }
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
@@ -743,10 +757,12 @@ export class HostFeatures {
         for (const tool of tools) {
             if (tool === 'playwright') { await this.#rereadPlaywright(); continue; }
             if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === tool)) continue;
+            const asked = this.#askedAnew.get(tool);
             let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
             try { fresh = await tc.probeTool(tool); } catch { continue; }
             const now = this.#toolFacts.toolStatuses;
             if (this.#closed || !now) return;
+            if (this.#askedAnew.get(tool) !== asked) continue;
             this.#toolFacts = { ...this.#toolFacts, toolStatuses: now.map((t) => (t.tool === tool ? fresh : t)) };
             this.#changed();
         }

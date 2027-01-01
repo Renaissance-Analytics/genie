@@ -69,6 +69,12 @@ export interface ChatMailRef {
 
 export interface ChatMessage {
     id: string;
+    /** Mail with the person, on this side or the other (Tynn #1772): in full view. Other mail is in the line of its stretch (core/mail-line.ts). */
+    person?: 'wrote' | 'got';
+    /** What a mail of Genie's or of an app says it is about. */
+    subject?: string;
+    /** The oldest mail the host still sends. */
+    oldest?: true;
     who: ChatWho;
     /** `you`, the agent's name, or `peer → agent`. */
     from: string;
@@ -258,6 +264,8 @@ export interface ChatDetail {
     rowsBefore?: number | undefined;
     /** `rows` are not yet its conversation (Tynn #659, `AgentDetail.rowsPending`): the thread is not loaded, and shows no mail alone. */
     rowsPending?: boolean | undefined;
+    /** `rows` are the newest of a chat the page had no room for (Tynn #1748, `AgentDetail.rowsKept`): the rest is on its way by itself. */
+    rowsKept?: boolean | undefined;
 }
 
 /** `coming`: what the host will do with it while it does not run, from its row (Tynn #1164): the chat says what the Dashboard does. */
@@ -619,8 +627,8 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
     const conversation = detail !== null && detail.rowsPending !== true ? detail : null;
     let start = conversation && lines !== undefined ? chatTailStart(conversation.rows, lines) : 0;
     // The pages are this agent's once they have been asked about; until then a ledger that was cut has more before it.
-    const pages = conversation && older?.agentId === conversation.agent.id ? older : null;
-    const more = pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null;
+    const kept = conversation?.rowsKept === true, pages = conversation && !kept && older?.agentId === conversation.agent.id ? older : null;
+    const more = kept || (pages ? pages.more : older !== undefined && conversation !== null && ledgerCut(conversation.rows, older.tail, conversation.rowsBefore) !== null);
     let read = conversation;
     if (conversation && start === 0 && pages && pages.rows.length > 0) {
         // In front of the ledger, whose own first row only says rows were left out.
@@ -645,7 +653,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         activity,
         loaded: conversation !== null && !waiting,
         earlier: start > 0 || more,
-        ...(pages?.loading ? { earlierLoading: true } : {}),
+        ...(pages?.loading || kept ? { earlierLoading: true } : {}),
         ...(pages?.problem != null ? { earlierProblem: pages.problem } : {}),
         ...(pages?.tooOld ? { earlierTooOld: true } : {}),
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
@@ -668,7 +676,7 @@ const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat =
  */
 function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
     const s = detail.session;
-    if (detail.agent.fidelity !== 'declared' || (coming && s?.running !== true)) return null;
+    if (detail.agent.fidelity !== 'declared' || (coming && (coming.phase === 'starting' || coming.phase === 'not-started') && s?.running !== true)) return null;
     const owed = unanswered(rows, messages, s), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
     if (!s) return owed ? still : null;
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
@@ -796,7 +804,7 @@ export function mailSubject(text: string): string {
  * it is not (the session sees it only when the agent calls `receive`), so the person's FTQ answer never reached the chat
  * at all (the owner, beta.33: "I did not see the msg post from answering the FTQ appear").
  */
-export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string }; readonly origin?: { readonly stationName: string; readonly agentName?: string } | undefined; readonly outbound?: { readonly stationName?: string; readonly agentName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
+export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { readonly label: string; readonly subject?: string }; readonly origin?: { readonly stationName: string; readonly agentName?: string } | undefined; readonly outbound?: { readonly stationName?: string; readonly agentName?: string } | undefined })[], nameOf: (id: string) => string | null = () => null): MailLike[] {
     // BOTH ENDS NAMED WHERE THE REGISTRY IS (Tynn #621): the chat's own rows are one workspace's agents, and a sender outside
     // them (Genie's own agent, an agent of another workspace, an app) was shown as its raw id.
     // An agent on another machine, the owner's or another person's (Tynn #1268), is its address with that machine's name.
@@ -810,6 +818,7 @@ export function chatCommsOf(messages: readonly (MailLike & { readonly app?: { re
         const toName = named(m.to, m.outbound);
         return { id: m.id, from: m.from, to: m.to, text: m.text, sentAt: m.sentAt, readAt: m.readAt,
             ...(fromName !== null ? { fromName } : {}), ...(toName !== null ? { toName } : {}),
+            ...(m.app?.subject ? { subject: m.app.subject } : {}),
             ...(m.deliveryRefusal ? { deliveryRefusal: m.deliveryRefusal } : {}),
         };
     });
@@ -824,17 +833,23 @@ function commsRows(detail: ChatDetail, rows: readonly AgentRow[]): ChatMessage[]
     return mailRows(detail.comms ?? [], detail.agent.id, detail.agent.name, rows);
 }
 
+/** How many of an agent's mails its picture carries (main/agent-detail.ts). */
+export const MAILS_SENT = 50;
+
 /** One mail record and receipt in declared and observed chats, on either side of the conversation. */
 function mailRows(messages: readonly MailLike[], self: string, selfName: string, rows: readonly AgentRow[]): ChatMessage[] {
     // Never the id: the rows' name, else the name main carried, else words.
     const name = (id: string, carried: string | undefined): string => (id === 'human' ? 'you' : id === self ? selfName : rows.find((r) => r.id === id)?.name ?? carried ?? UNNAMED_AGENT);
     return messages
         .filter((m) => m.from === self || m.to === self)
-        .map((m) => {
+        .map((m, i, all) => {
             const at = Date.parse(m.sentAt);
             const delivered = m.readAt != null;
             return { id: m.id, who: 'mail' as const, from: `${name(m.from, m.fromName)} → ${name(m.to, m.toName)}`, text: m.text, delivered, at: Number.isNaN(at) ? null : at, mailId: m.id,
                 ...(!delivered && m.deliveryRefusal ? { reason: m.deliveryRefusal.reason } : {}),
+                ...(m.from === 'human' ? { person: 'wrote' as const } : m.to === 'human' ? { person: 'got' as const } : {}),
+                ...(m.subject ? { subject: m.subject } : {}),
+                ...(i === 0 && all.length === MAILS_SENT ? { oldest: true as const } : {}),
             };
         });
 }
@@ -884,6 +899,8 @@ export interface MailLike {
     /** Each end's name as main read it from the registry (Tynn #621); absent = the person, or nobody it knows. */
     readonly fromName?: string;
     readonly toName?: string;
+    /** What an app's or Genie's own says it is about (Tynn #1772); an older host does not send it. */
+    readonly subject?: string;
     readonly deliveryRefusal?: { readonly attempts: number; readonly reason: string; readonly at: string };
 }
 

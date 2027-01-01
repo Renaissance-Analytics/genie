@@ -220,6 +220,24 @@ describe('a pause and a cut', () => {
         expect(desk.timers).toEqual([]);
     });
 
+    it.each([['cut', { listed: false }], ['paused', { paused: 'you' as const }], ['held', { stands: false }]])('%s while mail is being handed over: what was read here is not told there any more', async (_n, over) => {
+        await harbour.mail.send(harbour.one, 'front-desk@shop@tobias-renner.studio-pc', 'new prices');
+        await desk.inbox.receive({ participant: desk.one.id });
+        const handle = harbour.mail.handle.bind(harbour.mail);
+        harbour.mail.handle = async (method, arg, from) => { const done = await handle(method, arg, from); if (method === 'xstation.deliver') desk.contacts = told('desk', over); return done; };
+        await desk.mail.send(desk.one, TO, 'thanks');
+        await desk.mail.idle();
+        expect(desk.calls.map((c) => c.method)).toEqual(['xstation.deliver']);
+        expect(harbour.inbox.all().find((m) => m.text === 'new prices')?.readAt).toBeNull();
+    });
+    it('CONTROL: where nothing ended, it is told in the same go', async () => {
+        await harbour.mail.send(harbour.one, 'front-desk@shop@tobias-renner.studio-pc', 'new prices');
+        await desk.inbox.receive({ participant: desk.one.id });
+        await desk.mail.send(desk.one, TO, 'thanks');
+        await desk.mail.idle();
+        expect(desk.calls.map((c) => c.method)).toEqual(['xstation.deliver', 'xstation.read']);
+    });
+
     it('while nobody knows yet who the contacts are, what waits goes on waiting', async () => {
         harbour.online = false;
         await desk.mail.send(desk.one, TO, 'kept');
@@ -313,6 +331,57 @@ describe('an agent that is only away', () => {
         await set({ asleep: false });
         await later(desk);
         expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['when you wake']);
+    });
+
+    it('woken, it tells the one whose mail it turned away, which comes at once and not at its next try', async () => {
+        const set = await registryOf(harbour);
+        await set({ asleep: true });
+        await desk.mail.send(desk.one, TO, 'when you wake');
+        expect(desk.timers).toHaveLength(1);
+        // Something else changed, and it still sleeps: nobody is dialled.
+        harbour.mail.agentsChanged(); await harbour.mail.idle();
+        expect(harbour.dials).toBe(0);
+        await set({ asleep: false }, () => harbour.mail.agentsChanged());
+        harbour.mail.agentsChanged(); await harbour.mail.idle(); await desk.mail.idle();
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['when you wake']);
+        expect(waitingOf(desk, 'when you wake')?.state).toBe('delivered');
+        // The try that was still to come is not made any more, and it is told once.
+        expect(desk.timers).toEqual([]);
+        harbour.mail.agentsChanged(); await harbour.mail.idle();
+        expect(harbour.dials).toBe(1);
+    });
+
+    it('that word cannot be said: it is said once, and the mail comes at the next try', async () => {
+        const set = await registryOf(harbour);
+        await set({ asleep: true });
+        await desk.mail.send(desk.one, TO, 'when you wake');
+        desk.online = false;
+        await set({ asleep: false }, () => harbour.mail.agentsChanged());
+        harbour.mail.agentsChanged(); await harbour.mail.idle();
+        harbour.mail.agentsChanged(); await harbour.mail.idle();
+        expect(harbour.dials).toBe(1);
+        expect(got(harbour, harbour.one)).toEqual([]);
+        await later(desk);
+        expect(got(harbour, harbour.one)).toHaveLength(1);
+    });
+
+    it('told so again and again, the sender does not try each time', async () => {
+        harbour.paused.add(harbour.one.id);
+        await desk.mail.send(desk.one, TO, 'hello');
+        const word = async () => { await desk.mail.handle('xstation.read', { reads: [] }, { station: HARBOUR, relationship: 'rel1' }); await desk.mail.idle(); };
+        const dials = desk.dials;
+        await word(); await word(); await word();
+        expect(desk.dials).toBe(dials + 1);
+        now += 11_000;
+        await word();
+        expect(desk.dials).toBe(dials + 2);
+        // With nothing that waits, no word makes it dial.
+        harbour.paused.clear();
+        await later(desk);
+        now += 11_000;
+        const done = desk.dials;
+        await word();
+        expect(desk.dials).toBe(done);
     });
 
     it('the one that wrote is put to sleep while its mail waits: nothing is settled, and it goes when that is woken', async () => {

@@ -15,6 +15,7 @@ import { NOT_STARTED_DECK_ID } from './not-started.js';
 import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
+import { DEPLOY_DECK_PREFIX } from './deploy-view.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
 import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
@@ -42,6 +43,8 @@ export type DeckCommand =
     | { kind: 'answer-tynn-approval'; id: string; optionId: string; note: string }
     /** What a council asks its owner (`council_`, core/council-deck.ts): the person's decision. */
     | { kind: 'answer-council'; id: string; optionId: string; note: string }
+    /** A deployment plan that waits (`deploy_`, core/deploy-view.ts). */
+    | { kind: 'answer-deploy'; id: string; optionId: string }
     /** An approval nobody answered in time (`apprx_`, Tynn #1006): the person dismisses its notice. */
     | { kind: 'dismiss-expired-approval'; approvalId: string }
     | { kind: 'answer-provider-approval'; agentId: string; optionId: string; note: string }
@@ -220,6 +223,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith('q_')) return { kind: 'answer-question', questionId: item.id, selections: [[optionId]], notes: [''], note: note.trim() };
             if (item.id.startsWith(TYNN_APPROVAL_DECK_PREFIX)) return { kind: 'answer-tynn-approval', id: item.id, optionId, note: note.trim() };
             if (item.id.startsWith(COUNCIL_DECK_PREFIX)) return { kind: 'answer-council', id: item.id, optionId, note: note.trim() };
+            if (item.id.startsWith(DEPLOY_DECK_PREFIX)) return { kind: 'answer-deploy', id: item.id, optionId };
             if (item.id.startsWith('apprx_')) return { kind: 'dismiss-expired-approval', approvalId: item.id };
             if (item.id.startsWith('appr_')) return { kind: 'resolve-approval', approvalId: item.id, choice: optionId === 'allow' ? 'allow' : 'deny', note: note.trim() };
             if (item.id.startsWith('approval:') && item.agentId) return { kind: 'answer-provider-approval', agentId: item.agentId, optionId, note: note.trim() };

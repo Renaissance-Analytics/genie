@@ -51,6 +51,8 @@ export const HOST_ACTIONS = {
     'agent.take-over': opening,
     // Cleared again it is off the list already: safe (Tynn #1481).
     'activity.clear': check,
+    // Its program is brought up again when it is open already.
+    'file.open-external': check,
     'access.read': check,
     // How much is kept beside the agents' chats (Tynn #1526): set again to the same, it is the same.
     'kept.limit': check,
@@ -63,6 +65,16 @@ export const HOST_ACTIONS = {
     'access.let-in': check,
     'access.remove': check,
     'access.add-again': check,
+    // The contacts (Tynn #1555). Made twice it is two invitations; accepted twice the second is refused by Tynn, and it is there all the same.
+    'contacts.read': check,
+    'contacts.invite': answer,
+    'contacts.open': check,
+    'contacts.accept': check,
+    'contacts.decline': check,
+    // Taken back, set or cut again it is so already: safe.
+    'contacts.withdraw': check,
+    'contacts.setting': check,
+    'contacts.cut': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
     'browser.open': check,
