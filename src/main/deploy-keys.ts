@@ -48,6 +48,8 @@ function treeOf(tree: string): { readonly blobs: readonly Blob[]; readonly links
 }
 /** Git LFS keeps the file elsewhere and this in its place. */
 const lfsOf = (text: string): string | null => (text.length > 1024 ? null : /^version https:[/][/]git-lfs[.]github[.]com[/]spec[/]v1\n(?:[^]*\n)?oid ([^\n]+)\n/.exec(text)?.[1] ?? null);
+/** How they begin: zip (and what is one: jar, docx, xlsx), gzip, 7z, xz, zstd, bzip2, rar. The text is read as UTF-8, where a byte that is none is U+FFFD. Brotli has no such mark, so it goes by its name. */
+const COMPRESSED = /^(?:PK(?:\u0003\u0004|\u0005\u0006|\u0007\b)|\u001f\ufffd|7z\ufffd\ufffd'\u001c|\ufffd7zXZ|\(\ufffd[/]\ufffd|BZh[1-9]1AY&SY|Rar!\u001a\u0007)/;
 function inParts(blobs: readonly Blob[]): Blob[][] {
     const parts: Blob[][] = [];
     let size = Infinity;
@@ -132,6 +134,7 @@ export async function keysAtCommit(folder: string, url: string, commit: string, 
             for (const [i, blob] of part.entries()) {
                 const text = files[i]!.slice(blob.id.length + 1), kept = lfsOf(text);
                 if (kept !== null) unread.push({ file: blob.file, what: 'a file in Git LFS', mark: digest(`lfs ${kept}`) });
+                else if (COMPRESSED.test(text) || /[.]br$/i.test(blob.file)) unread.push({ file: blob.file, what: 'a compressed file', mark: digest(`compressed ${blob.id}`) });
                 const seen = await eyes.in(blob.file, text, own);
                 cut ||= seen.cut;
                 for (const key of seen.found) (key.own ? mine : found).push(key);

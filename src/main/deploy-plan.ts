@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { KeysRead } from '../core/deploy-keys.js';
 import { costsMore, moneyWords, type BillChange, type StepPrice } from '../core/deploy-estimate.js';
+import type { CodeRead } from '../core/deploy-view.js';
 import { leaveFor, type Deed, type DeployRules } from '../core/deploy-rules.js';
 
 /**
@@ -61,6 +62,8 @@ export interface PlanInput<S extends PlanStep = PlanStep> {
     readonly bill: BillChange;
     /** What looks like a key in the commit, or that Genie could not look. Absent: it looked and found none, or nothing is built. */
     readonly keys?: KeysRead | undefined;
+    /** Which code it puts there, and whether Genie saw it on the branch. Absent: it puts none there. */
+    readonly code?: CodeRead | undefined;
 }
 
 export interface Plan<S extends PlanStep = PlanStep> extends PlanInput<S> {
@@ -98,13 +101,13 @@ function undated(step: PlanStep & { readonly price?: object }): unknown {
 
 /** The hash of exactly what the plan would do, to which account, against which live state. */
 export function planHash(input: PlanInput): string {
-    const { target, steps, live, bill, keys } = input;
-    return sha256Hex(canonicalJson({ v: 2, target, steps: steps.map(undated), live, bill, keys }));
+    const { target, steps, live, bill, keys, code } = input;
+    return sha256Hex(canonicalJson({ v: 2, target, steps: steps.map(undated), live, bill, keys, code }));
 }
 
 export function makePlan<S extends PlanStep>(input: PlanInput<S>): Plan<S> {
-    const { target, steps, live, bill, keys } = input;
-    return { target, steps, live, bill, ...(keys === undefined ? {} : { keys }), hash: planHash(input) };
+    const { target, steps, live, bill, keys, code } = input;
+    return { target, steps, live, bill, ...(keys === undefined ? {} : { keys }), ...(code === undefined ? {} : { code }), hash: planHash(input) };
 }
 
 function deedOf(step: PlanStep, target: DeployTarget): Deed {
@@ -122,7 +125,7 @@ const DOING: Readonly<Record<Deed | 'notKnown', string>> = { again: 'deploying a
 
 const FOUND = 'This service was there already, and Genie does not manage it.';
 
-/** Of a cleanup. `ownOnly`: all that it destroys is known to be made by the deploy that failed. `unsafe`: something is known that the person must see first. */
+/** `ownOnly`: all that a cleanup destroys is known to be made by the deploy that failed. `unsafe`: something is known that the person must see first. */
 export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'agent' | 'genie', ownOnly = false, unsafe = false): { readonly cls: ApprovalClass; readonly why: string } {
     if (plan.steps.length === 0) return { cls: 'free', why: 'It only reads.' };
     const found = plan.target.adopted && !plan.target.managed;
@@ -138,6 +141,9 @@ export function approvalClass(plan: Plan, rules: DeployRules, by: 'person' | 'ag
     if (found && !(leave === 'never' && by === 'agent')) return { cls: 'approval', why: FOUND };
     // No rule lets a key go out alone: what was read by others cannot be taken back.
     if (leave === 'alone' && plan.keys !== undefined) return { cls: 'approval', why: !plan.keys.looked ? 'Genie could not look for keys in it.' : plan.keys.found.length > 0 ? 'It holds what looks like a key.' : 'Genie could not look through all of it.' };
+    // Nor code that is not where the person thinks it is from, nor anything after an end that nobody knows.
+    if (leave === 'alone' && (plan.code?.on === 'not' || plan.code?.on === 'unknown')) return { cls: 'approval', why: plan.code.on === 'not' ? 'This commit is not on the branch.' : 'Genie could not see whether this commit is on the branch.' };
+    if (leave === 'alone' && unsafe) return { cls: 'approval', why: 'Genie always asks before this one.' };
     if (leave === 'alone') return { cls: 'alone', why: 'The rules let this go without asking.' };
     const doing = rule === 'over' ? `changing the bill by more than ${moneyWords(rules.over.amount)}` : DOING[rule ?? 'notKnown'];
     return leave === 'never' && by === 'agent' ? { cls: 'refused', why: `The rules here do not let an agent do this: ${doing}.` } : { cls: 'approval', why: `The rules here: ask before ${doing}.` };

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { AppLevel } from '../core/app-inbox.js';
 import { cloudAccountBook, type CloudAccountBook } from './deploy-accounts.js';
 import { DeployAudit } from './deploy-audit.js';
-import { newestCommitAt } from './deploy-branch.js';
+import { commitOnBranch, newestCommitAt } from './deploy-branch.js';
 import { DeployDesk } from './deploy-desk.js';
 import { deployDeck, type DeployDeck } from './deploy-deck.js';
 import { keyLook } from './deploy-keys.js';
@@ -13,6 +13,7 @@ import type { ProviderAdapter } from './deploy-provider.js';
 import { deployRuleBook, type RuleBook } from './deploy-rule-book.js';
 import { DeployRunner, type DeployItem } from './deploy-runner.js';
 import { ProviderSessions } from './deploy-session.js';
+import { TakeAsks } from './deploy-take.js';
 import { targetBook, type TargetBook } from './deploy-targets.js';
 import type { DeployForAgents } from './mcp-tools-deploy.js';
 import type { Keychain } from './keychain.js';
@@ -32,6 +33,8 @@ export interface DeployHostPorts {
     /** To the agent that asked: how its plan ended. */
     tell(agentId: string, mail: { readonly key: string; readonly subject: string; readonly level: AppLevel; readonly text: string }): Promise<void>;
     log(line: string): void;
+    /** There is a page where the person takes it back that Genie manages a service. */
+    readonly canStopManaging?: boolean;
 }
 export interface DeployHost {
     readonly accounts: CloudAccountBook;
@@ -43,6 +46,8 @@ export interface DeployHost {
     readonly desk: DeployDesk;
     readonly forAgents: DeployForAgents;
     onChange(listener: () => void): () => void;
+    /** Those who are told are here: what ended and was not told is told now. */
+    started(): void;
     stop(): void;
 }
 
@@ -68,21 +73,30 @@ export function deployHost(ports: DeployHostPorts): DeployHost {
     });
     const adapter = (provider: CloudProvider): ProviderAdapter | null => adapters.get(provider) ?? null;
     const newestCommit = (repo: { readonly url: string; readonly branch: string }): ReturnType<typeof newestCommitAt> => { mkdirSync(folder, { recursive: true }); return newestCommitAt(repo, folder); };
+    const changed = (): void => { for (const listener of [...listeners]) listener(); };
     const runner = new DeployRunner({
         sessions, accounts, targets, rules, audit, file: file('plans.json'), log: ports.log,
-        adapter, newestCommit,
+        adapter, newestCommit, onBranch: (repo, commit) => commitOnBranch(repo, commit, folder),
         keys: keyLook(folder),
-        changed: () => { for (const listener of [...listeners]) listener(); },
-        ended: (item, how) => {
+        changed,
+        ended: async (item, how) => {
             const agent = item.by.kind === 'agent' ? ports.agentId(item.by.name, item.by.workspace) : null;
-            if (agent !== null) void ports.tell(agent, { key: `deploy:${item.id}:${how}`, ...endedMail(item, how, targets.get(item.targetId)?.name ?? 'a service') }).catch((error: unknown) => ports.log(`deploy: its agent was not told: ${String(error)}`));
+            if (agent !== null) await ports.tell(agent, { key: `deploy:${item.id}:${how}`, ...endedMail(item, how, targets.get(item.targetId)?.name ?? 'a service') });
         },
     });
     const desk = new DeployDesk({ accounts, targets, sessions, runner, adapter, newestCommit });
+    const takes = new TakeAsks({
+        desk, audit, file: file('takes.json'), log: ports.log, changed,
+        ended: async (ask, yes) => {
+            const agent = ports.agentId(ask.by.name, ask.by.workspace), subject = `The person said ${yes ? 'yes' : 'no'}: ${ask.service.name} is ${yes ? 'a place of this workspace now' : 'not taken over'}`;
+            if (agent !== null) await ports.tell(agent, { key: `deploy:take:${ask.id}`, subject, level: yes ? 'success' : 'info', text: `${subject}.${yes ? ' It is in `targets`. Each change to it asks the person.' : ''}` });
+        },
+    });
     return {
-        desk, forAgents: { desk, audit, repos: (id) => ports.repos(id), rulesFor: (target) => rules.rulesFor(target) },
-        accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, rulesFor: (target) => rules.rulesFor(target), agentId: ports.agentId }),
+        desk, forAgents: { desk, takes, audit, repos: (id) => ports.repos(id), rulesFor: (target) => rules.rulesFor(target) },
+        accounts, targets, rules, sessions, runner, deck: deployDeck({ runner, accounts, targets, takes, canStopManaging: ports.canStopManaging ?? false, rulesFor: (target) => rules.rulesFor(target), agentId: ports.agentId }),
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+        started: () => { void runner.tellKept(); },
         stop: () => runner.close(),
     };
 }

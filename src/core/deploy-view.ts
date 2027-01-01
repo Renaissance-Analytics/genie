@@ -1,6 +1,6 @@
 import { keyLines, type KeysRead } from './deploy-keys.js';
 import { CLOUD_NAMES, type CloudName } from './deploy-account.js';
-import { quote, quoted } from './deploy-words.js';
+import { quote, quoted, seen } from './deploy-words.js';
 import { planPriceWords, estimateOf, sourceWords, stepPriceShort, stepPriceWords, type StepPrice } from './deploy-estimate.js';
 
 /**
@@ -30,6 +30,8 @@ export interface DeployStepView {
     readonly destroys: boolean;
     /** What goes with it, and what else it brings about. */
     readonly also: readonly string[];
+    /** What was asked for and is sent by it: each command, field and variable with its value. An older host sends none. */
+    readonly sets?: readonly string[];
 }
 export interface DeployPlanView {
     readonly provider: CloudName;
@@ -38,6 +40,8 @@ export interface DeployPlanView {
     readonly environment: string | null;
     /** Whose code runs there: repository, branch and folder. Null: it is not known, or nothing of it runs. An older host sends none. */
     readonly from?: string | null;
+    /** The commit is not on the branch, or Genie could not see whether it is. */
+    readonly fromDoubt?: boolean;
     readonly steps: readonly DeployStepView[];
     /** All of it on the bill. */
     readonly price: string;
@@ -58,6 +62,15 @@ export interface DeployPlanView {
     readonly type: readonly string[];
 }
 
+/**
+ * One thing that was asked for and that a step sends (Tynn #875), said by the host from what was asked, never by the provider's part. `value`
+ * null: it is hidden, and `hidden` says why: it is marked as a secret, it looks like a key, or Genie does not have it any more. `from`: the
+ * agent that gave it; null: the person.
+ */
+export type Shown = ({ readonly what: 'build' | 'start' } | { readonly what: 'field' | 'variable'; readonly name: string }) & ({ readonly value: string } | { readonly value: null; readonly hidden: 'secret' | 'looks' | 'gone'; readonly from: string | null });
+/** Which code it puts there, as Genie saw it at the repository. `before`: a version that was deployed there already. `commit` null: it is not known. */
+export interface CodeRead { readonly commit: string | null; readonly on: 'branch' | 'not' | 'unknown' | 'before' }
+
 /** What of a step is read here; main/deploy-provider.ts `ProviderStep` has more. */
 interface StepRead {
     readonly kind: 'create' | 'update' | 'destroy' | 'deploy' | 'rollback' | 'set-env' | 'set-budget';
@@ -65,6 +78,7 @@ interface StepRead {
     readonly detail?: string;
     readonly loses?: string;
     readonly alsoMeans?: readonly string[];
+    readonly shows?: readonly Shown[];
     readonly price: StepPrice;
 }
 export interface DeployPlanRead {
@@ -75,8 +89,9 @@ export interface DeployPlanRead {
     readonly why: string;
     readonly type: readonly string[];
     readonly keys?: KeysRead | undefined;
-    /** The service is not managed by Genie. `means`: what the rules let agents do once it is. `commit`: the one that is deployed. */
-    readonly unmanaged?: { readonly means: string; readonly commit: string | null } | undefined;
+    readonly code?: CodeRead | undefined;
+    /** The service is not managed by Genie, and the person can let it. `means`: what the rules let agents do from then on. */
+    readonly unmanaged?: { readonly means: string } | undefined;
 }
 
 const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: string]>> = {
@@ -87,22 +102,37 @@ const DOES: Readonly<Record<StepRead['kind'], readonly [icon: string, words: str
 const NAMES_KIND: ReadonlySet<StepRead['kind']> = new Set(['create', 'update', 'destroy']);
 
 /** The address as it is read: without how it is reached, and never cut. */
-function fromWords({ url, branch, folder }: NonNullable<DeployPlanRead['target']['repo']>): string {
-    const at = url.replace(/^[a-z]+:[/][/]/i, '').replace(/^[^@/]*@/, '').replace(/^([^/:]+):(?![0-9]+[/])/, '$1/').replace(/[.]git$/, '');
-    return `From ${quote(at)}, branch ${quote(branch)}${folder === null || folder === '' ? '' : `, folder ${quote(folder)}`}`;
+export const addressWords = (url: string): string => quote(url.replace(/^[a-z]+:[/][/]/i, '').replace(/^[^@/]*@/, '').replace(/^([^/:]+):(?![0-9]+[/])/, '$1/').replace(/[.]git$/, ''));
+/** Whose code it is. The branch is named as where it is from only when Genie saw the commit there; the whole commit when it did not. */
+function fromWords(repo: DeployPlanRead['target']['repo'], code: CodeRead | undefined): { readonly says: string; readonly doubt: boolean } | null {
+    if (repo === null) return code?.commit ? { says: `Commit ${code.commit}. Genie does not know its repository.`, doubt: true } : null;
+    const { url, branch, folder } = repo, from = `From ${addressWords(url)}`, inside = folder === null || folder === '' ? '' : `, folder ${quote(folder)}`;
+    if (code === undefined) return { says: `${from}${inside}`, doubt: false };
+    if (code.on === 'before') return { says: `${from}${inside}, as it was deployed before`, doubt: false };
+    if (code.commit === null) return { says: `${from}${inside}. Genie could not see which commit branch ${quote(branch)} has.`, doubt: true };
+    if (code.on === 'branch') return { says: `${from}, branch ${quote(branch)}${inside}, commit ${code.commit.slice(0, 7)}`, doubt: false };
+    return { says: `${from}${inside}, commit ${code.commit}. ${code.on === 'not' ? `It is not on branch ${quote(branch)}.` : `Genie could not see whether it is on branch ${quote(branch)}.`}`, doubt: true };
 }
 
-export function deployPlanView({ target, steps, first, trial, why, type, keys, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
-    const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys);
+const HIDDEN = { secret: 'It is a secret.', looks: 'It looks like a key.' } as const;
+function shownWords(shown: Shown, alone: string | null): string {
+    const name = shown.what === 'build' ? 'Build command' : shown.what === 'start' ? 'Start command' : shown.what === 'variable' && shown.name === alone ? 'Value' : `${shown.what === 'field' ? 'Field' : 'Variable'} ${quote(shown.name)}`;
+    if (shown.value !== null) return `${name}: ${shown.value === '' ? 'empty' : quote(shown.value)}`;
+    return shown.hidden === 'gone' ? `${name}: hidden. Genie does not have it any more.` : `${name}: hidden. ${HIDDEN[shown.hidden]} ${shown.from === null ? 'You typed it.' : `${quote(shown.from)} gave it.`}`;
+}
+
+export function deployPlanView({ target, steps, first, trial, why, type, keys, code, unmanaged }: DeployPlanRead, now: number): DeployPlanView {
+    const prices = steps.map((step) => step.price), estimate = estimateOf(prices, now), lines = keyLines(keys), from = steps.every((step) => step.kind === 'destroy') ? null : fromWords(target.repo, code);
     return {
         provider: target.provider, account: target.account, service: target.service, environment: target.environment,
-        from: target.repo === null || steps.every((step) => step.kind === 'destroy') ? null : fromWords(target.repo),
-        steps: steps.map(({ kind, resource, detail, loses, alsoMeans, price }) => ({
+        from: from?.says ?? null, fromDoubt: from?.doubt ?? false,
+        steps: steps.map(({ kind, resource, detail, loses, alsoMeans, shows = [], price }) => ({
             icon: DOES[kind][0], does: `${DOES[kind][1]}${NAMES_KIND.has(kind) ? ` ${resource.kind}` : ''}`, name: resource.name, detail: detail ?? null,
             price: stepPriceWords(price), short: stepPriceShort(price), destroys: kind === 'destroy', also: [...(loses === undefined ? [] : [loses]), ...(alsoMeans ?? [])],
+            sets: shows.map((one) => shownWords(one, kind === 'set-env' && shows.length === 1 ? resource.name : null)),
         })),
-        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial, why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines },
-        manage: unmanaged === undefined ? null : { now: unmanaged.commit === null ? deployTitle({ target, steps }, null, false) : `Deploy ${unmanaged.commit.slice(0, 7)} to ${quote(target.service)}`, on: `From now on Genie manages ${quote(target.service)}`, means: unmanaged.means },
+        price: planPriceWords(prices), sources: estimate.sources.map(sourceWords), pricesUrls: estimate.pricesUrls, first, trial: trial === null ? null : seen(trial, true), why, type, keys: keys === undefined || lines.length === 0 ? null : { looked: keys.looked, found: keys.looked && keys.found.some((k) => !k.own), lines },
+        manage: unmanaged === undefined ? null : { now: deployTitle({ target, steps }, null, false), on: `From now on Genie manages ${quote(target.service)}`, means: unmanaged.means },
     };
 }
 
@@ -119,7 +149,7 @@ export function deployTitle({ target, steps }: { readonly target: Pick<DeployPla
 
 /** Each step in one line, for what draws no card of a plan: a window of an older Genie, a notice of the system. */
 export const deployLines = (view: DeployPlanView): { readonly text: string }[] => [
-    ...view.steps.map((step) => ({ text: [`${step.does} ${quote(step.name)}`, step.detail, ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
+    ...view.steps.map((step) => ({ text: [`${step.does} ${quote(step.name)}`, step.detail, ...(step.sets ?? []), ...step.also, step.price].filter((part) => part !== null && part !== '').map((part) => part!.replace(/[.]$/, '')).join('. ') })),
     { text: [view.price, ...view.sources].join('. ') },
     ...(view.from ? [{ text: view.from }] : []),
     ...(view.keys?.lines ?? []).map((text) => ({ text })),

@@ -1,3 +1,4 @@
+import type { Shown } from '../core/deploy-view.js';
 import type { AccountIdentity, ConnectHow, ScopeReading } from '../core/deploy-account.js';
 import type { Money, StepPrice } from '../core/deploy-estimate.js';
 import type { CloudProvider, PlanStep, ResourceKind } from './deploy-plan.js';
@@ -162,7 +163,7 @@ export interface TargetSpec {
     /** The provider's own fields, as `fields()` asked for them and `choices()` gave them. */
     readonly fields: Readonly<Record<string, string>>;
     readonly resources: readonly WantedResource[];
-    /** By name only. The values wait in the host; `mark` is a keyed digest, so another value is another plan. */
+    /** By name only, for the provider's part. The values wait in the host, which says them on the card; `mark` is a keyed digest, so another value is another plan. */
     readonly env: readonly { readonly name: string; readonly mark: string; readonly secret: boolean }[];
 }
 
@@ -172,8 +173,18 @@ export type Want =
     | { readonly kind: 'go-back'; readonly deployId: string }
     | { readonly kind: 'destroy'; readonly refs: readonly ProviderRef[] };
 
-/** `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent. */
-export interface ProviderStep extends PlanStep { readonly with: Json; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
+/**
+ * One thing that was asked for and that a step sends, as it stands in the `TargetSpec`. `resource`: a field of that wanted resource.
+ * The host says each on the card, name and value, from what was asked. A variable is said by `asks`.
+ */
+export type Given = { readonly of: 'build' | 'start' } | { readonly of: 'field'; readonly field: string; readonly resource?: string };
+/**
+ * `with`: exactly what `apply` sends, without secret values. It is part of the hash: what the person approved is what is sent.
+ * `gives`: every command and field of the want that this step sends, in whatever words the provider has for it. It is not optional: a plan
+ * that holds one of them and does not say so is refused (main/deploy-shown.ts), and so is a provider's part in its own tests
+ * (test/helpers/deploy-says-all.ts). So no `detail` needs to say them again. `shows` is the host's: what a part puts there is replaced.
+ */
+export interface ProviderStep extends PlanStep { readonly with: Json; readonly gives: readonly Given[]; readonly shows?: readonly Shown[]; /** The variables whose values `apply` asks for with `secret`. All of them must be there before the first step of the plan is sent. Left out counts as every variable of the plan; one that is not named here is not given. */ readonly asks?: readonly string[]; /** What goes with it when it is destroyed, in plain words. */ readonly loses?: string; /** What else it brings about there ("It stops deploying by itself"), shown before the approval. */ readonly alsoMeans?: readonly string[]; readonly price: StepPrice }
 /** What only the person can do, at the provider's page. The plan cannot be approved before it is done, and reading again says so. */
 export interface PersonFirst { readonly what: string; readonly pageUrl: string | null }
 export interface PlanReading { readonly steps: readonly ProviderStep[]; /** What the provider's own trial run said, for the person. */ readonly trial: string | null; readonly first: readonly PersonFirst[] }

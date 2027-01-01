@@ -34,7 +34,7 @@ const MUTED = 'text-xs text-[var(--fg-3)]';
 const TOUCH = '[&_button]:min-h-11 [&_a]:min-h-11 [&_input]:min-h-11 [&_input]:text-[16px]';
 
 /** What somebody else wrote stands apart from Genie's own words: in quotes, and in the letters of code. */
-const Given = ({ children }: { children: string }) => <span data-deploy-given="" className="font-mono text-[0.95em] [overflow-wrap:anywhere]">“{children}”</span>;
+const Given = ({ children }: { children: string }) => <span data-deploy-given="" className="font-mono text-[0.95em] [overflow-wrap:anywhere]">{quote(children)}</span>;
 const Told = ({ text }: { text: string }) => <>{toldParts(text).map((part, i) => (part.given ? <Given key={i}>{part.text}</Given> : part.text))}</>;
 
 function Step({ step }: { step: DeployStepView }) {
@@ -43,6 +43,8 @@ function Step({ step }: { step: DeployStepView }) {
             <Icon name={step.icon} size="sm" className="mt-0.5 shrink-0" />
             <span className="flex min-w-32 flex-1 flex-col [overflow-wrap:anywhere]">
                 <span className="font-medium">{step.does} <Given>{step.name}</Given></span>
+                {/* Before anything else: what an agent chose. */}
+                {(step.sets ?? []).map((line, i) => <span key={`sets-${i}`} data-deploy-sets=""><Told text={line} /></span>)}
                 {[...(step.detail === null ? [] : [step.detail]), ...step.also].map((line) => <span key={line} className={step.destroys ? '' : 'text-[var(--fg-3)]'}><Told text={line} /></span>)}
             </span>
             <span className="tabular-nums">{step.short === step.price ? step.price : <><span aria-hidden="true">{step.short}</span><span className="sr-only">{step.price}</span></>}</span>
@@ -114,7 +116,7 @@ export function DeployPlanCardView({ item, plan, onAnswer, refusal = null, answe
             <Part>
                 <div className="flex items-center gap-3">
                     <CloudMark of={plan.provider} />
-                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]"><Told text={personLine(item.title)} /></p><p className={MUTED}>{CLOUD_NAMES[plan.provider]}, {plan.account}{plan.environment === null ? null : <>, <Given>{plan.environment}</Given></>}</p>{plan.from ? <p data-deploy-from="" className={`${MUTED} [overflow-wrap:anywhere]`}><Told text={plan.from} /></p> : null}</div>
+                    <div className="min-w-0"><p className="text-sm font-medium [overflow-wrap:anywhere]"><Told text={personLine(item.title)} /></p><p className={MUTED}>{CLOUD_NAMES[plan.provider]}, {plan.account}{plan.environment === null ? null : <>, <Given>{plan.environment}</Given></>}</p>{plan.from ? <p data-deploy-from={plan.fromDoubt ? 'doubt' : ''} className={`${plan.fromDoubt ? 'text-xs text-[var(--warning)]' : MUTED} [overflow-wrap:anywhere]`}><Told text={plan.from} /></p> : null}</div>
                 </div>
                 {item.why ? <p data-deploy-said="" className="text-[13px] text-[var(--warning)]"><Told text={item.why} /></p> : null}
                 {/* As many lines as there are keys: in a notice they scroll too, and stand first. */}

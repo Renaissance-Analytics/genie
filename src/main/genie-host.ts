@@ -248,6 +248,8 @@ import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
 import { deployFetch } from './deploy-fetch.js';
+import { DEPLOYS } from '../core/deploy-on.js';
+import { deployAdapters } from './deploy-adapters.js';
 import { deployHost } from './deploy-host.js';
 import { workspaceRepos } from './workspace-repos.js';
 import { hostLegacyAdopt } from './host-legacy-adopt.js';
@@ -3369,7 +3371,7 @@ async function main(): Promise<void> {
     // DEPLOYMENT (Tynn #874): the plans that wait are on the Deck, and its `answer` is handed to the features' deck alone, as the councils' is.
     const toProviders = proxyMemory.then((memory) => deployFetch({ proxyRoutes: (url) => memory.routesFor(url), log: say }));
     const deployment = deployHost({
-        home, keychain, adapters: [], log: say, fetch: async (...all) => (await toProviders)(...all),
+        home, keychain, adapters: deployAdapters, log: say, fetch: async (...all) => (await toProviders)(...all),
         repos: async (id) => { const at = hostRegistry.workspace(id)?.path; return at === undefined ? { ok: true, repos: [] } : workspaceRepos(at); },
         agentId: (name, workspaceId) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name)?.id ?? null,
         tell: async (to, { key, subject, level, text }) => {
@@ -4205,6 +4207,7 @@ async function main(): Promise<void> {
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
     const clocks: Array<{ stop(): void }> = [marketplacePlugins];
     clocks.push(deployment);
+    deployment.started();
     // This machine slept: Tynn may have changes from the time it was away (Tynn #1277).
     clocks.push({ stop: wallClockJumps(() => { void settingsQueue.look('back'); }) });
     void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});
@@ -4544,8 +4547,8 @@ async function main(): Promise<void> {
         pins,
         // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
         compliance,
-        // THE AGENTS' `deploy` (Tynn #875): each agent's own workspace; it approves nothing, and connects nothing.
-        deploy: deployment.forAgents,
+        // THE AGENTS' `deploy` (Tynn #875): each agent's own workspace; it approves nothing, and connects nothing. None while there is no provider to deploy to.
+        ...(DEPLOYS ? { deploy: deployment.forAgents } : {}),
         // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.
         ...(computerLoad ? { computerLoad } : {}),
         openedBy: (terminalId, agentId) => { openers.opened(terminalId, agentId); },

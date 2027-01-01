@@ -7,7 +7,11 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** In “ ”, and what could end it early, turn the line round or not be seen is shown for what it is. */
 export function quote(text: string): string {
-    return `“${text.replace(/[“”]/g, '"').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`)}”`;
+    return `“${seen(text.replace(/[“”]/g, '"'))}”`;
+}
+/** What cannot be seen, or turns the line round, is shown for what it is. `lines`: a text of several lines keeps them. */
+export function seen(text: string, lines = false): string {
+    return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => (lines && c === '\n' ? c : `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`));
 }
 export const quoted = (texts: readonly string[]): string => texts.map(quote).join(', ');
 

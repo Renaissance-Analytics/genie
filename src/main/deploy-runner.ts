@@ -5,6 +5,9 @@ import type { CloudAccountBook } from './deploy-accounts.js';
 import { ApprovalBook, typedNamesNeeded, type Approver } from './deploy-approval.js';
 import { redactSecrets, type AuditActor, type DeployAudit } from './deploy-audit.js';
 import { repositoryAt } from '../core/repo-address.js';
+import type { CodeRead } from '../core/deploy-view.js';
+import { quoted } from '../core/deploy-words.js';
+import { isHidden, plainValues, unsaid, withShown } from './deploy-shown.js';
 import { asReached } from './deploy-branch.js';
 import { handleOf } from './deploy-connect.js';
 import { approvalClass, canonicalJson, type ApprovalClass, makePlan, type CloudProvider, type DeployTarget, type Plan } from './deploy-plan.js';
@@ -29,15 +32,19 @@ import type { KeptTarget, TargetBook } from './deploy-targets.js';
  * - EACH STEP IS WRITTEN DOWN BEFORE IT IS SENT. When that cannot be done, it is not sent.
  * - NOT KNOWN IS NOT FAILED. No answer, or no end after a long time, is said so, and nothing is sent a second time by itself.
  *
- * The values of env vars are held in memory only: after a restart a waiting plan is still there. Every value its steps ask for must be there
- * before the first one is sent, so nothing that costs is made for a plan that cannot end.
+ * The values that are hidden on the card are held in memory only; those that stand on it are kept with the plan, so after a restart it can
+ * still be approved. Every value its steps ask for must be there before the first one is sent, so nothing that costs is made for a plan that
+ * cannot end.
+ *
+ * AFTER AN END THAT NOBODY KNOWS each later plan for that place asks the person, and says why, until Genie has seen how it ended or the person
+ * has read it and approved: what was asked for may be there already, and would be made, and paid, twice.
  *
  * WHAT IS NOT KNOWN NEVER LEADS TO DESTROYING. Genie cleans up alone only what that deploy made, when it is known how it ended and it changed
  * nothing that was there before; else the person sees why first.
  */
 
 export type StepState = 'not-started' | 'working' | 'done' | 'failed' | 'unknown';
-export interface StepResult { readonly state: StepState; readonly reason: string | null; readonly made: ProviderRef | null; /** After a destroy: what stays at the provider, and may cost. */ readonly stays: readonly string[] }
+export interface StepResult { readonly state: StepState; readonly reason: string | null; readonly made: ProviderRef | null; /** After a destroy: what stays at the provider, and may cost. */ readonly stays: readonly string[]; /** The provider took it and worked on it, so it can be asked how it ended. */ readonly begun?: boolean }
 
 export interface DeployItem {
     readonly id: string;
@@ -68,6 +75,14 @@ export interface DeployItem {
     readonly uses: readonly string[];
     /** Whose marks these are: the mark of nothing, with the key of the start that made this plan. */
     readonly marks: string;
+    /** The values that stand on the card. */
+    readonly plain?: Readonly<Record<string, string>>;
+    /** Its card says that nobody knows how the last change there ended. */
+    readonly warned?: boolean;
+    /** Of one with an end nobody knew: the person read that and approved another one. */
+    readonly looked?: boolean;
+    /** Its asker was told how it ended. */
+    readonly told?: boolean;
     readonly endedAt: number | null;
 }
 
@@ -86,13 +101,15 @@ export interface RunnerPorts {
     readonly audit: Pick<DeployAudit, 'append'>;
     adapter(provider: CloudProvider): ProviderAdapter | null;
     readonly newestCommit: ApplyPorts['newestCommit'];
+    /** Whether this commit is one of the branch: deploy-branch.ts `commitOnBranch`. */
+    onBranch(repo: { readonly url: string; readonly branch: string }, commit: string): Promise<'branch' | 'not' | 'unknown'>;
     readonly keys: KeyLook;
     /** Where the items are kept. */
     readonly file: string;
     /** Something about the items changed. */
     changed(): void;
-    /** It ended, or the person said no. */
-    ended(item: DeployItem, how: 'done' | 'failed' | 'unknown' | 'rejected'): void;
+    /** It ended, or the person said no. When this fails it is told again at the next start. */
+    ended(item: DeployItem, how: 'done' | 'failed' | 'unknown' | 'rejected'): void | Promise<void>;
     log(line: string): void;
     now?(): number;
     wait?(ms: number, signal: AbortSignal): Promise<void>;
@@ -122,6 +139,9 @@ const against = ({ unsure, uses }: Cleans): string | null => [
     ...(unsure ? ['Genie does not know how that deploy ended. Look at the provider first.'] : []),
     ...(uses.length > 0 ? [`That deploy changed ${uses.join(', ')}, which was there before. It may still use what this destroys.`] : []),
 ].join(' ') || null;
+const DOUBT = 'Genie does not know how the last change here ended. Look at the provider first.';
+/** All that its card must say besides, each thing once: a cleanup after such an end says so itself. */
+const warning = (of: Cleans & Pick<DeployItem, 'warned'>): string | null => both(of.warned && !of.unsure ? DOUBT : null, against(of));
 const both = (a: string | null, b: string | null): string | null => [a, b].filter((part) => part !== null).join(' ') || null;
 const approvalPart = ({ id, accountId, provider, deployedBefore, adopted, managed }: KeptTarget): DeployTarget => ({ id, accountId, provider, deployedBefore, adopted, managed });
 
@@ -140,9 +160,9 @@ function ownKeyFirst(keys: KeysRead | undefined, adapter: ProviderAdapter, how: 
     return [{ what: `The sign-in Genie uses here stands in ${named.map((k) => `${k.file}, line ${k.line}`).join('; ')}${more > 0 ? ` and ${more} more places` : ''}. Take it out, end it at the provider and connect the account again.`, pageUrl: way?.how === 'key' ? way.pageUrl : way?.how === 'browser' ? way.end?.pageUrl ?? null : null }];
 }
 
-/** The values that are secret, long enough to look for. */
+/** The values that are hidden on the card, long enough to look for. */
 const secretsIn = (want: Want, values: Values, from: number): string[] =>
-    want.kind === 'be' ? want.spec.env.filter((e) => e.secret).map((e) => values[e.name] ?? '').filter((v) => v.length >= from) : [];
+    want.kind === 'be' ? want.spec.env.filter((e) => isHidden(e, values[e.name] ?? '')).map((e) => values[e.name] ?? '').filter((v) => v.length >= from) : [];
 
 export class DeployRunner {
     readonly #ports: RunnerPorts;
@@ -179,14 +199,16 @@ export class DeployRunner {
     close(): void { this.#stop.abort(); }
 
     async look(ask: DeployAsk): Promise<Looked> {
+        await this.#lookAgain(ask);
         const read = await this.#read(ask, ask.values ?? {});
-        return read.ok ? { ok: true, plan: read.plan, ...approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind), first: read.first, trial: read.trial } : read;
+        return read.ok ? { ok: true, plan: read.plan, ...approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, false, this.#inDoubt(ask.targetId)), first: read.first, trial: read.trial } : read;
     }
 
     /** From an agent or the person. Nothing is changed by it but what the person's rules let go alone. `hash`: only when it is still this plan. */
     async propose(ask: DeployAsk, hash?: string): Promise<Proposed> {
         const unread = this.problem();
         if (unread !== null) return { kind: 'refused', reason: unread };
+        await this.#lookAgain(ask);
         const values = ask.values ?? {}, read = await this.#read(ask, values);
         if (read.ok && hash !== undefined && read.plan.steps.length > 0 && read.plan.hash !== hash) return { kind: 'refused', reason: 'It is not as it was when this was planned. Plan it again.' };
         return read.ok ? this.#post(ask, read, values, null) : { kind: 'refused', reason: read.reason };
@@ -209,7 +231,7 @@ export class DeployRunner {
         this.#drop(item.id);
         // It is rejected whether or not that can be written down: nothing is sent either way.
         await this.#record(item, { kind: 'person' }, 'reject', 'rejected');
-        this.#tell(item, 'rejected');
+        void this.#tell(item, 'rejected');
         return { ok: true };
     }
 
@@ -228,7 +250,7 @@ export class DeployRunner {
 
     /* ---------- from a want to a plan ---------- */
 
-    async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want'>, values: Values): Promise<Reading | No> {
+    async #read(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'want' | 'by'>, values: Values): Promise<Reading | No> {
         const { sessions, accounts, targets } = this.#ports, target = targets.get(ask.targetId);
         if (!target || target.workspaceId !== ask.workspaceId) return no(targets.problem() ?? 'There is no such place to deploy to in this workspace.');
         const account = accounts.forWorkspace(ask.workspaceId).find((a) => a.id === target.accountId && a.provider === target.provider);
@@ -250,8 +272,11 @@ export class DeployRunner {
         if (!live.ok) return failed(live);
         const read = await sessions.call(adapter, handle, (s) => adapter.plan(s, want, live.live), this.#stop.signal);
         if (!read.ok) return failed(read);
-        const keys = read.plan.steps.length === 0 ? undefined : await this.#keysIn(want, target, handle);
-        const plan = makePlan({ target: approvalPart(target), steps: read.plan.steps, live: live.live, bill: billChange(read.plan.steps.map((s) => s.price), this.#now()), keys });
+        const silent = unsaid(want, read.plan.steps);
+        if (silent.length > 0) return no(`Genie did not make this plan: its part for this provider would send something that the plan does not show (${quoted(silent)}).`);
+        const steps = withShown(want, read.plan.steps, values, ask.by), nothing = steps.length === 0;
+        const keys = nothing ? undefined : await this.#keysIn(want, target, handle), code = nothing ? undefined : await this.#codeOf(want, target);
+        const plan = makePlan({ target: approvalPart(target), steps, live: live.live, bill: billChange(steps.map((s) => s.price), this.#now()), keys, code });
         const text = canonicalJson(plan);
         if (secretsIn(want, values, REFUSE_FROM).some((v) => text.includes(JSON.stringify(v).slice(1, -1)))) return no('This plan would show a secret value, so Genie did not make it.');
         return { ok: true, plan, trial: read.plan.trial === null ? null : String(redactSecrets(read.plan.trial, hidden)), first: [...read.plan.first, ...ownKeyFirst(plan.keys, adapter, account.how)], want, target, adapter, account: handle, whose: account.identity.id };
@@ -262,6 +287,16 @@ export class DeployRunner {
         if (want.kind !== 'be' && want.kind !== 'deploy') return undefined;
         const { keys, sessions } = this.#ports, commit = want.kind === 'deploy' ? want.commit : want.spec.repo.commit ?? '', url = want.kind === 'be' ? want.spec.repo.url : repositoryAt(target.repo?.url ?? '') ?? '';
         return keys.look({ workspaceId: target.workspaceId, url, commit, own: await sessions.ownTexts(account) });
+    }
+
+    /** Which code it is, and whether it is on the branch of this place: an agent can name any commit that the repository's host gives out. */
+    async #codeOf(want: Want, target: KeptTarget): Promise<CodeRead | undefined> {
+        if (want.kind === 'destroy') return undefined;
+        if (want.kind === 'go-back') return { commit: null, on: 'before' };
+        // The host read this one at the branch itself (`#atCommit`).
+        if (want.kind === 'be') { const commit = want.spec.repo.commit ?? null; return { commit, on: commit === null ? 'unknown' : 'branch' }; }
+        const url = repositoryAt(target.repo?.url ?? '');
+        return { commit: want.commit, on: url === null ? 'unknown' : await this.#ports.onBranch({ url, branch: target.repo!.branch }, want.commit) };
     }
 
     /** The provider's own program has one sign-in, and the person may sign in there to another account at any time. Null: it is this one. */
@@ -291,13 +326,13 @@ export class DeployRunner {
     }
 
     async #post(ask: Pick<DeployAsk, 'workspaceId' | 'targetId' | 'by'>, read: Reading, values: Values, said: string | null, { cleans, own, unsure, uses }: Cleans = NOT_A_CLEANUP): Promise<Proposed> {
-        const known: Cleans = { cleans, own, unsure, uses };
-        const { cls, why } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own), against(known) !== null);
+        const known = { cleans, own, unsure, uses, warned: unsure || this.#inDoubt(ask.targetId) }, warns = warning(known);
+        const { cls, why } = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), ask.by.kind, onlyOwn(read.plan, own), warns !== null);
         if (cls === 'free') return { kind: 'nothing' };
         if (cls === 'refused') return { kind: 'refused', reason: why };
         const item: DeployItem = {
             id: randomUUID(), at: this.#now(), by: ask.by, workspaceId: ask.workspaceId, targetId: ask.targetId, want: read.want,
-            plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said: both(said, against(known)), steps: read.plan.steps.map(() => UNSTARTED), ...known, marks: this.#whoseMarks(), endedAt: null,
+            plan: read.plan, why, trial: read.trial, first: read.first, state: 'waiting', said: both(said, warns), steps: read.plan.steps.map(() => UNSTARTED), ...known, marks: this.#whoseMarks(), plain: plainValues(read.want, values), endedAt: null,
         };
         if (!await this.#record(item, ask.by, 'plan', cls)) return { kind: 'refused', reason: NO_RECORD };
         // The same asker's newer plan stands for its older one. What would clean up after a failure is never taken away so.
@@ -333,34 +368,39 @@ export class DeployRunner {
     }
 
     async #run(id: string, approvalId: string | null, manage: boolean): Promise<void> {
-        const item = this.#items.find((i) => i.id === id)!, values = this.#values.get(id) ?? {};
+        const item = this.#items.find((i) => i.id === id)!, values = this.#values.get(id) ?? item.plain ?? {};
         const actor: AuditActor = approvalId === null ? item.by : { kind: 'person' };
         /** Nothing was sent: what the person approved waits again, and what would clean up waits for the person; what else went alone has ended. */
-        const notBegun = (reason: string, first = item.first): void => { if (approvalId === null && item.cleans === null) this.#end(id, 'failed', reason); else this.#set(id, { state: 'waiting', said: both(reason, against(item)), first }); };
+        const notBegun = (reason: string, first = item.first): void => { if (approvalId === null && item.cleans === null) this.#end(id, 'failed', reason); else this.#set(id, { state: 'waiting', said: both(reason, warning(item)), first }); };
         if (!await this.#record(item, actor, approvalId === null ? 'alone' : 'approve', 'begun', approvalId)) return notBegun(NO_RECORD);
 
         await this.#ports.sessions.ready();
         // With another key the marks in it say nothing, so nothing is compared with them.
         const sameMarks = item.marks === this.#whoseMarks();
-        if (!sameMarks && item.want.kind === 'be' && item.want.spec.env.length > 0) return notBegun(giveAgain(item.want.spec.env.map((e) => e.name)));
+        const gone = item.want.kind === 'be' ? item.want.spec.env.filter((e) => !Object.hasOwn(values, e.name)).map((e) => e.name) : [];
+        if (!sameMarks && gone.length > 0) return notBegun(giveAgain(gone));
         const read = await this.#read(item, values);
         if (this.#stop.signal.aborted) return notBegun('Genie was closed before anything was sent.');
         if (!read.ok) return notBegun(read.reason);
         if (read.first.length > 0) return notBegun('Something is to be done at the provider first.', read.first);
-        const now = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), approvalId === null ? item.by.kind : 'person', onlyOwn(read.plan, item.own), against(item) !== null);
+        const now = approvalClass(read.plan, this.#ports.rules.rulesFor(read.target), approvalId === null ? item.by.kind : 'person', onlyOwn(read.plan, item.own), against(item) !== null || this.#inDoubt(item.targetId));
         if (now.cls === 'free') return this.#end(id, 'done', 'It is so already. Nothing was changed.');
         if (now.cls === 'refused') return this.#end(id, 'failed', now.why);
         const missing = this.#missing(read.want, read.plan.steps, values, read.account.accountId);
         if (missing.length > 0) return notBegun(giveAgain(missing));
-        const used = approvalId !== null ? this.#approvals.consume(approvalId, read.plan) : now.cls === 'alone' ? { ok: true } as const : no(now.why);
+        // What nobody knows became so after it was approved: that stood on no card.
+        const unwarned = this.#inDoubt(item.targetId) && !item.warned;
+        const used = unwarned ? no(DOUBT) : approvalId !== null ? this.#approvals.consume(approvalId, read.plan) : now.cls === 'alone' ? { ok: true } as const : no(now.why);
         if (!used.ok) {
             await this.#record(item, actor, 'apply', 'refused: the plan is not the approved one', approvalId);
-            const posted = await this.#post(item, read, values, approvalId === null ? null : sameMarks ? 'It changed since you approved it, and nothing was done. Look at it again.' : 'Genie was started again, so this plan was made anew. Nothing was done. Look at it again.', item);
+            const posted = await this.#post(item, read, values, approvalId === null ? null : unwarned ? 'Nothing was done.' : sameMarks ? 'It changed since you approved it, and nothing was done. Look at it again.' : 'Genie was started again, so this plan was made anew. Nothing was done. Look at it again.', item);
             return posted.kind === 'refused' ? this.#end(id, 'failed', posted.reason) : this.#drop(id);
         }
         if (manage && approvalId !== null && read.target.adopted && !read.target.managed && await this.#record(item, actor, 'manage', 'from now on', approvalId)) this.#ports.targets.update(item.targetId, { managed: true, managedSince: { at: this.#now(), by: actor } });
         // The person saw these very ones and approved: they are not asked about again.
         if (approvalId !== null) { try { this.#ports.keys.letPass(item.workspaceId, read.plan.keys); } catch (error) { this.#ports.log(`deploy ${id}: ${words(error)}`); } }
+        // They read that nobody knows how the last one ended, and go on: from here the rules hold again.
+        if (approvalId !== null && item.warned) this.#keep(this.#items.map((i) => (i.targetId === item.targetId && i.state === 'unknown' ? { ...i, looked: true } : i)));
         this.#set(id, { plan: read.plan });
         await this.#steps({ ...item, plan: read.plan }, read, values, approvalId, actor);
     }
@@ -393,7 +433,7 @@ export class DeployRunner {
             if (step.kind !== 'create' && (done.ok || done.made === 'unknown') && wasThere(step)) uses.add(step.resource.providerId === undefined ? service!.name : step.resource.name);
             const end = !done.ok ? { state: done.made === 'nothing' ? 'failed' as const : 'unknown' as const, reason: done.reason }
                 : done.state === 'done' ? { state: 'done' as const, reason: null }
-                : await this.#follow(read, step, done.made, hidden);
+                : (this.#step(id, at, { begun: true }), await this.#follow(read, step, done.made, hidden));
             if (!done.ok && done.why === 'sign-in-again') this.#ports.accounts.markSignInAgain(read.account.accountId, read.account.signIn);
             this.#step(id, at, { ...end, stays: done.ok ? done.stays ?? [] : [] });
             const mine = done.ok && step.kind === 'create' ? done.made : null;
@@ -445,6 +485,27 @@ export class DeployRunner {
 
     /* ---------- what is known of the target ---------- */
 
+    /** The last change there has an end that nobody knows, and nobody has looked since. */
+    #inDoubt(targetId: string): boolean { return this.#items.some((i) => i.targetId === targetId && i.state === 'unknown' && !i.looked); }
+
+    /** What was begun and lost from sight can be asked about: when the provider says how it ended, nobody has to look. */
+    async #lookAgain({ workspaceId, targetId }: Pick<DeployAsk, 'workspaceId' | 'targetId'>): Promise<void> {
+        if (!this.#load()) return;
+        const { accounts, sessions, targets } = this.#ports;
+        for (const item of this.#items.filter((i) => i.workspaceId === workspaceId && i.targetId === targetId && i.state === 'unknown' && !i.looked)) {
+            const at = item.steps.findIndex((s) => s.state === 'unknown'), step = item.plan.steps[at], account = accounts.forWorkspace(workspaceId).find((a) => a.id === item.plan.target.accountId), adapter = this.#ports.adapter(item.plan.target.provider);
+            if (step === undefined || !item.steps[at]!.begun || !account || account.status === 'sign-in-again' || !adapter) continue;
+            await sessions.ready();
+            const reply = await sessions.call(adapter, handleOf(accounts, account), (s) => adapter.follow(s, step, item.steps[at]!.made), this.#stop.signal);
+            if (!reply.ok || reply.followed.state === 'working') continue;
+            const reason = reply.followed.state === 'failed' ? String(redactSecrets(reply.followed.reason, [])) : null, all = reason === null && at + 1 === item.steps.length, made = item.steps.flatMap((s) => (s.made === null ? [] : [s.made.name]));
+            await this.#record(item, { kind: 'genie' }, `${at + 1} of ${item.steps.length}: looked again`, reason === null ? 'done' : `failed: ${reason}`);
+            if (all && (step.kind === 'deploy' || step.kind === 'rollback')) targets.update(targetId, { deployedBefore: true });
+            this.#step(item.id, at, { state: reason === null ? 'done' : 'failed', reason });
+            this.#set(item.id, { state: all ? 'done' : 'failed', said: all ? null : [reason ?? 'The steps after it were not begun.', ...(made.length === 0 ? [] : [`What it made is still there: ${quoted(made)}.`])].join(' ') });
+        }
+    }
+
     #isNow(targetId: string, made: ProviderRef): void {
         if (isService(made.kind) && this.#ports.targets.get(targetId)?.service === null) this.#ports.targets.update(targetId, { service: made });
     }
@@ -463,16 +524,23 @@ export class DeployRunner {
     #end(id: string, state: 'done' | 'failed' | 'unknown', said: string | null): void {
         this.#values.delete(id);
         const steps = this.#items.find((i) => i.id === id)?.steps.map((s) => (s.state === 'working' ? { ...s, state: 'unknown' as const } : s)) ?? [];
-        // Of one target the last that ended is kept, and with a cleanup the deploy it cleaned up after; the record has them all.
+        // Of one target the last that ended is kept, and with a cleanup the deploy it cleaned up after; the record has them all. One whose end nobody knows stays until somebody has looked.
         const { targetId, cleans } = this.#items.find((i) => i.id === id) ?? {};
-        this.#items = this.#items.filter((i) => i.id === id || i.id === cleans || i.targetId !== targetId || i.endedAt === null);
+        this.#items = this.#items.filter((i) => i.id === id || i.id === cleans || i.targetId !== targetId || i.endedAt === null || (i.state === 'unknown' && !i.looked));
         this.#set(id, { state, said, steps, endedAt: this.#now() });
         const item = this.#items.find((i) => i.id === id);
-        if (item) this.#tell(item, state);
+        if (item) void this.#tell(item, state);
     }
 
-    #tell(item: DeployItem, how: 'done' | 'failed' | 'unknown' | 'rejected'): void {
-        try { this.#ports.ended(item, how); } catch (error) { this.#ports.log(`deploy ${item.id}: ${words(error)}`); }
+    async #tell(item: DeployItem, how: 'done' | 'failed' | 'unknown' | 'rejected'): Promise<void> {
+        try { await this.#ports.ended(item, how); } catch (error) { this.#ports.log(`deploy ${item.id}: ${words(error)}`); return; }
+        if (this.#items.some((i) => i.id === item.id)) this.#set(item.id, { told: true });
+    }
+
+    /** At a start, once those who are told are here: what ended and was not told, as when Genie was closed while it ran. Each once. */
+    async tellKept(): Promise<void> {
+        if (!this.#load()) return;
+        for (const item of this.#items) if (item.endedAt !== null && !item.told && (item.state === 'done' || item.state === 'failed' || item.state === 'unknown')) await this.#tell(item, item.state);
     }
 
     #keep(items: readonly DeployItem[]): void {

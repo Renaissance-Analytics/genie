@@ -33,8 +33,8 @@ export function keysInText(text: string): KeyInText[] {
 
 /** `mark`: a digest of what was found, so that the same one is known again. `own`: it is the sign-in of the account it is deployed with. */
 export interface KeyAt { readonly file: string; readonly line: number; readonly what: string; readonly mark: string; readonly own: boolean }
-/** What the commit names and does not hold: another repository, or a file that is kept elsewhere. `mark`: which one, as it is in this commit. */
-export interface NotRead { readonly file: string; readonly what: 'a submodule' | 'a file in Git LFS'; readonly mark: string }
+/** What Genie does not read: another repository, a file that is kept elsewhere, or one that is compressed, in which a key has another shape. `mark`: which one, as it is in this commit. */
+export interface NotRead { readonly file: string; readonly what: 'a submodule' | 'a file in Git LFS' | 'a compressed file'; readonly mark: string }
 /** Part of a plan, when there is something to say: keys were found, not all of it could be looked through, or Genie could not look. */
 export type KeysRead = { readonly looked: true; readonly found: readonly KeyAt[]; readonly unread?: readonly NotRead[]; /** More than anybody goes through, so only how many: they are asked about at each deploy. `mark`: which ones, together. */ readonly unreadMany?: { readonly count: number; readonly mark: string } } | { readonly looked: false; readonly reason: string };
 
@@ -47,6 +47,6 @@ export function keyLines(keys: KeysRead | undefined): string[] {
     return [
         ...(found.length > 1 ? [`${found.length} places look like a key:`] : []), ...found.map((k) => `${quote(k.file)}, line ${k.line}: looks like ${k.what}`),
         ...(keys.unread ?? []).map((n) => `Not looked through for keys: ${quote(n.file)}, ${n.what}`),
-        ...(keys.unreadMany ? [`Not looked through for keys: ${keys.unreadMany.count} files in Git LFS or submodules`] : []),
+        ...(keys.unreadMany ? [`Not looked through for keys: ${keys.unreadMany.count} files in Git LFS, submodules or compressed files`] : []),
     ];
 }

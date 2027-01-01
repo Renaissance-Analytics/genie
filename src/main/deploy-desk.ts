@@ -40,18 +40,18 @@ interface Reached { readonly ok: true; readonly account: CloudAccount; readonly 
 /** Several who look at the same moment, and a page that looks again, are one reading. */
 const FRESH_MS = 15_000;
 const no = (reason: string): { readonly ok: false; readonly reason: string } => ({ ok: false, reason });
-/** So long a command or the value of a field may be. */
-const LONG = 500;
+/** So long a command or the value of a field may be, and a variable: all of it stands on the card. */
+const LONG = 500, LONGEST_VALUE = 2_000;
 const NO_TARGET = 'There is no such place to deploy to in this workspace.';
 /** The month so far, by the days of the provider's bills. */
 const month = (now: number): { from: string; to: string } => { const to = new Date(now).toISOString().slice(0, 10); return { from: `${to.slice(0, 8)}01`, to }; };
 
 /** Whatever of it can stand on the card. */
-function askedProblem({ build, start, fields, resources, env }: Asked): string | null {
+function askedProblem({ build, start, fields, resources, env }: Asked, values: Readonly<Record<string, string>>): string | null {
     const lines: (string | null)[] = [
         build === null ? null : lineProblem('The build command', build, LONG), start === null ? null : lineProblem('The start command', start, LONG),
         ...[fields, ...resources.map((r) => r.fields)].flatMap((of) => Object.entries(of)).flatMap(([name, value]) => [lineProblem('The name of a field', name), value === '' ? null : lineProblem('The value of a field', value, LONG)]),
-        ...resources.map((r) => lineProblem('The name of what is made', r.name)), ...env.map((v) => variableProblem(v.name)),
+        ...resources.map((r) => lineProblem('The name of what is made', r.name)), ...env.map((v) => variableProblem(v.name) ?? (!v.secret && (values[v.name]?.length ?? 0) > LONGEST_VALUE ? `The value of ${v.name} has more than ${LONGEST_VALUE} characters.` : null)),
     ];
     return lines.find((line) => line !== null) ?? null;
 }
@@ -86,14 +86,15 @@ export class DeployDesk {
         return { ok: true, services: read.services.filter((s) => !known.has(s.ref.id)) };
     }
 
-    /** One that is there becomes a place of this workspace. Nothing is changed at the provider, and each change to it asks the person until they let Genie manage it. */
-    async adopt(workspaceId: string, accountId: string, serviceId: string): Promise<Said<{ readonly target: KeptTarget }>> {
+    /** The person says so, here or to an agent that asked (deploy-take.ts); `asked`: the repository it had then. One that is there becomes a place of this workspace. Nothing is changed at the provider, and each change to it asks the person until they let Genie manage it. */
+    async adopt(workspaceId: string, accountId: string, serviceId: string, asked?: string): Promise<Said<{ readonly target: KeptTarget }>> {
         const found = await this.found(workspaceId, accountId);
         if (!found.ok) return found;
         const service = found.services.find((s) => s.ref.id === serviceId), at = this.#reach(workspaceId, accountId);
         if (!at.ok) return at;
         if (!service) return no('There is no such service at this account, or it is a place of a workspace already.');
         const url = service.repo === null ? null : repositoryAt(service.repo.url);
+        if (asked !== undefined && url !== asked) return no('It is built from another repository now than when this was asked. Say no, and let the agent ask again.');
         return this.#put({
             id: randomUUID(), workspaceId, accountId, provider: at.account.provider, name: service.ref.name, environment: service.environment, service: service.ref, deployedBefore: service.lastDeploy !== null, adopted: true, managed: false,
             repo: url === null || service.repo === null || service.repo.branch === null ? null : { url, branch: service.repo.branch, folder: service.repo.folder },
@@ -162,11 +163,11 @@ export class DeployDesk {
         const its = await this.#ownDeploy(workspaceId, targetId, deployId);
         return its.ok ? { ok: true, want: { kind: 'go-back', deployId } } : its;
     }
-    beWant(workspaceId: string, targetId: string, asked: Asked): Said<{ readonly want: Want }> {
+    beWant(workspaceId: string, targetId: string, asked: Asked, values: Readonly<Record<string, string>> = {}): Said<{ readonly want: Want }> {
         const target = this.target(workspaceId, targetId);
         if (!target) return this.#noTarget();
         if (target.repo === null) return no('Genie does not know the repository of this service.');
-        const wrong = askedProblem(asked);
+        const wrong = askedProblem(asked, values);
         if (wrong !== null) return no(wrong);
         return { ok: true, want: { kind: 'be', spec: { ...asked, name: target.name, environment: target.environment ?? 'production', repo: target.repo } } };
     }
