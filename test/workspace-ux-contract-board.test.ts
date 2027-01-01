@@ -18,13 +18,14 @@ import {
     BOARD_STATES,
     BOARD_PROGRESS_KEYS,
     SLICE_VERBS,
+    taskSteps,
 } from '../src/core/tynn-board.js';
 import { RELEASE_COLOURS, RELEASE_KINDS } from '../src/core/release-kind.js';
 import { SLICE_STATES } from '../src/core/slice-state.js';
 import { boardJson, card, changesJson, keyPaths, shapePaths, sliceJson, ADA } from './tynn-board-fixture.js';
 
 /**
- * THE BOARD AGAINST workspace-ux 0.15.0 (PM GC-1, Tynn #1099).
+ * THE BOARD AGAINST workspace-ux 0.17.0 (PM GC-1, Tynn #1099).
  *
  * Tynn's PM cutover replaced the Stories/Versions board (levels, drags, transitions, quick actions) with the PULL board:
  * Slices by state in five columns, proposed collapsed apart, lenses, a WIP counter, Pull next, and a card that moves
@@ -45,11 +46,26 @@ const board = contract.surfaces.find((s) => s.id === 'board')!;
 const shapes = JSON.parse(readFileSync(new URL('../contracts/tynn-rest/2026-12-01/shapes.json', import.meta.url), 'utf8')) as {
     bodies: Record<string, { shape: Record<string, string> }>;
 };
-const GC2 = /GC-2 \(Tynn #1064\)/;
+/** A gap with a door in Tynn names the Slice that brings it, or says where the thing is shown instead. */
+const NAMED = /Tynn #[0-9]+/;
+/**
+ * The actions the tab can really send (Tynn #1816: an action without a button is no action): every id its components
+ * hand on as an action (not the words for its progress, a comparison, or a lookup of how one went), with the steps a card
+ * and the Slice panel offer by state, and those a task offers by status.
+ */
+const SOURCES = ['TynnBoardPanel', 'TynnBoardForms', 'TynnSlicePanel'].map((f) => readFileSync(new URL(`../src/renderer/components/${f}.tsx`, import.meta.url), 'utf8'));
+const sendable = new Set([
+    ...SOURCES.flatMap((src) => [...src.replace(/opFor\([^)]*\)/g, '').matchAll(/(?<!=== )'((?:slice|task|release|board)\.[a-z-]+)'(?!\s*:)/g)].map((m) => m[1]!)),
+    ...Object.values(SLICE_VERBS).flat().map((verb) => `slice.${verb}`),
+    ...['backlog', 'doing', 'qa', 'done', 'blocked'].flatMap((status) => taskSteps(status)).map((verb) => `task.${verb}`),
+    // `slice.claim-start` is claim, then run; opening a card reads its Slice.
+    'slice.claim',
+    'slice.detail',
+]);
 
-describe('the Tynn tab\'s board, against the contract (0.15.0)', () => {
-    it('is held to 0.15.0', () => {
-        expect(contract.version).toBe('0.15.0');
+describe('the Tynn tab\'s board, against the contract (0.17.0)', () => {
+    it('is held to 0.17.0', () => {
+        expect(contract.version).toBe('0.17.0');
     });
 
     it('reads one repository\'s board, or the whole project\'s, where the contract says, narrowed by its query and lenses', () => {
@@ -79,11 +95,18 @@ describe('the Tynn tab\'s board, against the contract (0.15.0)', () => {
             else expect(BOARD_GAPS[action.id], `${action.id} is neither offered nor a named gap`).toMatch(/\S/);
             // An action Tynn's contract gives no API cannot be offered: it is a gap until it has one.
             if (action.api === null) expect(BOARD_API[action.id], action.id).toBeUndefined();
-            // One with an API that the board does not offer yet waits for the Slice panel, and says so.
-            else if (!offered) expect(BOARD_GAPS[action.id], action.id).toMatch(GC2);
+            // One with an API that the board does not offer yet names the Slice it comes with.
+            else if (!offered) expect(BOARD_GAPS[action.id], action.id).toMatch(NAMED);
         }
         for (const id of [...Object.keys(BOARD_API), ...Object.keys(BOARD_GAPS)]) expect(ids.has(id), `${id} is not in the contract`).toBe(true);
         for (const id of Object.keys(BOARD_API)) expect(BOARD_GAPS[id], id).toBeUndefined();
+    });
+
+    it('every action it says it offers has something in the tab that sends it (Tynn #1816)', () => {
+        expect(Object.keys(BOARD_API).filter((id) => !sendable.has(id))).toEqual([]);
+        // CONTROL: the scan finds a plain button, a step and a form, and is not fooled by the words for a step's progress.
+        for (const id of ['slice.assign', 'slice.run', 'task.start', 'release.edit', 'slice.propose']) expect(sendable.has(id), id).toBe(true);
+        for (const id of ['task.unclaim', 'task.assign', 'release.archive']) expect(sendable.has(id), id).toBe(false);
     });
 
     it('the Slice evidence panel\'s accept and reject are offered (PM GC-2), each at the contract\'s door', () => {
