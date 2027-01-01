@@ -38,6 +38,11 @@ export interface MachineAccess {
     readonly links: readonly LinkWithAccess[];
 }
 
+/** Being added again (Tynn #1790): the sign-in in the browser is waited for, or it is being added now. */
+export type AddAgainStep = { readonly step: 'browser'; readonly url: string } | { readonly step: 'now' };
+/** `why`: it was not added after its sign-in. `said`: the last sign-in was not taken, and another is waited for. */
+export interface AddingAgain { readonly adding?: AddAgainStep; readonly why?: string; readonly said?: string }
+
 /** One read. `tynnUrl`: this machine's page on Tynn, or its list of machines when Tynn did not name one. */
 export type AccessReading =
     | { readonly state: 'signed-out' }
@@ -45,7 +50,7 @@ export type AccessReading =
     /** `tooOld`: Tynn answers, but no longer this Genie. */
     | { readonly state: 'offline'; readonly why: string; readonly tooOld?: true }
     /** Taken off Tynn, here or there (Tynn #1293): it stays off until somebody adds it again. */
-    | { readonly state: 'removed'; readonly tynnUrl: string }
+    | ({ readonly state: 'removed'; readonly tynnUrl: string } & AddingAgain)
     | { readonly state: 'not-shown'; readonly tynnUrl: string }
     /** A Tynn that cannot say everybody yet: its share links are all there is to show. */
     | { readonly state: 'links-only'; readonly tynnUrl: string; readonly links: readonly LinkWithAccess[] }
@@ -65,7 +70,11 @@ export interface WhoHasAccessApi {
     /** Everybody is cut off, and only Tynn unlocks it. Never a cloud machine. */
     lock(): Promise<AccessAnswer>;
     remove(): Promise<AccessAnswer>;
+    /** Done, or waiting for the sign-in it opened: the next read says which. */
     addAgain(): Promise<AccessAnswer>;
+    /** The sign-in page once more, while it is waited for. */
+    openSignIn(): Promise<AccessAnswer>;
+    cancelAddAgain(): Promise<AccessAnswer>;
 }
 
 type Row = Readonly<Record<string, unknown>>;
