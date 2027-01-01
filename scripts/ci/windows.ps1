@@ -571,7 +571,7 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
 # THE APP CHECKS THAT RAN ONLY ONCE (Tynn #1530, #1523), as scripts/ci/linux.sh says: each counted, red when no check ran.
-# Linux only, with their reasons there: agent-key-renew, tynn-tab, helpers.
+# Linux only, with their reasons there: agent-key-renew, agent-sync, tynn-tab, helpers.
 function Row-finished-call { Need-Build; Need-TestMachine; Run 'finished-call' { node scripts/ci/counted-row.mjs 'finished-call' node scripts/finished-call-cdp.mjs (Join-Path $Out 'finished-call') } }
 function Row-agent-narrow { Need-Build; Need-TestMachine; Run 'agent-narrow' { node scripts/ci/counted-row.mjs 'agent-narrow' node scripts/agent-narrow-cdp.mjs (Join-Path $Out 'agent-narrow') } }
 function Row-narrow-window { Need-Build; Need-TestMachine; Run 'narrow-window' { node scripts/ci/counted-row.mjs 'narrow-window' node scripts/narrow-window-cdp.mjs (Join-Path $Out 'narrow-window') } }
