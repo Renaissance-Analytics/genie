@@ -17,7 +17,7 @@
  *      Switch; two messages wait (shot 05). No line in the title bar: its pill is red, and one click on it says why (Tynn #1643; shots 05b).
  *      atlas stopped: both kept "Not delivered" (shot 06, the owner's screen). Roomy has
  *      room again (Check usage now); Send all now restarts atlas once and sends both: "Sending 1 of 2…" (shot 07), then each
- *      message's result at the bar, waiting while held (shot 08); Resume now, and both are Sent (shot 09)
+ *      message's result at the bar, waiting for the limit while held, and until when (shots 08, 08b; Tynn #1761); Resume now, and both are Sent (shot 09)
  *   L5 Settings → Providers: "When the active account runs out", Ask me / Switch to the account with the most room (shot 10)
  */
 import { mainWindow } from './cdp-main-window.mjs';
@@ -294,6 +294,18 @@ try {
     check('L4g2', !/Not delivered/.test((await chatText()) ?? ''), 'neither is "Not delivered" any more');
     await toEnd();
     await shot('08-send-all-results');
+    // They wait for the limit, not for a turn, and the bar says so in the words of the chat's own line (Tynn #1761).
+    const barSays = await text(`${CHAT} [data-send-all-progress]`), lineSays = /rate limit · (?:resumes|next try) .*?(?: [AP]M)/.exec(await text(CHAT) ?? '')?.[0] ?? null;
+    check('L4u', lineSays !== null && barSays?.includes(`waiting (${lineSays})`) && barSays.split(`Waiting: ${lineSays}`).length === done.filter(([o]) => o === 'waiting').length + 1 && !/current turn/.test(barSays), 'what waits says that it waits for the limit, and until when, as the chat does', { bar: barSays, line: lineSays });
+    // Quick: the results stand for half a minute.
+    for (const width of [1440, 480]) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        for (const look of ['light', 'dark']) { await call((l) => { document.documentElement.classList.toggle('dark', l === 'dark'); document.documentElement.setAttribute('data-theme', l); return true; }, look); await sleep(300); await toEnd(); await shot(`08b-wait-for-the-limit-${width}-${look}`); }
+        const whole = await call((sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return [...e.querySelectorAll('span')].every((s) => { const b = s.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth + 1; }) && r.width > 0; }, `${CHAT} [data-send-all-progress]`);
+        check(`L4v-${width}`, whole === true, 'its words are inside the window', whole);
+    }
+    await looks('light');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     // The person: Roomy has room again, so Resume now. Both go, and the bar says Sent.
     await maybe('Resume now', () => page.evaluate(`Boolean(document.querySelector(${q(`${CHAT} [data-action="resume-limit"]`)}))`), 30_000);
     check('L4h', await press(`${CHAT} [data-action="resume-limit"]`), 'Resume now takes a click');
