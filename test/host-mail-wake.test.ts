@@ -70,18 +70,73 @@ async function rig(options: { asleep?: boolean; cap?: string; sessionEvents?: bo
 }
 
 describe('mail wakes an agent in genie-host', () => {
-    it('Tynn #866: a council’s mail starts a stopped agent and reaches it whole, with its own note (CONTROL: a site’s mail starts none)', async () => {
-        const r = await rig();
+    describe('a council’s mail starts nothing and is read with the agent’s next work (Tynn #1868)', () => {
         const app = (kind: 'genie' | 'site', id: string) => ({ source: { kind, id, name: id, workspaceId: 'ws' }, label: `${kind}:${id}@ws`, subject: 'Your vote is needed', level: 'info' as const });
-        await r.inbox.send({ from: 'app:site:shop' as AgentId, to: r.atlas.id, text: 'an order', app: app('site', 'shop') });
-        await settle();
-        expect(r.host.runOf(r.atlas.id)).toBeNull();
-        await r.inbox.send({ from: 'app:genie:councils' as AgentId, to: r.atlas.id, text: '{"event":"round_opened"}', app: app('genie', 'councils') });
-        await vi.waitFor(() => { expect(fakes.get(r.atlas.id)?.prompts.join('\n') ?? '').toContain('round_opened'); }, { timeout: 5_000 });
-        const said = fakes.get(r.atlas.id)!.prompts.join('\n');
-        expect(said).toContain('Answer with the `council` tool');
-        expect(said).toContain('Sent by site:shop@ws');
-        expect(said).not.toContain('Sent by genie:councils@ws');
+        const council = (r: Awaited<ReturnType<typeof rig>>, event: string) => r.inbox.send({ from: 'app:genie:councils' as AgentId, to: r.atlas.id, text: `{"event":"${event}"}`, app: app('genie', 'councils') });
+        const said = (r: Awaited<ReturnType<typeof rig>>) => fakes.get(r.atlas.id)?.prompts ?? [];
+        /** Longer than the push waits for more mail, in real time. */
+        const quiet = () => new Promise((done) => setTimeout(done, 2_200));
+        const end = (r: Awaited<ReturnType<typeof rig>>) => fakes.get(r.atlas.id)!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
+
+        it('A STOPPED AGENT stays stopped; another agent’s mail starts it (CONTROL), and it reads both', async () => {
+            const r = await rig();
+            await council(r, 'round_opened');
+            await council(r, 'round_closed');
+            await quiet();
+            expect(r.host.runOf(r.atlas.id)).toBeNull();
+            expect(r.inbox.unread(r.atlas.id)).toHaveLength(2);
+            await r.inbox.send({ from: r.other.id, to: r.atlas.id, text: 'the build is red' });
+            await vi.waitFor(() => { expect(said(r).join('\n')).toContain('the build is red'); }, { timeout: 5_000 });
+            expect(said(r)).toHaveLength(1);
+            expect(said(r)[0]).toContain('round_opened');
+            expect(said(r)[0]).toContain('round_closed');
+            expect(said(r)[0]).toContain('Answer with the `council` tool');
+            expect(said(r)[0]).not.toContain('Sent by genie:councils@ws');
+        });
+
+        it('AN IDLE AGENT gets no turn, neither when it starts nor after a turn of its own; its next turn brings all of it, once', async () => {
+            const r = await rig();
+            await council(r, 'before_it_ran');
+            expect(r.host.start(r.atlas, process.cwd())).toEqual({ ok: true });
+            await council(r, 'round_opened');
+            await quiet();
+            expect(said(r)).toEqual([]);
+            expect(r.host.prompt(r.atlas.id, 'look at the build', 'you')).toBe(true);
+            await vi.waitFor(() => { expect(said(r)).toHaveLength(2); }, { timeout: 5_000 });
+            expect(said(r)[0]).toContain('look at the build');
+            expect(said(r)[1]).toContain('before_it_ran');
+            expect(said(r)[1]).toContain('round_opened');
+            await vi.waitFor(() => { expect(r.inbox.unread(r.atlas.id)).toEqual([]); }, { timeout: 5_000 });
+            end(r);
+            await settle();
+            await council(r, 'round_closed');
+            await quiet();
+            expect(said(r)).toHaveLength(2);
+            expect(r.inbox.unread(r.atlas.id)).toHaveLength(1);
+        });
+
+        it('A WORKSPACE ASLEEP is not even asked to start one (CONTROL: an agent’s mail is refused there by name)', async () => {
+            const r = await rig({ asleep: true });
+            await council(r, 'round_opened');
+            await settle();
+            expect(r.log).toEqual([]);
+            await r.inbox.send({ from: r.other.id, to: r.atlas.id, text: 'the build is red' });
+            await settle();
+            expect(r.log).not.toEqual([]);
+            expect(r.host.runOf(r.atlas.id)).toBeNull();
+        });
+
+        it('A SITE’S MAIL to an idle agent is told as before, and takes the council’s with it', async () => {
+            const r = await rig();
+            expect(r.host.start(r.atlas, process.cwd())).toEqual({ ok: true });
+            await council(r, 'round_opened');
+            await quiet();
+            expect(said(r)).toEqual([]);
+            await r.inbox.send({ from: 'app:site:shop' as AgentId, to: r.atlas.id, text: 'an order', app: app('site', 'shop') });
+            await vi.waitFor(() => { expect(said(r)).toHaveLength(1); }, { timeout: 5_000 });
+            expect(said(r)[0]).toContain('an order');
+            expect(said(r)[0]).toContain('round_opened');
+        });
     });
 
     it('Tynn #672 (A) RETRY: IDLE, one refused handoff, then timers alone deliver that message id within 5 s exactly once', async () => {
