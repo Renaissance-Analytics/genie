@@ -85,7 +85,7 @@ describe('what held the host, at the host\'s own numbers', () => {
         expect(lines[0]).toMatch(/ top=secretWork program\.mjs:\d+ stack=secretWork program\.mjs:\d+ < theLook program\.mjs:\d+/);
     });
     it('a hold of 20 s is named after one second, after five, and then each time it has lasted twice as long', { timeout: 60_000 }, () => {
-        const lines = held('theLook(21_500);', { options: AS_THE_HOST });
+        const lines = held('theLook(23_000);', { options: AS_THE_HOST });
         expect(lines.map(of)).toEqual([1_000, 5_000, 10_000, 20_000]);
         for (const line of lines) expect(line).toContain('theLook');
     });
