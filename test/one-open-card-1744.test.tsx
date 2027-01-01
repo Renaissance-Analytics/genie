@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { answersAtOnce } from '../src/core/at-once.js';
 import type { DeckItem } from '../src/core/deck.js';
 import type { DeployPlanView } from '../src/core/deploy-view.js';
 import { sentKey, type RefusedAnswer } from '../src/core/sent-answers.js';
@@ -323,6 +324,7 @@ describe('a card that is higher than its room', () => {
     const top = () => Math.round(q('[data-toast-corner]')!.getBoundingClientRect().top) - room.at;
     const foot = () => Math.round(q('[data-toast-corner] [data-card-foot]')!.getBoundingClientRect().top);
     const allow = (id = 'appr_1') => button(id, 'allow').disabled;
+    const allowOf = (option: string) => button('genie:ask:1', option).disabled;
     const onward = () => q<HTMLButtonElement>('[data-toast-corner] [data-action="card-read-on"]');
     const scrollTo = (to: number) => act(() => { column().scrollTop = to; column().dispatchEvent(new Event('scroll')); });
     const byPerson = (to: number) => { act(() => { column().dispatchEvent(new Event('wheel', { bubbles: true })); }); scrollTo(to); };
@@ -476,6 +478,33 @@ describe('a card that is higher than its room', () => {
             brought.length = 0; scrollTo(0); openLine('appr_3');
             expect([top(), brought]).toEqual([89, []]);
         } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView; }
+    });
+    describe('a notice that only tells is answered at once, opened or not', () => {
+        const says = (...options: { id: string; label: string; link?: string }[]) => notice(1, { answer: { kind: 'inline', options: options.map((o) => ({ tone: 'neutral' as const, ...o })) } });
+        const DISMISS = { id: 'dismiss', label: 'Dismiss' };
+        it('put it away, open the log, try again: no answer waits for what stands below', () => {
+            room.card = 1000;
+            show([says({ id: 'retry', label: 'Try again' }, { id: 'open-log', label: 'Open the log' }, DISMISS)]); later();
+            expect([top(), ...all('[data-toast-corner] [data-approval-option]').map((b) => (b as HTMLButtonElement).disabled), onward()]).toEqual([0, false, false, false, null]);
+            act(() => { button('genie:ask:1', 'dismiss').click(); });
+            expect(answered).toEqual([['genie:ask:1', 'dismiss']]);
+        });
+        it('one whose button changes something is held, with all its buttons', () => {
+            room.card = 1000;
+            show([says({ id: 'trust', label: 'Trust' }, { id: 'not-now', label: 'Not now' })]); later();
+            expect([allowOf('trust'), allowOf('not-now'), onward() !== null]).toEqual([true, true, true]);
+            byPerson(-611); byPerson(-300); byPerson(0);
+            expect([allowOf('trust'), allowOf('not-now')]).toEqual([false, false]);
+        });
+        it('the button decides, and one that nobody named is held', () => {
+            const atOnce = (...options: { id: string; label: string; link?: string }[]) => answersAtOnce(says(...options)), one = (id: string, link?: string) => atOnce({ id, label: id, ...(link ? { link } : {}) }, DISMISS);
+            expect(['dismiss', 'later', 'not-now', 'open-log', 'open-update-log', 'open-updates', 'report', 'open-storage', 'show', 'copy-detail', 'retry'].filter((id) => !one(id))).toEqual([]);
+            expect(['approve', 'allow', 'trust', 'stop', 'restart', 'empty', 'runtime', 'untrack', 'write', 'save-chat', 'remove', 'tynn-sign-in', 'another'].filter((id) => one(id))).toEqual([]);
+            // A page on GitHub; a site that is set up on the computer first.
+            expect([one('open', 'https://github.com/acme/web/security/1'), one('open')]).toEqual([true, false]);
+            // Nothing that an agent asks, whatever its button is called.
+            expect(answersAtOnce({ ...approval(1), answer: { kind: 'inline', options: [{ ...DISMISS, tone: 'neutral' }] } })).toBe(false);
+        });
     });
     it('a refused action of a notice is said with its buttons, over them, where it stays in view and moves none', () => {
         show([notice(1)], { formRefused: 'Genie still could not make the copy.' });
