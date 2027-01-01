@@ -13,6 +13,7 @@ export const seenDown = (seen: number, now: InView): number => (now.from <= seen
 
 /** The person's own hand on the column; from then on Genie does not move the card. */
 const BY_HAND = ['wheel', 'pointerdown', 'pointerup', 'touchstart', 'keydown'] as const;
+const LET_GO = ['pointerup', 'pointercancel'] as const;
 /** A focus this soon after a mouse or a finger was given by it: a finger's comes once it is lifted. */
 const POINTED_MS = 400;
 /** The part of the page over the column that no card takes (9rem), and what of a long text stands over the answers at the least, in px. */
@@ -49,6 +50,8 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         let seen = 0, byHand = false, pointed = -Infinity, put: number | null = null, lines: number | null = null;
         /** `from`: how far the card's top stood under the upper edge. The column hangs at the page's foot, so its edge moves as the window does. */
         let last: { readonly from: number; readonly high: number; readonly room: number } | null = null;
+        /** What the mouse or a finger is down on, and where: a field that is left by that press may say something above it, and it stays under them. */
+        let down: { readonly el: Element; readonly top: number } | null = null;
         const answers = (): HTMLElement | null => box.querySelector<HTMLElement>(FOOT);
         /** All that is in the card, and how it stands in the column now. */
         const read = () => {
@@ -71,9 +74,10 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             const rises = last === null || Math.abs(last.high - now.at.height) > 0.5 || Math.abs(last.room - now.c.height) > 0.5;
             if (rises && now.at.height > now.c.bottom - now.edge) {
                 lines ??= Math.max(0, Math.min(column.scrollHeight - now.at.height - now.urgent, LINES_SEEN * LINE, now.c.bottom - now.edge - now.high - Math.max(now.high + now.reads + now.urgent > room ? 0 : now.reads, TEXT_BESIDE_LINES)));
+                const moved = down?.el.isConnected && box.contains(down.el) ? down.el.getBoundingClientRect().top - down.top : null;
                 // Drawn higher, or in a lower column: what the person reads stays where it is, at its top until they moved it.
                 const to = byHand ? now.edge + Math.min(last?.from ?? 0, 0) : now.edge + lines;
-                if (byHand ? Math.abs(now.at.top - to) > 0.5 : now.at.top < to) { column.scrollTop += now.at.top - to; put = column.scrollTop; now = read(); }
+                if (moved !== null) { if (Math.abs(moved) > 0.5) { column.scrollTop += moved; put = column.scrollTop; now = read(); } } else if (byHand ? Math.abs(now.at.top - to) > 0.5 : now.at.top < to) { column.scrollTop += now.at.top - to; put = column.scrollTop; now = read(); }
             }
             last = { from: now.at.top - now.edge, high: now.at.height, room: now.c.height };
             box.toggleAttribute('data-more-below', !flows && now.footTop + now.high < now.at.bottom - 2);
@@ -87,7 +91,8 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
             setThrough(flows || !now.foot ? shows.from <= seen + 1 : seen >= now.need - 2);
         };
         view.current = () => { const now = read(); return now.footTop - now.edge; };
-        const hand = (event: Event): void => { byHand = true; if (event.type !== 'wheel') pointed = event.type === 'keydown' ? -Infinity : performance.now(); };
+        const hand = (event: Event): void => { byHand = true; if (event.type === 'wheel') down = null; else pointed = event.type === 'keydown' ? -Infinity : performance.now(); if (event.type === 'pointerdown' && event.target instanceof Element) down = { el: event.target, top: event.target.getBoundingClientRect().top }; };
+        const letGo = (): void => { down = null; };
         const focus = (event: Event): void => {
             const to = event.target;
             // The card itself is given the focus by Genie when its line is pressed; a mouse gives it to what lies under it.
@@ -107,11 +112,13 @@ export function useReadDown(card: RefObject<HTMLElement | null>, up: boolean): C
         column.addEventListener('scroll', scrolled, { passive: true });
         for (const name of BY_HAND) column.addEventListener(name, hand, { passive: true });
         column.addEventListener('focusin', focus);
+        for (const name of LET_GO) window.addEventListener(name, letGo, true);
         return () => {
             watch?.disconnect();
             column.removeEventListener('scroll', scrolled);
             for (const name of BY_HAND) column.removeEventListener(name, hand);
             column.removeEventListener('focusin', focus);
+            for (const name of LET_GO) window.removeEventListener(name, letGo, true);
             column.style.removeProperty('--toast-least');
             column.style.scrollPaddingBottom = '';
         };
