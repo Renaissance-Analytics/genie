@@ -75,6 +75,7 @@ describe('the room for it', () => {
     });
     it('at 480 px the table is no wider than the board: its four columns fit 382 px with an Answer on it', () => {
         const what = Number(/^minmax.(\d+)px/.exec(activityGridTemplate(['dot', 'when', 'what', 'actions']).split(' ')[2]!)?.[1]);
-        expect(28 + 40 + what + 132 + 3 * 12 + 20).toBeLessThanOrEqual(382);
+        // Less the 10 px the list keeps for its scrollbar: it never scrolls sideways.
+        expect(28 + 40 + what + 132 + 3 * 12 + 20).toBeLessThanOrEqual(382 - 10);
     });
 });
