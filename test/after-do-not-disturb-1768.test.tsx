@@ -416,6 +416,22 @@ describe('what still needs the person comes up once when Do Not Disturb ends', (
         expect(outside).toHaveLength(1);
     });
 
+    it('the system counts what has a card: no mail and no to-do, which are on their rows; and names an agent once', async () => {
+        const host = await during();
+        front = false;
+        const mail: DeckItem = { ...asks(3), id: 'dm_3', source: 'unread-dm', title: 'atlas: ping', blocking: false, priority: 'low' };
+        const todo: DeckItem = { ...asks(4), id: 'todo_4', source: 'user-list', title: 'Look at the pictures', blocking: false, priority: 'normal' };
+        // Of an agent with a row, and of one without.
+        const strangers = [mail, todo].map((i): DeckItem => ({ ...i, id: `${i.id}_b`, agentId: 'agent_gone', agentName: 'gone' }));
+        await host.items([mail, todo, ...strangers]);
+        await host.turned(false);
+        expect(outside).toEqual([]);
+        await host.turned(true);
+        await host.items([mail, todo, ...strangers, asks(1), asks(2), { ...asks(5), agentId: 'agent_birch', agentName: 'birch', title: 'birch: npm run step-5' }]);
+        await host.turned(false);
+        expect(outside).toEqual(['3 things need you | atlas: npm run step-1, npm run step-2\nbirch: npm run step-5']);
+    });
+
     it('it says nothing when the window is in front, when nothing came, or for a question, whose window comes to the front by itself', async () => {
         const host = await during();
         await host.items([asks(1)]);

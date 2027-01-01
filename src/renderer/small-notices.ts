@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { alertSound, type AlertKind } from '../core/alerts.js';
+import { isApprovalToast } from '../core/approval-toasts.js';
 import { isStale, noticeClass, type DeckItem } from '../core/deck.js';
+import { isNoticeToast } from '../core/genie-notices.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { alertVolume } from '../core/sound-volume.js';
 import { playAlertSound } from './alert-sound.js';
@@ -80,13 +82,17 @@ function hear(list: readonly Raised[], values: Readonly<Record<string, boolean |
     }
 }
 
-/** What comes up by itself and asks the person, a question's own window aside. */
-const isCard = (i: DeckItem): boolean => i.listed === undefined && !isStale(i) && noticeClass(i) === 'action' && !i.id.startsWith('q_');
+/** What has a card that waits for the person: an approval, or a notice that asks. A question has its own window; mail and to-dos are on their rows. */
+const isCard = (i: DeckItem, agents: ReadonlySet<string>): boolean => isApprovalToast(i)
+    || (isNoticeToast(i, agents) && !isStale(i) && noticeClass(i) === 'action' && !i.id.startsWith('q_') && i.source !== 'unread-dm' && i.source !== 'user-list');
 
-/** What the system says for all of it. */
+/** What the system says for all of it: three things, each agent named once. */
 function forAll(cards: readonly DeckItem[], lines: readonly AlertShown[]): AlertShown {
-    const each = [...cards.map((i) => (i.agentName === null ? i.title : `${i.agentName}: ${i.title}`)), ...lines.map((t) => `${t.title}: ${t.body}`)], more = each.length - 3;
-    return { title: each.length === 1 ? 'Something needs you' : `${each.length} things need you`, body: [...each.slice(0, 3), ...(more > 0 ? [`and ${more} more`] : [])].join('\n'), osOnly: true };
+    const each = [...cards.map((i) => ({ who: i.agentName ?? '', what: i.agentName !== null && i.title.startsWith(`${i.agentName}: `) ? i.title.slice(i.agentName.length + 2) : i.title })), ...lines.map((t) => ({ who: t.title, what: t.body }))];
+    const named = new Map<string, string[]>(), more = each.length - 3;
+    for (const { who, what } of each.slice(0, 3)) named.set(who, [...(named.get(who) ?? []), what]);
+    const said = [...named].flatMap(([who, what]) => (who === '' ? what : [`${who}: ${what.join(', ')}`]));
+    return { title: each.length === 1 ? 'Something needs you' : `${each.length} things need you`, body: [...said, ...(more > 0 ? [`and ${more} more`] : [])].join('\n'), osOnly: true };
 }
 
 /** Agents that broke, as one line. */
@@ -127,7 +133,7 @@ export function useSmallNotices(given: Now): Raise {
         }
         // What is still so is read from this computer's own list.
         if (!listHere || deckItems === null) return;
-        const ended = kept.on, cards = deckItems.filter((i) => ended && isCard(i) && !kept.before.has(i.id));
+        const ended = kept.on, rows = new Set(now.current.agents.map((a) => a.id)), cards = deckItems.filter((i) => ended && isCard(i, rows) && !kept.before.has(i.id));
         const list = ended ? waited.reduce(withNeeded, kept.needed) : waited;
         kept.on = false; kept.waiting = []; kept.needed = []; kept.before = new Set(deckItems.map((i) => i.id));
         const say = (asked: readonly boolean[]): void => {
